@@ -1,0 +1,298 @@
+import { MAX_ARCHIVE_BYTES, parseName } from "../src/account/rules.ts";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+import { beforeEach, describe, expect, it } from "vitest";
+import { isoBase64URL, isoCBOR } from "@simplewebauthn/server/helpers";
+import type { D1Database } from "@cloudflare/workers-types";
+import worker, { type Env } from "./index";
+
+const ORIGIN = "http://localhost:8787";
+const ctx = { waitUntil: (promise: Promise<unknown>) => void promise };
+
+// Minimal D1 stand-in on real SQLite: the API surface worker/index.ts uses.
+function fakeD1(): D1Database {
+  const db = new DatabaseSync(":memory:");
+  db.exec("PRAGMA foreign_keys = ON");
+  db.exec(readFileSync(new URL("../migrations/0001_accounts.sql", import.meta.url), "utf8"));
+  const statement = (sql: string, params: unknown[] = []) => {
+    const exec = () =>
+      db
+        .prepare(sql)
+        .all(...(params as never[]))
+        .map((row) => ({ ...row }));
+    return {
+      bind: (...values: unknown[]) => statement(sql, values),
+      first: async () => exec()[0] ?? null,
+      all: async () => ({ results: exec(), success: true, meta: {} }),
+      run: async () => ({ results: exec(), success: true, meta: {} }),
+      exec,
+    };
+  };
+  return {
+    prepare: (sql: string) => statement(sql),
+    batch: async (statements: ReturnType<typeof statement>[]) => {
+      db.exec("BEGIN");
+      try {
+        const results = statements.map((s) => ({ results: s.exec(), success: true, meta: {} }));
+        db.exec("COMMIT");
+        return results;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  } as unknown as D1Database;
+}
+
+class Browser {
+  cookies = new Map<string, string>();
+  constructor(private env: Env) {}
+
+  async call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+    const init: RequestInit & { headers: Record<string, string> } = {
+      method,
+      headers: { Origin: ORIGIN, "Sec-Fetch-Site": "same-origin", ...headers },
+    };
+    if (this.cookies.size) init.headers.Cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; ");
+    if (body !== undefined) {
+      init.headers["Content-Type"] = "application/json";
+      init.body = typeof body === "string" ? body : JSON.stringify(body);
+    }
+    const response = await worker.fetch(new Request(ORIGIN + path, init), this.env, ctx);
+    for (const cookie of response.headers.getSetCookie()) {
+      const [pair, ...attrs] = cookie.split("; ");
+      const [name, value] = pair!.split("=") as [string, string];
+      if (attrs.includes("Max-Age=0")) this.cookies.delete(name);
+      else this.cookies.set(name, value);
+    }
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    return { status: response.status, body: (await response.json()) as any };
+  }
+}
+
+// Software passkey: ES256 key, "none" attestation, user verification always performed.
+class Passkey {
+  id = isoBase64URL.fromBuffer(crypto.getRandomValues(new Uint8Array(16)));
+  counter = 0;
+  userHandle = "";
+  private keys!: CryptoKeyPair;
+
+  private async authData(rpID: string, extra: Uint8Array = new Uint8Array()) {
+    const rpIdHash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rpID)));
+    const flags = 0x01 | 0x04 | (extra.length ? 0x40 : 0);
+    const count = new Uint8Array(4);
+    new DataView(count.buffer).setUint32(0, this.counter);
+    return concat(rpIdHash, Uint8Array.of(flags), count, extra);
+  }
+
+  async create(options: any) {
+    this.keys = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+      "sign",
+    ])) as CryptoKeyPair;
+    this.userHandle = options.user.id;
+    const jwk = await crypto.subtle.exportKey("jwk", this.keys.publicKey);
+    const cose = isoCBOR.encode(
+      new Map<number, number | Uint8Array>([
+        [1, 2],
+        [3, -7],
+        [-1, 1],
+        [-2, isoBase64URL.toBuffer(jwk.x!)],
+        [-3, isoBase64URL.toBuffer(jwk.y!)],
+      ]),
+    );
+    const rawId = isoBase64URL.toBuffer(this.id);
+    const attested = concat(new Uint8Array(16), Uint8Array.of(0, rawId.length), rawId, cose);
+    const authData = await this.authData(options.rp.id, attested);
+    const attestationObject = isoCBOR.encode(
+      new Map<string, unknown>([
+        ["fmt", "none"],
+        ["attStmt", new Map()],
+        ["authData", authData],
+      ]) as never,
+    );
+    return {
+      id: this.id,
+      rawId: this.id,
+      type: "public-key",
+      clientExtensionResults: { credProps: { rk: true } },
+      response: {
+        clientDataJSON: clientData("webauthn.create", options.challenge),
+        attestationObject: isoBase64URL.fromBuffer(attestationObject),
+        transports: ["internal"],
+      },
+    };
+  }
+
+  async get(options: any) {
+    this.counter += 1;
+    const authData = await this.authData(options.rpId);
+    const clientDataJSON = clientData("webauthn.get", options.challenge);
+    const clientHash = new Uint8Array(await crypto.subtle.digest("SHA-256", isoBase64URL.toBuffer(clientDataJSON)));
+    const raw = new Uint8Array(
+      await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, this.keys.privateKey, concat(authData, clientHash)),
+    );
+    return {
+      id: this.id,
+      rawId: this.id,
+      type: "public-key",
+      clientExtensionResults: {},
+      response: {
+        clientDataJSON,
+        authenticatorData: isoBase64URL.fromBuffer(authData),
+        signature: isoBase64URL.fromBuffer(derSignature(raw)),
+        userHandle: this.userHandle,
+      },
+    };
+  }
+}
+
+function clientData(type: string, challenge: string) {
+  return isoBase64URL.fromBuffer(
+    new TextEncoder().encode(JSON.stringify({ type, challenge, origin: ORIGIN, crossOrigin: false })),
+  );
+}
+
+function concat(...parts: Uint8Array[]) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let offset = 0;
+  for (const part of parts) out.set(part, (offset += part.length) - part.length);
+  return out;
+}
+
+function derSignature(raw: Uint8Array) {
+  const int = (bytes: Uint8Array) => {
+    let i = 0;
+    while (i < bytes.length - 1 && bytes[i] === 0) i++;
+    const trimmed = bytes.slice(i);
+    const body = trimmed[0]! & 0x80 ? concat(Uint8Array.of(0), trimmed) : trimmed;
+    return concat(Uint8Array.of(0x02, body.length), body);
+  };
+  const seq = concat(int(raw.slice(0, 32)), int(raw.slice(32)));
+  return concat(Uint8Array.of(0x30, seq.length), seq);
+}
+
+describe("accounts worker", () => {
+  let env: Env;
+  let browser: Browser;
+  beforeEach(() => {
+    env = { DB: fakeD1(), APP_ORIGIN: ORIGIN };
+    browser = new Browser(env);
+  });
+
+  async function register(name = "Käpt'n Lotte") {
+    const passkey = new Passkey();
+    const options = await browser.call("POST", "/api/register/options", { name });
+    expect(options.status).toBe(200);
+    expect(options.body.authenticatorSelection).toMatchObject({
+      residentKey: "required",
+      userVerification: "required",
+    });
+    expect(options.body.rp.id).toBe("localhost");
+    const credential = await passkey.create(options.body);
+    const challengeCookie = browser.cookies.get("hk_challenge")!;
+    const verified = await browser.call("POST", "/api/register/verify", credential);
+    expect(verified.status).toBe(200);
+    return { passkey, credential, challengeCookie, user: verified.body.user };
+  }
+
+  it("rejects account actions from a tab that belongs to a different captain", async () => {
+    const { user } = await register();
+    const stale = { "X-Hafenkrone-User": "other" };
+    expect((await browser.call("GET", "/api/archive", undefined, stale)).status).toBe(401);
+    expect((await browser.call("PUT", "/api/archive", { revision: 0, archive: "{}" }, stale)).status).toBe(401);
+    expect((await browser.call("POST", "/api/delete", {}, stale)).status).toBe(401);
+    expect((await browser.call("POST", "/api/logout", {}, stale)).status).toBe(401);
+    expect((await browser.call("GET", "/api/session")).body).toEqual({ user });
+  });
+
+  it("registers, logs out, logs back in and deletes the account", async () => {
+    expect((await browser.call("GET", "/api/session")).body).toEqual({ user: null });
+    const { passkey, credential, challengeCookie, user } = await register();
+    expect(user).toEqual({ id: passkey.userHandle, name: "Käpt'n Lotte" });
+    expect((await browser.call("GET", "/api/session")).body).toEqual({ user });
+
+    // The challenge was single-use: replaying the same response fails.
+    browser.cookies.set("hk_challenge", challengeCookie);
+    expect((await browser.call("POST", "/api/register/verify", credential)).body.error).toBe("challenge_expired");
+
+    expect((await browser.call("POST", "/api/logout", {})).status).toBe(200);
+    expect((await browser.call("GET", "/api/session")).body).toEqual({ user: null });
+
+    const loginOptions = await browser.call("POST", "/api/login/options", {});
+    expect(loginOptions.body.userVerification).toBe("required");
+    const assertion = await passkey.get(loginOptions.body);
+    const login = await browser.call("POST", "/api/login/verify", assertion);
+    expect(login).toEqual({ status: 200, body: { user } });
+
+    // A captured assertion cannot be replayed against a fresh challenge.
+    await browser.call("POST", "/api/login/options", {});
+    expect((await browser.call("POST", "/api/login/verify", assertion)).status).toBe(400);
+
+    expect((await browser.call("PUT", "/api/archive", { revision: 0, archive: "{}" })).status).toBe(200);
+    expect((await browser.call("POST", "/api/delete", {})).status).toBe(200);
+    expect((await browser.call("GET", "/api/archive")).status).toBe(401);
+    const rows = await env.DB.prepare(
+      "SELECT (SELECT count(*) FROM users) + (SELECT count(*) FROM archives) AS n",
+    ).first<{ n: number }>();
+    expect(rows?.n).toBe(0);
+  });
+
+  it("stores the archive with optimistic concurrency", async () => {
+    await register();
+    expect((await browser.call("GET", "/api/archive")).body).toEqual({ revision: 0, archive: null, updatedAt: 0 });
+    const first = await browser.call("PUT", "/api/archive", { revision: 0, archive: '{"a":1}' });
+    expect(first.body.revision).toBe(1);
+    expect(await browser.call("PUT", "/api/archive", { revision: 0, archive: '{"a":2}' })).toEqual({
+      status: 409,
+      body: { error: "conflict", revision: 1 },
+    });
+    expect((await browser.call("PUT", "/api/archive", { revision: 1, archive: '{"a":3}' })).body.revision).toBe(2);
+    expect((await browser.call("PUT", "/api/archive", { revision: 1, archive: '{"a":4}' })).status).toBe(409);
+    const stored = await browser.call("GET", "/api/archive");
+    expect(stored.body).toMatchObject({ revision: 2, archive: '{"a":3}' });
+
+    expect((await browser.call("PUT", "/api/archive", { revision: 2, archive: "not json" })).body.error).toBe(
+      "invalid_archive",
+    );
+    expect((await browser.call("PUT", "/api/archive", { revision: 2, archive: "" })).body.error).toBe(
+      "invalid_archive",
+    );
+    expect((await browser.call("PUT", "/api/archive", { revision: -1, archive: "{}" })).body.error).toBe(
+      "invalid_revision",
+    );
+    // Worst realistic escaping: an archive made almost entirely of quotes, right at the size limit.
+    const big = `[${'"",'.repeat(Math.floor((MAX_ARCHIVE_BYTES - 4) / 3))}""]`;
+    expect(new TextEncoder().encode(big).byteLength).toBeLessThanOrEqual(MAX_ARCHIVE_BYTES);
+    expect((await browser.call("PUT", "/api/archive", { revision: 2, archive: big })).status).toBe(200);
+    const tooBig = JSON.stringify({ s: "x".repeat(MAX_ARCHIVE_BYTES) });
+    expect((await browser.call("PUT", "/api/archive", { revision: 3, archive: tooBig })).status).toBe(413);
+  });
+
+  it("rejects cross-origin, unauthenticated and malformed requests", async () => {
+    expect((await browser.call("POST", "/api/login/options", {}, { Origin: "https://evil.example" })).status).toBe(403);
+    expect((await browser.call("GET", "/api/session", undefined, { "Sec-Fetch-Site": "cross-site" })).status).toBe(403);
+    expect((await browser.call("GET", "/api/archive")).status).toBe(401);
+    expect((await browser.call("POST", "/api/register/options", { name: "" })).body.error).toBe("invalid_name");
+    expect((await browser.call("POST", "/api/register/options", "{")).body.error).toBe("bad_request");
+    expect((await browser.call("POST", "/api/login/verify", {})).body.error).toBe("challenge_expired");
+    expect((await browser.call("GET", "/api/nope")).status).toBe(404);
+    expect((await browser.call("DELETE", "/api/archive")).status).toBe(405);
+    const bad = new Browser({ DB: env.DB, APP_ORIGIN: "http://example.com" });
+    expect((await bad.call("GET", "/api/session")).body.error).toBe("misconfigured");
+  });
+
+  it("rate limits registration attempts per client", async () => {
+    for (let i = 0; i < 10; i++) {
+      expect((await browser.call("POST", "/api/register/options", { name: "Anna" })).status).toBe(200);
+    }
+    const limited = await browser.call("POST", "/api/register/options", { name: "Anna" });
+    expect(limited.status).toBe(429);
+  });
+
+  it("normalizes display names", () => {
+    expect(parseName("  Hein   Mück ")).toBe("Hein Mück");
+    expect(parseName("1234")).toBeNull();
+    expect(parseName("a".repeat(29))).toBeNull();
+    expect(parseName("<script>")).toBeNull();
+  });
+});

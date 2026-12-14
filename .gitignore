@@ -5,3 +5,6 @@ coverage/
 *.local
 .DS_Store
 .latchrun/local.json
+.cloudflare/
+.dev.vars*
+.env*

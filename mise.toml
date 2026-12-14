@@ -28,3 +28,19 @@ depends = ["typecheck", "test", "build"]
 [tasks.clean]
 description = "Remove generated build output"
 run = "rm -rf dist .wrangler coverage"
+
+[tasks.accounts]
+description = "Run the built game and passkey API on localhost with a local D1 database"
+depends = ["build"]
+run = """
+pnpm exec wrangler d1 migrations apply hafenkrone --local
+pnpm exec wrangler dev --local --port 8787 --host localhost:8787 --var APP_ORIGIN:http://localhost:8787
+"""
+
+[tasks.deploy]
+description = "Verify and deploy the game and account migrations to Cloudflare"
+depends = ["check"]
+run = """
+pnpm exec wrangler d1 migrations apply hafenkrone --remote
+pnpm exec wrangler deploy
+"""

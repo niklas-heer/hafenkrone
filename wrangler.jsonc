@@ -1,9 +1,24 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "hafenkrone",
+  "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "routes": [
+    { "pattern": "hafenkrone.heer.family", "custom_domain": true }
+  ],
+  "vars": { "APP_ORIGIN": "https://hafenkrone.heer.family" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "hafenkrone",
+      "database_id": "474d3313-035b-4385-91f2-2b12c60947ad"
+    }
+  ],
   "assets": {
     "directory": "./dist",
+    "run_worker_first": ["/api/*"],
     "not_found_handling": "single-page-application"
   }
 }
