@@ -1,0 +1,85 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SAVE_STORAGE_KEY, serializeGameState } from "../engine/save.ts";
+import { createInitialState } from "../engine/simulation.ts";
+import { activeTown, encodeArchive, startArchive } from "./archive.ts";
+import { guestArchive, Profile, resumeUser } from "./profile.ts";
+
+const user = { id: "test-player", name: "Emma" };
+const cloud = (revision: number, seed: number) =>
+  Response.json({
+    revision,
+    updatedAt: 123,
+    archive: encodeArchive(startArchive(createInitialState(seed))),
+  });
+
+describe("device and cloud saves", () => {
+  const request = vi.fn<typeof fetch>();
+  beforeEach(() => {
+    const db = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => db.get(key) ?? null,
+      setItem: (key: string, value: string) => db.set(key, value),
+      removeItem: (key: string) => db.delete(key),
+    });
+    vi.stubGlobal("fetch", request.mockReset());
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("brings an existing v3 guest island forward without mixing in cloud data", async () => {
+    localStorage.setItem(SAVE_STORAGE_KEY, serializeGameState(createInitialState(73)));
+    const guest = new Profile(null, guestArchive());
+    expect(guest.save()).toBe(true);
+    expect(request).not.toHaveBeenCalled();
+    request.mockResolvedValueOnce(cloud(4, 1492));
+    const account = await Profile.open(user);
+    expect(account.archive.active).toBe(1492);
+    expect(guestArchive().active).toBe(73);
+    request.mockRejectedValue(new TypeError("offline"));
+    expect(await resumeUser()).toEqual({ user, offline: true });
+    const cached = await Profile.open(user, true);
+    expect(cached.archive).toEqual(account.archive);
+    expect(cached.status).toBe("offline");
+    request.mockResolvedValueOnce(cloud(4, 1492));
+    await cached.sync();
+    expect(cached.status).toBe("ready");
+    expect(request.mock.calls.at(-1)?.[1]?.method).toBe("GET");
+  });
+
+  it("never overwrites a newer remote revision without an explicit decision", async () => {
+    request.mockResolvedValueOnce(cloud(1, 1492)).mockResolvedValueOnce(Response.json({}, { status: 409 }));
+    const account = await Profile.open(user);
+    activeTown(account.archive).gold = 79;
+    account.save();
+    await account.sync();
+    expect(account.status).toBe("conflict");
+    expect(request.mock.calls[1]?.[1]?.headers).toMatchObject({ "X-Hafenkrone-User": user.id });
+    await account.sync();
+    expect(request).toHaveBeenCalledTimes(2);
+    request.mockResolvedValueOnce(cloud(2, 104729));
+    const reopened = await Profile.open(user);
+    expect(reopened.status).toBe("conflict");
+    expect(activeTown(reopened.archive).gold).toBe(79);
+    request.mockResolvedValueOnce(cloud(2, 104729));
+    await reopened.resolve(true);
+    expect(reopened.status).toBe("ready");
+    expect(reopened.archive.active).toBe(104729);
+  });
+
+  it("carries changes made during a sync into the following revision", async () => {
+    request
+      .mockResolvedValueOnce(cloud(6, 1492))
+      .mockResolvedValueOnce(cloud(7, 1492))
+      .mockResolvedValueOnce(cloud(8, 1492));
+    const profile = await Profile.open(user);
+    const home = activeTown(profile.archive);
+    home.gold = 71;
+    profile.save();
+    home.gold = 72;
+    profile.save();
+    await profile.sync();
+    const update = JSON.parse(String(request.mock.calls[2]?.[1]?.body));
+    expect(update.revision).toBe(7);
+    expect(JSON.parse(update.archive).towns[0].gold).toBe(72);
+    expect(profile.status).toBe("ready");
+  });
+});

@@ -1,0 +1,255 @@
+import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
+import { loadFromBrowserStorage } from "../engine/save.ts";
+import { createInitialState } from "../engine/simulation.ts";
+import { decodeArchive, encodeArchive, startArchive, type Archive } from "./archive.ts";
+
+export interface User {
+  id: string;
+  name: string;
+}
+interface Snapshot {
+  revision: number;
+  archive: string | null;
+  updatedAt: number;
+}
+interface LocalSnapshot extends Snapshot {
+  dirty: boolean;
+}
+export type SyncState = "guest" | "ready" | "pending" | "saving" | "offline" | "conflict" | "expired" | "failed";
+export interface AccountView {
+  user: User | null;
+  status: SyncState;
+  updatedAt: number;
+  busy: boolean;
+}
+
+export class ApiError extends Error {
+  constructor(public status: number) {
+    super(String(status));
+  }
+}
+
+async function request<T>(path: string, method = "GET", data?: unknown, user?: User): Promise<T> {
+  const res = await fetch("/api/" + path, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      ...(user ? { "X-Hafenkrone-User": user.id } : {}),
+    },
+    body: data === undefined ? undefined : JSON.stringify(data),
+    cache: "no-store",
+    signal: AbortSignal.timeout(path === "session" ? 3500 : 12000),
+  });
+  if (!res.ok) throw new ApiError(res.status);
+  if (!res.headers.get("content-type")?.includes("application/json")) throw new ApiError(503);
+  return res.json();
+}
+
+export async function authenticate(name?: string): Promise<User> {
+  const action = name === undefined ? "login" : "register";
+  const credential =
+    name === undefined
+      ? await startAuthentication({ optionsJSON: await request("login/options", "POST", {}) })
+      : await startRegistration({ optionsJSON: await request("register/options", "POST", { name }) });
+  return (await request<{ user: User }>(action + "/verify", "POST", credential)).user;
+}
+
+const storageKey = (user: User | null) => "hafenkrone.voyage.v1." + (user?.id ?? "guest");
+const lastPlayer = "hafenkrone.player.v1";
+
+function read<T>(key: string): T | null {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
+function store(key: string, value: unknown): boolean {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function guestArchive(): Archive {
+  const saved = read<LocalSnapshot>(storageKey(null));
+  return (
+    (saved?.archive && decodeArchive(saved.archive)) || startArchive(loadFromBrowserStorage() ?? createInitialState())
+  );
+}
+
+export async function resumeUser(): Promise<{ user: User | null; offline: boolean }> {
+  try {
+    const { user } = await request<{ user: User | null }>("session");
+    store(lastPlayer, user);
+    return { user, offline: false };
+  } catch {
+    const user = read<User>(lastPlayer);
+    return { user: user && typeof user.id === "string" && typeof user.name === "string" ? user : null, offline: true };
+  }
+}
+
+/** A session owns one local slot. A stale tab must never save into another user's account. */
+export class Profile {
+  status: SyncState;
+  updatedAt = 0;
+  private revision = 0;
+  private encoded = "";
+  private dirty = false;
+  private pending?: Promise<void>;
+  private lastAttempt = 0;
+
+  constructor(
+    readonly user: User | null,
+    public archive: Archive,
+  ) {
+    this.status = user ? "pending" : "guest";
+  }
+
+  static async open(user: User, offline = false): Promise<Profile> {
+    const local = read<LocalSnapshot>(storageKey(user));
+    const saved = local?.archive && decodeArchive(local.archive);
+    const profile = new Profile(user, saved || startArchive(createInitialState()));
+    if (saved && local) {
+      profile.encoded = encodeArchive(saved);
+      profile.revision = local.revision;
+      profile.updatedAt = local.updatedAt;
+      profile.dirty = local.dirty;
+    }
+    store(lastPlayer, user);
+    if (offline) profile.status = "offline";
+    else {
+      try {
+        const remote = await profile.fetchArchive();
+        if (profile.dirty && profile.encoded === remote.archive) profile.apply(remote);
+        else if (remote.revision !== profile.revision && profile.dirty) profile.status = "conflict";
+        else if (remote.archive && (!saved || remote.revision > profile.revision)) profile.apply(remote);
+        else profile.status = profile.dirty ? "pending" : "ready";
+      } catch (error) {
+        profile.handleFailure(error);
+      }
+    }
+    return profile;
+  }
+
+  private fetchArchive() {
+    return request<Snapshot>("archive", "GET", undefined, this.user!);
+  }
+
+  private apply(snapshot: Snapshot) {
+    const archive = snapshot.archive && decodeArchive(snapshot.archive);
+    if (!archive) throw new ApiError(422);
+    this.archive = archive;
+    this.encoded = encodeArchive(archive);
+    this.revision = snapshot.revision;
+    this.updatedAt = snapshot.updatedAt;
+    this.dirty = false;
+    this.status = "ready";
+    this.writeLocal();
+  }
+
+  private writeLocal(): boolean {
+    const key = storageKey(this.user);
+    const current = this.user && read<LocalSnapshot>(key);
+    if (current && current.revision > this.revision) {
+      this.status = "conflict";
+      return false;
+    }
+    return store(key, {
+      revision: this.revision,
+      archive: this.encoded,
+      updatedAt: this.updatedAt,
+      dirty: this.dirty,
+    });
+  }
+
+  save(): boolean {
+    const next = encodeArchive(this.archive);
+    if (this.encoded !== next) {
+      this.encoded = next;
+      this.dirty = Boolean(this.user);
+      if (this.status === "ready") this.status = "pending";
+    }
+    const ok = this.writeLocal();
+    if (this.user && Date.now() - this.lastAttempt > 30000) void this.sync();
+    return ok;
+  }
+
+  private handleFailure(error: unknown) {
+    this.status =
+      error instanceof ApiError
+        ? error.status === 409
+          ? "conflict"
+          : error.status === 401
+            ? "expired"
+            : "failed"
+        : "offline";
+  }
+
+  async sync(): Promise<void> {
+    if (this.pending) await this.pending;
+    if (!this.user || this.status === "conflict" || this.status === "expired" || this.pending) return;
+    if (!this.dirty) {
+      // Returning online with a paused town still needs a revision check.
+      if (this.status !== "offline" && this.status !== "failed") return;
+      this.lastAttempt = Date.now();
+      this.status = "saving";
+      this.pending = this.fetchArchive()
+        .then((remote) => {
+          this.status = remote.revision === this.revision ? (this.dirty ? "pending" : "ready") : "conflict";
+        })
+        .catch((error) => this.handleFailure(error))
+        .finally(() => {
+          this.pending = undefined;
+        });
+      await this.pending;
+      return;
+    }
+    this.lastAttempt = Date.now();
+    this.status = "saving";
+    const archive = this.encoded;
+    this.pending = request<Snapshot>("archive", "PUT", { revision: this.revision, archive }, this.user)
+      .then(({ revision, updatedAt }) => {
+        this.revision = revision;
+        this.updatedAt = updatedAt;
+        this.dirty = this.encoded !== archive;
+        this.status = this.dirty ? "pending" : "ready";
+        this.writeLocal();
+      })
+      .catch((e) => this.handleFailure(e))
+      .finally(() => {
+        this.pending = undefined;
+      });
+    await this.pending;
+  }
+
+  async resolve(useCloud: boolean) {
+    await this.pending;
+    const remote = await this.fetchArchive();
+    if (useCloud) this.apply(remote);
+    else {
+      this.revision = remote.revision;
+      this.status = "pending";
+      this.dirty = true;
+      await this.sync();
+    }
+  }
+
+  async signOut(remove: boolean) {
+    if (!this.user) return;
+    await this.pending;
+    if (!remove && this.dirty && this.status !== "expired") {
+      await this.sync();
+      if (this.dirty) throw new ApiError(409);
+    }
+    if (this.status !== "expired" || remove) {
+      await request(remove ? "delete" : "logout", "POST", {}, this.user);
+    }
+    if (remove || !this.dirty) store(storageKey(this.user), null);
+    store(lastPlayer, null);
+  }
+}

@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { createInitialState, stepSimulation } from "../engine/simulation.ts";
+import { ISLANDS } from "../engine/voyages.ts";
+import { activeTown, canVisit, decodeArchive, encodeArchive, selectTown, startArchive } from "./archive.ts";
+import { MAX_ARCHIVE_BYTES } from "./rules.ts";
+
+describe("island archive", () => {
+  it("keeps all five towns and one replaceable free island in a compact backup", () => {
+    let a = startArchive(createInitialState(17));
+    for (const { seed } of ISLANDS) {
+      const town = createInitialState(seed);
+      for (let i = 0; i < 150; i++) stepSimulation(town);
+      town.stats.harborStage = 5;
+      a = selectTown(a, town);
+    }
+    a = selectTown(a, createInitialState(18));
+    expect(a.towns).toHaveLength(6);
+    expect(a.progress.earned).toContain("crown");
+    expect(canVisit(a, 17)).toBe(false);
+    const raw = encodeArchive(a);
+    expect(new TextEncoder().encode(raw).length).toBeLessThan(MAX_ARCHIVE_BYTES / 10);
+    const copy = decodeArchive(raw)!;
+    expect(copy).toEqual(a);
+    expect(activeTown(copy).seed).toBe(18);
+  });
+
+  it("preserves previously played towns even when switching from an old save", () => {
+    const home = createInitialState();
+    let a = startArchive(home);
+    expect(canVisit(a, 104729)).toBe(true);
+    expect(canVisit(a, 271828)).toBe(false);
+    a = selectTown(a, createInitialState(104729));
+    stepSimulation(activeTown(a));
+    expect(home.tick).toBe(0);
+    a = selectTown(a, home);
+    expect(a.towns).toHaveLength(2);
+    expect(a.towns[1]?.tick).toBe(1);
+    a.progress.earned = ["fish", "order"];
+    expect(canVisit(a, 271828)).toBe(true);
+  });
+
+  it("rejects broken, duplicate and unaddressable towns", () => {
+    const data = JSON.parse(encodeArchive(startArchive(createInitialState())));
+    const town = data.towns[0];
+    for (const bad of [
+      { ...data, active: 0 },
+      { ...data, towns: [town, town] },
+      { ...data, towns: [{ ...town, tiles: "!" + town.tiles.slice(1) }] },
+      { ...data, towns: [] },
+    ]) {
+      expect(decodeArchive(JSON.stringify(bad))).toBeNull();
+    }
+  });
+});
