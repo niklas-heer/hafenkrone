@@ -1,0 +1,19 @@
+{
+  "name": "Hafenkrone",
+  "short_name": "Hafenkrone",
+  "description": "Ein friedliches isometrisches Insel-Aufbauspiel für Browser und iPad.",
+  "lang": "de",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#1e4463",
+  "theme_color": "#2d5a7b",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

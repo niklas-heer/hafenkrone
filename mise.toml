@@ -1,0 +1,30 @@
+[tools]
+node = "24"
+
+[tasks.setup]
+description = "Install JavaScript dependencies"
+run = "pnpm install"
+
+[tasks.dev]
+description = "Start the local Vite dev server"
+run = "pnpm run dev"
+
+[tasks.build]
+description = "Build the production web bundle"
+run = "pnpm run build"
+
+[tasks.typecheck]
+description = "Run strict TypeScript checks"
+run = "pnpm run typecheck"
+
+[tasks.test]
+description = "Run simulation and unit tests"
+run = "pnpm run test"
+
+[tasks.check]
+description = "Run typecheck, tests, and production build"
+depends = ["typecheck", "test", "build"]
+
+[tasks.clean]
+description = "Remove generated build output"
+run = "rm -rf dist .wrangler coverage"

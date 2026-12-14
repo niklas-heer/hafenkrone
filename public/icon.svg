@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3c7aa3" />
+      <stop offset="100%" stop-color="#1e4463" />
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f6d17a" />
+      <stop offset="100%" stop-color="#c98c2b" />
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#sea)" />
+  <ellipse cx="64" cy="90" rx="44" ry="18" fill="#6f9d51" />
+  <ellipse cx="64" cy="96" rx="40" ry="11" fill="#d9be83" />
+  <path d="M40 76 L64 62 L88 76 L88 90 L40 90 Z" fill="#efe2c4" stroke="#5c3e24" stroke-width="3" />
+  <path d="M36 76 L64 56 L92 76 Z" fill="#b84a32" stroke="#5c3e24" stroke-width="3" />
+  <path d="M46 46 L54 32 L64 42 L74 32 L82 46 Z" fill="url(#gold)" stroke="#694514" stroke-width="3" stroke-linejoin="round" />
+  <rect x="46" y="45" width="36" height="6" rx="2" fill="url(#gold)" stroke="#694514" stroke-width="2.5" />
+</svg>
