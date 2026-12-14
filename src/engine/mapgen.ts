@@ -12,11 +12,150 @@ export interface GeneratedIsland {
   rngState: number;
 }
 
+/** Seeds of the hand-shaped voyage islands; every other seed uses the classic shape. */
+export const VOYAGE_SEEDS = { bucht: 104729, wald: 271828, riff: 314159, krone: 161803 } as const;
+
+/** A soft round bump (h > 0) or dip (h < 0) in island-radius units around the map centre. */
+interface Blob {
+  x: number;
+  y: number;
+  r: number;
+  h: number;
+}
+
+interface IslandProfile {
+  /** Island radius as a share of the map size. */
+  radius: number;
+  /** North-south stretch of the radius. */
+  squash: number;
+  wobble: number;
+  /** Depth of the southern harbor cove. */
+  cove: number;
+  blobs: readonly Blob[];
+  /** Bias for forest groves: positive grows woods, negative leaves open meadows. */
+  forest: number;
+  /** Height above which sand turns into meadow or forest. */
+  sand: number;
+}
+
+const CLASSIC: IslandProfile = {
+  radius: 0.36,
+  squash: 0.94,
+  wobble: 1,
+  cove: 0.14,
+  blobs: [],
+  forest: 0,
+  sand: 0.16,
+};
+
+const VOYAGE_PROFILES: ReadonlyMap<number, IslandProfile> = new Map([
+  // Hafenbucht: a horseshoe of meadows around a wide, sheltered southern bay.
+  [
+    VOYAGE_SEEDS.bucht,
+    {
+      radius: 0.39,
+      squash: 0.86,
+      wobble: 0.6,
+      cove: 0,
+      blobs: [
+        { x: 0, y: 0.82, r: 0.52, h: -0.85 },
+        { x: -0.72, y: 0.62, r: 0.3, h: 0.3 },
+        { x: 0.72, y: 0.62, r: 0.3, h: 0.3 },
+      ],
+      forest: -0.1,
+      sand: 0.16,
+    },
+  ],
+  // Waldinsel: a round, hilly island under dense woods with a few clearings.
+  [
+    VOYAGE_SEEDS.wald,
+    {
+      radius: 0.37,
+      squash: 1,
+      wobble: 0.7,
+      cove: 0.14,
+      blobs: [{ x: 0, y: -0.45, r: 0.5, h: 0.25 }],
+      forest: 0.4,
+      sand: 0.12,
+    },
+  ],
+  // Riffinsel: a long, low sandbank between reefs and islets, rich in coast, poor in wood.
+  [
+    VOYAGE_SEEDS.riff,
+    {
+      radius: 0.42,
+      squash: 0.52,
+      wobble: 0.5,
+      cove: 0.08,
+      blobs: [
+        { x: -0.62, y: -1.05, r: 0.14, h: 0.5 },
+        { x: 0.25, y: -1.2, r: 0.12, h: 0.45 },
+        { x: 0.82, y: -0.95, r: 0.16, h: 0.5 },
+        { x: -0.35, y: -0.15, r: 0.32, h: 0.12 },
+      ],
+      forest: -0.3,
+      sand: 0.24,
+    },
+  ],
+  // Kroneninsel: a broad southern shore rising to three wooded northern peaks.
+  [
+    VOYAGE_SEEDS.krone,
+    {
+      radius: 0.33,
+      squash: 0.8,
+      wobble: 0.45,
+      cove: 0.1,
+      blobs: [
+        { x: -0.85, y: -0.95, r: 0.36, h: 0.55 },
+        { x: 0, y: -1.2, r: 0.36, h: 0.6 },
+        { x: 0.85, y: -0.95, r: 0.36, h: 0.55 },
+        { x: -0.42, y: -0.95, r: 0.14, h: -0.35 },
+        { x: 0.42, y: -0.95, r: 0.14, h: -0.35 },
+        { x: 0, y: 0.35, r: 0.7, h: 0.12 },
+      ],
+      forest: 0.12,
+      sand: 0.16,
+    },
+  ],
+]);
+
+/** Marks every water tile connected to the map edge, so a harbor never opens onto a lake. */
+function oceanMask(tiles: Tile[], size: number): Uint8Array {
+  const ocean = new Uint8Array(tiles.length);
+  const queue: number[] = [];
+  const visit = (x: number, y: number): void => {
+    if (x < 0 || y < 0 || x >= size || y >= size) return;
+    const i = y * size + x;
+    const t = tiles[i]!;
+    if (ocean[i] || (t.terrain !== "deep_water" && t.terrain !== "shallow_water")) return;
+    ocean[i] = 1;
+    queue.push(i);
+  };
+  for (let k = 0; k < size; k++) {
+    visit(k, 0);
+    visit(k, size - 1);
+    visit(0, k);
+    visit(size - 1, k);
+  }
+  while (queue.length > 0) {
+    const i = queue.pop()!;
+    const x = i % size;
+    const y = Math.floor(i / size);
+    visit(x + 1, y);
+    visit(x - 1, y);
+    visit(x, y + 1);
+    visit(x, y - 1);
+  }
+  return ocean;
+}
+
 /**
  * Generates a rich 48x48 fine-square Anno island with an organic southern harbor bay,
  * sandy beaches, open building meadows for dense town blocks, and lush forest groves.
  */
 export function generateIsland(seed: number, size = DEFAULT_MAP_SIZE): GeneratedIsland {
+  const voyage = VOYAGE_PROFILES.get(seed);
+  const profile = voyage ?? CLASSIC;
   let rng = seed | 0;
   const rand = (): number => {
     const r = nextRandom(rng);
@@ -32,24 +171,29 @@ export function generateIsland(seed: number, size = DEFAULT_MAP_SIZE): Generated
 
   const cx = size / 2;
   const cy = size / 2;
-  const baseRadius = size * 0.36;
+  const baseRadius = size * profile.radius;
 
   const heightMap: number[][] = [];
   for (let y = 0; y < size; y++) {
     const row: number[] = [];
     for (let x = 0; x < size; x++) {
       const dx = (x - cx) / baseRadius;
-      const dy = (y - cy) / (baseRadius * 0.94);
+      const dy = (y - cy) / (baseRadius * profile.squash);
       const dist = Math.hypot(dx, dy);
       const angle = Math.atan2(dy, dx);
 
       const wobble =
-        0.13 * Math.sin(angle * 3 + phase1) +
-        0.09 * Math.cos(angle * 5 + phase2) +
-        0.06 * Math.sin(angle * 2 + phase3);
+        (0.13 * Math.sin(angle * 3 + phase1) +
+          0.09 * Math.cos(angle * 5 + phase2) +
+          0.06 * Math.sin(angle * 2 + phase3)) *
+        profile.wobble;
 
-      const covePull = Math.exp(-Math.pow(angle - Math.PI * 0.52, 2) / 0.22) * 0.14;
-      row.push(1.0 - dist + wobble - covePull);
+      const covePull = Math.exp(-Math.pow(angle - Math.PI * 0.52, 2) / 0.22) * profile.cove;
+      let shape = 0;
+      for (const b of profile.blobs) {
+        shape += b.h * Math.exp(-((dx - b.x) ** 2 + (dy - b.y) ** 2) / (b.r * b.r));
+      }
+      row.push(1.0 - dist + wobble - covePull + shape);
     }
     heightMap.push(row);
   }
@@ -68,14 +212,15 @@ export function generateIsland(seed: number, size = DEFAULT_MAP_SIZE): Generated
       } else if (h < 0.04) {
         terrain = "shallow_water";
         elevation = 0;
-      } else if (h < 0.16) {
+      } else if (h < profile.sand) {
         terrain = "sand";
         elevation = 1;
       } else {
         const forestDist = Math.hypot(x - (cx + forestOffsetX), y - (cy + forestOffsetY));
         const groveFactor =
           Math.sin(x * 0.32 + phase1) * Math.cos(y * 0.32 + phase2) +
-          (forestDist < size * 0.27 ? 0.36 : -0.15);
+          (forestDist < size * 0.27 ? 0.36 : -0.15) +
+          profile.forest;
         if (h > 0.28 && groveFactor + (noise - 0.5) * 0.42 > 0.32) {
           terrain = "forest";
         } else {
@@ -102,6 +247,11 @@ export function generateIsland(seed: number, size = DEFAULT_MAP_SIZE): Generated
   const isLand = (t: Tile | undefined): boolean =>
     t !== undefined && (t.terrain === "sand" || t.terrain === "grass" || t.terrain === "forest");
 
+  // Voyage islands only dock where the merchant can actually sail in.
+  const ocean = voyage ? oceanMask(tiles, size) : null;
+  const isHarborWater = (x: number, y: number): boolean =>
+    isWater(getTile(x, y)) && (!ocean || ocean[y * size + x] === 1);
+
   // Pick a clean southern coastal spot for the 3x3 Kontor
   let kontorPos: GridPos | null = null;
   let bestScore = -Infinity;
@@ -119,10 +269,7 @@ export function generateIsland(seed: number, size = DEFAULT_MAP_SIZE): Generated
       }
       if (!footprintLand) continue;
 
-      const southWater =
-        isWater(getTile(x, y + 3)) ||
-        isWater(getTile(x + 1, y + 3)) ||
-        isWater(getTile(x + 2, y + 3));
+      const southWater = isHarborWater(x, y + 3) || isHarborWater(x + 1, y + 3) || isHarborWater(x + 2, y + 3);
       const northLand =
         isLand(getTile(x + 1, y - 1)) &&
         isLand(getTile(x + 1, y - 2)) &&
