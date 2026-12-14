@@ -100,7 +100,7 @@ export function createInitialState(seed = 1492, size = DEFAULT_MAP_SIZE): GameSt
     trader: {
       phase: "away",
       x: Math.max(1, island.kontorPos.x - 12),
-      y: Math.min(size - 2, island.kontorPos.y + 6),
+      y: Math.min(island.height - 2, island.kontorPos.y + 6),
       phaseTicks: 60,
       stock: {
         wood: 20,

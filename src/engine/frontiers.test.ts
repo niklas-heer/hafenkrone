@@ -297,6 +297,8 @@ describe("frontier islands", () => {
           expect(spotsNearKontor(state, "fishery").length, label).toBeGreaterThan(3);
           expect(spotsNearKontor(state, "house").length, label).toBeGreaterThan(20);
 
+          // The merchant's saved position must already be offshore before the first visit.
+          expect(isWaterTile(getTile(state, state.trader.x, state.trader.y)), label).toBe(true);
           // The merchant sails in and out on water and docks south of the quay.
           for (const phase of ["approaching", "departing"] as const) {
             for (let tick = 0; tick <= 48; tick++) {
