@@ -2,6 +2,10 @@ import { deserializeGameState } from "../engine/save.ts";
 import type { GameState, TerrainType, Tile } from "../engine/types.ts";
 import { ISLANDS, emptyProgress, normalizeProgress, updateProgress, xpFor, type Progress } from "../engine/voyages.ts";
 
+// An older client drops unknown workshops while loading a v1 archive. Give
+// workshop-capable clients their own envelope, keeping each island at v3.
+export const ARCHIVE_VERSION = 2;
+
 export interface Archive {
   active: number;
   towns: GameState[];
@@ -45,7 +49,7 @@ export function encodeArchive(archive: Archive): string {
       .map((t) => alphabet[terrains.indexOf(t.terrain) * 12 + t.variant * 3 + Math.round(t.elevation)])
       .join(""),
   }));
-  return JSON.stringify({ version: 1, active: archive.active, progress: archive.progress, towns });
+  return JSON.stringify({ version: ARCHIVE_VERSION, active: archive.active, progress: archive.progress, towns });
 }
 
 function unpackTile(c: string): Pick<Tile, "terrain" | "variant" | "elevation"> {
@@ -58,7 +62,7 @@ function unpackTile(c: string): Pick<Tile, "terrain" | "variant" | "elevation"> 
 export function decodeArchive(raw: string): Archive | null {
   try {
     const data = JSON.parse(raw);
-    if (data.version !== 1 || !Array.isArray(data.towns) || data.towns.length > ISLANDS.length + 1) return null;
+    if ((data.version !== 1 && data.version !== ARCHIVE_VERSION) || !Array.isArray(data.towns) || data.towns.length > ISLANDS.length + 1) return null;
     const towns: GameState[] = [];
     let progress = normalizeProgress(data.progress);
     for (const packed of data.towns) {

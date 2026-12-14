@@ -237,6 +237,17 @@ describe("accounts worker", () => {
     expect(rows?.n).toBe(0);
   });
 
+  it("accepts a workshop upgrade but rejects a legacy client even at the current revision", async () => {
+    await register();
+    const save = (revision: number, version: number) =>
+      browser.call("PUT", "/api/archive", { revision, archive: JSON.stringify({ version }) });
+    expect((await save(0, 1)).status).toBe(200);
+    expect((await save(1, 2)).status).toBe(200);
+    expect((await save(2, 1)).status).toBe(409);
+    expect((await browser.call("GET", "/api/archive")).body).toMatchObject({revision:2, archive:'{"version":2}'});
+    expect((await save(2, 2)).status).toBe(200);
+  });
+
   it("stores the archive with optimistic concurrency", async () => {
     await register();
     expect((await browser.call("GET", "/api/archive")).body).toEqual({ revision: 0, archive: null, updatedAt: 0 });

@@ -517,8 +517,12 @@ async function putArchive(request: Request, env: Env, cfg: Config): Promise<Resp
   }
   if (typeof archive !== "string" || archive.length === 0) throw new HttpError(400, "invalid_archive");
   if (new TextEncoder().encode(archive).byteLength > MAX_ARCHIVE_BYTES) throw new HttpError(413, "archive_too_large");
+  // A stale client can pick "keep my device" after a conflict. Check the
+  // archive format in the same write as the revision, even in that case.
+  let format = 1;
   try {
-    JSON.parse(archive);
+    const data: unknown = JSON.parse(archive);
+    if (isRecord(data) && data.version === 2) format = 2;
   } catch {
     throw new HttpError(400, "invalid_archive");
   }
@@ -533,8 +537,10 @@ async function putArchive(request: Request, env: Env, cfg: Config): Promise<Resp
         ).bind(userId, archive, now)
       : env.DB.prepare(
           `UPDATE archives SET revision = revision + 1, archive = ?, updated_at = ?
-         WHERE user_id = ? AND revision = ? RETURNING revision, updated_at AS updatedAt`,
-        ).bind(archive, now, userId, revision)
+         WHERE user_id = ? AND revision = ?
+           AND (? = 2 OR json_extract(archive, '$.version') IS NOT 2)
+         RETURNING revision, updated_at AS updatedAt`,
+        ).bind(archive, now, userId, revision, format)
   ).first<{ revision: number; updatedAt: number }>();
   if (saved) return json(200, saved);
 

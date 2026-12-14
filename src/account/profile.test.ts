@@ -45,6 +45,30 @@ describe("device and cloud saves", () => {
     expect(request.mock.calls.at(-1)?.[1]?.method).toBe("GET");
   });
 
+  it("moves v1 guests and offline accounts to separate workshop slots", async () => {
+    const snapshot = (seed: number) => {
+      const data = JSON.parse(encodeArchive(startArchive(createInitialState(seed))));
+      data.version = 1;
+      delete data.towns[0].goods.bread;
+      return JSON.stringify({revision:3, archive:JSON.stringify(data), updatedAt:123,dirty:false});
+    };
+    localStorage.setItem("hafenkrone.voyage.v1.guest",snapshot(7));
+    const guest = new Profile(null, guestArchive());
+    expect(guest.archive.active).toBe(7);
+    expect(activeTown(guest.archive).goods.bread).toBe(0);
+    expect(guest.save()).toBe(true);
+    localStorage.setItem("hafenkrone.voyage.v1.guest",snapshot(9));
+    expect(guestArchive().active).toBe(7);
+    const latest = JSON.parse(localStorage.getItem("hafenkrone.voyage.v2.guest")!);
+    expect(JSON.parse(latest.archive).version).toBe(2);
+
+    localStorage.setItem("hafenkrone.voyage.v1."+user.id,snapshot(8));
+    const account = await Profile.open(user, true);
+    expect(account.archive.active).toBe(8);
+    expect(account.save()).toBe(true);
+    expect(JSON.parse(localStorage.getItem("hafenkrone.voyage.v2."+user.id)!).revision).toBe(3);
+  });
+
   it("never overwrites a newer remote revision without an explicit decision", async () => {
     request.mockResolvedValueOnce(cloud(1, 1492)).mockResolvedValueOnce(Response.json({}, { status: 409 }));
     const account = await Profile.open(user);

@@ -1,7 +1,7 @@
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { loadFromBrowserStorage } from "../engine/save.ts";
 import { createInitialState } from "../engine/simulation.ts";
-import { decodeArchive, encodeArchive, startArchive, type Archive } from "./archive.ts";
+import { ARCHIVE_VERSION, decodeArchive, encodeArchive, startArchive, type Archive } from "./archive.ts";
 
 export interface User {
   id: string;
@@ -54,7 +54,11 @@ export async function authenticate(name?: string): Promise<User> {
   return (await request<{ user: User }>(action + "/verify", "POST", credential)).user;
 }
 
-const storageKey = (user: User | null) => "hafenkrone.voyage.v1." + (user?.id ?? "guest");
+const storageKey = (user: User | null, version = ARCHIVE_VERSION) => `hafenkrone.voyage.v${version}.${user?.id ?? "guest"}`;
+
+function localSnapshot(user: User | null): LocalSnapshot | null {
+  return read<LocalSnapshot>(storageKey(user)) ?? read<LocalSnapshot>(storageKey(user, 1));
+}
 const lastPlayer = "hafenkrone.player.v1";
 
 function read<T>(key: string): T | null {
@@ -76,7 +80,7 @@ function store(key: string, value: unknown): boolean {
 }
 
 export function guestArchive(): Archive {
-  const saved = read<LocalSnapshot>(storageKey(null));
+  const saved = localSnapshot(null);
   return (
     (saved?.archive && decodeArchive(saved.archive)) || startArchive(loadFromBrowserStorage() ?? createInitialState())
   );
@@ -111,7 +115,7 @@ export class Profile {
   }
 
   static async open(user: User, offline = false): Promise<Profile> {
-    const local = read<LocalSnapshot>(storageKey(user));
+    const local = localSnapshot(user);
     const saved = local?.archive && decodeArchive(local.archive);
     const profile = new Profile(user, saved || startArchive(createInitialState()));
     if (saved && local) {
@@ -249,7 +253,10 @@ export class Profile {
     if (this.status !== "expired" || remove) {
       await request(remove ? "delete" : "logout", "POST", {}, this.user);
     }
-    if (remove || !this.dirty) store(storageKey(this.user), null);
+    if (remove || !this.dirty) {
+      store(storageKey(this.user), null);
+      store(storageKey(this.user, 1), null);
+    }
     store(lastPlayer, null);
   }
 }
