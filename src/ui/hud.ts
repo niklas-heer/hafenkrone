@@ -254,7 +254,14 @@ export class HudController {
     const def = BUILDING_DEFS[b.type];
 
     let statsHtml = "";
-    if (b.type === "house") {
+    if (b.buildProgress < 100) {
+      statsHtml = `
+        <div class="inspector-stats">
+          <div class="stat-box">Baufortschritt<strong>${Math.round(b.buildProgress)}%</strong></div>
+          <div class="stat-box">Status<strong>Träger unterwegs</strong></div>
+        </div>
+      `;
+    } else if (b.type === "house") {
       const cfg = TIER_CONFIGS[b.tier];
       const hasMarket = isCoveredByMarketOrKontor(state, b.x, b.y);
       const hasChapel = isCoveredBy(state, b.x, b.y, "chapel");
@@ -271,12 +278,15 @@ export class HudController {
         </div>
       `;
     } else if (def.produces) {
+      const inputBox = def.consumes
+        ? `<div class="stat-box">Eingang (${DE.goods[def.consumes]})<strong>${DE.goodIcons[def.consumes]} ${b.inputBuffer} / 4</strong></div>`
+        : `<div class="stat-box">Unterhalt<strong>${def.upkeep} Taler</strong></div>`;
       statsHtml = `
         <div class="inspector-stats">
           <div class="stat-box">Produziert<strong>${DE.goodIcons[def.produces]} ${DE.goods[def.produces]}</strong></div>
           <div class="stat-box">Auslastung<strong>${Math.round(b.efficiency * 100)}%</strong></div>
           <div class="stat-box">Bereit zur Abholung<strong>${b.outputBuffer} / ${def.maxOutputBuffer ?? 4}</strong></div>
-          <div class="stat-box">Unterhalt<strong>${def.upkeep} Taler</strong></div>
+          ${inputBox}
         </div>
       `;
     } else {

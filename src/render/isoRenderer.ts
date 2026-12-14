@@ -1,23 +1,27 @@
 import { BUILDING_DEFS } from "../engine/buildings.ts";
+import {
+  HEX_H,
+  HEX_W,
+  hexDistance,
+  hexNeighbors,
+  hexPolygonPoints,
+  hexToWorld,
+  worldToHex,
+} from "../engine/hex.ts";
 import { getTile, isLandTile } from "../engine/pathfinding.ts";
 import { canPlaceBuilding, isWithinTerritory } from "../engine/simulation.ts";
-import type { Building, BuildingType, Cart, GameState, GridPos, Tile } from "../engine/types.ts";
+import type { Building, BuildingType, Cart, GameState, GoodType, GridPos, Tile } from "../engine/types.ts";
 import {
   buildingSpriteKey,
   createPaintedSpriteAtlas,
   type PaintedSprite,
   type PaintedSpriteAtlas,
 } from "./paintedSprites.ts";
-import {
-  bakePaintedTerrain,
-  PAINTED_TILE_H,
-  PAINTED_TILE_W,
-  type PaintedTerrainData,
-} from "./paintedTerrain.ts";
+import { bakePaintedTerrain, type PaintedTerrainData } from "./paintedTerrain.ts";
 import { ExternalSpriteBank, type LoadedImageSprite } from "./spriteLoader.ts";
 
-export const TILE_W = PAINTED_TILE_W;
-export const TILE_H = PAINTED_TILE_H;
+export const TILE_W = HEX_W;
+export const TILE_H = HEX_H;
 
 export interface Camera {
   x: number;
@@ -32,10 +36,7 @@ export interface RenderOverlayState {
 }
 
 export function gridToWorld(gx: number, gy: number): { x: number; y: number } {
-  return {
-    x: (gx - gy) * (TILE_W / 2),
-    y: (gx + gy) * (TILE_H / 2),
-  };
+  return hexToWorld(gx, gy);
 }
 
 export function screenToGrid(
@@ -47,9 +48,7 @@ export function screenToGrid(
 ): GridPos {
   const worldX = (screenX - viewportW / 2) / camera.zoom + camera.x;
   const worldY = (screenY - viewportH / 2) / camera.zoom + camera.y;
-  const gx = Math.floor((worldX / (TILE_W / 2) + worldY / (TILE_H / 2)) / 2);
-  const gy = Math.floor((worldY / (TILE_H / 2) - worldX / (TILE_W / 2)) / 2);
-  return { x: gx, y: gy };
+  return worldToHex(worldX, worldY);
 }
 
 interface BakedTerrainLayer {
@@ -92,7 +91,6 @@ export class IsoRenderer {
   }
 
   private ensureTerrainLayer(state: GameState): BakedTerrainLayer {
-    // Re-bake only when seed or cleared forest count changes
     let forestCount = 0;
     for (const t of state.tiles) {
       if (t.terrain === "forest") forestCount++;
@@ -105,7 +103,7 @@ export class IsoRenderer {
       return this.terrainLayer;
     }
 
-    const scale = 0.55;
+    const scale = 0.5;
     const baked: PaintedTerrainData = bakePaintedTerrain(state, scale);
     const off = document.createElement("canvas");
     off.width = baked.width;
@@ -142,7 +140,6 @@ export class IsoRenderer {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
 
-    // Warm deep maritime backdrop
     const seaGrad = ctx.createLinearGradient(0, 0, 0, height);
     seaGrad.addColorStop(0, "#1c4d6e");
     seaGrad.addColorStop(1, "#163d59");
@@ -154,7 +151,7 @@ export class IsoRenderer {
     ctx.scale(camera.zoom, camera.zoom);
     ctx.translate(-camera.x, -camera.y);
 
-    // 1. Blit continuous organic hand-painted island terrain
+    // 1. Continuous organic hand-painted island terrain
     const terrain = this.ensureTerrainLayer(state);
     ctx.drawImage(
       terrain.canvas,
@@ -164,7 +161,7 @@ export class IsoRenderer {
       terrain.worldHeight,
     );
 
-    // 2. Subtle animated ocean wave glints
+    // 2. Subtle animated ocean glints
     this.drawAnimatedWaterRipples(ctx, state, timeMs);
 
     const buildingById = new Map<number, Building>();
@@ -172,18 +169,16 @@ export class IsoRenderer {
       buildingById.set(b.id, b);
     }
 
-    // 3. Soft build-mode territory grid overlay (only visible while placing a building)
-    if (overlay.selectedTool !== null && overlay.selectedTool !== "demolish") {
-      this.drawTerritoryOverlay(ctx, state);
-    }
+    // 3. Subtle board-game hex weave across buildable land (stronger during build mode)
+    this.drawHexGridOverlay(ctx, state, overlay.selectedTool !== null && overlay.selectedTool !== "demolish");
 
-    // 4. Radius rings for selected/previewed service buildings
-    this.drawRadiusHints(ctx, overlay, buildingById);
+    // 4. Crisp hex-ring service & influence radii
+    this.drawRadiusHints(ctx, state, overlay, buildingById);
 
-    // 5. Organic warm packed-earth & cobblestone lanes connecting roads and buildings
-    this.drawPaintedRoads(ctx, state, buildingById);
+    // 5. Smooth 6-way curving hex village lanes
+    this.drawPaintedHexRoads(ctx, state, buildingById);
 
-    // 6. Depth-sorted painterly sprites: trees, buildings, carts, sailing cog
+    // 6. Depth-sorted painterly sprites + living Siedler Wuselfaktor animations
     interface Drawable {
       depth: number;
       draw: () => void;
@@ -194,11 +189,12 @@ export class IsoRenderer {
       for (let x = 0; x < state.mapWidth; x++) {
         const tile = state.tiles[y * state.mapWidth + x];
         if (!tile) continue;
+        const pos = hexToWorld(x, y);
 
         if (tile.terrain === "forest" && tile.buildingId === null) {
           drawables.push({
-            depth: x + y + 0.1,
-            draw: () => this.drawForest(ctx, tile),
+            depth: pos.y + 1,
+            draw: () => this.drawForest(ctx, tile, timeMs),
           });
         }
 
@@ -207,7 +203,7 @@ export class IsoRenderer {
           if (b && b.type !== "road") {
             const isSelected = overlay.selectedBuildingId === b.id;
             drawables.push({
-              depth: x + y + 0.35,
+              depth: pos.y + 4,
               draw: () => this.drawBuilding(ctx, b, timeMs, isSelected),
             });
           }
@@ -216,15 +212,17 @@ export class IsoRenderer {
     }
 
     for (const cart of state.carts) {
+      const pos = hexToWorld(cart.x, cart.y);
       drawables.push({
-        depth: cart.x + cart.y + 0.45,
-        draw: () => this.drawCart(ctx, cart),
+        depth: pos.y + 8,
+        draw: () => this.drawCarrier(ctx, cart, timeMs),
       });
     }
 
     if (state.trader.phase !== "away") {
+      const pos = hexToWorld(state.trader.x, state.trader.y);
       drawables.push({
-        depth: state.trader.x + state.trader.y + 0.6,
+        depth: pos.y + 14,
         draw: () => this.drawTraderShip(ctx, state.trader.x, state.trader.y, timeMs),
       });
     }
@@ -234,17 +232,16 @@ export class IsoRenderer {
       item.draw();
     }
 
-    // 7. Gentle gliding seagulls over the bay
+    // 7. Gliding seagulls overhead
     this.drawSeagulls(ctx, state, timeMs);
 
-    // 8. Placement / demolish ghost preview
+    // 8. Placement / demolish hex preview
     if (overlay.previewPos && overlay.selectedTool) {
       this.drawPreview(ctx, state, overlay.selectedTool, overlay.previewPos, timeMs);
     }
 
     ctx.restore();
 
-    // Warm golden haze during dry spells
     if (state.droughtTicksRemaining > 0) {
       ctx.fillStyle = "rgba(235, 175, 70, 0.08)";
       ctx.fillRect(0, 0, width, height);
@@ -272,6 +269,7 @@ export class IsoRenderer {
     wx: number,
     wy: number,
     withShadow = true,
+    swayAngle = 0,
   ): void {
     const aspect = sprite.image.naturalHeight / sprite.image.naturalWidth;
     const drawW = sprite.displayWidth;
@@ -296,6 +294,9 @@ export class IsoRenderer {
     const dy = -drawH * sprite.anchorYRatio;
     ctx.save();
     ctx.translate(wx, wy);
+    if (swayAngle !== 0) {
+      ctx.rotate(swayAngle);
+    }
     if (sprite.flipX) {
       ctx.scale(-1, 1);
     }
@@ -314,7 +315,7 @@ export class IsoRenderer {
       for (let x = 0; x < state.mapWidth; x += 2) {
         const tile = state.tiles[y * state.mapWidth + x];
         if (!tile || (tile.terrain !== "deep_water" && tile.terrain !== "shallow_water")) continue;
-        const pos = gridToWorld(x, y);
+        const pos = hexToWorld(x, y);
         const phase = timeMs * 0.0018 + x * 0.9 + y * 0.6;
         const drift = Math.sin(phase) * 5;
         const alpha = 0.14 + 0.12 * Math.sin(phase * 1.3);
@@ -332,25 +333,39 @@ export class IsoRenderer {
     ctx.restore();
   }
 
-  private drawTerritoryOverlay(ctx: CanvasRenderingContext2D, state: GameState): void {
+  private drawHexGridOverlay(
+    ctx: CanvasRenderingContext2D,
+    state: GameState,
+    buildMode: boolean,
+  ): void {
+    ctx.save();
     for (let y = 0; y < state.mapHeight; y++) {
       for (let x = 0; x < state.mapWidth; x++) {
         const tile = state.tiles[y * state.mapWidth + x];
-        if (!tile || !isLandTile(tile) || tile.buildingId !== null) continue;
-        const pos = gridToWorld(x, y);
-        if (isWithinTerritory(state, x, y)) {
-          this.fillDiamond(ctx, pos.x, pos.y, "rgba(255, 248, 212, 0.13)");
-          ctx.strokeStyle = "rgba(255, 248, 212, 0.28)";
-          ctx.lineWidth = 0.8;
-          this.strokeDiamond(ctx, pos.x, pos.y);
-        } else {
-          this.fillDiamond(ctx, pos.x, pos.y, "rgba(18, 30, 42, 0.25)");
+        if (!tile || !isLandTile(tile)) continue;
+        const pos = hexToWorld(x, y);
+
+        if (buildMode && tile.buildingId === null) {
+          if (isWithinTerritory(state, x, y)) {
+            this.fillHex(ctx, pos.x, pos.y, "rgba(255, 248, 212, 0.12)", 0.97);
+            ctx.strokeStyle = "rgba(255, 244, 196, 0.38)";
+            ctx.lineWidth = 1.1;
+            this.strokeHex(ctx, pos.x, pos.y, 0.97);
+          } else {
+            this.fillHex(ctx, pos.x, pos.y, "rgba(18, 30, 42, 0.24)", 0.99);
+          }
+        } else if (tile.terrain !== "forest") {
+          // Very gentle tactile board-game hex weave across open meadow & sand
+          ctx.strokeStyle = "rgba(62, 74, 42, 0.14)";
+          ctx.lineWidth = 0.9;
+          this.strokeHex(ctx, pos.x, pos.y, 0.99);
         }
       }
     }
+    ctx.restore();
   }
 
-  private drawPaintedRoads(
+  private drawPaintedHexRoads(
     ctx: CanvasRenderingContext2D,
     state: GameState,
     buildingById: Map<number, Building>,
@@ -363,13 +378,6 @@ export class IsoRenderer {
     }
     if (roadTiles.length === 0) return;
 
-    const neighbors: Array<[number, number, number, number]> = [
-      [0, -1, TILE_W / 4, -TILE_H / 4],
-      [1, 0, TILE_W / 4, TILE_H / 4],
-      [0, 1, -TILE_W / 4, TILE_H / 4],
-      [-1, 0, -TILE_W / 4, -TILE_H / 4],
-    ];
-
     const strokeLayer = (color: string, width: number, dotRx: number, dotRy: number): void => {
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
@@ -377,17 +385,18 @@ export class IsoRenderer {
       ctx.lineCap = "round";
 
       for (const tile of roadTiles) {
-        const c = gridToWorld(tile.x, tile.y);
+        const c = hexToWorld(tile.x, tile.y);
         ctx.beginPath();
         ctx.ellipse(c.x, c.y, dotRx, dotRy, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        for (const [dx, dy, ox, oy] of neighbors) {
-          const nt = getTile(state, tile.x + dx, tile.y + dy);
+        for (const n of hexNeighbors(tile.x, tile.y)) {
+          const nt = getTile(state, n.x, n.y);
           if (nt && nt.buildingId !== null && buildingById.has(nt.buildingId)) {
+            const nc = hexToWorld(n.x, n.y);
             ctx.beginPath();
             ctx.moveTo(c.x, c.y);
-            ctx.lineTo(c.x + ox, c.y + oy);
+            ctx.lineTo((c.x + nc.x) / 2, (c.y + nc.y) / 2);
             ctx.stroke();
           }
         }
@@ -395,18 +404,19 @@ export class IsoRenderer {
     };
 
     ctx.save();
-    // Soft grassy-earth outer shadow border -> warm ochre dirt lane -> sunlit sandy center track
-    strokeLayer("rgba(116, 98, 66, 0.45)", 17, 13, 7);
-    strokeLayer("#c4ac7e", 13, 10, 5.5);
-    strokeLayer("#d9c59c", 7.5, 6.5, 3.5);
+    strokeLayer("rgba(112, 92, 62, 0.45)", 17, 13, 8);
+    strokeLayer("#c4ac7e", 13, 10, 6);
+    strokeLayer("#dcc8a0", 7.5, 6.5, 4);
     ctx.restore();
   }
 
-  private drawForest(ctx: CanvasRenderingContext2D, tile: Tile): void {
-    const pos = gridToWorld(tile.x, tile.y);
+  private drawForest(ctx: CanvasRenderingContext2D, tile: Tile, timeMs: number): void {
+    const pos = hexToWorld(tile.x, tile.y);
+    // Gentle breeze sway across the forest
+    const sway = Math.sin(timeMs * 0.0014 + tile.x * 0.8 + tile.y * 0.5) * 0.018;
     const ext = this.externalSprites.getTree(tile.variant);
     if (ext) {
-      this.drawImageSprite(ctx, ext, pos.x, pos.y, true);
+      this.drawImageSprite(ctx, ext, pos.x, pos.y, true, sway);
       return;
     }
     const sprite = this.atlas.trees[tile.variant % this.atlas.trees.length];
@@ -421,14 +431,20 @@ export class IsoRenderer {
     timeMs: number,
     isSelected: boolean,
   ): void {
-    const pos = gridToWorld(b.x, b.y);
+    const pos = hexToWorld(b.x, b.y);
 
     if (isSelected) {
       ctx.save();
       ctx.strokeStyle = "#ffe58c";
-      ctx.lineWidth = 2.5;
-      this.strokeDiamond(ctx, pos.x, pos.y);
+      ctx.lineWidth = 2.6;
+      this.strokeHex(ctx, pos.x, pos.y, 0.96);
       ctx.restore();
+    }
+
+    // Active Baustelle (Die Siedler construction site!)
+    if (b.buildProgress < 100) {
+      this.drawConstructionSite(ctx, b, pos.x, pos.y, timeMs);
+      return;
     }
 
     const ext = this.externalSprites.getBuilding(b.type, b.tier);
@@ -441,9 +457,9 @@ export class IsoRenderer {
       }
     }
 
-    // Soft rising watercolor chimney smoke on Settler & Citizen homes
-    if (b.type === "house" && b.tier >= 2 && !b.onFire) {
-      this.drawSoftSmoke(ctx, pos.x + 6, pos.y - (b.tier === 3 ? 52 : 38), timeMs);
+    // Living Wuselfaktor micro-animations around operational buildings
+    if (!b.paused && !b.onFire) {
+      this.drawBuildingLife(ctx, b, pos.x, pos.y, timeMs);
     }
 
     if (b.onFire) {
@@ -451,7 +467,7 @@ export class IsoRenderer {
     } else if (b.sick) {
       const pulse = 0.88 + 0.12 * Math.sin(timeMs * 0.007);
       ctx.save();
-      ctx.translate(pos.x, pos.y - 44);
+      ctx.translate(pos.x, pos.y - 46);
       ctx.scale(pulse, pulse);
       ctx.fillStyle = "#2d7a4f";
       ctx.beginPath();
@@ -471,27 +487,270 @@ export class IsoRenderer {
       ctx.fillRect(pos.x + 1.2, pos.y - 42, 2.8, 8);
     }
 
-    // Warm ready-to-collect cargo crates on producers
+    // Visible output bundles waiting outside producers
     if (b.outputBuffer > 0) {
-      ctx.fillStyle = "#dfa34a";
-      ctx.strokeStyle = "#452e1d";
-      ctx.lineWidth = 1;
+      const good = BUILDING_DEFS[b.type].produces ?? "wood";
       for (let i = 0; i < Math.min(3, b.outputBuffer); i++) {
-        ctx.fillRect(pos.x + 16 + i * 5, pos.y + 3 - i * 2.5, 5.5, 5.5);
-        ctx.strokeRect(pos.x + 16 + i * 5, pos.y + 3 - i * 2.5, 5.5, 5.5);
+        this.drawGoodIconDot(ctx, pos.x + 22 + i * 7, pos.y + 8 - i * 3, good, 4.2);
+      }
+    }
+    // Visible delivered input wool bales sitting outside Weaver
+    if (b.inputBuffer > 0) {
+      const good = BUILDING_DEFS[b.type].consumes ?? "wool";
+      for (let i = 0; i < Math.min(3, b.inputBuffer); i++) {
+        this.drawGoodIconDot(ctx, pos.x - 24 - i * 6, pos.y + 8 - i * 2, good, 4.2);
       }
     }
   }
 
-  private drawCart(ctx: CanvasRenderingContext2D, cart: Cart): void {
-    const pos = gridToWorld(cart.x, cart.y);
+  private drawConstructionSite(
+    ctx: CanvasRenderingContext2D,
+    b: Building,
+    cx: number,
+    cy: number,
+    timeMs: number,
+  ): void {
+    // Timber foundation plot
+    this.fillHex(ctx, cx, cy, "rgba(176, 146, 98, 0.55)", 0.72);
+    ctx.strokeStyle = "#7a5832";
+    ctx.lineWidth = 1.4;
+    this.strokeHex(ctx, cx, cy, 0.72);
+
+    // Rising clipped building emerging from bottom up
+    const ext = this.externalSprites.getBuilding(b.type, 1);
+    const frac = Math.max(0.15, b.buildProgress / 100);
+    if (ext) {
+      const aspect = ext.image.naturalHeight / ext.image.naturalWidth;
+      const drawW = ext.displayWidth;
+      const drawH = drawW * aspect;
+      const topY = cy - drawH * ext.anchorYRatio;
+      const visibleH = drawH * frac;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(cx - drawW / 2 - 4, topY + drawH - visibleH, drawW + 8, visibleH + 6);
+      ctx.clip();
+      ctx.globalAlpha = 0.85;
+      this.drawImageSprite(ctx, ext, cx, cy, false);
+      ctx.restore();
+    }
+
+    // Timber scaffolding poles
+    ctx.strokeStyle = "#7d552c";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 20, cy + 8);
+    ctx.lineTo(cx - 20, cy - 22 * frac);
+    ctx.moveTo(cx + 20, cy + 8);
+    ctx.lineTo(cx + 20, cy - 22 * frac);
+    ctx.moveTo(cx - 22, cy - 12 * frac);
+    ctx.lineTo(cx + 22, cy - 12 * frac);
+    ctx.stroke();
+
+    // Animated tiny builder hammering with sawdust puffs
+    const hammer = Math.abs(Math.sin(timeMs * 0.012 + b.id));
+    this.drawMiniVillager(ctx, cx - 12 + Math.sin(timeMs * 0.002 + b.id) * 6, cy + 12, "#8c5b2b");
+    if (hammer > 0.75) {
+      ctx.fillStyle = "rgba(245, 224, 165, 0.8)";
+      ctx.beginPath();
+      ctx.arc(cx - 10, cy + 2 - hammer * 8, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Compact progress bar
+    ctx.fillStyle = "rgba(38, 28, 18, 0.75)";
+    ctx.fillRect(cx - 22, cy - 34, 44, 6);
+    ctx.fillStyle = "#e8b948";
+    ctx.fillRect(cx - 21, cy - 33, 42 * (b.buildProgress / 100), 4);
+  }
+
+  /**
+   * Living animations inside & around buildings ("Die Siedler" Wuselfaktor).
+   */
+  private drawBuildingLife(
+    ctx: CanvasRenderingContext2D,
+    b: Building,
+    cx: number,
+    cy: number,
+    timeMs: number,
+  ): void {
+    const t = timeMs * 0.001 + b.id * 1.7;
+
+    switch (b.type) {
+      case "house": {
+        if (b.tier >= 2) {
+          this.drawSoftSmoke(ctx, cx + 8, cy - (b.tier === 3 ? 52 : 40), timeMs + b.id * 400);
+        }
+        // Strolling resident near the front steps
+        const vx = cx - 10 + Math.sin(t * 0.7) * 12;
+        const vy = cy + 14 + Math.cos(t * 0.9) * 3;
+        this.drawMiniVillager(ctx, vx, vy, b.tier === 3 ? "#8c2f27" : "#446a8c");
+        break;
+      }
+      case "woodcutter": {
+        this.drawSoftSmoke(ctx, cx - 10, cy - 42, timeMs + b.id * 300);
+        // Lumberjack chopping wood with flying woodchips
+        const swing = Math.sin(t * 4.5);
+        const lx = cx + 16;
+        const ly = cy + 12;
+        this.drawMiniVillager(ctx, lx, ly, "#4a6e38");
+        if (swing > 0.82) {
+          ctx.fillStyle = "#e6c387";
+          ctx.fillRect(lx - 6 - (swing - 0.82) * 20, ly - 8 - (swing - 0.82) * 14, 2.5, 2.5);
+          ctx.fillRect(lx - 2 + (swing - 0.82) * 15, ly - 10, 2.2, 2.2);
+        }
+        break;
+      }
+      case "fishery": {
+        // Gentle expanding water ripples around the fishing pier & rowboat
+        const ring = (t * 0.55) % 1;
+        ctx.strokeStyle = `rgba(225, 248, 250, ${((1 - ring) * 0.55).toFixed(2)})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.ellipse(cx + 22, cy + 16, 8 + ring * 16, 3.5 + ring * 6, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        break;
+      }
+      case "sheep_farm": {
+        // Two gently grazing animated sheep moving softly in the pasture
+        for (let i = 0; i < 2; i++) {
+          const sx = cx - 14 + i * 24 + Math.sin(t * 0.5 + i * 2.1) * 5;
+          const sy = cy + 12 + Math.cos(t * 0.4 + i * 1.4) * 2.5;
+          ctx.fillStyle = "#faf6ec";
+          ctx.strokeStyle = "#452e1d";
+          ctx.lineWidth = 0.8;
+          ctx.beginPath();
+          ctx.ellipse(sx, sy, 3.8, 2.6, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#3b3028";
+          ctx.beginPath();
+          ctx.arc(sx + (Math.cos(t * 0.5 + i * 2.1) >= 0 ? 3 : -3), sy - 0.4, 1.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        break;
+      }
+      case "market": {
+        // Two busy townsfolk browsing the market stalls
+        const v1x = cx - 16 + Math.sin(t * 0.85) * 15;
+        const v1y = cy + 12 + Math.cos(t * 0.6) * 4;
+        const v2x = cx + 12 + Math.cos(t * 0.72) * 14;
+        const v2y = cy + 8 + Math.sin(t * 0.9) * 4;
+        this.drawMiniVillager(ctx, v1x, v1y, "#b84635");
+        this.drawMiniVillager(ctx, v2x, v2y, "#d49a33");
+        break;
+      }
+      case "weaver": {
+        // Soft fluttering colored threads & loom shimmer
+        const wave = Math.sin(t * 3.2) * 2.5;
+        ctx.fillStyle = "rgba(218, 72, 52, 0.75)";
+        ctx.fillRect(cx + 22, cy - 2 + wave * 0.3, 3.5, 8);
+        ctx.fillStyle = "rgba(238, 190, 68, 0.75)";
+        ctx.fillRect(cx + 26, cy - 1 - wave * 0.3, 3.5, 8);
+        break;
+      }
+      case "kontor": {
+        // Lapping harbor water shimmer at the base of the stone quay
+        const r = (t * 0.45) % 1;
+        ctx.strokeStyle = `rgba(225, 248, 250, ${((1 - r) * 0.4).toFixed(2)})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy + 20, 26 + r * 18, 8 + r * 5, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        break;
+      }
+      case "healer": {
+        // Gentle floating green herbal motes
+        const p = (t * 0.5) % 1;
+        ctx.fillStyle = `rgba(110, 210, 130, ${((1 - p) * 0.65).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(cx + Math.sin(p * 6) * 8, cy - 12 - p * 18, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  private drawMiniVillager(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    tunicColor: string,
+  ): void {
+    ctx.fillStyle = "rgba(28, 34, 18, 0.28)";
+    ctx.beginPath();
+    ctx.ellipse(x, y + 1.5, 3.5, 1.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = tunicColor;
+    ctx.strokeStyle = "#452e1d";
+    ctx.lineWidth = 0.8;
+    ctx.fillRect(x - 2, y - 5.5, 4, 5.5);
+    ctx.strokeRect(x - 2, y - 5.5, 4, 5.5);
+
+    ctx.fillStyle = "#f4d2ab";
+    ctx.beginPath();
+    ctx.arc(x, y - 7.5, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  /**
+   * Renders a physical Die Siedler carrier walking from A to B with a clear
+   * visible bundle of the exact good being transported!
+   */
+  private drawCarrier(ctx: CanvasRenderingContext2D, cart: Cart, timeMs: number): void {
+    const pos = hexToWorld(cart.x, cart.y);
+    const bounce = Math.abs(Math.sin(timeMs * 0.012 + cart.id)) * 1.8;
+
     const ext = this.externalSprites.getCart();
     if (ext) {
-      this.drawImageSprite(ctx, ext, pos.x, pos.y, true);
-      return;
+      this.drawImageSprite(ctx, ext, pos.x, pos.y - bounce, true);
+    } else {
+      const sprite = cart.amount > 0 ? this.atlas.cartLoaded : this.atlas.cartEmpty;
+      this.drawSprite(ctx, sprite, pos.x, pos.y - bounce);
     }
-    const sprite = cart.amount > 0 ? this.atlas.cartLoaded : this.atlas.cartEmpty;
-    this.drawSprite(ctx, sprite, pos.x, pos.y);
+
+    // Show vivid carried resource bundle above/beside the carrier so players can follow every good!
+    const carrying =
+      (cart.role === "collect" && cart.state === "to_home" && cart.amount > 0) ||
+      (cart.role !== "collect" && cart.state === "to_target" && cart.amount > 0);
+
+    if (carrying) {
+      this.drawGoodIconDot(ctx, pos.x, pos.y - 24 - bounce, cart.good, 6.2);
+    }
+  }
+
+  private drawGoodIconDot(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    good: GoodType,
+    radius: number,
+  ): void {
+    const colors: Record<GoodType, string> = {
+      wood: "#9e6633",
+      tools: "#7a8c9e",
+      fish: "#4e9ec4",
+      wool: "#f6f2e4",
+      cloth: "#d44c38",
+    };
+    ctx.save();
+    ctx.fillStyle = colors[good];
+    ctx.strokeStyle = "#452e1d";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Subtle crisp inner highlight to tell goods apart at a glance
+    ctx.fillStyle = good === "cloth" ? "#f5cc5d" : "rgba(255, 255, 255, 0.55)";
+    ctx.beginPath();
+    ctx.arc(x - radius * 0.28, y - radius * 0.28, radius * 0.32, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   private drawTraderShip(
@@ -500,11 +759,10 @@ export class IsoRenderer {
     ty: number,
     timeMs: number,
   ): void {
-    const pos = gridToWorld(tx, ty);
+    const pos = hexToWorld(tx, ty);
     const bob = Math.sin(timeMs * 0.0028) * 2.4;
     const ext = this.externalSprites.getTraderShip();
     if (ext) {
-      // Soft foamy wake ring beneath the ship
       ctx.save();
       ctx.strokeStyle = "rgba(232, 248, 248, 0.55)";
       ctx.lineWidth = 2.2;
@@ -523,14 +781,14 @@ export class IsoRenderer {
     const sprite = this.atlas.seagulls[flap];
     if (!sprite) return;
     const birds = [
-      { bx: 5, by: state.mapHeight - 7, s: 0.00045, r: 2.6 },
-      { bx: 6.4, by: state.mapHeight - 6.1, s: 0.00045, r: 2.6 },
-      { bx: state.mapWidth - 7, by: 7, s: 0.00038, r: 3.1 },
+      { bx: 5, by: state.mapHeight - 7, s: 0.00045, r: 2.2 },
+      { bx: 6.4, by: state.mapHeight - 6.1, s: 0.00045, r: 2.2 },
+      { bx: state.mapWidth - 7, by: 7, s: 0.00038, r: 2.6 },
     ];
     for (let i = 0; i < birds.length; i++) {
       const b = birds[i]!;
       const a = timeMs * b.s + i * 1.4;
-      const p = gridToWorld(b.bx + Math.cos(a) * b.r, b.by + Math.sin(a) * b.r * 0.7);
+      const p = hexToWorld(b.bx + Math.cos(a) * b.r, b.by + Math.sin(a) * b.r * 0.7);
       this.drawSprite(ctx, sprite, p.x, p.y - 34);
     }
   }
@@ -560,7 +818,6 @@ export class IsoRenderer {
   ): void {
     const flick = Math.sin(timeMs * 0.017) * 3;
     ctx.save();
-    // Warm fire glow
     const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 22);
     glow.addColorStop(0, "rgba(255, 165, 45, 0.55)");
     glow.addColorStop(1, "rgba(255, 100, 20, 0)");
@@ -588,23 +845,34 @@ export class IsoRenderer {
 
   private drawRadiusHints(
     ctx: CanvasRenderingContext2D,
+    state: GameState,
     overlay: RenderOverlayState,
     buildingById: Map<number, Building>,
   ): void {
-    const drawCircle = (gx: number, gy: number, radius: number, color: string): void => {
-      const center = gridToWorld(gx, gy);
-      ctx.save();
-      ctx.translate(center.x, center.y);
-      ctx.scale(1, 0.5);
-      ctx.beginPath();
-      ctx.arc(0, 0, radius * (TILE_W * 0.72), 0, Math.PI * 2);
-      ctx.fillStyle = color.replace("ALPHA", "0.11");
-      ctx.fill();
-      ctx.strokeStyle = color.replace("ALPHA", "0.72");
-      ctx.lineWidth = 2.2;
-      ctx.setLineDash([8, 6]);
-      ctx.stroke();
-      ctx.restore();
+    const highlightHexRing = (center: GridPos, radius: number, fill: string, stroke: string): void => {
+      for (
+        let y = Math.max(0, center.y - radius);
+        y <= Math.min(state.mapHeight - 1, center.y + radius);
+        y++
+      ) {
+        for (
+          let x = Math.max(0, center.x - radius);
+          x <= Math.min(state.mapWidth - 1, center.x + radius);
+          x++
+        ) {
+          const d = hexDistance(center, { x, y });
+          if (d === 0 || d > radius) continue;
+          const tile = getTile(state, x, y);
+          if (!tile || !isLandTile(tile)) continue;
+          const p = hexToWorld(x, y);
+          this.fillHex(ctx, p.x, p.y, fill, 0.96);
+          if (d === radius) {
+            ctx.strokeStyle = stroke;
+            ctx.lineWidth = 1.4;
+            this.strokeHex(ctx, p.x, p.y, 0.96);
+          }
+        }
+      }
     };
 
     if (overlay.selectedBuildingId !== null) {
@@ -612,7 +880,9 @@ export class IsoRenderer {
       if (b) {
         const def = BUILDING_DEFS[b.type];
         const r = def.serviceRadius ?? def.workRadius ?? def.influenceRadius;
-        if (r) drawCircle(b.x, b.y, r, "rgba(255, 226, 130, ALPHA)");
+        if (r) {
+          highlightHexRing(b, r, "rgba(255, 228, 128, 0.11)", "rgba(255, 228, 128, 0.55)");
+        }
       }
     }
 
@@ -623,7 +893,9 @@ export class IsoRenderer {
     ) {
       const def = BUILDING_DEFS[overlay.selectedTool];
       const r = def.serviceRadius ?? def.workRadius ?? def.influenceRadius;
-      if (r) drawCircle(overlay.previewPos.x, overlay.previewPos.y, r, "rgba(155, 245, 170, ALPHA)");
+      if (r) {
+        highlightHexRing(overlay.previewPos, r, "rgba(155, 245, 170, 0.12)", "rgba(155, 245, 170, 0.65)");
+      }
     }
   }
 
@@ -637,35 +909,37 @@ export class IsoRenderer {
     const tile = getTile(state, pos.x, pos.y);
     if (!tile) return;
 
-    const world = gridToWorld(pos.x, pos.y);
+    const world = hexToWorld(pos.x, pos.y);
     const pulse = 0.52 + 0.18 * Math.sin(timeMs * 0.008);
 
     if (tool === "demolish") {
       const hasRemovable =
         tile.buildingId !== null &&
         state.buildings.some((b) => b.id === tile.buildingId && b.type !== "kontor");
-      this.fillDiamond(
+      this.fillHex(
         ctx,
         world.x,
         world.y,
         hasRemovable ? `rgba(220, 68, 52, ${pulse})` : "rgba(120, 120, 120, 0.35)",
+        0.96,
       );
       ctx.strokeStyle = hasRemovable ? "#ff7766" : "#cccccc";
-      ctx.lineWidth = 2.2;
-      this.strokeDiamond(ctx, world.x, world.y);
+      ctx.lineWidth = 2.4;
+      this.strokeHex(ctx, world.x, world.y, 0.96);
       return;
     }
 
     const valid = canPlaceBuilding(state, tool, pos.x, pos.y).ok;
-    this.fillDiamond(
+    this.fillHex(
       ctx,
       world.x,
       world.y,
       valid ? `rgba(110, 215, 130, ${pulse * 0.6})` : `rgba(225, 78, 62, ${pulse * 0.6})`,
+      0.96,
     );
     ctx.strokeStyle = valid ? "#c8ffd0" : "#ffb0a6";
-    ctx.lineWidth = 2.2;
-    this.strokeDiamond(ctx, world.x, world.y);
+    ctx.lineWidth = 2.4;
+    this.strokeHex(ctx, world.x, world.y, 0.96);
 
     if (tool !== "road") {
       const ext = this.externalSprites.getBuilding(tool, 1);
@@ -686,28 +960,36 @@ export class IsoRenderer {
     }
   }
 
-  private fillDiamond(
+  private fillHex(
     ctx: CanvasRenderingContext2D,
     cx: number,
     cy: number,
     color: string,
+    scale = 1,
   ): void {
+    const pts = hexPolygonPoints(cx, cy, scale);
     ctx.fillStyle = color;
     ctx.beginPath();
-    ctx.moveTo(cx, cy - TILE_H / 2);
-    ctx.lineTo(cx + TILE_W / 2, cy);
-    ctx.lineTo(cx, cy + TILE_H / 2);
-    ctx.lineTo(cx - TILE_W / 2, cy);
+    ctx.moveTo(pts[0]![0], pts[0]![1]);
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(pts[i]![0], pts[i]![1]);
+    }
     ctx.closePath();
     ctx.fill();
   }
 
-  private strokeDiamond(ctx: CanvasRenderingContext2D, cx: number, cy: number): void {
+  private strokeHex(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    scale = 1,
+  ): void {
+    const pts = hexPolygonPoints(cx, cy, scale);
     ctx.beginPath();
-    ctx.moveTo(cx, cy - TILE_H / 2);
-    ctx.lineTo(cx + TILE_W / 2, cy);
-    ctx.lineTo(cx, cy + TILE_H / 2);
-    ctx.lineTo(cx - TILE_W / 2, cy);
+    ctx.moveTo(pts[0]![0], pts[0]![1]);
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(pts[i]![0], pts[i]![1]);
+    }
     ctx.closePath();
     ctx.stroke();
   }

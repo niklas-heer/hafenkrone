@@ -1,13 +1,9 @@
+import { HEX_H, HEX_ROW_STEP, HEX_W, worldToFractionalOffset } from "../engine/hex.ts";
 import type { GameState } from "../engine/types.ts";
-
-/** Isometric tile dimensions for Style A warm painted renderer. */
-export const PAINTED_TILE_W = 84;
-export const PAINTED_TILE_H = 42;
 
 export interface PaintedTerrainData {
   width: number;
   height: number;
-  /** World-space origin (left, top) corresponding to pixel (0, 0) of the baked buffer. */
   originX: number;
   originY: number;
   rgba: Uint8ClampedArray;
@@ -58,35 +54,17 @@ function fbm(x: number, y: number, seed: number): number {
   );
 }
 
-function mixColor(
-  r1: number,
-  g1: number,
-  b1: number,
-  r2: number,
-  g2: number,
-  b2: number,
-  t: number,
-): [number, number, number] {
-  const c = Math.max(0, Math.min(1, t));
-  return [
-    Math.round(r1 + (r2 - r1) * c),
-    Math.round(g1 + (g2 - g1) * c),
-    Math.round(b1 + (b2 - b1) * c),
-  ];
-}
-
 /**
- * Bakes a continuous, organic hand-painted isometric island terrain image
- * directly from the simulation tile grid (no jagged staircase coastlines).
+ * Bakes a continuous, organic hand-painted hex-island terrain image
+ * directly from the hex tile grid (smooth coves, beaches, rocky bluffs, sunlit meadows).
  */
 export function bakePaintedTerrain(
   state: GameState,
-  scale = 0.55,
+  scale = 0.5,
 ): PaintedTerrainData {
   const mw = state.mapWidth;
   const mh = state.mapHeight;
 
-  // Build scalar elevation & forest grids
   const elevGrid = new Float32Array(mw * mh);
   const forestGrid = new Float32Array(mw * mh);
   for (let i = 0; i < state.tiles.length; i++) {
@@ -104,7 +82,6 @@ export function bakePaintedTerrain(
     const y1 = Math.min(mh - 1, y0 + 1);
     const fx = cx - x0;
     const fy = cy - y0;
-    // Smoothstep interpolation removes blocky diamond artifacts
     const sx = fx * fx * (3 - 2 * fx);
     const sy = fy * fy * (3 - 2 * fy);
     const v00 = grid[y0 * mw + x0] ?? -0.38;
@@ -116,44 +93,33 @@ export function bakePaintedTerrain(
     return top + (bot - top) * sy;
   };
 
-  // World bounding box of the isometric map with generous sea margin
-  const padX = PAINTED_TILE_W * 3;
-  const padY = PAINTED_TILE_H * 3;
-  const minWorldX = -mh * (PAINTED_TILE_W / 2) - padX;
-  const maxWorldX = mw * (PAINTED_TILE_W / 2) + padX;
+  const padX = HEX_W * 3;
+  const padY = HEX_H * 3;
+  const minWorldX = -padX;
+  const maxWorldX = (mw + 1) * HEX_W + padX;
   const minWorldY = -padY;
-  const maxWorldY = (mw + mh) * (PAINTED_TILE_H / 2) + padY;
+  const maxWorldY = mh * HEX_ROW_STEP + padY;
 
-  const worldW = maxWorldX - minWorldX;
-  const worldH = maxWorldY - minWorldY;
-  const width = Math.ceil(worldW * scale);
-  const height = Math.ceil(worldH * scale);
+  const width = Math.ceil((maxWorldX - minWorldX) * scale);
+  const height = Math.ceil((maxWorldY - minWorldY) * scale);
   const rgba = new Uint8ClampedArray(width * height * 4);
-
-  const halfW = PAINTED_TILE_W / 2;
-  const halfH = PAINTED_TILE_H / 2;
   const seed = state.seed;
 
   for (let py = 0; py < height; py++) {
     const wy = minWorldY + py / scale;
     for (let px = 0; px < width; px++) {
       const wx = minWorldX + px / scale;
-
-      // Invert isometric projection back to continuous tile coordinates
-      const gx = (wx / halfW + wy / halfH) / 2;
-      const gy = (wy / halfH - wx / halfW) / 2;
+      const { gx, gy } = worldToFractionalOffset(wx, wy);
 
       const baseH = sampleGrid(elevGrid, gx, gy);
       const forestMix = sampleGrid(forestGrid, gx, gy);
 
-      // Organic painterly contour perturbation & brushwork grain
       const coastNoise = (fbm(gx * 0.85, gy * 0.85, seed + 3) - 0.5) * 0.16;
-      const brush = fbm(gx * 2.4, gy * 2.4, seed + 99);
-      const fine = smoothNoise(gx * 6.5, gy * 6.5, seed + 211);
+      const brush = fbm(gx * 2.3, gy * 2.3, seed + 99);
+      const fine = smoothNoise(gx * 6.2, gy * 6.2, seed + 211);
       const h = baseH + coastNoise;
 
-      // Estimate gentle south-east slope for warm rocky coastal bluff shading
-      const hSouth = sampleGrid(elevGrid, gx + 0.35, gy + 0.35) + coastNoise;
+      const hSouth = sampleGrid(elevGrid, gx, gy + 0.42) + coastNoise;
       const slope = h - hSouth;
 
       let r = 30;
@@ -161,61 +127,73 @@ export function bakePaintedTerrain(
       let b = 112;
 
       if (h < -0.1) {
-        // Deep painterly sea
-        const t = Math.max(0, Math.min(1, (h + 0.45) / 0.35));
-        [r, g, b] = mixColor(25, 72, 102, 42, 114, 140, t * 0.85 + brush * 0.2);
+        const t = Math.max(0, Math.min(1, (h + 0.45) / 0.35)) * 0.85 + brush * 0.2;
+        const c = Math.max(0, Math.min(1, t));
+        r = 25 + (42 - 25) * c;
+        g = 72 + (114 - 72) * c;
+        b = 102 + (140 - 102) * c;
       } else if (h < 0.21) {
-        // Shimmering turquoise coastal shallows
         const t = (h + 0.1) / 0.31;
-        [r, g, b] = mixColor(42, 114, 140, 95, 178, 176, t);
-        // Gentle painted surf foam right along the curved shoreline
+        r = 42 + (95 - 42) * t;
+        g = 114 + (178 - 114) * t;
+        b = 140 + (176 - 140) * t;
         if (h > 0.165) {
-          const foamStrength = Math.sin(((h - 0.165) / 0.045) * Math.PI) * (0.45 + brush * 0.55);
-          [r, g, b] = mixColor(r, g, b, 234, 246, 243, foamStrength * 0.78);
+          const foam = Math.sin(((h - 0.165) / 0.045) * Math.PI) * (0.45 + brush * 0.55) * 0.78;
+          r += (234 - r) * foam;
+          g += (246 - g) * foam;
+          b += (243 - b) * foam;
         }
       } else if (h < 0.39) {
-        // Warm sunlit golden sandy beach with subtle coastal pebbles
-        const t = (h - 0.21) / 0.18;
-        [r, g, b] = mixColor(214, 190, 134, 232, 211, 154, t * 0.7 + brush * 0.3);
+        const t = ((h - 0.21) / 0.18) * 0.7 + brush * 0.3;
+        r = 214 + (232 - 214) * t;
+        g = 190 + (211 - 190) * t;
+        b = 134 + (154 - 134) * t;
         if (h < 0.25) {
-          // Wet sand darkening right by the surf
-          [r, g, b] = mixColor(178, 154, 106, r, g, b, (h - 0.21) / 0.04);
-        }
-        if (fine > 0.88) {
-          [r, g, b] = mixColor(r, g, b, 152, 136, 108, 0.35);
+          const wet = (h - 0.21) / 0.04;
+          r = 178 + (r - 178) * wet;
+          g = 154 + (g - 154) * wet;
+          b = 106 + (b - 106) * wet;
         }
       } else if (h < 0.48 && slope > 0.05) {
-        // Warm rocky coastal bluff transition between beach and sunlit meadow
-        [r, g, b] = mixColor(146, 126, 94, 106, 92, 68, Math.min(1, slope * 5) * 0.7 + (1 - fine) * 0.3);
+        const k = Math.min(1, slope * 5) * 0.7 + (1 - fine) * 0.3;
+        r = 146 + (106 - 146) * k;
+        g = 126 + (92 - 126) * k;
+        b = 94 + (68 - 94) * k;
       } else {
-        // Lush warm hand-painted European sunlit meadow grass
         const sunlit = brush * 0.65 + fine * 0.35;
-        [r, g, b] = mixColor(108, 152, 66, 155, 188, 92, sunlit);
+        r = 108 + (155 - 108) * sunlit;
+        g = 152 + (188 - 152) * sunlit;
+        b = 66 + (92 - 66) * sunlit;
 
-        // Soft sandy-grass transition along inland beach edge
         if (h < 0.45) {
           const edge = (h - 0.39) / 0.06;
-          [r, g, b] = mixColor(214, 194, 138, r, g, b, edge);
+          r = 214 + (r - 214) * edge;
+          g = 194 + (g - 194) * edge;
+          b = 138 + (b - 138) * edge;
         }
-
-        // Deeper mossy green shading under forest groves
         if (forestMix > 0.05) {
-          [r, g, b] = mixColor(r, g, b, 78, 118, 52, Math.min(0.85, forestMix * 0.75));
+          const fm = Math.min(0.85, forestMix * 0.75);
+          r += (78 - r) * fm;
+          g += (118 - g) * fm;
+          b += (52 - b) * fm;
         }
-
-        // Warm golden sunlit patches & occasional wildflowers
         if (brush > 0.72 && forestMix < 0.2) {
-          [r, g, b] = mixColor(r, g, b, 178, 196, 102, (brush - 0.72) * 1.4);
+          const gd = Math.min(1, (brush - 0.72) * 1.4);
+          r += (178 - r) * gd;
+          g += (196 - g) * gd;
+          b += (102 - b) * gd;
         }
         if (fine > 0.965 && forestMix < 0.15) {
-          [r, g, b] = mixColor(r, g, b, 245, 232, 158, 0.75);
+          r += (245 - r) * 0.75;
+          g += (232 - g) * 0.75;
+          b += (158 - b) * 0.75;
         }
       }
 
       const idx = (py * width + px) * 4;
-      rgba[idx] = r;
-      rgba[idx + 1] = g;
-      rgba[idx + 2] = b;
+      rgba[idx] = Math.round(r);
+      rgba[idx + 1] = Math.round(g);
+      rgba[idx + 2] = Math.round(b);
       rgba[idx + 3] = 255;
     }
   }

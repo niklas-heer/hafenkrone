@@ -1,11 +1,5 @@
+import { hexNeighbors } from "./hex.ts";
 import type { GameState, GridPos, Tile } from "./types.ts";
-
-const DIRS: readonly GridPos[] = [
-  { x: 0, y: -1 },
-  { x: 1, y: 0 },
-  { x: 0, y: 1 },
-  { x: -1, y: 0 },
-];
 
 export function getTile(state: GameState, x: number, y: number): Tile | undefined {
   if (x < 0 || y < 0 || x >= state.mapWidth || y >= state.mapHeight) {
@@ -29,15 +23,15 @@ export function isWaterTile(tile: Tile | undefined): boolean {
 }
 
 /**
- * Finds a short path for a market cart between two buildings.
- * Prefers roads (cost 1) over open meadow/sand (cost 3) so carts visually
- * follow the player's road network whenever possible.
+ * Finds the shortest 6-way hex path for a carrier between two buildings.
+ * Strongly prefers hex roads (cost 1) over open meadow (cost 3) so optimizing
+ * road layouts visibly accelerates deliveries.
  */
 export function findCartPath(
   state: GameState,
   start: GridPos,
   goal: GridPos,
-  maxCost = 40,
+  maxCost = 48,
 ): GridPos[] | null {
   const width = state.mapWidth;
   const key = (x: number, y: number): number => y * width + x;
@@ -53,7 +47,6 @@ export function findCartPath(
   ];
 
   while (queue.length > 0) {
-    // Simple min-extraction (grid is small, max ~900 tiles)
     let bestIdx = 0;
     for (let i = 1; i < queue.length; i++) {
       if ((queue[i]?.cost ?? Infinity) < (queue[bestIdx]?.cost ?? Infinity)) {
@@ -78,13 +71,11 @@ export function findCartPath(
     if (current.cost > (dist.get(currentKey) ?? Infinity)) continue;
     if (current.cost >= maxCost) continue;
 
-    for (const dir of DIRS) {
-      const nx = current.x + dir.x;
-      const ny = current.y + dir.y;
-      const tile = getTile(state, nx, ny);
+    for (const n of hexNeighbors(current.x, current.y)) {
+      const tile = getTile(state, n.x, n.y);
       if (!isLandTile(tile) || !tile) continue;
 
-      const nKey = key(nx, ny);
+      const nKey = key(n.x, n.y);
       let stepCost = 3; // walking across grass/sand
       if (nKey === goalKey) {
         stepCost = 1;
@@ -93,7 +84,7 @@ export function findCartPath(
         if (b?.type === "road" || b?.type === "market" || b?.type === "kontor") {
           stepCost = 1;
         } else {
-          // Avoid cutting directly through other buildings
+          // Route cleanly around other structures
           continue;
         }
       }
@@ -102,7 +93,7 @@ export function findCartPath(
       if (nextCost < (dist.get(nKey) ?? Infinity) && nextCost <= maxCost) {
         dist.set(nKey, nextCost);
         prev.set(nKey, currentKey);
-        queue.push({ x: nx, y: ny, cost: nextCost });
+        queue.push({ x: n.x, y: n.y, cost: nextCost });
       }
     }
   }

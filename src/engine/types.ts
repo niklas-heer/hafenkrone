@@ -55,9 +55,9 @@ export interface BuildingDef {
   category: "infrastructure" | "production" | "settlement" | "services";
   cost: BuildingCost;
   upkeep: number; // gold per tax cycle
-  influenceRadius?: number; // extends buildable territory (kontor, market)
-  serviceRadius?: number; // service or collection radius
-  workRadius?: number; // tree/resource harvesting radius
+  influenceRadius?: number; // extends buildable territory in hex rings
+  serviceRadius?: number; // service or collection radius in hex rings
+  workRadius?: number; // tree/resource harvesting radius in hex rings
   produces?: GoodType;
   consumes?: GoodType;
   productionTicks?: number; // ticks per unit produced
@@ -74,7 +74,11 @@ export interface Building {
   type: BuildingType;
   x: number;
   y: number;
-  /** Produced units waiting to be picked up by a market cart. */
+  /** 0..100 construction progress (100 = operational, <100 = active Baustelle). */
+  buildProgress: number;
+  /** Physical input units delivered by carriers (e.g., wool at a weaver). */
+  inputBuffer: number;
+  /** Produced units waiting to be picked up by a carrier. */
   outputBuffer: number;
   /** Progress towards next production unit (in ticks). */
   productionProgress: number;
@@ -96,8 +100,11 @@ export interface Building {
   paused: boolean;
 }
 
+export type CarrierRole = "collect" | "supply" | "deliver_house" | "build";
+
 export interface Cart {
   id: number;
+  role: CarrierRole;
   homeBuildingId: number;
   targetBuildingId: number;
   good: GoodType;
@@ -105,7 +112,7 @@ export interface Cart {
   state: "to_target" | "to_home";
   path: GridPos[];
   pathIndex: number;
-  /** Progress 0..1 between current path tile and next path tile */
+  /** Progress 0..1 between current path hex and next path hex */
   stepProgress: number;
   x: number;
   y: number;
@@ -115,7 +122,7 @@ export type TraderPhase = "approaching" | "docked" | "departing" | "away";
 
 export interface TraderShip {
   phase: TraderPhase;
-  /** Visual world coordinates in tile-space (can sit in water near edge) */
+  /** Visual world coordinates in hex offset-space */
   x: number;
   y: number;
   /** Progress ticks within current phase */
@@ -145,7 +152,7 @@ export interface EconomySummary {
 }
 
 export interface GameState {
-  version: 1;
+  version: 2;
   seed: number;
   rngState: number;
   tick: number;
@@ -166,11 +173,11 @@ export interface GameState {
   notices: AdvisorNotice[];
   /** Ticks since last incident to guarantee calm pacing */
   lastIncidentTick: number;
-  /** Sound enabled preference (persisted separately or in UI) */
   stats: {
     peakPopulation: number;
     firesExtinguished: number;
     upgradesCompleted: number;
     tradesCompleted: number;
+    deliveriesCompleted: number;
   };
 }

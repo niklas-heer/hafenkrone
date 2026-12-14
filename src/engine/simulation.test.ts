@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { hexDistance, hexNeighbors, hexToWorld, worldToHex } from "./hex.ts";
 import { deserializeGameState, serializeGameState } from "./save.ts";
 import {
   canPlaceBuilding,
@@ -39,6 +40,20 @@ function findBuildableSpot(
 }
 
 describe("Hafenkrone deterministic simulation", () => {
+  it("preserves exact hex projection round-trips and 6-way neighbor symmetry", () => {
+    for (let y = 2; y < 12; y++) {
+      for (let x = 2; x < 12; x++) {
+        const w = hexToWorld(x, y);
+        expect(worldToHex(w.x, w.y)).toEqual({ x, y });
+        const neighbors = hexNeighbors(x, y);
+        expect(neighbors.length).toBe(6);
+        for (const n of neighbors) {
+          expect(hexDistance({ x, y }, n)).toBe(1);
+        }
+      }
+    }
+  });
+
   it("generates a deterministic island with a coastal Kontor and starter road", () => {
     const a = createInitialState(1492);
     const b = createInitialState(1492);
@@ -127,12 +142,13 @@ describe("Hafenkrone deterministic simulation", () => {
     placeNear("house");
     placeNear("house");
 
-    for (let i = 0; i < 420; i++) {
+    for (let i = 0; i < 480; i++) {
       stepSimulation(state);
     }
 
     const summary = computeEconomySummary(state);
     expect(summary.populationByTier[3]).toBeGreaterThan(0);
+    expect(state.stats.deliveriesCompleted).toBeGreaterThan(0);
   });
 
   it("handles fire extinguishing via emergency brigade and via fire station coverage", () => {
@@ -141,6 +157,7 @@ describe("Hafenkrone deterministic simulation", () => {
     const res = placeBuilding(state, "house", spot.x, spot.y);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
+    res.building.buildProgress = 100;
 
     // Emergency manual extinguish
     res.building.onFire = true;
@@ -151,7 +168,9 @@ describe("Hafenkrone deterministic simulation", () => {
 
     // Fire station automatic extinguish
     const fsSpot = findBuildableSpot(state, () => true)!;
-    expect(placeBuilding(state, "fire_station", fsSpot.x, fsSpot.y).ok).toBe(true);
+    const fsRes = placeBuilding(state, "fire_station", fsSpot.x, fsSpot.y);
+    expect(fsRes.ok).toBe(true);
+    if (fsRes.ok) fsRes.building.buildProgress = 100;
     res.building.onFire = true;
     res.building.fireTicks = 0;
 
