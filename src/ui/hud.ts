@@ -331,9 +331,17 @@ export class HudController {
         .filter(Boolean)
         .join(" ");
 
+      const thumbSrc =
+        type === "road"
+          ? null
+          : `/sprites/${type === "house" ? "house_1" : type}.webp`;
+      const iconHtml = thumbSrc
+        ? `<img class="build-item-thumb" src="${thumbSrc}" alt="" draggable="false" />`
+        : `<span class="build-item-icon">${BUILDING_ICONS[type]}</span>`;
+
       return `
         <button class="build-item ${active}" data-action="select-tool" data-tool="${type}" title="${info.desc}">
-          <span class="build-item-icon">${BUILDING_ICONS[type]}</span>
+          ${iconHtml}
           <span class="build-item-name">${info.short}</span>
           <span class="build-item-cost">${costSummary}</span>
         </button>

@@ -14,6 +14,7 @@ import {
   PAINTED_TILE_W,
   type PaintedTerrainData,
 } from "./paintedTerrain.ts";
+import { ExternalSpriteBank, type LoadedImageSprite } from "./spriteLoader.ts";
 
 export const TILE_W = PAINTED_TILE_W;
 export const TILE_H = PAINTED_TILE_H;
@@ -65,6 +66,7 @@ export class IsoRenderer {
   private ctx: CanvasRenderingContext2D;
   private canvas: HTMLCanvasElement;
   private atlas: PaintedSpriteAtlas;
+  private externalSprites: ExternalSpriteBank;
   private terrainLayer: BakedTerrainLayer | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -75,6 +77,7 @@ export class IsoRenderer {
     }
     this.ctx = ctx;
     this.atlas = createPaintedSpriteAtlas();
+    this.externalSprites = new ExternalSpriteBank();
   }
 
   public resize(width: number, height: number): void {
@@ -263,6 +266,43 @@ export class IsoRenderer {
     );
   }
 
+  private drawImageSprite(
+    ctx: CanvasRenderingContext2D,
+    sprite: LoadedImageSprite,
+    wx: number,
+    wy: number,
+    withShadow = true,
+  ): void {
+    const aspect = sprite.image.naturalHeight / sprite.image.naturalWidth;
+    const drawW = sprite.displayWidth;
+    const drawH = drawW * aspect;
+
+    if (withShadow) {
+      ctx.save();
+      ctx.translate(wx + 2, wy + 3);
+      ctx.scale(1, sprite.shadowRy / sprite.shadowRx);
+      const grad = ctx.createRadialGradient(0, 0, sprite.shadowRx * 0.2, 0, 0, sprite.shadowRx);
+      grad.addColorStop(0, "rgba(32, 38, 20, 0.30)");
+      grad.addColorStop(0.7, "rgba(32, 38, 20, 0.14)");
+      grad.addColorStop(1, "rgba(32, 38, 20, 0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, sprite.shadowRx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    const dx = -drawW / 2;
+    const dy = -drawH * sprite.anchorYRatio;
+    ctx.save();
+    ctx.translate(wx, wy);
+    if (sprite.flipX) {
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(sprite.image, dx, dy, drawW, drawH);
+    ctx.restore();
+  }
+
   private drawAnimatedWaterRipples(
     ctx: CanvasRenderingContext2D,
     state: GameState,
@@ -364,6 +404,11 @@ export class IsoRenderer {
 
   private drawForest(ctx: CanvasRenderingContext2D, tile: Tile): void {
     const pos = gridToWorld(tile.x, tile.y);
+    const ext = this.externalSprites.getTree(tile.variant);
+    if (ext) {
+      this.drawImageSprite(ctx, ext, pos.x, pos.y, true);
+      return;
+    }
     const sprite = this.atlas.trees[tile.variant % this.atlas.trees.length];
     if (sprite) {
       this.drawSprite(ctx, sprite, pos.x, pos.y);
@@ -386,9 +431,14 @@ export class IsoRenderer {
       ctx.restore();
     }
 
-    const sprite = this.atlas.buildings[buildingSpriteKey(b.type, b.tier)];
-    if (sprite) {
-      this.drawSprite(ctx, sprite, pos.x, pos.y);
+    const ext = this.externalSprites.getBuilding(b.type, b.tier);
+    if (ext) {
+      this.drawImageSprite(ctx, ext, pos.x, pos.y, true);
+    } else {
+      const sprite = this.atlas.buildings[buildingSpriteKey(b.type, b.tier)];
+      if (sprite) {
+        this.drawSprite(ctx, sprite, pos.x, pos.y);
+      }
     }
 
     // Soft rising watercolor chimney smoke on Settler & Citizen homes
@@ -435,6 +485,11 @@ export class IsoRenderer {
 
   private drawCart(ctx: CanvasRenderingContext2D, cart: Cart): void {
     const pos = gridToWorld(cart.x, cart.y);
+    const ext = this.externalSprites.getCart();
+    if (ext) {
+      this.drawImageSprite(ctx, ext, pos.x, pos.y, true);
+      return;
+    }
     const sprite = cart.amount > 0 ? this.atlas.cartLoaded : this.atlas.cartEmpty;
     this.drawSprite(ctx, sprite, pos.x, pos.y);
   }
@@ -447,6 +502,19 @@ export class IsoRenderer {
   ): void {
     const pos = gridToWorld(tx, ty);
     const bob = Math.sin(timeMs * 0.0028) * 2.4;
+    const ext = this.externalSprites.getTraderShip();
+    if (ext) {
+      // Soft foamy wake ring beneath the ship
+      ctx.save();
+      ctx.strokeStyle = "rgba(232, 248, 248, 0.55)";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(pos.x, pos.y + 8 + bob, 36, 11, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      this.drawImageSprite(ctx, ext, pos.x, pos.y + bob, false);
+      return;
+    }
     this.drawSprite(ctx, this.atlas.traderShip, pos.x, pos.y + bob);
   }
 
@@ -600,12 +668,20 @@ export class IsoRenderer {
     this.strokeDiamond(ctx, world.x, world.y);
 
     if (tool !== "road") {
-      const sprite = this.atlas.buildings[buildingSpriteKey(tool, 1)];
-      if (sprite) {
+      const ext = this.externalSprites.getBuilding(tool, 1);
+      if (ext) {
         ctx.save();
         ctx.globalAlpha = 0.78;
-        this.drawSprite(ctx, sprite, world.x, world.y);
+        this.drawImageSprite(ctx, ext, world.x, world.y, false);
         ctx.restore();
+      } else {
+        const sprite = this.atlas.buildings[buildingSpriteKey(tool, 1)];
+        if (sprite) {
+          ctx.save();
+          ctx.globalAlpha = 0.78;
+          this.drawSprite(ctx, sprite, world.x, world.y);
+          ctx.restore();
+        }
       }
     }
   }

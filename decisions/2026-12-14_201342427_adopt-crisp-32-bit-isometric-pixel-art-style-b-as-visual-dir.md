@@ -3,10 +3,10 @@ schema_version = 1
 id = "01M9V312MV0BVZAHZA9YDA3294"
 title = "Adopt crisp 32-bit isometric pixel art (Style B) as visual direction"
 date = "2026-12-14"
-status = "accepted"
+status = "superseded"
 tags = ["art", "rendering"]
 supersedes = []
-superseded_by = []
+superseded_by = ["01M9V4CEPFN8Y015WF55X9CJYP"]
 depends_on = []
 related_to = []
 +++
