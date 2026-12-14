@@ -222,4 +222,29 @@ describe("Hafenkrone fine multi-tile Anno simulation", () => {
 
     expect(serializeGameState(stateA)).toBe(serializeGameState(restored!));
   });
+
+  it("reroutes pickups when the player closes and reopens the last access to a workshop", () => {
+    const state = createInitialState(1492);
+    const result = placeBuilding(state, "woodcutter", 25, 29);
+    if (!result.ok) throw new Error(result.reason);
+    const workshop = result.building;
+    const advance = (ticks: number) => {
+      for (let i = 0; i < ticks; i++) stepSimulation(state);
+    };
+    advance(180);
+    expect(state.goods.wood).toBeGreaterThan(36);
+    for (const [x, y] of [[23, 29], [27, 29], [25, 27], [25, 31]] as const) {
+      expect(placeBuilding(state, "house", x, y).ok).toBe(true);
+    }
+    advance(240);
+    expect(workshop.outputBuffer).toBe(BUILDING_DEFS.woodcutter.maxOutputBuffer);
+    expect(state.notices.some((n) => n.code === "unreachable")).toBe(true);
+    expect(demolishBuilding(state, 25, 31).ok).toBe(true);
+    const restored = deserializeGameState(serializeGameState(state))!;
+    const stock = state.goods.wood;
+    advance(80);
+    for (let i = 0; i < 80; i++) stepSimulation(restored);
+    expect(state.goods.wood).toBeGreaterThan(stock);
+    expect(serializeGameState(state)).toBe(serializeGameState(restored));
+  });
 });

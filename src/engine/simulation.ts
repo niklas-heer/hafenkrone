@@ -1,41 +1,49 @@
 import {
   ALL_GOODS,
-  BASE_STORAGE_CAPACITY,
   BUILDING_DEFS,
   EMERGENCY_EXTINGUISH_COST,
   TAX_CYCLE_TICKS,
   TAX_HAPPINESS_MODIFIER,
   TAX_MULTIPLIER,
   TIER_CONFIGS,
+  TRADER_APPROACH_TICKS,
+  TRADER_AWAY_TICKS,
+  TRADER_DEPART_TICKS,
+  TRADER_DOCK_TICKS,
   TRADER_PRICES,
 } from "./buildings.ts";
+import { getStorageCapacity, pushNotice } from "./common.ts";
+import {
+  advanceHarborCharter,
+  closeHarborVisit,
+  ensureHarborOrder,
+  openHarborVisit,
+} from "./harbor.ts";
 import { DEFAULT_MAP_SIZE, generateIsland } from "./mapgen.ts";
 import { buildingCenter, findBuildingPath, getTile, isLandTile, isWaterTile } from "./pathfinding.ts";
 import { nextRandom, randomInt } from "./rng.ts";
+import { canStartIncident, checkSupplies, updateFire } from "./townCare.ts";
 import type {
-  AdvisorNotice,
   Building,
   BuildingType,
+  CarrierRole,
   CitizenTier,
   EconomySummary,
   GameState,
   GoodType,
   GridPos,
-  NoticeSeverity,
   PlacementError,
   TaxLevel,
 } from "./types.ts";
 
-const MAX_NOTICES = 14;
+export { getStorageCapacity, pushNotice } from "./common.ts";
+
 const CART_STEP_ON_ROAD = 0.68; // fast crisp movement along 1x1 Anno streets
 const CART_STEP_OFF_ROAD = 0.32;
-const TRADER_APPROACH_TICKS = 48;
-const TRADER_DOCK_TICKS = 140;
-const TRADER_DEPART_TICKS = 48;
-const TRADER_AWAY_TICKS = 160;
-const FIRE_BURN_DOWN_TICKS = 140;
+const INPUT_BUFFER_CAPACITY = 4;
 const MIN_INCIDENT_GRACE_TICKS = 220;
-const MIN_TICKS_BETWEEN_INCIDENTS = 200;
+// At least one real minute between incidents even at triple speed.
+const MIN_TICKS_BETWEEN_INCIDENTS = 720;
 
 export function createInitialState(seed = 1492, size = DEFAULT_MAP_SIZE): GameState {
   const island = generateIsland(seed, size);
@@ -74,6 +82,7 @@ export function createInitialState(seed = 1492, size = DEFAULT_MAP_SIZE): GameSt
         wool: 10,
         cloth: 8,
       },
+      visits: 0,
     },
     droughtTicksRemaining: 0,
     nextNoticeId: 1,
@@ -85,6 +94,8 @@ export function createInitialState(seed = 1492, size = DEFAULT_MAP_SIZE): GameSt
       upgradesCompleted: 0,
       tradesCompleted: 0,
       deliveriesCompleted: 0,
+      harborStage: 0,
+      contractsCompleted: 0,
     },
   };
 
@@ -146,28 +157,6 @@ function createBuildingInternal(
     }
   }
   return building;
-}
-
-export function pushNotice(
-  state: GameState,
-  severity: NoticeSeverity,
-  code: string,
-  params?: Record<string, string | number>,
-  focusPos?: GridPos,
-): AdvisorNotice {
-  const notice: AdvisorNotice = {
-    id: state.nextNoticeId++,
-    tick: state.tick,
-    severity,
-    code,
-    params,
-    focusPos,
-  };
-  state.notices.unshift(notice);
-  if (state.notices.length > MAX_NOTICES) {
-    state.notices.length = MAX_NOTICES;
-  }
-  return notice;
 }
 
 export function getKontor(state: GameState): Building | undefined {
@@ -244,16 +233,27 @@ export function countNearbyForest(state: GameState, x: number, y: number, radius
   return count;
 }
 
-export function getStorageCapacity(state: GameState): number {
-  let cap = BASE_STORAGE_CAPACITY;
-  for (const b of state.buildings) {
-    if (b.buildProgress < 100) continue;
-    const bonus = BUILDING_DEFS[b.type].storageBonus ?? 0;
-    if (b.type !== "kontor") {
-      cap += bonus;
+/**
+ * Working efficiency (0.25..1) of a woodcutter whose footprint anchor is (x, y).
+ * Counts free forest tiles around the footprint centre, never the footprint itself,
+ * so the placement preview matches the finished building exactly.
+ */
+export function woodcutterEfficiency(state: GameState, x: number, y: number): number {
+  const def = BUILDING_DEFS.woodcutter;
+  const fp = def.footprint;
+  const radius = def.workRadius ?? 6;
+  const cx = x + (fp - 1) / 2;
+  const cy = y + (fp - 1) / 2;
+  let trees = 0;
+  for (let ty = Math.floor(cy - radius); ty <= Math.ceil(cy + radius); ty++) {
+    for (let tx = Math.floor(cx - radius); tx <= Math.ceil(cx + radius); tx++) {
+      if (tx >= x && tx < x + fp && ty >= y && ty < y + fp) continue;
+      if (Math.hypot(tx - cx, ty - cy) > radius + 0.25) continue;
+      const tile = getTile(state, tx, ty);
+      if (tile?.terrain === "forest" && tile.buildingId === null) trees++;
     }
   }
-  return cap;
+  return Math.min(1, Math.max(0.25, trees / 14));
 }
 
 export function canPlaceBuilding(
@@ -302,7 +302,13 @@ export function placeBuilding(
   state.goods.tools -= def.cost.tools;
 
   const building = createBuildingInternal(state, type, x, y, false);
+  routes.delete(state);
   return { ok: true, building };
+}
+
+export function demolitionRefund(state: GameState, type: BuildingType): number {
+  const space = Math.max(0, getStorageCapacity(state) - state.goods.wood);
+  return Math.min(space, Math.floor(BUILDING_DEFS[type].cost.wood / 2));
 }
 
 export function demolishBuilding(
@@ -316,9 +322,8 @@ export function demolishBuilding(
   }
 
   const def = BUILDING_DEFS[building.type];
-  const refundedWood = Math.floor(def.cost.wood / 2);
-  const cap = getStorageCapacity(state);
-  state.goods.wood = Math.min(cap, state.goods.wood + refundedWood);
+  const refundedWood = demolitionRefund(state, building.type);
+  state.goods.wood += refundedWood;
 
   for (let dy = 0; dy < def.footprint; dy++) {
     for (let dx = 0; dx < def.footprint; dx++) {
@@ -333,6 +338,7 @@ export function demolishBuilding(
     (c) => c.homeBuildingId !== building.id && c.targetBuildingId !== building.id,
   );
   state.buildings = state.buildings.filter((b) => b.id !== building.id);
+  routes.delete(state);
 
   return { ok: true, refundedWood };
 }
@@ -444,8 +450,10 @@ export function stepSimulation(state: GameState): void {
   dispatchCarriers(state);
   updateCarts(state);
   updateHousesAndConsumption(state);
+  checkSupplies(state);
   updateIncidents(state);
   updateTraderShip(state);
+  advanceHarborCharter(state);
 
   if (state.tick % TAX_CYCLE_TICKS === 0) {
     const econ = computeEconomySummary(state);
@@ -486,9 +494,7 @@ function updateProduction(state: GameState): void {
     let efficiency = 1.0;
 
     if (b.type === "woodcutter") {
-      const c = buildingCenter(b);
-      const trees = countNearbyForest(state, c.x, c.y, def.workRadius ?? 6);
-      efficiency = Math.min(1, Math.max(0.25, trees / 14));
+      efficiency = woodcutterEfficiency(state, b.x, b.y);
     } else if (b.type === "sheep_farm" && state.droughtTicksRemaining > 0) {
       efficiency = 0.45;
     }
@@ -517,62 +523,114 @@ function updateProduction(state: GameState): void {
   }
 }
 
+type PathCache = Map<string, GridPos[] | null>;
+
+// Only placement and demolition change walkability. Cache failures too, so a
+// blocked workshop costs one search per layout, even in a long-running town.
+const routes = new WeakMap<GameState, PathCache>();
+
+function distanceBetween(a: Building, b: Building): number {
+  const ac = buildingCenter(a);
+  const bc = buildingCenter(b);
+  return Math.hypot(ac.x - bc.x, ac.y - bc.y);
+}
+
+function cachedPath(
+  state: GameState,
+  cache: PathCache,
+  from: Building,
+  to: Building,
+  maxCost?: number,
+): GridPos[] | null {
+  const key = `${from.id}>${to.id}:${maxCost ?? ""}`;
+  const known = cache.get(key);
+  if (known !== undefined) return known;
+  const path = findBuildingPath(state, from, to, maxCost);
+  const usable = path && path.length >= 2 ? path : null;
+  cache.set(key, usable);
+  return usable;
+}
+
+/**
+ * Returns the first candidate in priority order that carriers can reach.
+ */
+function pickReachable(
+  candidates: readonly Building[],
+  pathFor: (candidate: Building) => GridPos[] | null,
+): { target: Building; path: GridPos[] } | null {
+  for (const target of candidates) {
+    const path = pathFor(target);
+    if (path) return { target, path };
+  }
+  return null;
+}
+
+function spawnCart(
+  state: GameState,
+  role: CarrierRole,
+  home: Building,
+  target: Building,
+  good: GoodType,
+  amount: number,
+  path: GridPos[],
+): void {
+  state.carts.push({
+    id: state.nextCartId++,
+    role,
+    homeBuildingId: home.id,
+    targetBuildingId: target.id,
+    good,
+    amount,
+    state: "to_target",
+    path,
+    pathIndex: 0,
+    stepProgress: 0,
+    x: path[0]!.x,
+    y: path[0]!.y,
+  });
+}
+
+function isActive(b: Building): boolean {
+  return b.buildProgress >= 100 && !b.onFire && !b.paused;
+}
+
 function dispatchCarriers(state: GameState): void {
   const hubs = state.buildings.filter(
-    (b) =>
-      (b.type === "kontor" || b.type === "market") &&
-      b.buildProgress >= 100 &&
-      !b.onFire &&
-      !b.paused,
+    (b) => (b.type === "kontor" || b.type === "market") && isActive(b),
   );
   const cap = getStorageCapacity(state);
   const targetedByRole = new Set(state.carts.map((c) => `${c.role}:${c.targetBuildingId}`));
+  let cache = routes.get(state);
+  if (!cache) {
+    cache = new Map();
+    routes.set(state, cache);
+  }
 
-  // 1. Direct Schaffarm -> Weberei physical wool delivery
+  // 1. Direct Schaffarm -> Weberei physical wool delivery (nearest reachable farm)
   const weaversNeedingWool = state.buildings.filter(
     (b) =>
       b.type === "weaver" &&
-      b.buildProgress >= 100 &&
-      !b.paused &&
-      !b.onFire &&
+      isActive(b) &&
       b.inputBuffer < 3 &&
       !targetedByRole.has(`supply:${b.id}`),
   );
   for (const weaver of weaversNeedingWool) {
-    const wc = buildingCenter(weaver);
-    let bestFarm: Building | null = null;
-    let bestDist = Infinity;
-    for (const farm of state.buildings) {
-      if (farm.type !== "sheep_farm" || farm.outputBuffer < 1) continue;
-      const fc = buildingCenter(farm);
-      const d = Math.hypot(fc.x - wc.x, fc.y - wc.y);
-      if (d <= 16 && d < bestDist) {
-        bestDist = d;
-        bestFarm = farm;
-      }
-    }
-    if (bestFarm) {
-      const path = findBuildingPath(state, bestFarm, weaver, 64);
-      if (path && path.length >= 2) {
-        const take = Math.min(2, bestFarm.outputBuffer);
-        bestFarm.outputBuffer -= take;
-        targetedByRole.add(`supply:${weaver.id}`);
-        state.carts.push({
-          id: state.nextCartId++,
-          role: "supply",
-          homeBuildingId: bestFarm.id,
-          targetBuildingId: weaver.id,
-          good: "wool",
-          amount: take,
-          state: "to_target",
-          path,
-          pathIndex: 0,
-          stepProgress: 0,
-          x: path[0]!.x,
-          y: path[0]!.y,
-        });
-      }
-    }
+    const farms = state.buildings
+      .filter(
+        (farm) =>
+          farm.type === "sheep_farm" &&
+          farm.outputBuffer >= 1 &&
+          !farm.onFire &&
+          distanceBetween(farm, weaver) <= 16,
+      )
+      .sort((a, b) => distanceBetween(a, weaver) - distanceBetween(b, weaver));
+    const pick = pickReachable(farms, (farm) => cachedPath(state, cache, farm, weaver, 64));
+    if (!pick) continue;
+    const farm = pick.target;
+    const take = Math.min(2, farm.outputBuffer);
+    farm.outputBuffer -= take;
+    targetedByRole.add(`supply:${weaver.id}`);
+    spawnCart(state, "supply", farm, weaver, "wool", take, pick.path);
   }
 
   for (const hub of hubs) {
@@ -580,162 +638,94 @@ function dispatchCarriers(state: GameState): void {
     const activeFromHub = state.carts.filter((c) => c.homeBuildingId === hub.id).length;
     if (activeFromHub >= maxCarts) continue;
 
-    const hubC = buildingCenter(hub);
     const radius = BUILDING_DEFS[hub.type].serviceRadius ?? 16;
+    const fromHub = (target: Building): GridPos[] | null => cachedPath(state, cache, hub, target);
 
-    // 2. Send planks to active Baustelle
-    const site = state.buildings.find((b) => {
-      if (b.buildProgress >= 100 || targetedByRole.has(`build:${b.id}`)) return false;
-      const bc = buildingCenter(b);
-      return Math.hypot(hubC.x - bc.x, hubC.y - bc.y) <= radius + 3;
-    });
+    // 2. Send planks to active Baustellen, nearest first
+    const sites = state.buildings
+      .filter(
+        (b) =>
+          b.buildProgress < 100 &&
+          !targetedByRole.has(`build:${b.id}`) &&
+          distanceBetween(hub, b) <= radius + 3,
+      )
+      .sort((a, b) => distanceBetween(hub, a) - distanceBetween(hub, b));
+    const site = pickReachable(sites, fromHub);
     if (site) {
-      const path = findBuildingPath(state, hub, site);
-      if (path && path.length >= 2) {
-        targetedByRole.add(`build:${site.id}`);
-        state.carts.push({
-          id: state.nextCartId++,
-          role: "build",
-          homeBuildingId: hub.id,
-          targetBuildingId: site.id,
-          good: "wood",
-          amount: 1,
-          state: "to_target",
-          path,
-          pathIndex: 0,
-          stepProgress: 0,
-          x: path[0]!.x,
-          y: path[0]!.y,
-        });
-        continue;
-      }
+      targetedByRole.add(`build:${site.target.id}`);
+      spawnCart(state, "build", hub, site.target, "wood", 1, site.path);
+      continue;
     }
 
-    // 3. Supply wool from storage to Weaver
-    const weaver = state.buildings.find((b) => {
-      if (
-        b.type !== "weaver" ||
-        b.buildProgress < 100 ||
-        b.paused ||
-        b.onFire ||
-        b.inputBuffer >= 3 ||
-        state.goods.wool < 1 ||
-        targetedByRole.has(`supply:${b.id}`)
-      ) {
-        return false;
-      }
-      const bc = buildingCenter(b);
-      return Math.hypot(hubC.x - bc.x, hubC.y - bc.y) <= radius;
-    });
-    if (weaver) {
-      const path = findBuildingPath(state, hub, weaver);
-      if (path && path.length >= 2) {
+    // 3. Supply wool from storage to the hungriest reachable Weberei
+    if (state.goods.wool >= 1) {
+      const weavers = state.buildings
+        .filter(
+          (b) =>
+            b.type === "weaver" &&
+            isActive(b) &&
+            b.inputBuffer < 3 &&
+            !targetedByRole.has(`supply:${b.id}`) &&
+            distanceBetween(hub, b) <= radius,
+        )
+        .sort((a, b) => a.inputBuffer - b.inputBuffer || distanceBetween(hub, a) - distanceBetween(hub, b));
+      const weaver = pickReachable(weavers, fromHub);
+      if (weaver) {
         const take = Math.min(2, state.goods.wool);
         state.goods.wool -= take;
-        targetedByRole.add(`supply:${weaver.id}`);
-        state.carts.push({
-          id: state.nextCartId++,
-          role: "supply",
-          homeBuildingId: hub.id,
-          targetBuildingId: weaver.id,
-          good: "wool",
-          amount: take,
-          state: "to_target",
-          path,
-          pathIndex: 0,
-          stepProgress: 0,
-          x: path[0]!.x,
-          y: path[0]!.y,
-        });
+        targetedByRole.add(`supply:${weaver.target.id}`);
+        spawnCart(state, "supply", hub, weaver.target, "wool", take, weaver.path);
         continue;
       }
     }
 
-    // 4. Collect finished goods from producers
-    let bestTarget: Building | null = null;
-    let bestBuffer = 0;
-    for (const candidate of state.buildings) {
-      if (candidate.buildProgress < 100) continue;
-      const def = BUILDING_DEFS[candidate.type];
-      if (!def.produces || candidate.outputBuffer <= 0) continue;
-      if (targetedByRole.has(`collect:${candidate.id}`)) continue;
-      if (state.goods[def.produces] >= cap) continue;
-      const cc = buildingCenter(candidate);
-      if (Math.hypot(hubC.x - cc.x, hubC.y - cc.y) > radius) continue;
-
-      if (candidate.outputBuffer > bestBuffer) {
-        bestBuffer = candidate.outputBuffer;
-        bestTarget = candidate;
-      }
-    }
-
-    if (bestTarget) {
-      const prodGood = BUILDING_DEFS[bestTarget.type].produces;
-      if (prodGood) {
-        const path = findBuildingPath(state, hub, bestTarget);
-        if (path && path.length >= 2) {
-          targetedByRole.add(`collect:${bestTarget.id}`);
-          state.carts.push({
-            id: state.nextCartId++,
-            role: "collect",
-            homeBuildingId: hub.id,
-            targetBuildingId: bestTarget.id,
-            good: prodGood,
-            amount: 0,
-            state: "to_target",
-            path,
-            pathIndex: 0,
-            stepProgress: 0,
-            x: path[0]!.x,
-            y: path[0]!.y,
-          });
-          continue;
-        }
-      }
+    // 4. Collect finished goods: fullest reachable producer first
+    const producers = state.buildings
+      .filter((candidate) => {
+        if (candidate.buildProgress < 100 || candidate.outputBuffer <= 0) return false;
+        const good = BUILDING_DEFS[candidate.type].produces;
+        if (!good || state.goods[good] >= cap) return false;
+        if (targetedByRole.has(`collect:${candidate.id}`)) return false;
+        return distanceBetween(hub, candidate) <= radius;
+      })
+      .sort(
+        (a, b) => b.outputBuffer - a.outputBuffer || distanceBetween(hub, a) - distanceBetween(hub, b),
+      );
+    const producer = pickReachable(producers, fromHub);
+    if (producer) {
+      const good = BUILDING_DEFS[producer.target.type].produces!;
+      targetedByRole.add(`collect:${producer.target.id}`);
+      spawnCart(state, "collect", hub, producer.target, good, 0, producer.path);
+      continue;
     }
 
     // 5. Visible market deliveries to houses
     if (state.tick % 24 === 0 && (state.goods.fish > 0 || state.goods.cloth > 0)) {
-      const houses = state.buildings.filter((b) => {
-        if (
-          b.type !== "house" ||
-          b.buildProgress < 100 ||
-          b.onFire ||
-          targetedByRole.has(`deliver_house:${b.id}`)
-        ) {
-          return false;
-        }
-        const bc = buildingCenter(b);
-        return Math.hypot(hubC.x - bc.x, hubC.y - bc.y) <= radius;
-      });
+      const houses = state.buildings.filter(
+        (b) =>
+          b.type === "house" &&
+          b.buildProgress >= 100 &&
+          !b.onFire &&
+          !targetedByRole.has(`deliver_house:${b.id}`) &&
+          distanceBetween(hub, b) <= radius,
+      );
       if (houses.length > 0) {
         const pick = randomInt(state.rngState, 0, houses.length - 1);
         state.rngState = pick.nextState;
         const house = houses[pick.value];
-        if (house) {
-          const path = findBuildingPath(state, hub, house);
-          if (path && path.length >= 2) {
-            const good: GoodType = house.tier >= 2 && state.goods.cloth > 0 ? "cloth" : "fish";
-            targetedByRole.add(`deliver_house:${house.id}`);
-            state.carts.push({
-              id: state.nextCartId++,
-              role: "deliver_house",
-              homeBuildingId: hub.id,
-              targetBuildingId: house.id,
-              good,
-              amount: 1,
-              state: "to_target",
-              path,
-              pathIndex: 0,
-              stepProgress: 0,
-              x: path[0]!.x,
-              y: path[0]!.y,
-            });
-          }
+        const path = house ? fromHub(house) : null;
+        if (house && path) {
+          const good: GoodType = house.tier >= 2 && state.goods.cloth > 0 ? "cloth" : "fish";
+          targetedByRole.add(`deliver_house:${house.id}`);
+          spawnCart(state, "deliver_house", hub, house, good, 1, path);
         }
       }
     }
   }
+}
+
+function isHub(b: Building | undefined): boolean {
+  return b?.type === "kontor" || b?.type === "market";
 }
 
 function updateCarts(state: GameState): void {
@@ -772,17 +762,24 @@ function updateCarts(state: GameState): void {
       if (cart.state === "to_target") {
         const target = buildingById.get(cart.targetBuildingId);
         if (cart.role === "collect") {
-          if (target && target.outputBuffer > 0) {
-            const pickup = Math.min(2, target.outputBuffer);
+          // Only pick up what storage can take; the rest waits at the producer.
+          const room = Math.max(0, cap - state.goods[cart.good]);
+          if (target && target.outputBuffer > 0 && room > 0) {
+            const pickup = Math.min(2, target.outputBuffer, room);
             target.outputBuffer -= pickup;
             cart.amount = pickup;
           }
         } else if (cart.role === "supply") {
-          if (target) {
-            target.inputBuffer = Math.min(4, target.inputBuffer + cart.amount);
-            state.stats.deliveriesCompleted += 1;
+          if (target && target.buildProgress >= 100) {
+            const accepted = Math.max(
+              0,
+              Math.min(cart.amount, INPUT_BUFFER_CAPACITY - target.inputBuffer),
+            );
+            target.inputBuffer += accepted;
+            cart.amount -= accepted;
+            if (accepted > 0) state.stats.deliveriesCompleted += 1;
           }
-          cart.amount = 0;
+          // Anything not accepted rides back home instead of vanishing.
         } else if (cart.role === "build") {
           if (target && target.buildProgress < 100) {
             target.buildProgress = Math.min(100, target.buildProgress + 55);
@@ -799,10 +796,15 @@ function updateCarts(state: GameState): void {
         cart.pathIndex = 0;
         cart.stepProgress = 0;
         surviving.push(cart);
-      } else {
-        if (cart.role === "collect" && cart.amount > 0) {
-          state.goods[cart.good] = Math.min(cap, state.goods[cart.good] + cart.amount);
-          state.stats.deliveriesCompleted += 1;
+      } else if (cart.amount > 0) {
+        const home = buildingById.get(cart.homeBuildingId);
+        if (cart.role === "collect" || isHub(home)) {
+          // A market may be under repair while a loaded cart is on its way.
+          const room = Math.max(0, cap - state.goods[cart.good]);
+          state.goods[cart.good] += Math.min(room, cart.amount);
+          if (cart.role === "collect") state.stats.deliveriesCompleted += 1;
+        } else if (home) {
+          home.outputBuffer += cart.amount;
         }
       }
     } else if (posA && posB) {
@@ -828,10 +830,11 @@ function updateHousesAndConsumption(state: GameState): void {
   }
 
   if (consumeNow && totalPop > 0) {
-    const fishNeeded = Math.max(1, Math.ceil(totalPop / 22));
+    // Rounded (not ceiled) so one farm chain feeds the population it was sized for.
+    const fishNeeded = Math.max(1, Math.round(totalPop / 22));
     state.goods.fish = Math.max(0, state.goods.fish - fishNeeded);
     if (clothConsumersPop > 0) {
-      const clothNeeded = Math.max(1, Math.ceil(clothConsumersPop / 28));
+      const clothNeeded = Math.max(1, Math.round(clothConsumersPop / 28));
       state.goods.cloth = Math.max(0, state.goods.cloth - clothNeeded);
     }
   }
@@ -893,7 +896,8 @@ function updateHousesAndConsumption(state: GameState): void {
       house.satisfaction >= 76;
 
     if ((canUpgradeTier1 || canUpgradeTier2) && cfg.upgradeCost && cfg.upgradeTicksRequired) {
-      house.upgradeProgress += 1;
+      // Holds at the threshold while waiting for wood/tools instead of growing forever.
+      house.upgradeProgress = Math.min(cfg.upgradeTicksRequired, house.upgradeProgress + 1);
       if (house.upgradeProgress >= cfg.upgradeTicksRequired) {
         const { wood, tools } = cfg.upgradeCost;
         if (state.goods.wood >= wood && state.goods.tools >= tools) {
@@ -912,30 +916,21 @@ function updateHousesAndConsumption(state: GameState): void {
         }
       }
     } else {
-      house.upgradeProgress = Math.max(0, house.upgradeProgress - 1);
+      // Brief supply gaps slow an upgrade without resetting it.
+      house.upgradeProgress = Math.max(0, house.upgradeProgress - 0.5);
     }
   }
 }
 
 function updateIncidents(state: GameState): void {
-  const collapsedIds: number[] = [];
   for (const b of state.buildings) {
     const bc = buildingCenter(b);
     if (b.onFire) {
-      const coveredByFireStation = isCoveredBy(state, bc.x, bc.y, "fire_station");
-      if (coveredByFireStation) {
-        b.fireTicks += 4;
-        if (b.fireTicks >= 20) {
-          b.onFire = false;
-          b.fireTicks = 0;
-          state.stats.firesExtinguished += 1;
-          pushNotice(state, "success", "fire_put_out_by_station", undefined, { x: b.x, y: b.y });
-        }
-      } else {
-        b.fireTicks += 1;
-        if (b.fireTicks >= FIRE_BURN_DOWN_TICKS) {
-          collapsedIds.push(b.id);
-        }
+      const outcome = updateFire(state, b, isCoveredBy(state, bc.x, bc.y, "fire_station"));
+      if (outcome === "extinguished") {
+        pushNotice(state, "success", "fire_put_out_by_station", undefined, bc);
+      } else if (outcome === "recovering") {
+        pushNotice(state, "info", "fire_rebuilding", undefined, bc);
       }
     }
 
@@ -952,20 +947,12 @@ function updateIncidents(state: GameState): void {
     }
   }
 
-  for (const id of collapsedIds) {
-    const b = state.buildings.find((item) => item.id === id);
-    if (b) {
-      pushNotice(state, "danger", "building_burned_down", undefined, { x: b.x, y: b.y });
-      demolishBuilding(state, b.x, b.y);
-    }
-  }
-
   if (state.tick < MIN_INCIDENT_GRACE_TICKS) return;
   if (state.tick - state.lastIncidentTick < MIN_TICKS_BETWEEN_INCIDENTS) return;
   if (state.tick % 40 !== 0) return;
 
+  if (!canStartIncident(state)) return;
   const houses = state.buildings.filter((b) => b.type === "house" && b.buildProgress >= 100);
-  if (houses.length < 4) return;
 
   const r1 = nextRandom(state.rngState);
   state.rngState = r1.nextState;
@@ -1048,6 +1035,7 @@ function updateTraderShip(state: GameState): void {
         state.trader.phaseTicks = 0;
         state.trader.x = dockX;
         state.trader.y = dockY;
+        openHarborVisit(state);
         pushNotice(state, "info", "trader_arrived", undefined, { x: kontor.x + 1, y: kontor.y + 1 });
       }
       break;
@@ -1055,9 +1043,11 @@ function updateTraderShip(state: GameState): void {
     case "docked": {
       state.trader.x = dockX;
       state.trader.y = dockY;
+      ensureHarborOrder(state);
       if (state.trader.phaseTicks >= TRADER_DOCK_TICKS) {
         state.trader.phase = "departing";
         state.trader.phaseTicks = 0;
+        closeHarborVisit(state);
         pushNotice(state, "info", "trader_departed");
       }
       break;

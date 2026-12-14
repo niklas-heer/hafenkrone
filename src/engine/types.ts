@@ -118,12 +118,24 @@ export interface Cart {
 
 export type TraderPhase = "approaching" | "docked" | "departing" | "away";
 
+/** A surplus order the visiting merchant offers once per docked visit. */
+export interface HarborOrder {
+  good: GoodType;
+  amount: number;
+  gold: number;
+  fulfilled: boolean;
+}
+
 export interface TraderShip {
   phase: TraderPhase;
   x: number;
   y: number;
   phaseTicks: number;
   stock: Record<GoodType, number>;
+  /** Number of times the ship has docked (absent in older saves). */
+  visits?: number;
+  /** The merchant contract of the current docked visit (absent while away). */
+  order?: HarborOrder;
 }
 
 export type NoticeSeverity = "info" | "success" | "warning" | "danger";
@@ -173,5 +185,9 @@ export interface GameState {
     upgradesCompleted: number;
     tradesCompleted: number;
     deliveriesCompleted: number;
+    /** Completed harbor charter steps, 0..5 (absent in older saves). */
+    harborStage?: number;
+    /** Merchant contracts fulfilled (absent in older saves). */
+    contractsCompleted?: number;
   };
 }

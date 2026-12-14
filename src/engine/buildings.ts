@@ -5,6 +5,12 @@ export const TAX_CYCLE_TICKS = 20; // every 5 seconds at 1x speed
 export const BASE_STORAGE_CAPACITY = 60;
 export const EMERGENCY_EXTINGUISH_COST = 40;
 
+/** Merchant ship timetable, in simulation ticks. */
+export const TRADER_APPROACH_TICKS = 48;
+export const TRADER_DOCK_TICKS = 140;
+export const TRADER_DEPART_TICKS = 48;
+export const TRADER_AWAY_TICKS = 160;
+
 export const ALL_GOODS: readonly GoodType[] = ["wood", "tools", "fish", "wool", "cloth"] as const;
 
 /**
