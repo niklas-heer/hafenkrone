@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SOUND_STORAGE_KEY, SoundEngine } from "./sound.ts";
+import { FIRST_MUSIC_DELAY_MS, MUSIC_STORAGE_KEY, SOUND_STORAGE_KEY, SoundEngine } from "./sound.ts";
 
 class FakeAudioParam {
   public value = 0;
@@ -47,16 +47,32 @@ class FakeOscillatorNode extends FakeNode {
 class FakeBufferSourceNode extends FakeNode {
   public buffer: AudioBuffer | null = null;
   public loop = false;
+  public loopStart = 0;
+  public loopEnd = 0;
   public playbackRate = new FakeAudioParam();
   public started = false;
   public stopped = false;
+  public startedAt = -1;
   public onended: (() => void) | null = null;
-  public start = vi.fn(() => {
+  public start = vi.fn((when = 0) => {
     this.started = true;
+    this.startedAt = when;
   });
   public stop = vi.fn(() => {
     this.stopped = true;
   });
+}
+
+class FakeConvolverNode extends FakeNode {
+  public buffer: AudioBuffer | null = null;
+}
+
+class FakeCompressorNode extends FakeNode {
+  public threshold = new FakeAudioParam();
+  public knee = new FakeAudioParam();
+  public ratio = new FakeAudioParam();
+  public attack = new FakeAudioParam();
+  public release = new FakeAudioParam();
 }
 
 class FakeBiquadFilterNode extends FakeNode {
@@ -123,14 +139,22 @@ class FakeAudioContext {
     return new FakeStereoPannerNode();
   }
 
-  public createBuffer(_channels: number, length: number, sampleRate: number): AudioBuffer {
-    const data = new Float32Array(length);
+  public createConvolver(): FakeConvolverNode {
+    return new FakeConvolverNode();
+  }
+
+  public createDynamicsCompressor(): FakeCompressorNode {
+    return new FakeCompressorNode();
+  }
+
+  public createBuffer(channels: number, length: number, sampleRate: number): AudioBuffer {
+    const data = Array.from({ length: channels }, () => new Float32Array(length));
     return {
       duration: length / sampleRate,
       length,
-      numberOfChannels: 1,
+      numberOfChannels: channels,
       sampleRate,
-      getChannelData: () => data,
+      getChannelData: (c: number) => data[c],
     } as unknown as AudioBuffer;
   }
 }
@@ -337,7 +361,8 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     emitVisibility(false);
     await Promise.resolve();
     expect(ctx.resume).toHaveBeenCalledTimes(2);
-    expect(ctx.bufferSources.length).toBe(4); // 2 fresh wave sources after clean teardown
+    // 2 fresh looping wave sources after clean teardown (the hammer effect is a one-shot source)
+    expect(ctx.bufferSources.filter((s) => s.loop).length).toBe(4);
 
     sound.dispose();
     expect(ctx.close).toHaveBeenCalledTimes(1);
@@ -379,9 +404,186 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
       sound.playDemolish();
       sound.playUpgrade();
       sound.playAlert(true);
+      sound.playRoad();
+      sound.playShip();
+      sound.playSail();
+      sound.playSelect("smithy");
+      sound.toggleMusic();
+      sound.setMusicIntensity(0.8);
       sound.toggle();
       sound.toggle();
       sound.dispose();
     }).not.toThrow();
+  });
+
+  async function unlocked(): Promise<{ sound: SoundEngine; ctx: FakeAudioContext }> {
+    const sound = new SoundEngine();
+    sound.unlock();
+    await Promise.resolve();
+    return { sound, ctx: FakeAudioContext.instances[0]! };
+  }
+
+  /** Synthesized music and effect sources (the waves play the context-rate surf buffer). */
+  function rendered(ctx: FakeAudioContext): FakeBufferSourceNode[] {
+    return ctx.bufferSources.filter((s) => s.buffer !== null && s.buffer.sampleRate !== ctx.sampleRate);
+  }
+
+  /** Advances the audio clock and the timers together, like a real running context. */
+  function play(ctx: FakeAudioContext, ms: number): void {
+    for (let t = 0; t < ms; t += 200) {
+      ctx.currentTime += 0.2;
+      vi.advanceTimersByTime(200);
+    }
+  }
+
+  it("plays composed music after the waves settle: phrased melody, chords and sustained strings", async () => {
+    const { sound, ctx } = await unlocked();
+    expect(sound.musicEnabled).toBe(true);
+
+    vi.advanceTimersByTime(FIRST_MUSIC_DELAY_MS - 100);
+    expect(rendered(ctx).length).toBe(0);
+
+    play(ctx, 60_000);
+    const notes = rendered(ctx);
+    expect(notes.length).toBeGreaterThan(80);
+    // Many distinct pitches (melody and harmony), all resampled close to a rendered root.
+    const pitches = new Set(notes.map((n) => `${n.buffer!.length}@${n.playbackRate.value.toFixed(4)}`));
+    expect(pitches.size).toBeGreaterThan(10);
+    expect(notes.every((n) => n.playbackRate.value > 0.75 && n.playbackRate.value < 1.33)).toBe(true);
+    // Sustained flute or string notes loop a seamless region of their sample.
+    const held = notes.filter((n) => n.loop);
+    expect(held.length).toBeGreaterThan(0);
+    expect(held.every((n) => n.loopEnd > n.loopStart && n.loopStart > 0)).toBe(true);
+    // Notes are scheduled ahead on the audio clock, not fired late.
+    expect(notes.every((n) => n.startedAt >= 1)).toBe(true);
+    sound.dispose();
+  });
+
+  it("toggleMusic fades out only the music, persists the choice, and brings it back", async () => {
+    const { sound, ctx } = await unlocked();
+    play(ctx, FIRST_MUSIC_DELAY_MS + 3_000);
+    const music = rendered(ctx);
+    expect(music.length).toBeGreaterThan(0);
+
+    expect(sound.toggleMusic()).toBe(false);
+    expect(sound.musicEnabled).toBe(false);
+    expect(sound.enabled).toBe(true);
+    expect(storage.setItem).toHaveBeenCalledWith(MUSIC_STORAGE_KEY, "false");
+    expect(music.every((n) => n.stopped)).toBe(true);
+    // The waves keep rolling.
+    const waves = ctx.bufferSources.filter((s) => s.buffer?.sampleRate === ctx.sampleRate);
+    expect(waves.some((w) => !w.stopped)).toBe(true);
+
+    play(ctx, 60_000);
+    expect(rendered(ctx).length).toBe(music.length);
+
+    expect(sound.toggleMusic()).toBe(true);
+    expect(storage.setItem).toHaveBeenCalledWith(MUSIC_STORAGE_KEY, "true");
+    play(ctx, 2_000);
+    expect(rendered(ctx).length).toBeGreaterThan(music.length);
+    sound.dispose();
+  });
+
+  it("remembers music off across sessions while effects and waves still play", async () => {
+    storage.setItem(MUSIC_STORAGE_KEY, "false");
+    const { sound, ctx } = await unlocked();
+    expect(sound.musicEnabled).toBe(false);
+    expect(ctx.bufferSources.filter((s) => s.loop).length).toBe(2);
+
+    play(ctx, 60_000);
+    expect(rendered(ctx).length).toBe(0);
+
+    sound.playBuild();
+    expect(rendered(ctx).length).toBe(1);
+    sound.dispose();
+  });
+
+  it("master mute and a hidden tab stop the music at once; it returns when allowed again", async () => {
+    const { sound, ctx } = await unlocked();
+    play(ctx, FIRST_MUSIC_DELAY_MS + 3_000);
+    let music = rendered(ctx);
+    expect(music.length).toBeGreaterThan(0);
+
+    sound.enabled = false;
+    expect(music.every((n) => n.stopped && n.disconnected)).toBe(true);
+    play(ctx, 60_000);
+    expect(rendered(ctx).length).toBe(music.length);
+    expect(sound.musicEnabled).toBe(true);
+
+    sound.enabled = true;
+    await Promise.resolve();
+    play(ctx, 4_000);
+    music = rendered(ctx);
+    expect(music.length).toBeGreaterThan(0);
+
+    emitVisibility(true);
+    expect(music.every((n) => n.stopped && n.disconnected)).toBe(true);
+    play(ctx, 60_000);
+    expect(rendered(ctx).length).toBe(music.length);
+
+    emitVisibility(false);
+    await Promise.resolve();
+    play(ctx, 4_000);
+    expect(rendered(ctx).length).toBeGreaterThan(music.length);
+    sound.dispose();
+  });
+
+  it("rests in silence between pieces, then starts a new one", async () => {
+    const { sound, ctx } = await unlocked();
+    play(ctx, FIRST_MUSIC_DELAY_MS + 1_000);
+    // Jump past the end of any piece; the remaining notes are skipped, not crammed in.
+    ctx.currentTime += 1_000;
+    vi.advanceTimersByTime(200);
+    const before = rendered(ctx).length;
+
+    play(ctx, 13_000);
+    expect(rendered(ctx).length).toBe(before);
+    play(ctx, 28_000);
+    expect(rendered(ctx).length).toBeGreaterThan(before);
+    sound.dispose();
+  });
+
+  it("plays road, ship, sail and contextual building sounds only once unlocked", async () => {
+    const early = new SoundEngine();
+    early.playRoad();
+    early.playShip();
+    early.playSail();
+    early.playSelect("smithy");
+    expect(FakeAudioContext.instances.length).toBe(0);
+    early.dispose();
+
+    const { sound, ctx } = await unlocked();
+    // Dragging a road: rapid calls become a short, staggered cascade of stones.
+    for (let i = 0; i < 10; i++) sound.playRoad();
+    const stones = rendered(ctx);
+    expect(stones.length).toBeGreaterThanOrEqual(4);
+    expect(stones.length).toBeLessThanOrEqual(6);
+    const starts = stones.map((s) => s.startedAt);
+    expect(starts.every((t, i) => i === 0 || t > starts[i - 1]!)).toBe(true);
+    expect(starts[starts.length - 1]! - ctx.currentTime).toBeLessThanOrEqual(0.3);
+
+    const count = rendered(ctx).length;
+    sound.playShip();
+    sound.playSail();
+    sound.playSelect("smithy");
+    sound.playSelect("fishery");
+    sound.playSelect("not-a-building");
+    const added = rendered(ctx).slice(count);
+    expect(added.length).toBe(5);
+    // Each context has its own recording: different lengths of rendered sound.
+    expect(new Set(added.map((s) => s.buffer!.length)).size).toBe(5);
+    sound.dispose();
+  });
+
+  it("unlocks from a live user gesture when a select sound is the first input", () => {
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: { userActivation: { isActive: true } },
+    });
+    const sound = new SoundEngine();
+    sound.playSelect("tavern");
+    expect(FakeAudioContext.instances.length).toBe(1);
+    expect(rendered(FakeAudioContext.instances[0]!).length).toBe(1);
+    sound.dispose();
   });
 });

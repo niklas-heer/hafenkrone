@@ -1,15 +1,48 @@
 /**
- * Synthesized UI sounds and a quiet coastal ambience (lapping waves, distant gulls) via
- * Web Audio. Needs no audio assets, starts only after a user gesture, remembers the mute
- * preference, and stops everything while muted or while the page is hidden.
+ * Hafenkrone's sound: original synthesized music, layered tactile sound effects and a
+ * quiet coastal ambience (lapping waves, distant gulls) via Web Audio. Needs no audio
+ * assets: instruments and effects are rendered from code on first use and replayed
+ * from memory. Starts only after a user gesture, remembers the sound and music
+ * preferences, and stops everything while muted or while the page is hidden.
  */
 
+import { Rng } from "./dsp.ts";
+import { INSTRUMENTS, INSTRUMENT_MIX, renderReverbImpulse, sampleFor, type InstrumentName, type RenderedSample } from "./instruments.ts";
+import { composePiece, nextTheme, type NoteEvent, type Piece, type ThemeId } from "./music.ts";
+import { SFX_NAMES, SFX_SAMPLE_RATE, renderSfx, selectSfxFor, type SfxName } from "./sfx.ts";
+
 export const SOUND_STORAGE_KEY = "hafenkrone.sound.enabled.v1";
+export const MUSIC_STORAGE_KEY = "hafenkrone.music.enabled.v1";
+
+/** Waves set the mood first; the music joins a few seconds later. */
+export const FIRST_MUSIC_DELAY_MS = 4_000;
+const RESUME_MUSIC_DELAY_MS = 2_500;
+const MUSIC_TOGGLE_DELAY_MS = 1_000;
+const MUSIC_TICK_MS = 200;
+const MUSIC_LOOKAHEAD = 0.8;
+/** Silence between pieces, so the score breathes and never becomes wallpaper. */
+const REST_MIN_MS = 14_000;
+const REST_MAX_MS = 38_000;
+
+const MASTER_LEVEL = 0.9;
+export const MUSIC_LEVEL = 0.5;
+const SFX_LEVEL = 0.95;
+/** Frequent effects cycle through a few renders; rare, long ones keep one (tuning still varies). */
+function sfxVariants(name: SfxName): number {
+  if (name === "tap" || name === "build" || name === "road" || name === "coin" || name === "demolish") return 3;
+  return name.startsWith("select_") ? 2 : 1;
+}
+/** Pause between background renders, so preparing sounds never stalls a frame for long. */
+const WARM_STEP_MS = 120;
+/** Everyday effects render first; the music's instruments follow in the order the score needs them. */
+const WARM_FIRST: SfxName[] = ["tap", "build", "road", "coin", "demolish"];
+
 
 /** Nodes that play together and are stopped and disconnected together. */
 interface Voice {
   sources: AudioScheduledSourceNode[];
   nodes: AudioNode[];
+  music: boolean;
 }
 
 interface WaveLayer {
@@ -24,23 +57,30 @@ interface WaveLayer {
   offset: number;
 }
 
+interface MusicState {
+  piece: Piece;
+  /** Context time at which the piece's time zero falls. */
+  start: number;
+  index: number;
+}
+
 // A slow rolling surf and a softer lapping layer on coprime cycles (~9.5 s and ~5.8 s).
 const WAVE_LAYERS: WaveLayer[] = [
   { rate: 0.92, filter: "lowpass", freq: 300, q: 0.65, level: 0.036, lfoHz: 0.105, sweep: 135, swell: 0.018, offset: 0 },
   { rate: 1.08, filter: "bandpass", freq: 680, q: 1.15, level: 0.012, lfoHz: 0.173, sweep: 175, swell: 0.007, offset: 1.75 },
 ];
 
-function readEnabled(): boolean {
+function readFlag(key: string): boolean {
   try {
-    return localStorage.getItem(SOUND_STORAGE_KEY) !== "false";
+    return localStorage.getItem(key) !== "false";
   } catch {
-    return true; // Storage can be blocked (private browsing); default to sound on.
+    return true; // Storage can be blocked (private browsing); default to on.
   }
 }
 
-function writeEnabled(enabled: boolean): void {
+function writeFlag(key: string, enabled: boolean): void {
   try {
-    localStorage.setItem(SOUND_STORAGE_KEY, String(enabled));
+    localStorage.setItem(key, String(enabled));
   } catch {
     // Storage can be blocked or full; the preference then lasts only for this session.
   }
@@ -81,14 +121,34 @@ function createSurfNoise(ctx: BaseAudioContext): AudioBuffer {
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private ambienceBus: GainNode | null = null;
+  private sfxBus: GainNode | null = null;
+  private musicBus: GainNode | null = null;
+  private duck: GainNode | null = null;
+  private readonly channels = new Map<InstrumentName, AudioNode>();
   private surfNoise: AudioBuffer | null = null;
   private ambience: Voice | null = null;
   private readonly voices = new Set<Voice>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
 
-  private _enabled = readEnabled();
+  private readonly samples = new Map<string, { sample: RenderedSample; buffer: AudioBuffer }>();
+  private readonly sfxBuffers = new Map<string, AudioBuffer>();
+  private readonly sfxCounts = new Map<SfxName, number>();
+
+  private _enabled = readFlag(SOUND_STORAGE_KEY);
+  private _musicEnabled = readFlag(MUSIC_STORAGE_KEY);
   private unlocked = false;
   private disposed = false;
+  private broken = false;
+
+  private music: MusicState | null = null;
+  private musicTimer: ReturnType<typeof setTimeout> | null = null;
+  private musicPlayedOnce = false;
+  private intensity = 0.5;
+  private lastTheme: ThemeId | null = null;
+  private readonly musicRng = new Rng(Math.floor(Math.random() * 2 ** 31));
+  private nextRoadAt = 0;
+  private warmQueue: string[] | null = null;
+  private warmTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly onVisibilityChange = (): void => {
     if (document.hidden) this.halt();
@@ -102,15 +162,29 @@ export class SoundEngine {
     window.addEventListener("pagehide", this.onPageHide);
   }
 
+  /** Master sound switch: music, effects and ambience. */
   public get enabled(): boolean {
     return this._enabled;
   }
 
   public set enabled(value: boolean) {
     this._enabled = value;
-    writeEnabled(value);
+    writeFlag(SOUND_STORAGE_KEY, value);
     if (value) this.resume();
     else this.halt();
+  }
+
+  /** Music only; it plays when both this and the master switch are on. */
+  public get musicEnabled(): boolean {
+    return this._musicEnabled;
+  }
+
+  public set musicEnabled(value: boolean) {
+    if (value === this._musicEnabled) return;
+    this._musicEnabled = value;
+    writeFlag(MUSIC_STORAGE_KEY, value);
+    if (value) this.startMusicSoon(MUSIC_TOGGLE_DELAY_MS);
+    else this.stopMusic(true);
   }
 
   /** Call from a user gesture; browsers only allow audio to start there. */
@@ -128,45 +202,83 @@ export class SoundEngine {
     return this._enabled;
   }
 
+  public toggleMusic(): boolean {
+    this.unlockFromGesture();
+    this.musicEnabled = !this._musicEnabled;
+    return this._musicEnabled;
+  }
+
+  /**
+   * How lively the island is, from 0 (a quiet start) to 1 (a bustling town). Shapes
+   * the arrangement of the next piece: fuller accompaniment, drums, a wider dynamic arc.
+   */
+  public setMusicIntensity(level: number): void {
+    this.intensity = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0.5;
+  }
+
   public playTap(): void {
     this.unlockFromGesture();
-    this.tone(420, 0.045, "triangle", 0.05, 320);
+    this.sfx("tap");
   }
 
   public playBuild(): void {
-    // Warm wooden hammer: two quick pulses.
     this.unlockFromGesture();
-    this.tone(185, 0.09, "triangle", 0.14, 95);
-    this.later(55, () => this.tone(260, 0.07, "sine", 0.09, 140));
+    this.sfx("build");
+  }
+
+  /**
+   * Cobblestones settling. Rapid calls (dragging out a road) queue as a short
+   * cascade of stones instead of piling up on top of each other.
+   */
+  public playRoad(): void {
+    this.unlockFromGesture();
+    const ctx = this.canPlay() ? this.context() : null;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const at = Math.max(now, this.nextRoadAt);
+    if (at - now > 0.3) return;
+    this.nextRoadAt = at + 0.065;
+    this.sfx("road", { at, gain: at > now ? 0.75 : 1 });
   }
 
   public playDemolish(): void {
     this.unlockFromGesture();
-    this.tone(150, 0.14, "sawtooth", 0.06, 65);
+    this.sfx("demolish");
   }
 
   public playCoin(): void {
     this.unlockFromGesture();
-    this.tone(880, 0.08, "sine", 0.08, 1020);
-    this.later(60, () => this.tone(1320, 0.12, "sine", 0.07, 1320));
+    this.sfx("coin");
+  }
+
+  /** A merchant ship docking: ship's bell, the hull against the quay, ropes taking the strain. */
+  public playShip(): void {
+    this.unlockFromGesture();
+    this.sfx("ship");
+  }
+
+  /** Setting sail on a voyage: canvas filling, rigging, and a rising lute and flute. */
+  public playSail(): void {
+    this.unlockFromGesture();
+    this.sfx("sail");
+    this.duckMusic(2.2);
+  }
+
+  /** A short contextual sound for a selected building type, e.g. "smithy" or "fishery". */
+  public playSelect(type: string): void {
+    this.unlockFromGesture();
+    this.sfx(selectSfxFor(type));
   }
 
   // Upgrade and alert sounds come from simulation notices, never from a gesture,
   // so they play only once audio is already unlocked.
   public playUpgrade(): void {
-    const chime = (freq: number) => () => this.tone(freq, 0.24, "triangle", 0.09, freq);
-    chime(523.25)();
-    this.later(90, chime(659.25));
-    this.later(180, chime(783.99));
+    this.sfx("upgrade");
+    this.duckMusic(2);
   }
 
   public playAlert(isDanger: boolean): void {
-    if (!isDanger) {
-      this.tone(659.25, 0.18, "sine", 0.07, 659.25);
-      return;
-    }
-    this.tone(587.33, 0.18, "triangle", 0.11, 520);
-    this.later(140, () => this.tone(440, 0.24, "triangle", 0.1, 415));
+    this.sfx(isDanger ? "danger" : "alert");
   }
 
   public dispose(): void {
@@ -178,37 +290,128 @@ export class SoundEngine {
     window.removeEventListener("pagehide", this.onPageHide);
     void this.ctx?.close().catch(() => {});
     this.ctx = null;
+    this.samples.clear();
+    this.sfxBuffers.clear();
+    this.channels.clear();
   }
 
   private canPlay(): boolean {
     return this._enabled && this.unlocked && !document.hidden;
   }
 
+  private musicAllowed(): boolean {
+    return this._musicEnabled && this.canPlay();
+  }
+
   private unlockFromGesture(): void {
     if (!this.unlocked && navigator.userActivation?.isActive) this.unlock();
   }
 
-  /** Returns the audio context, creating it on first use; null if the browser refuses. */
+  /** Returns the audio context, creating it and the mixing graph on first use; null if the browser refuses. */
   private context(): AudioContext | null {
     if (this.ctx) return this.ctx;
+    if (this.broken) return null;
+    let ctx: AudioContext;
     try {
-      this.ctx = new window.AudioContext();
+      ctx = new window.AudioContext();
     } catch {
+      this.broken = true;
       return null; // Audio is optional; the game keeps running silently.
     }
-    this.ambienceBus = this.ctx.createGain();
-    this.ambienceBus.connect(this.ctx.destination);
-    return this.ctx;
+    try {
+      this.buildGraph(ctx);
+    } catch {
+      this.broken = true;
+      void ctx.close().catch(() => {});
+      return null;
+    }
+    this.ctx = ctx;
+    return ctx;
   }
 
-  /** Resumes playback and starts the coastal ambience if sound is allowed right now. */
+  /**
+   * master -> gentle compressor -> speakers. Ambience, effects and music (through a
+   * ducking stage) feed the master; music and effects also share a warm hall reverb.
+   */
+  private buildGraph(ctx: AudioContext): void {
+    const master = ctx.createGain();
+    master.gain.value = MASTER_LEVEL;
+    if (typeof ctx.createDynamicsCompressor === "function") {
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -14;
+      comp.knee.value = 12;
+      comp.ratio.value = 3;
+      comp.attack.value = 0.01;
+      comp.release.value = 0.25;
+      master.connect(comp);
+      comp.connect(ctx.destination);
+    } else {
+      master.connect(ctx.destination);
+    }
+
+    const ambience = ctx.createGain();
+    ambience.connect(master);
+    const sfx = ctx.createGain();
+    sfx.gain.value = SFX_LEVEL;
+    sfx.connect(master);
+    const duck = ctx.createGain();
+    duck.connect(master);
+    const music = ctx.createGain();
+    music.gain.value = 0;
+    music.connect(duck);
+
+    if (typeof ctx.createConvolver === "function") {
+      const reverb = ctx.createConvolver();
+      const [left, right] = renderReverbImpulse(ctx.sampleRate, 1.9, 7);
+      const ir = ctx.createBuffer(2, left.length, ctx.sampleRate);
+      ir.getChannelData(0).set(left);
+      ir.getChannelData(1).set(right);
+      reverb.buffer = ir;
+      const wet = ctx.createGain();
+      wet.gain.value = 0.55;
+      reverb.connect(wet);
+      wet.connect(master);
+      const musicSend = ctx.createGain();
+      musicSend.gain.value = 0.55;
+      music.connect(musicSend);
+      musicSend.connect(reverb);
+      const sfxSend = ctx.createGain();
+      sfxSend.gain.value = 0.14;
+      sfx.connect(sfxSend);
+      sfxSend.connect(reverb);
+    }
+
+    for (const [name, channel] of Object.entries(INSTRUMENT_MIX) as [InstrumentName, (typeof INSTRUMENT_MIX)[InstrumentName]][]) {
+      const gain = ctx.createGain();
+      gain.gain.value = channel.level;
+      if (typeof ctx.createStereoPanner === "function") {
+        const pan = ctx.createStereoPanner();
+        pan.pan.value = channel.pan;
+        gain.connect(pan);
+        pan.connect(music);
+      } else {
+        gain.connect(music);
+      }
+      this.channels.set(name, gain);
+    }
+
+    this.ambienceBus = ambience;
+    this.sfxBus = sfx;
+    this.musicBus = music;
+    this.duck = duck;
+  }
+
+  /** Resumes playback and starts the coastal ambience and music if sound is allowed right now. */
   private resume(): void {
     const ctx = this.canPlay() ? this.context() : null;
     if (!ctx) return;
     if (ctx.state !== "running") void ctx.resume().catch(() => {});
-    if (this.ambience) return;
-    this.startAmbience(ctx);
-    this.scheduleGull(8_000 + Math.random() * 7_000);
+    if (!this.ambience) {
+      this.startAmbience(ctx);
+      this.scheduleGull(8_000 + Math.random() * 7_000);
+    }
+    this.startMusicSoon(this.musicPlayedOnce ? RESUME_MUSIC_DELAY_MS : FIRST_MUSIC_DELAY_MS);
+    this.warm();
   }
 
   /** Stops every sound and pending timer and suspends the context. */
@@ -217,57 +420,274 @@ export class SoundEngine {
     this.timers.clear();
     for (const voice of this.voices) this.release(voice);
     this.ambience = null;
+    this.music = null;
+    this.musicTimer = null;
+    this.warmTimer = null;
     if (this.ctx?.state === "running") void this.ctx.suspend().catch(() => {});
   }
 
-  private later(delayMs: number, fn: () => void): void {
-    if (!this.canPlay()) return;
+  private later(delayMs: number, fn: () => void): ReturnType<typeof setTimeout> | null {
+    if (!this.canPlay()) return null;
     const id = setTimeout(() => {
       this.timers.delete(id);
       if (this.canPlay()) fn();
     }, delayMs);
     this.timers.add(id);
+    return id;
   }
 
-  private play(sources: AudioScheduledSourceNode[], nodes: AudioNode[], seconds: number): void {
-    const voice: Voice = { sources, nodes };
-    const now = this.ctx!.currentTime;
+  private cancel(id: ReturnType<typeof setTimeout> | null): void {
+    if (id === null) return;
+    clearTimeout(id);
+    this.timers.delete(id);
+  }
+
+  private play(sources: AudioScheduledSourceNode[], nodes: AudioNode[], startAt: number, stopAt: number, music = false): void {
+    const voice: Voice = { sources, nodes, music };
     this.voices.add(voice);
     for (const source of sources) {
-      source.start(now);
-      source.stop(now + seconds);
+      source.start(startAt);
+      source.stop(stopAt);
     }
     sources[0]!.onended = () => this.release(voice);
   }
 
   private release(voice: Voice): void {
     if (!this.voices.delete(voice)) return;
-    for (const source of voice.sources) source.stop();
+    for (const source of voice.sources) {
+      try {
+        source.stop();
+      } catch {
+        // Older Safari throws when a source is stopped twice; it is silent either way.
+      }
+    }
     for (const node of voice.nodes) node.disconnect();
   }
 
-  private tone(from: number, seconds: number, type: OscillatorType, volume: number, to: number): void {
-    const ctx = this.canPlay() ? this.context() : null;
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = type;
-    osc.frequency.setValueAtTime(from, now);
-    osc.frequency.exponentialRampToValueAtTime(to, now + seconds);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(volume, now + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + seconds);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    this.play([osc], [osc, gain], seconds + 0.02);
+  private toBuffer(ctx: AudioContext, data: Float32Array, sampleRate: number): AudioBuffer {
+    const buffer = ctx.createBuffer(1, data.length, sampleRate);
+    buffer.getChannelData(0).set(data);
+    return buffer;
   }
+
+  // ----- Sound effects -----------------------------------------------------------
+
+  private sfxVariant(ctx: AudioContext, name: SfxName, variant: number): AudioBuffer {
+    const key = `${name}:${variant}`;
+    let buffer = this.sfxBuffers.get(key);
+    if (!buffer) {
+      buffer = this.toBuffer(ctx, renderSfx(name, SFX_SAMPLE_RATE, variant + 1), SFX_SAMPLE_RATE);
+      this.sfxBuffers.set(key, buffer);
+    }
+    return buffer;
+  }
+
+  /** Cycles through a few rendered variants so repeated effects never sound identical. */
+  private sfxBuffer(ctx: AudioContext, name: SfxName): AudioBuffer {
+    const count = this.sfxCounts.get(name) ?? 0;
+    this.sfxCounts.set(name, count + 1);
+    return this.sfxVariant(ctx, name, count % sfxVariants(name));
+  }
+
+  /**
+   * Renders instruments and effects in the background after unlock, one small piece
+   * per step, so the first note of a piece or the first celebration never hitches.
+   */
+  private warm(): void {
+    if (this.warmTimer !== null || this.warmQueue?.length === 0) return;
+    if (this.warmQueue === null) {
+      const notes = (Object.keys(INSTRUMENTS) as InstrumentName[]).flatMap((name) =>
+        INSTRUMENTS[name].roots.map((root) => `note:${name}:${root}`),
+      );
+      const effects = [...WARM_FIRST, ...SFX_NAMES.filter((n) => !WARM_FIRST.includes(n))].map((n) => `sfx:${n}`);
+      this.warmQueue = [...effects.slice(0, WARM_FIRST.length), ...notes, ...effects.slice(WARM_FIRST.length)];
+    }
+    const step = (): void => {
+      this.warmTimer = null;
+      const ctx = this.ctx;
+      const key = this.warmQueue?.shift();
+      if (!ctx || !key) return;
+      const [kind, name, root] = key.split(":") as [string, string, string];
+      if (kind === "note") this.sampleByKey(ctx, `${name}:${root}`);
+      else this.sfxVariant(ctx, name as SfxName, 0);
+      this.warmTimer = this.later(WARM_STEP_MS, step);
+    };
+    this.warmTimer = this.later(WARM_STEP_MS, step);
+  }
+
+  private sfx(name: SfxName, opts: { at?: number; gain?: number } = {}): void {
+    const ctx = this.canPlay() ? this.context() : null;
+    if (!ctx || !this.sfxBus) return;
+    const buffer = this.sfxBuffer(ctx, name);
+    const start = Math.max(ctx.currentTime, opts.at ?? 0);
+    // A slight random tuning keeps repeated effects from sounding mechanical.
+    const rate = 1 + (Math.random() * 2 - 1) * 0.025;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = rate;
+    const gain = ctx.createGain();
+    gain.gain.value = opts.gain ?? 1;
+    source.connect(gain);
+    gain.connect(this.sfxBus);
+    this.play([source], [source, gain], start, start + buffer.duration / rate + 0.05);
+  }
+
+  /** Lowers the music briefly so a celebration sound can be heard clearly. */
+  private duckMusic(seconds: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.duck || !this.canPlay()) return;
+    const now = ctx.currentTime;
+    const g = this.duck.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.linearRampToValueAtTime(0.45, now + 0.12);
+    g.setValueAtTime(0.45, now + seconds * 0.6);
+    g.linearRampToValueAtTime(1, now + seconds + 0.8);
+  }
+
+  // ----- Music -------------------------------------------------------------------
+
+  private startMusicSoon(delayMs: number): void {
+    if (!this.musicAllowed() || this.music || this.musicTimer !== null) return;
+    this.musicTimer = this.later(delayMs, () => {
+      this.musicTimer = null;
+      this.beginPiece();
+    });
+  }
+
+  private stopMusic(fade: boolean): void {
+    this.cancel(this.musicTimer);
+    this.musicTimer = null;
+    this.music = null;
+    const ctx = this.ctx;
+    const bus = this.musicBus;
+    const stopAt = ctx ? ctx.currentTime + (fade ? 0.4 : 0) : 0;
+    if (ctx && bus && fade) {
+      bus.gain.cancelScheduledValues(ctx.currentTime);
+      bus.gain.setValueAtTime(bus.gain.value, ctx.currentTime);
+      bus.gain.linearRampToValueAtTime(0, stopAt);
+    }
+    for (const voice of this.voices) {
+      if (!voice.music) continue;
+      if (!fade || !ctx) {
+        this.release(voice);
+        continue;
+      }
+      for (const source of voice.sources) {
+        try {
+          source.stop(stopAt);
+        } catch {
+          this.release(voice);
+        }
+      }
+    }
+  }
+
+  private beginPiece(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.musicBus || !this.musicAllowed() || this.music) return;
+    const theme = nextTheme(this.lastTheme, this.musicRng);
+    this.lastTheme = theme;
+    const piece = composePiece(theme, Math.floor(this.musicRng.next() * 2 ** 31), this.intensity);
+    // Render what the opening needs now if background warming has not reached it yet.
+    for (const e of piece.events) {
+      if (e.time > 3) break;
+      this.sample(ctx, e);
+    }
+    const now = ctx.currentTime;
+    this.music = { piece, start: now + 0.3, index: 0 };
+    this.musicPlayedOnce = true;
+    const g = this.musicBus.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(0.0001, now);
+    g.linearRampToValueAtTime(MUSIC_LEVEL, now + 1.2);
+    this.musicTick();
+  }
+
+  private musicTick(): void {
+    this.musicTimer = null;
+    const ctx = this.ctx;
+    const state = this.music;
+    if (!ctx || !state || !this.musicAllowed()) return;
+    if (ctx.state === "running") {
+      const now = ctx.currentTime;
+      const events = state.piece.events;
+      while (state.index < events.length && state.start + events[state.index]!.time < now + MUSIC_LOOKAHEAD) {
+        const event = events[state.index]!;
+        const when = state.start + event.time;
+        if (when >= now - 0.03) this.playNote(ctx, event, Math.max(when, now));
+        state.index++;
+      }
+      if (state.index >= events.length && now >= state.start + state.piece.duration) {
+        this.music = null;
+        this.startMusicSoon(REST_MIN_MS + this.musicRng.next() * (REST_MAX_MS - REST_MIN_MS));
+        return;
+      }
+    }
+    this.musicTimer = this.later(MUSIC_TICK_MS, () => this.musicTick());
+  }
+
+  private sampleKey(event: NoteEvent): string {
+    return `${event.instrument}:${sampleFor(event.instrument, event.midi).root}`;
+  }
+
+  private sampleByKey(ctx: AudioContext, key: string): { sample: RenderedSample; buffer: AudioBuffer } {
+    let entry = this.samples.get(key);
+    if (!entry) {
+      const [instrument, root] = key.split(":") as [InstrumentName, string];
+      const spec = INSTRUMENTS[instrument];
+      const sample = spec.render(Number(root), spec.sampleRate, 1);
+      entry = { sample, buffer: this.toBuffer(ctx, sample.data, sample.sampleRate) };
+      this.samples.set(key, entry);
+    }
+    return entry;
+  }
+
+  private sample(ctx: AudioContext, event: NoteEvent): { sample: RenderedSample; buffer: AudioBuffer } {
+    return this.sampleByKey(ctx, this.sampleKey(event));
+  }
+
+  private playNote(ctx: AudioContext, event: NoteEvent, when: number): void {
+    const channel = this.channels.get(event.instrument);
+    if (!channel) return;
+    const spec = INSTRUMENTS[event.instrument];
+    const { rate } = sampleFor(event.instrument, event.midi);
+    const { sample, buffer } = this.sample(ctx, event);
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = rate;
+    if (sample.loopStart !== undefined && sample.loopEnd !== undefined) {
+      source.loop = true;
+      source.loopStart = sample.loopStart;
+      source.loopEnd = sample.loopEnd;
+    }
+
+    const level = event.velocity ** 1.4;
+    const attack = INSTRUMENT_MIX[event.instrument].attack;
+    const held = Math.max(event.duration, attack + 0.01);
+    const naturalEnd = source.loop ? Infinity : buffer.duration / rate;
+    const end = Math.min(held + spec.release, naturalEnd);
+    const gain = ctx.createGain();
+    const g = gain.gain;
+    g.setValueAtTime(0, when);
+    g.linearRampToValueAtTime(level, when + attack);
+    if (held < end) {
+      g.setValueAtTime(level, when + held);
+      g.linearRampToValueAtTime(0.0001, when + end);
+    }
+    source.connect(gain);
+    gain.connect(channel);
+    this.play([source], [source, gain], when, when + end + 0.02, true);
+  }
+
+  // ----- Ambience ----------------------------------------------------------------
 
   private startAmbience(ctx: AudioContext): void {
     const bus = this.ambienceBus!;
     const now = ctx.currentTime;
     this.surfNoise ??= createSurfNoise(ctx);
-    const voice: Voice = { sources: [], nodes: [] };
+    const voice: Voice = { sources: [], nodes: [], music: false };
 
     for (const layer of WAVE_LAYERS) {
       const source = ctx.createBufferSource();
@@ -359,6 +779,6 @@ export class SoundEngine {
     filter.connect(gain);
     gain.connect(panner);
     panner.connect(this.ambienceBus!);
-    this.play([osc, vibrato], [osc, vibrato, depth, filter, gain, panner], seconds + 0.03);
+    this.play([osc, vibrato], [osc, vibrato, depth, filter, gain, panner], now, now + seconds + 0.03);
   }
 }
