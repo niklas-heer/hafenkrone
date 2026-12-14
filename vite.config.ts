@@ -80,6 +80,9 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // CPU-heavy terrain, geometry, audio and route tests share the machine with the build.
+    minWorkers: 1,
+    maxWorkers: 4,
     include: ["src/**/*.test.ts", "worker/**/*.test.ts"],
   },
 });
