@@ -450,7 +450,7 @@ export const DE = {
     orderText: (amount: number, good: string, gold: string) =>
       `${amount} ${good} gegen ${gold} Taler`,
     orderDeliver: "Lieferung übergeben",
-    orderFulfilled: "Für diesen Besuch erledigt. Beim nächsten Anlegen gibt es einen neuen Auftrag.",
+    orderFulfilled: "Lieferung bezahlt. Beim nächsten Anlegen gibt es einen neuen Auftrag.",
     orderNeedMore: (missing: number, good: string) => `Es fehlen ${missing} ${good}.`,
     orderWaitDock: "Liefern kannst du, sobald das Schiff am Kontor liegt.",
     orderNone: "Der Händler bringt bei seinem nächsten Besuch einen Auftrag mit.",
@@ -539,7 +539,6 @@ export const DE = {
       not_enough_goods: "Nicht genügend Waren vorhanden.",
       storage_full: "Dein Lager ist voll. Baue einen weiteren Marktplatz.",
     } as Record<string, string>,
-    orderDelivered: "Lieferung übergeben. Der Händler zahlt bar.",
     orderFailed: "Der Auftrag kann gerade nicht erfüllt werden.",
     paused: "Pausiert",
     resumed: "Weiter geht's",

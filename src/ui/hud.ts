@@ -199,7 +199,8 @@ export class HudController {
     const ui: ModalUiState = { bookTab: this.bookTab, confirmNewIsland: this.confirmNewIsland };
 
     this.patch("top", renderTopBar(state, econ, view.soundEnabled));
-    this.patch("toast", renderToast(view.toast));
+    const showToast = view.activeModal !== "celebration" || view.toast?.tone === "error";
+    this.patch("toast", showToast ? renderToast(view.toast) : "");
     if (!view.selectedTool) this.expandedDuringPlacement = false;
     this.patch("goal", renderGoalCard(state, view.selectedTool ? !this.expandedDuringPlacement : this.goalCollapsed));
     this.patch("notices", renderNotices(state));

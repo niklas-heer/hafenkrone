@@ -321,7 +321,6 @@ const hud = new HudController(hudRoot, {
       // Credit a completed harbor goal now, even though time rests while the dialog is open.
       advanceHarborCharter(state);
       sound.playCoin();
-      showToast(DE.toasts.orderDelivered, "success");
       persist();
     } else {
       showToast(DE.toasts.orderFailed, "error");
