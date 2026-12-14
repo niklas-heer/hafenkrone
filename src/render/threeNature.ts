@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { BUILDING_DEFS } from "../engine/buildings.ts";
 import type { GameState } from "../engine/types.ts";
-import { hash2D, LAND_ELEVATION, smoothNoise2D } from "./threeTerrain.ts";
+import { hash2D, sculptedSurfaceY, smoothNoise2D } from "./threeTerrain.ts";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
+import { buildWoodlandForest } from "./threeWoodland.ts";
 
 export interface NatureLayer {
   group: THREE.Group;
@@ -20,53 +21,44 @@ export interface InstancedForestLayer {
   group: THREE.Group;
   canopyGroup: THREE.Group;
   treeCount: number;
-  setPlanningMode: (active:boolean)=>void;
-}
-
-// Layered, drooping boughs. Each irregular skirt is shared by every pine.
-function pineWhorl(radius: number, height: number, bottom: number, seed: number) {
-  const geo = new THREE.CylinderGeometry(0.018, radius, height, 24, 3);
-  const pos = geo.getAttribute("position");
-  for (let i=0;i<pos.count;i++) {
-    const x=pos.getX(i), z=pos.getZ(i), t=0.5-pos.getY(i)/height;
-    const a=Math.atan2(z,x);
-    const branch=Math.cos(a*8+seed+t*1.5);
-    const wave=0.78+0.12*branch+0.1*Math.sin(a*5+seed)+0.04*Math.sin(a*3+seed*3);
-    const r=(1-t*0.52)+t*0.62*wave+0.19*t*branch;
-    const drape=t*t*(0.16-branch*0.12+Math.sin(3*a)*0.07);
-    pos.setXYZ(i,x*r,bottom+height*(1-t+drape),z*r);
-  }
-  geo.computeVertexNormals();
-  return geo;
-}
-
-// The same displacement at seams keeps leaf clusters closed under sunlight.
-function oakCrown(radius:number, x:number,y:number,z:number, seed:number) {
-  const geo=new THREE.IcosahedronGeometry(1,2);
-  const pos=geo.getAttribute("position");
-  for(let i=0;i<pos.count;i++){
-    const u=pos.getX(i), v=pos.getY(i), w=pos.getZ(i);
-    const r=radius*(1+0.13*Math.sin(u*8+seed)*Math.cos(6*w)+0.085*Math.cos(8*v+3*w)+0.07*Math.sin(10*w+4*v));
-    pos.setXYZ(i,x+u*r*1.09,y+v*r*0.86,z+w*r);
-  }
-  geo.computeVertexNormals();
-  return geo;
+  setPlanningMode: (active: boolean) => void;
 }
 
 const DUMMY = new THREE.Object3D();
 const COLOR = new THREE.Color();
 
-export function sculptedSurfaceY(rawH: number): number {
-  return rawH > 0.36 ? LAND_ELEVATION + Math.max(0, rawH - LAND_ELEVATION) * 0.45 : rawH;
-}
+export { sculptedSurfaceY };
 
-/** Fast deterministic FNV-1a hash of unoccupied forest tile positions & variants. */
+/** Fast deterministic FNV-1a hash of unoccupied forest tile positions, variants, and adjacent built edges. */
 export function computeForestHash(state: GameState): number {
   let h = (2166136261 ^ state.seed) >>> 0;
   for (let i = 0; i < state.tiles.length; i++) {
     const t = state.tiles[i]!;
     if (t.terrain === "forest" && t.buildingId === null) {
       h = Math.imul(h ^ (i * 31 + t.variant + 1), 16777619) >>> 0;
+    }
+  }
+  const mw = state.mapWidth;
+  const mh = state.mapHeight;
+  for (let i = 0; i < state.buildings.length; i++) {
+    const b = state.buildings[i]!;
+    const fp = BUILDING_DEFS[b.type].footprint;
+    const x0 = Math.max(0, b.x - 1);
+    const x1 = Math.min(mw - 1, b.x + fp);
+    const y0 = Math.max(0, b.y - 1);
+    const y1 = Math.min(mh - 1, b.y + fp);
+    let nearForest = false;
+    for (let ty = y0; ty <= y1 && !nearForest; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        const tile = state.tiles[ty * mw + tx];
+        if (tile && tile.terrain === "forest" && tile.buildingId === null) {
+          nearForest = true;
+          break;
+        }
+      }
+    }
+    if (nearForest) {
+      h = Math.imul(h ^ ((b.x << 12) ^ (b.y << 4) ^ fp ^ 0x5a5), 16777619) >>> 0;
     }
   }
   return h;
@@ -102,225 +94,44 @@ function createGrassTuftGeometry(): THREE.BufferGeometry {
     { angle: 4.15, lean: 0.075, h: 0.22, w: 0.04, ox: -0.025, oz: 0.025 },
   ];
 
-  let base = 0;
-  for (const b of blades) {
-    const ca = Math.cos(b.angle);
-    const sa = Math.sin(b.angle);
-    const lx = -sa * b.w;
-    const lz = ca * b.w;
-    const tipX = b.ox + ca * b.lean;
-    const tipZ = b.oz + sa * b.lean;
-
-    positions.push(
-      b.ox - lx,
-      0,
-      b.oz - lz,
-      b.ox + lx,
-      0,
-      b.oz + lz,
-      tipX,
-      b.h,
-      tipZ,
-    );
-    // Point normal mostly upward for soft sunlit meadow shading
-    for (let k = 0; k < 3; k++) {
-      normals.push(ca * 0.2, 0.96, sa * 0.2);
+  const colors: number[] = [];
+  for (const { angle, lean, h, w, ox, oz } of blades) {
+    const ca = Math.cos(angle);
+    const sa = Math.sin(angle);
+    const base = positions.length / 3;
+    // Arch the blade outward and lighten its tip. Both sides share the same
+    // upward normals so a turn of the camera never flips the grass into shade.
+    for (const t of [0, 0.6, 1]) {
+      const bend = lean * t * t * 1.52;
+      for (const side of t === 1 ? [0] : [-1, 1]) {
+        const offset = w * (0.8 - 0.45 * t) * side;
+        positions.push(ox + ca * bend - sa * offset, h * t, oz + sa * bend + ca * offset);
+        normals.push(ca * 0.2, 0.98, sa * 0.2);
+        colors.push(0.52 + t, 0.53 + 0.78 * t, 0.42 + 0.55 * t);
+      }
     }
-    indices.push(base, base + 1, base + 2);
-    base += 3;
+    const a = base, b = a + 1, c = a + 2, d = a + 3, tip = a + 4;
+    indices.push(a, b, c, b, d, c, c, d, tip, c, b, a, c, d, b, tip, d, c);
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   geo.setIndex(indices);
   return geo;
 }
 
 /**
- * Builds an iPad-friendly batched forest using 6 InstancedMeshes total
- * (replaces hundreds of per-tree draw calls while keeping lush visual variety).
+ * Builds an iPad-friendly batched woodland forest using at most 8 InstancedMeshes
+ * across four distinct conifer and deciduous tree archetypes.
  */
 export function buildInstancedForest(
   state: GameState,
   mats: PaintedMaterialBank,
   sampleHeight: (gx: number, gy: number) => number,
 ): InstancedForestLayer {
-  const group = new THREE.Group();
-  const canopyGroup = new THREE.Group();
-  group.add(canopyGroup);
-
-  interface PinePlacement {
-    x: number;
-    y: number;
-    z: number;
-    s: number;
-    rot: number;
-    tint: number;
-  }
-  interface OakPlacement {
-    x: number;
-    y: number;
-    z: number;
-    s: number;
-    rot: number;
-    tint: number;
-  }
-
-  const pines: PinePlacement[] = [];
-  const oaks: OakPlacement[] = [];
-
-  for (let y = 0; y < state.mapHeight; y++) {
-    for (let x = 0; x < state.mapWidth; x++) {
-      const tile = state.tiles[y * state.mapWidth + x];
-      if (
-        !tile ||
-        tile.terrain !== "forest" ||
-        tile.buildingId !== null ||
-        (x + y) % 2 !== 0 ||
-        (x % 2 !== 0 && tile.variant !== 1)
-      ) {
-        continue;
-      }
-
-      const rawH = sampleHeight(x, y);
-      const baseY = Math.max(LAND_ELEVATION, sculptedSurfaceY(rawH));
-      const rot = ((x * 7 + y * 13) % 6) * 1.04;
-      const jitter = hash2D(x, y, state.seed + 41);
-      const scaleVar = 0.77 + jitter * 0.52;
-      const tint = (hash2D(x + 19, y + 7, state.seed + 97) - 0.5) * 0.57;
-
-      if (tile.variant % 2 === 0) {
-        const cosR = Math.cos(rot);
-        const sinR = Math.sin(rot);
-        const offsets = [
-          { ox: -0.28, oz: -0.2, s: 0.95 * scaleVar },
-          { ox: 0.26, oz: 0.22, s: 0.82 * scaleVar },
-        ];
-        for (const o of offsets) {
-          const wx = x + o.ox * cosR - o.oz * sinR;
-          const wz = y + o.ox * sinR + o.oz * cosR;
-          pines.push({ x: wx, y: baseY, z: wz, s: o.s, rot, tint });
-        }
-      } else {
-        oaks.push({ x, y: baseY, z: y, s: scaleVar, rot, tint });
-      }
-    }
-  }
-
-  if (pines.length > 0) {
-    const trunkGeo = new THREE.CylinderGeometry(0.08, 0.12, 0.55, 6);
-    trunkGeo.translate(0, 0.275, 0);
-    const c1Geo = pineWhorl(0.55,1.04,0.28,0);
-    const c2Geo = pineWhorl(0.45,0.95,0.73,2);
-    const c3Geo = pineWhorl(0.32,0.88,1.19,3);
-
-    const pineTrunks = new THREE.InstancedMesh(trunkGeo, mats.bark, pines.length);
-    const pineC1 = new THREE.InstancedMesh(c1Geo, mats.foliagePineDark, pines.length);
-    const pineC2 = new THREE.InstancedMesh(c2Geo, mats.foliagePineLight, pines.length);
-    const pineC3 = new THREE.InstancedMesh(c3Geo, mats.foliageOakSun, pines.length);
-
-    pineTrunks.castShadow = true;
-    pineC1.castShadow = true;
-    pineC2.castShadow = true;
-    pineC1.receiveShadow = true;
-
-    for (let i = 0; i < pines.length; i++) {
-      const p = pines[i]!;
-      DUMMY.position.set(p.x, p.y, p.z);
-      DUMMY.rotation.set(0, p.rot, 0);
-      DUMMY.scale.setScalar(p.s);
-      DUMMY.updateMatrix();
-      pineTrunks.setMatrixAt(i, DUMMY.matrix);
-      pineC1.setMatrixAt(i, DUMMY.matrix);
-      pineC2.setMatrixAt(i, DUMMY.matrix);
-      pineC3.setMatrixAt(i, DUMMY.matrix);
-
-      COLOR.setRGB(0.78 + p.tint * 0.9, 0.91 + p.tint * 0.65, 1.17 - p.tint * 0.48);
-      pineC1.setColorAt(i, COLOR);
-      pineC2.setColorAt(i, COLOR);
-      pineC3.setColorAt(i, COLOR);
-    }
-
-    pineTrunks.instanceMatrix.needsUpdate = true;
-    pineC1.instanceMatrix.needsUpdate = true;
-    pineC2.instanceMatrix.needsUpdate = true;
-    pineC3.instanceMatrix.needsUpdate = true;
-    if (pineC1.instanceColor) pineC1.instanceColor.needsUpdate = true;
-    if (pineC2.instanceColor) pineC2.instanceColor.needsUpdate = true;
-    if (pineC3.instanceColor) pineC3.instanceColor.needsUpdate = true;
-
-    group.add(pineTrunks);
-    canopyGroup.add(pineC1, pineC2, pineC3);
-  }
-
-  if (oaks.length > 0) {
-    const trunkGeo = new THREE.CylinderGeometry(0.11, 0.17, 0.65, 7);
-    trunkGeo.translate(0, 0.32, 0);
-    const crown1Geo = oakCrown(0.58,-0.06,1.00,0,2);
-    const crown2Geo = oakCrown(0.45,-0.19,1.33,-0.12,5);
-    const crown3Geo = oakCrown(0.37,0.32,1.09,0.21,6);
-
-    const oakTrunks = new THREE.InstancedMesh(trunkGeo, mats.bark, oaks.length);
-    const oakC1 = new THREE.InstancedMesh(crown1Geo, mats.foliageOak, oaks.length);
-    const oakC2 = new THREE.InstancedMesh(crown2Geo, mats.foliageOakSun, oaks.length);
-    const oakC3 = new THREE.InstancedMesh(crown3Geo, mats.foliagePineLight, oaks.length);
-
-    oakTrunks.castShadow = true;
-    oakC1.castShadow = true;
-    oakC2.castShadow = true;
-    oakC1.receiveShadow = true;
-
-    for (let i = 0; i < oaks.length; i++) {
-      const o = oaks[i]!;
-      DUMMY.position.set(o.x, o.y, o.z);
-      DUMMY.rotation.set(0, o.rot, 0);
-      DUMMY.scale.setScalar(o.s);
-      DUMMY.updateMatrix();
-      oakTrunks.setMatrixAt(i, DUMMY.matrix);
-      oakC1.setMatrixAt(i, DUMMY.matrix);
-      oakC2.setMatrixAt(i, DUMMY.matrix);
-      oakC3.setMatrixAt(i, DUMMY.matrix);
-
-      COLOR.setRGB(1 + o.tint * 1.25, 0.94 + o.tint * 0.59, 0.92 - o.tint * 0.51);
-      oakC1.setColorAt(i, COLOR);
-      oakC2.setColorAt(i, COLOR);
-      oakC3.setColorAt(i, COLOR);
-    }
-
-    oakTrunks.instanceMatrix.needsUpdate = true;
-    oakC1.instanceMatrix.needsUpdate = true;
-    oakC2.instanceMatrix.needsUpdate = true;
-    oakC3.instanceMatrix.needsUpdate = true;
-    if (oakC1.instanceColor) oakC1.instanceColor.needsUpdate = true;
-    if (oakC2.instanceColor) oakC2.instanceColor.needsUpdate = true;
-    if (oakC3.instanceColor) oakC3.instanceColor.needsUpdate = true;
-
-    group.add(oakTrunks);
-    canopyGroup.add(oakC1, oakC2, oakC3);
-  }
-
-  // Miniaturize the trees on the survey map. Keep their root coordinates so the
-  // player can still see the forest boundary when choosing a woodcutter site.
-  let planning=false;
-  const originals=new Map<THREE.InstancedMesh,Float32Array>();
-  group.traverse(o=>{ if(o instanceof THREE.InstancedMesh)originals.set(o,new Float32Array(o.instanceMatrix.array)); });
-  const matrix=new THREE.Matrix4();
-  const scale=new THREE.Vector3(0.43,0.43,0.43);
-  function setPlanningMode(active:boolean){
-    if(planning===active)return;
-    planning=active;
-    for(const [mesh,transforms] of originals){
-      for(let i=0;i<mesh.count;i++){
-        matrix.fromArray(transforms,i*16);
-        if(active)matrix.scale(scale);
-        mesh.setMatrixAt(i,matrix);
-      }
-      mesh.instanceMatrix.needsUpdate=true;
-      mesh.boundingSphere=null;
-    }
-  }
-  return { group, canopyGroup, treeCount: pines.length + oaks.length, setPlanningMode };
+  return buildWoodlandForest(state, mats, sampleHeight);
 }
 
 /**
@@ -551,7 +362,15 @@ export function buildGroundDetails(
 
   // Instantiate rocks (1 draw call)
   if (rocks.length > 0) {
-    const rockGeo = new THREE.DodecahedronGeometry(1, 0);
+    const rockGeo = new THREE.IcosahedronGeometry(1, 1);
+    const stone = rockGeo.getAttribute("position");
+    for (let i = 0; i < stone.count; i++) {
+      const x = stone.getX(i), y = stone.getY(i), z = stone.getZ(i);
+      // A sloping weathered top with an irregular, broader foot.
+      const r = 1 - y * 0.14 + 0.09 * Math.cos(5 * x + 3 * z);
+      stone.setXYZ(i, r * x, Math.min(0.72 + x * 0.22, y) + 0.09 * Math.sin(5 * z), z * r);
+    }
+    rockGeo.computeVertexNormals();
     const rockMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       roughness: 0.94,
@@ -577,7 +396,14 @@ export function buildGroundDetails(
 
   // Instantiate coastal shrubs (1 draw call)
   if (shrubs.length > 0) {
-    const shrubGeo = new THREE.DodecahedronGeometry(1, 1);
+    const shrubGeo = new THREE.IcosahedronGeometry(1, 2);
+    const leaves = shrubGeo.getAttribute("position");
+    for (let i = 0; i < leaves.count; i++) {
+      const x = leaves.getX(i), y = leaves.getY(i), z = leaves.getZ(i);
+      const r = 1 + 0.21 * Math.cos(x * 8 + z * 2) * Math.sin(z * 7 - y * 4);
+      leaves.setXYZ(i, x * r, y * r * 0.84 + x * 0.15, z * r);
+    }
+    shrubGeo.computeVertexNormals();
     const shrubMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       roughness: 0.9,
@@ -606,7 +432,7 @@ export function buildGroundDetails(
     const grassMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       roughness: 0.92,
-      side: THREE.DoubleSide,
+      vertexColors: true,
     });
     const grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, grasses.length);
     grassMesh.receiveShadow = true;
@@ -633,10 +459,21 @@ export function buildGroundDetails(
     const stemMat = new THREE.MeshStandardMaterial({ color: 0x4f8334, roughness: 0.92 });
     const stemMesh = new THREE.InstancedMesh(stemGeo, stemMat, flowers.length);
 
-    const headGeo = new THREE.DodecahedronGeometry(0.055, 0);
-    headGeo.scale(1.15, 0.62, 1.15);
-    headGeo.translate(0, 0.155, 0);
-    const headMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78 });
+    // Six cupped petals around the stem. One shared mesh for the entire island.
+    const headGeo = new THREE.BufferGeometry();
+    const petals: number[] = [];
+    const vertex = (angle: number, radius: number, y: number) =>
+      [Math.cos(angle) * radius, y, Math.sin(angle) * radius];
+    for (let i = 0; i < 6; i++) {
+      const angle = i * Math.PI / 3;
+      const tip = vertex(angle, 0.077, 0.177 + 0.008 * (i % 2));
+      const left = vertex(angle - 0.49, 0.052, 0.161);
+      const right = vertex(angle + 0.49, 0.052, 0.161);
+      petals.push(0, 0.134, 0, ...right, ...left, ...left, ...right, ...tip);
+    }
+    headGeo.setAttribute("position", new THREE.Float32BufferAttribute(petals, 3));
+    headGeo.computeVertexNormals();
+    const headMat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.78 });
     const headMesh = new THREE.InstancedMesh(headGeo, headMat, flowers.length);
 
     for (let i = 0; i < flowers.length; i++) {

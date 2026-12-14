@@ -8,6 +8,11 @@ import {
 
 /** Ground elevation height of flat buildable island meadow in 3D world units (1 tile = 1 unit). */
 export const LAND_ELEVATION = 0.52;
+
+export function sculptedSurfaceY(rawH: number): number {
+  return rawH > 0.36 ? LAND_ELEVATION + Math.max(0, rawH - LAND_ELEVATION) * 0.45 : rawH;
+}
+
 export const WATER_LEVEL = 0.0;
 export const HORIZON_FOG_COLOR = 0x9acbe2;
 export const OCEAN_OUTER_RADIUS = 320;
@@ -440,7 +445,7 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
     const fine = smoothNoise2D(gx * 2.2, gy * 2.2, seed + 131);
 
     // Keep flat buildable meadows gently level so buildings sit cleanly grounded
-    const sculptedY = h > 0.36 ? LAND_ELEVATION + Math.max(0, h - LAND_ELEVATION) * 0.45 : h;
+    const sculptedY = sculptedSurfaceY(h);
     posAttr.setY(i, sculptedY);
 
     if (h < -0.25) {

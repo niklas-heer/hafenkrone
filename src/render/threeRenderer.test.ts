@@ -153,7 +153,7 @@ describe("Instanced forest and natural ground details", () => {
     const details = buildGroundDetails(state, rig.sampleHeight);
 
     expect(forest.treeCount).toBeGreaterThan(20);
-    // Entire forest should use at most 8 InstancedMeshes (4 pine + 4 oak parts)
+    // Entire forest should use at most 8 InstancedMeshes (bark and leaves for four species)
     let forestDrawCalls = 0;
     forest.group.traverse((obj) => {
       if ((obj as THREE.InstancedMesh).isInstancedMesh) forestDrawCalls++;
