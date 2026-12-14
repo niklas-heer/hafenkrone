@@ -189,6 +189,62 @@ button {
   padding: 2px 4px 6px 0;
 }
 
+.hud-time {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  justify-self: end;
+  align-self: start;
+  margin-top: 2px;
+}
+
+/* Reserve the camera column for a compact clock beside the voyage bar. */
+@media (max-width: 540px) {
+  .hud-left:has(.voyage-bar) {
+    grid-column: 1 / -1;
+  }
+  .hud-left:has(.voyage-bar) > [data-region="goal"] {
+    max-width: calc(100% - 58px);
+  }
+  .hud-left:has(.voyage-bar) + .hud-time {
+    margin-top: 62px;
+  }
+  .hud-time {
+    grid-column: 2;
+  }
+  .hud-time .time-badge {
+    flex-direction: column;
+    justify-content: center;
+    width: 52px;
+    height: 52px;
+    gap: 1px;
+    padding: 2px;
+    border-radius: 14px;
+  }
+  .hud-time .time-badge-icon {
+    width: 22px;
+    height: 22px;
+  }
+  .hud-time .time-badge-clock {
+    font: 700 13px var(--font-ui);
+  }
+  .hud-time .time-badge-date {
+    display: none;
+  }
+}
+
+@media (max-width: 540px) and (max-height: 820px) {
+  #hud-root .hud-right {
+    align-self: end;
+  }
+}
+
+/* On short screens the calendar is also available in the main menu. */
+@media (max-height: 640px), (max-width: 540px) and (max-height: 740px) {
+  .hud-time {
+    display: none;
+  }
+}
+
 .hud-right {
   grid-column: 2;
   grid-row: 2;
@@ -2123,6 +2179,14 @@ button {
   background: rgba(253, 248, 236, 0.6);
   font-size: 13.5px;
   cursor: pointer;
+}
+
+.log-date {
+  display: block;
+  margin-top: 3px;
+  color: var(--teal-700);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .log-item .icon {

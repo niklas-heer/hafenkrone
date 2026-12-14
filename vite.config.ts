@@ -70,8 +70,9 @@ export default defineConfig({
     sourcemap: true,
     rollupOptions: {
       output: {
-        // Keep the stable geometry and WebGL modules separate from game updates.
+        // Cache the score, geometry and WebGL modules separately from game updates.
         manualChunks(id) {
+          if (id.includes("/src/audio/")) return "coastal-audio";
           if (id.includes("/render/art/") || id.endsWith("/loaders/OBJLoader.js")) return "harbor";
           if (/\/src\/render\/three(Industries|IndustryGeo|Discoveries)\.ts$/.test(id)) return "civic-models";
           if (id.endsWith("/three/build/three.core.js")) return "three-core";

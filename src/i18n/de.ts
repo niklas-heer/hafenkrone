@@ -742,6 +742,7 @@ export const DE = {
   },
 
   toasts: {
+    newYear: (year: number) => `Willkommen im Jahr ${year} der Hafenzeit!`,
     saved: "Spielstand gesichert.",
     saveFailed: "Speichern fehlgeschlagen. Exportiere deinen Spielstand im Menü als Datei.",
     exported: "Spielstand exportiert.",

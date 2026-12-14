@@ -1,3 +1,4 @@
+import { START_HOUR } from "../engine/calendar.ts";
 import { harborModel } from "./threeHarbor.ts";
 import * as THREE from "three";
 import type { BuildingType, CitizenTier, Facing, GoodType } from "../engine/types.ts";
@@ -26,7 +27,7 @@ import type { PaintedMaterialBank } from "./threeTextures.ts";
 
 export interface AnimatedModel {
   group: THREE.Group;
-  animate: (timeSec: number) => void;
+  animate: (timeSec: number, islandHour?: number) => void;
 }
 
 export interface VillagerRig {
@@ -488,11 +489,11 @@ function buildKontor3D(mats: PaintedMaterialBank): AnimatedModel {
 
   return {
     group: g,
-    animate(timeSec: number) {
+    animate(timeSec: number, islandHour = START_HOUR) {
       smoke.animate(timeSec);
-      // A minute on the quay passes in one second of animation.
-      minuteHand.rotation.z = -(timeSec + 8) * Math.PI / 30;
-      hourHand.rotation.z = Math.PI / 3 + minuteHand.rotation.z / 12;
+      // The clock keeps island time even when the player prefers constant daylight.
+      minuteHand.rotation.z = -(islandHour % 1) * Math.PI * 2;
+      hourHand.rotation.z = -(islandHour % 12) * Math.PI / 6;
       cranePivot.rotation.y = Math.sin(timeSec * 0.45) * 0.42;
       slungCrate.rotation.y = timeSec * 0.5;
       flag.rotation.y = Math.sin(timeSec * 3.8) * 0.24;

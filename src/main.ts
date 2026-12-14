@@ -9,6 +9,8 @@ import "./styles/atlas.css";
 import "./styles/account.css";
 import "./styles/frontier.css";
 import "./styles/discoveries.css";
+import "./styles/calendar.css";
+import { islandTime } from "./engine/calendar.ts";
 import { houseFacing, moveHouse, rotateHouse } from "./engine/housing.ts";
 import { research } from "./engine/discoveries.ts";
 import type { RoadKind, Facing } from "./engine/types.ts";
@@ -53,6 +55,8 @@ const { user, offline } = await resumeUser();
 let profile = user ? await Profile.open(user, offline) : new Profile(null, guestArchive());
 let state = activeTown(profile.archive);
 let accountBusy = false;
+let simAccumulator = 0;
+let autosaveCounter = 0;
 
 // --- Interaction state ------------------------------------------------------------
 
@@ -287,6 +291,8 @@ function handleEscape(): void {
 function startNewState(next: GameState, message: string): void {
   if (next !== activeTown(profile.archive)) profile.archive = selectTown(profile.archive, next);
   state = next;
+  simAccumulator = 0;
+  autosaveCounter = 0;
   lastSeenNoticeId = state.notices[0]?.id ?? 0;
   resumeSpeed = state.speed === 0 ? 1 : state.speed;
   selectTool(null);
@@ -991,8 +997,6 @@ refreshHud(true);
 };
 
 let lastFrameMs = performance.now();
-let simAccumulator = 0;
-let autosaveCounter = 0;
 
 function loop(nowMs: number): void {
   const dt = Math.min(100, nowMs - lastFrameMs);
@@ -1013,14 +1017,17 @@ function loop(nowMs: number): void {
     simAccumulator += dt * state.speed;
     let steps = 0;
     while (simAccumulator >= TICK_MS && steps < 6) {
+      const year = islandTime(state.tick).year;
       stepSimulation(state);
       checkAwards();
+      if ((!toast || toast.tone === "info") && islandTime(state.tick).year > year) {
+        showToast(DE.toasts.newYear(year + 1), "success", 4200);
+        sound.playUpgrade();
+      }
       simAccumulator -= TICK_MS;
       steps += 1;
       autosaveCounter += 1;
     }
-  } else {
-    simAccumulator = 0;
   }
 
   processNewNotices();
@@ -1030,7 +1037,14 @@ function loop(nowMs: number): void {
     persist();
   }
 
-  renderer.render(state, camera, { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites, roadKind, movingHouseId, facing }, nowMs);
+  // Interpolate within the current minute. A pause keeps the exact same sun angle.
+  const { hour, phase } = islandTime(state.tick + simAccumulator / TICK_MS);
+  sound.setNight(phase === "night");
+  renderer.render(
+    state, camera,
+    { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites, roadKind, movingHouseId, facing },
+    nowMs, hud.daylightOnly ? 11 : hour, hour,
+  );
 
   refreshHud();
   requestAnimationFrame(loop);

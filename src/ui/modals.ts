@@ -1,10 +1,12 @@
 /** Modal dialogs: trade, Hafenbuch, warehouse planner, menu and the lighthouse celebration. */
+import { CAL, islandDateTimeLabel } from "../i18n/calendar.ts";
 import { ACCOUNT } from "../i18n/account.ts";
 import { TICK_MS } from "../engine/buildings.ts";
 import { HARBOR_STAGE_COUNT, getHarborStage, harborGoals, harborOrder, traderCountdown } from "../engine/harbor.ts";
 import type { GameState, TaxLevel } from "../engine/types.ts";
 import { DE, formatAge, formatClock, formatNotice, formatNumber, formatSigned } from "../i18n/de.ts";
 import { tradeRows, type TradeRow } from "./advice.ts";
+import { renderCalendar } from "./calendar.ts";
 import { renderEconomy } from "./economy.ts";
 import { coinIcon, escapeHtml, goodIcon, meter, noticeIconName, rewardChips } from "./format.ts";
 import { icon, type IconName } from "./icons.ts";
@@ -13,7 +15,7 @@ import type { Economy } from "./panels.ts";
 import type { FrontierSettings } from "../engine/frontiers.ts";
 import { FRONTIER_DE } from "../i18n/frontier.ts";
 
-export type ModalKind = "frontier" | "discoveries" | "trader" | "menu" | "harbor" | "economy" | "celebration" | "atlas" | "account" | null;
+export type ModalKind = "calendar" | "frontier" | "discoveries" | "trader" | "menu" | "harbor" | "economy" | "celebration" | "atlas" | "account" | null;
 export type BookTab = "goals" | "treasury" | "chronicle";
 
 export interface ModalUiState {
@@ -23,6 +25,7 @@ export interface ModalUiState {
   frontier?: FrontierSettings;
   /** Background music state; the menu offers to toggle it when known. */
   musicEnabled?: boolean;
+  daylightOnly?: boolean;
 }
 
 function shell(id: string, iconName: IconName, title: string, body: string, footer = "", cls = ""): string {
@@ -212,7 +215,7 @@ function renderChronicleTab(state: GameState, econ: Economy): string {
     .map((n) => {
       const age = ((state.tick - n.tick) * TICK_MS) / 1000;
       return `<li><button class="log-item notice-${n.severity}" data-action="focus-notice" data-id="${n.id}" ${n.focusPos ? "" : 'aria-disabled="true"'}>
-        ${icon(noticeIconName(n.severity))}<span>${escapeHtml(formatNotice(n.code, n.params))}</span><span class="small muted">${formatAge(age)}</span>
+        ${icon(noticeIconName(n.severity))}<span>${escapeHtml(formatNotice(n.code, n.params))}<small class="log-date">${islandDateTimeLabel(n.tick)}</small></span><span class="small muted">${formatAge(age)}</span>
       </button></li>`;
     })
     .join("");
@@ -258,6 +261,7 @@ function renderMenu(ui: ModalUiState): string {
       ${ui.freeSeed === undefined ? "" : `<button class="btn" data-action="sail" data-seed="${ui.freeSeed}">${icon("ship")}<span>${ACCOUNT.resumeExtra}</span></button>`}
       <button class="btn" data-action="open-modal" data-modal="economy">${icon("warehouse")}<span>${DE.menu.economy}</span></button>
       <button class="btn" data-action="open-modal" data-modal="account">${icon("people")}<span>${ACCOUNT.title}</span></button>
+      <button class="btn" data-action="open-modal" data-modal="calendar">${icon("clock")}<span>${CAL.title}</span></button>
       <button class="btn" data-action="toggle-music" aria-pressed="${music}">${icon(music ? "music" : "musicOff")}<span>${DE.menu.music(music)}</span></button>
       <button class="btn btn-teal" data-action="save-now">${icon("save")}<span>${DE.ui.saveNow}</span></button>
       <button class="btn" data-action="export-save">${icon("download")}<span>${DE.ui.exportSave}</span></button>
@@ -300,6 +304,8 @@ export function renderModal(state: GameState, econ: Economy, modal: Exclude<Moda
       return renderBook(state, econ, ui.bookTab);
     case "menu":
       return renderMenu(ui);
+    case "calendar":
+      return shell("calendar", "clock", CAL.title, renderCalendar(state, ui.daylightOnly ?? false), "", "modal-calendar");
     case "economy":
       return shell("economy", "warehouse", DE.economy.title, renderEconomy(state, econ), "", "modal-economy");
     case "celebration":

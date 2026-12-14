@@ -1,0 +1,509 @@
+/* "Inselkalender": a sailing almanac. A ship's wheel carries the twelve island days,
+   the four seasons sit on its inner ring and a brass hand marks the year's progress. */
+
+.modal-calendar {
+  width: min(880px, 100%);
+}
+
+.cal,
+.time-badge {
+  --cal-s0: #9cc58a;
+  --cal-s1: #ecc865;
+  --cal-s2: #d98c55;
+  --cal-s3: #9fbfd0;
+  --cal-dawn: #e59a6a;
+  --cal-day: var(--brass-500);
+  --cal-dusk: #a64b34;
+  --cal-night: var(--teal-600);
+}
+
+.cal {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cal h3,
+.cal h4 {
+  margin: 0;
+  font-family: var(--font-display);
+}
+
+.cal p {
+  margin: 0;
+}
+
+/* --- Hero: wheel and today ---------------------------------------------------------------- */
+
+.cal-hero {
+  display: grid;
+  grid-template-columns: minmax(220px, 300px) 1fr;
+  gap: 22px;
+  align-items: center;
+}
+
+.cal-wheel-frame {
+  margin: 0;
+  aspect-ratio: 1;
+}
+
+.cal-wheel {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.cal-spoke {
+  stroke: var(--brass-800);
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+
+.cal-knob {
+  fill: var(--brass-500);
+  stroke: var(--brass-800);
+  stroke-width: 1.5;
+}
+
+.cal-rim {
+  fill: var(--brass-600);
+  stroke: var(--brass-800);
+  stroke-width: 2;
+}
+
+.cal-day-seg {
+  stroke: var(--brass-800);
+  stroke-width: 0.6;
+  opacity: 0.55;
+}
+
+.cal-day-seg.is-past {
+  opacity: 0.9;
+}
+
+.cal-day-seg.is-today {
+  opacity: 1;
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.cal-s0 { --cal-season: var(--cal-s0); }
+.cal-s1 { --cal-season: var(--cal-s1); }
+.cal-s2 { --cal-season: var(--cal-s2); }
+.cal-s3 { --cal-season: var(--cal-s3); }
+
+.cal-day-seg,
+.cal-season-seg {
+  fill: var(--cal-season);
+}
+
+.cal-day-num {
+  fill: var(--ink);
+  font: 600 11px/1 var(--font-display);
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+.cal-day-num.is-today {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.cal-inner {
+  fill: var(--parchment-50);
+  stroke: var(--brass-600);
+  stroke-width: 1.5;
+}
+
+.cal-season-seg {
+  opacity: 0.45;
+}
+
+.cal-season-seg.is-now {
+  opacity: 0.95;
+}
+
+.cal-season-motif {
+  color: var(--ink-soft);
+}
+
+.cal-season-motif.is-now {
+  color: var(--ink);
+}
+
+.cal-hand {
+  stroke: var(--brass-800);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.cal-hand-tip {
+  fill: var(--brass-400);
+  stroke: var(--brass-800);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+
+.cal-hub {
+  fill: var(--teal-900);
+  stroke: var(--brass-400);
+  stroke-width: 3;
+}
+
+.cal-hub-icon {
+  color: var(--brass-300);
+}
+
+.cal-today {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cal-kicker {
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.cal .cal-phase {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 3px 10px 3px 6px;
+  border-radius: 999px;
+  color: var(--ink);
+  background: var(--cal-phase-color, var(--cal-day));
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.cal .cal-phase-night,
+.cal .cal-phase-dusk {
+  color: var(--parchment-50);
+}
+.cal-phase-dawn { --cal-phase-color: var(--cal-dawn); }
+.cal-phase-day { --cal-phase-color: var(--cal-day); }
+.cal-phase-dusk { --cal-phase-color: var(--cal-dusk); }
+.cal-phase-night { --cal-phase-color: var(--cal-night); }
+
+.cal-phase-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.cal-clock strong {
+  font: 700 2.6rem/1.05 var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.cal-clock span {
+  color: var(--ink-soft);
+}
+
+.cal-dayname {
+  font-size: 1.35rem;
+}
+
+.cal-date {
+  color: var(--ink-soft);
+}
+
+.cal-era {
+  font-family: var(--font-display);
+  font-style: italic;
+  color: var(--brass-800);
+}
+
+.cal-setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--brass-600);
+  border-radius: 10px;
+  background: rgba(253, 248, 236, 0.6);
+}
+
+.cal-setting > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.cal-setting small {
+  color: var(--ink-soft);
+}
+
+.cal-toggle {
+  min-height: 44px;
+}
+
+.cal-toggle-icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* --- Twelve days, grouped by season ---------------------------------------------------- */
+
+.cal-heading {
+  font-size: 1.1rem;
+}
+
+.cal-seasons {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cal-season {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid rgba(168, 123, 50, 0.45);
+  border-top: 4px solid var(--cal-season);
+  border-radius: 10px;
+  background: rgba(253, 248, 236, 0.55);
+}
+
+.cal-season.is-now {
+  border-color: var(--brass-600);
+  border-top-color: var(--cal-season);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cal-season) 55%, transparent);
+}
+
+.cal-season-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cal-season-icon {
+  width: 22px;
+  height: 22px;
+  color: var(--ink-soft);
+}
+
+.cal-season-note {
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+.cal-day-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: auto 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cal-day {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 3px 6px;
+  border-radius: 8px;
+}
+
+.cal-day.is-past {
+  color: var(--ink-faint);
+}
+
+.cal-day.is-today {
+  background: color-mix(in srgb, var(--cal-season) 45%, var(--parchment-50));
+  font-weight: 600;
+}
+
+.cal-day-n {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--brass-600);
+  font: 600 0.8rem/1 var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.cal-day.is-today .cal-day-n {
+  background: var(--teal-900);
+  color: var(--brass-300);
+}
+
+.cal-day-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.86rem;
+}
+
+@media (max-width: 860px) {
+  .cal-seasons {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* --- Notes -------------------------------------------------------------------------------- */
+
+.cal-notes {
+  padding: 10px 14px;
+  border-left: 3px solid var(--brass-500);
+  background: rgba(253, 248, 236, 0.5);
+  border-radius: 0 10px 10px 0;
+}
+
+.cal-notes p {
+  margin-top: 3px;
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+  line-height: 1.35;
+}
+
+@media (min-width: 861px) and (max-height: 900px) {
+  .modal-calendar .modal-body {
+    padding-block: 12px;
+  }
+  .cal {
+    gap: 10px;
+  }
+  .cal-hero {
+    grid-template-columns: minmax(210px, min(30vh, 260px)) 1fr;
+  }
+  .cal-today {
+    gap: 2px;
+  }
+  .cal-setting {
+    margin-top: 5px;
+    padding: 6px 10px;
+  }
+  .cal-season {
+    padding-block: 6px;
+    gap: 4px;
+  }
+  .cal-day-list {
+    gap: 1px;
+  }
+  .cal-notes {
+    padding-block: 7px;
+  }
+}
+
+/* A short screen can scroll through the almanac. Fade only the clipped edge. */
+@media (max-height: 730px), (max-width: 860px) {
+  .modal-calendar .modal-body {
+    mask-image: linear-gradient(black calc(100% - 16px), transparent);
+    padding-bottom: 26px;
+  }
+}
+
+@media (max-width: 760px) {
+  .cal-hero {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+
+  .cal-wheel-frame {
+    width: min(260px, 80vw);
+  }
+
+  .cal-today {
+    width: 100%;
+  }
+
+}
+
+@media (max-width: 470px) {
+  .cal-seasons {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* --- HUD time badge (positioning is up to the host) -------------------------------------- */
+
+.time-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  box-sizing: border-box;
+  height: 44px;
+  min-width: 44px;
+  max-width: 140px;
+  padding: 0 12px 0 8px;
+  color: var(--ink);
+  background: radial-gradient(130% 120% at 0% 0%, var(--parchment-50) 0%, var(--parchment-100) 60%, var(--parchment-200) 100%);
+  border: 1px solid var(--brass-600);
+  border-radius: 999px;
+  box-shadow:
+    inset 0 0 0 2px rgba(253, 248, 236, 0.8),
+    0 2px 6px rgba(13, 42, 48, 0.25);
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.time-badge:hover {
+  border-color: var(--brass-800);
+}
+
+.time-badge:active {
+  transform: translateY(1px);
+}
+
+.time-badge:focus-visible {
+  outline: 2px solid var(--teal-600);
+  outline-offset: 2px;
+}
+
+.time-badge-icon {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 3px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  color: var(--parchment-50);
+  background: var(--cal-phase-color, var(--cal-day));
+}
+
+.time-badge.is-daylight .time-badge-icon {
+  box-shadow: 0 0 0 2px var(--brass-300);
+}
+
+.time-badge-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  line-height: 1.05;
+}
+
+.time-badge-clock {
+  font: 700 1.05rem/1.05 var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.time-badge-date {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-soft);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+}

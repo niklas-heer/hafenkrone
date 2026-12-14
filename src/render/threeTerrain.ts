@@ -63,6 +63,9 @@ interface SparkleSpec {
 
 export interface TerrainRig {
   group: THREE.Group;
+  skyMesh?: THREE.Mesh;
+  skyDirs?: Float32Array;
+  starsMesh?: THREE.Points;
   waterMesh: THREE.Mesh;
   waterBaseY: Float32Array;
   waterAnimatedIndices: Uint32Array;
@@ -327,18 +330,27 @@ function buildWaterSparkles(
 /**
  * Builds a sunlit gradient coastal sky dome so the distant horizon dissolves softly into sky.
  */
-function buildSkyDome(centerX: number, centerZ: number): THREE.Mesh {
-  const skyGeo = new THREE.SphereGeometry(OCEAN_OUTER_RADIUS + 8, 24, 14);
+function buildSkyDome(centerX: number, centerZ: number): { mesh: THREE.Mesh; dirs: Float32Array } {
+  const radius = OCEAN_OUTER_RADIUS + 8;
+  const skyGeo = new THREE.SphereGeometry(radius, 24, 14);
   const pos = skyGeo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
+  const dirs = new Float32Array(pos.count * 3);
   const c = new THREE.Color();
   const horizonCol = new THREE.Color(HORIZON_FOG_COLOR);
   const warmHaze = new THREE.Color(0xc5e3ef);
   const zenithCol = new THREE.Color(0x579ec7);
 
   for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
     const y = pos.getY(i);
-    const t = Math.max(0, Math.min(1, y / (OCEAN_OUTER_RADIUS + 8)));
+    const z = pos.getZ(i);
+    const invLen = 1 / (Math.hypot(x, y, z) || 1);
+    dirs[i * 3] = x * invLen;
+    dirs[i * 3 + 1] = y * invLen;
+    dirs[i * 3 + 2] = z * invLen;
+
+    const t = Math.max(0, Math.min(1, y / radius));
     if (t < 0.14) {
       c.copy(horizonCol).lerp(warmHaze, t / 0.14);
     } else {
@@ -356,10 +368,64 @@ function buildSkyDome(centerX: number, centerZ: number): THREE.Mesh {
     fog: false,
     depthWrite: false,
   });
-  const sky = new THREE.Mesh(skyGeo, skyMat);
-  sky.position.set(centerX, 0, centerZ);
-  sky.renderOrder = -2;
-  return sky;
+  const mesh = new THREE.Mesh(skyGeo, skyMat);
+  mesh.position.set(centerX, 0, centerZ);
+  mesh.renderOrder = -2;
+  return { mesh, dirs };
+}
+
+/**
+ * Builds a subtle seeded starfield inside the upper sky dome, hidden during daylight
+ * and gently revealed on clear moonlit nights.
+ */
+function buildNightStars(centerX: number, centerZ: number, seed: number): THREE.Points {
+  const count = 150;
+  const radius = OCEAN_OUTER_RADIUS + 4;
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  const c = new THREE.Color();
+
+  for (let i = 0; i < count; i++) {
+    const az = hash2D(i * 7 + 3, seed + 19, seed + 701) * Math.PI * 2;
+    // Bias stars across the low-to-mid sky band visible when pitching near the horizon
+    const elev = 0.06 + Math.pow(hash2D(i * 11 + 5, seed + 41, seed + 809), 1.35) * 0.72;
+    const horiz = Math.cos(elev) * radius;
+    positions[i * 3] = Math.cos(az) * horiz;
+    positions[i * 3 + 1] = Math.sin(elev) * radius;
+    positions[i * 3 + 2] = Math.sin(az) * horiz;
+
+    const tint = hash2D(i * 13 + 7, seed + 67, seed + 907);
+    const bright = 0.62 + hash2D(i * 17 + 9, seed + 83, seed + 971) * 0.38;
+    if (tint < 0.25) {
+      c.setRGB(0.84 * bright, 0.92 * bright, 1.0 * bright, THREE.SRGBColorSpace);
+    } else if (tint > 0.84) {
+      c.setRGB(1.0 * bright, 0.94 * bright, 0.82 * bright, THREE.SRGBColorSpace);
+    } else {
+      c.setRGB(0.92 * bright, 0.96 * bright, 1.0 * bright, THREE.SRGBColorSpace);
+    }
+    colors[i * 3] = c.r;
+    colors[i * 3 + 1] = c.g;
+    colors[i * 3 + 2] = c.b;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  const mat = new THREE.PointsMaterial({
+    size: 2.1,
+    sizeAttenuation: false,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0,
+    fog: false,
+    depthWrite: false,
+  });
+  const stars = new THREE.Points(geo, mat);
+  stars.name = "night-stars";
+  stars.position.set(centerX, 0, centerZ);
+  stars.renderOrder = -1;
+  stars.visible = false;
+  return stars;
 }
 
 /**
@@ -408,8 +474,11 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
 
   const group = new THREE.Group();
 
-  // Sunlit sky dome matching horizon fog seamlessly
-  group.add(buildSkyDome(centerX, centerZ));
+  // Sunlit sky dome & subtle nocturnal stars matching horizon fog seamlessly
+  const sky = buildSkyDome(centerX, centerZ);
+  group.add(sky.mesh);
+  const starsMesh = buildNightStars(centerX, centerZ, seed);
+  group.add(starsMesh);
 
   // Continuous deep seabed disc beneath the ocean so no square terrain edge shows through water
   const seabedGeo = new THREE.CircleGeometry(OCEAN_OUTER_RADIUS + 6, 48);
@@ -637,6 +706,9 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
 
   return {
     group,
+    skyMesh: sky.mesh,
+    skyDirs: sky.dirs,
+    starsMesh,
     waterMesh,
     waterBaseY,
     waterAnimatedIndices: Uint32Array.from(animatedList),
@@ -650,7 +722,7 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
   };
 }
 
-export function animateWater(rig: TerrainRig, timeSec: number): void {
+export function animateWater(rig: TerrainRig, timeSec: number, foamOpacityScale = 1): void {
   const pos = rig.waterMesh.geometry.attributes.position as THREE.BufferAttribute;
   const indices = rig.waterAnimatedIndices;
   for (let idx = 0; idx < indices.length; idx++) {
@@ -676,7 +748,7 @@ export function animateWater(rig: TerrainRig, timeSec: number): void {
     const lap = Math.sin(timeSec * 1.55);
     rig.foamMesh.position.y = lap * 0.012;
     const foamMat = rig.foamMesh.material as THREE.MeshBasicMaterial;
-    foamMat.opacity = 0.48 + (lap * 0.5 + 0.5) * 0.24;
+    foamMat.opacity = (0.48 + (lap * 0.5 + 0.5) * 0.24) * foamOpacityScale;
     if (rig.foamTexture) {
       rig.foamTexture.offset.x = (timeSec * 0.055) % 1;
       rig.foamTexture.offset.y = lap * 0.08;

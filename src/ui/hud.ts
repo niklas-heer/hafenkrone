@@ -4,6 +4,9 @@
  * HUD, updates wait, so a button is never replaced between press and release.
  * Scroll positions and keyboard focus survive every patch.
  */
+import { islandTime } from "../engine/calendar.ts";
+import { formatIslandClock } from "../i18n/calendar.ts";
+import { renderTimeBadge } from "./calendar.ts";
 import { renderFrontier } from "./frontier.ts";
 import { renderDiscoveries } from "./discoveries.ts";
 import { DISCOVERY_BUILDINGS, discoveryPoints } from "../engine/discoveries.ts";
@@ -95,7 +98,7 @@ export interface HudViewState {
   toast: { text: string; tone: ToastTone; medal?: string } | null;
 }
 
-type RegionKey = "compass" | "top" | "toast" | "goal" | "notices" | "camera" | "place" | "inspector" | "dock" | "modal";
+type RegionKey = "time" | "compass" | "top" | "toast" | "goal" | "notices" | "camera" | "place" | "inspector" | "dock" | "modal";
 
 const REGION_LAYOUT = `
   <header class="hud-top" data-region="top"></header>
@@ -105,6 +108,7 @@ const REGION_LAYOUT = `
     <div data-region="goal"></div>
     <div data-region="notices"></div>
   </aside>
+  <div class="hud-time" data-region="time"></div>
   <div class="hud-right" data-region="camera"></div>
   <div class="hud-bottom">
     <div class="hud-sheet">
@@ -120,6 +124,7 @@ const REGION_LAYOUT = `
 const RENDER_INTERVAL_MS = 120;
 /** Keep the HUD still this long after a release, until the synthesized click arrives. */
 const RELEASE_HOLD_MS = 400;
+const DAYLIGHT_KEY = "hafenkrone.ui.daylightOnly";
 const GOAL_COLLAPSED_KEY = "hafenkrone.ui.goalCollapsed";
 
 export class HudController {
@@ -136,6 +141,13 @@ export class HudController {
 
   private industry = false;
   private learning = false;
+  private clockFace = "";
+  private fixedDaylight = readFlag(DAYLIGHT_KEY) ?? false;
+
+  public get daylightOnly(): boolean {
+    return this.fixedDaylight;
+  }
+
   private goalCollapsed =
     readFlag(GOAL_COLLAPSED_KEY) ?? window.matchMedia("(max-width: 580px), (max-height: 580px)").matches;
   private expandedDuringPlacement = false;
@@ -246,6 +258,7 @@ export class HudController {
       view.selectedBuildingId !== null ? state.buildings.find((b) => b.id === view.selectedBuildingId) : undefined;
     const ui: ModalUiState = {
       musicEnabled: view.musicEnabled,
+      daylightOnly: this.fixedDaylight,
       bookTab: this.bookTab,
       confirmNewIsland: this.confirmNewIsland,
       frontier: this.frontier,
@@ -261,11 +274,12 @@ export class HudController {
           ? ""
           : renderCompass(state.seed, view.progress, view.account, discoveryPoints(state)),
     );
+    this.paintClock(state.tick);
     this.patch("top", renderTopBar(state, econ, view.soundEnabled));
     const showToast =
       !view.activeModal ||
       view.toast?.tone === "error" ||
-      (view.activeModal !== "celebration" && !view.toast?.medal && view.activeModal !== "atlas");
+      (!view.toast?.medal && !["celebration", "atlas", "calendar", "harbor"].includes(view.activeModal));
     this.patch("toast", showToast ? renderToast(view.toast) : "");
     if (!view.selectedTool) this.expandedDuringPlacement = false;
     this.patch("goal", renderGoalCard(state, view.selectedTool ? !this.expandedDuringPlacement : this.goalCollapsed));
@@ -308,6 +322,20 @@ export class HudController {
       "has-sheet",
       (this.lastHtml.get("place") ?? "") !== "" || (this.lastHtml.get("inspector") ?? "") !== "",
     );
+  }
+
+  private paintClock(tick: number): void {
+    // At 3× the clock advances twelve minutes a second. Keep the button and focus stable.
+    const { year, day, phase, hour } = islandTime(tick);
+    const face = `${year}/${day}/${phase}/${this.fixedDaylight}`;
+    if (face !== this.clockFace) {
+      this.clockFace = face;
+      this.patch("time", renderTimeBadge(tick, this.fixedDaylight));
+      return;
+    }
+    const label = this.regions.get("time")?.querySelector(".time-badge-clock");
+    const text = formatIslandClock(hour);
+    if (label && label.textContent !== text) label.textContent = text;
   }
 
   private patch(key: RegionKey, html: string): void {
@@ -363,6 +391,11 @@ export class HudController {
       case "speed":
         this.cb.onSetSpeed(Number(d.speed) as 0 | 1 | 2 | 3);
         return;
+      case "toggle-daylight":
+        this.fixedDaylight = !this.fixedDaylight;
+        writeFlag(DAYLIGHT_KEY, this.fixedDaylight);
+        this.repaint();
+        return;
       case "toggle-music":
         this.cb.onToggleMusic();
         return;
@@ -411,7 +444,7 @@ export class HudController {
         if (d.tab === "goals" || d.tab === "treasury" || d.tab === "chronicle") this.bookTab = d.tab;
         else if (m === "harbor") this.bookTab = "goals";
         this.cb.onOpenModal(
-          m === "frontier" || m === "discoveries" || m === "economy" || m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account"
+          m === "calendar" || m === "frontier" || m === "discoveries" || m === "economy" || m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account"
             ? m
             : null,
         );

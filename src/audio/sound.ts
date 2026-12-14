@@ -144,6 +144,7 @@ export class SoundEngine {
   private musicTimer: ReturnType<typeof setTimeout> | null = null;
   private musicPlayedOnce = false;
   private intensity = 0.5;
+  private night = false;
   private lastTheme: ThemeId | null = null;
   private readonly musicRng = new Rng(Math.floor(Math.random() * 2 ** 31));
   private nextRoadAt = 0;
@@ -214,6 +215,11 @@ export class SoundEngine {
    */
   public setMusicIntensity(level: number): void {
     this.intensity = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0.5;
+  }
+
+  /** Waves continue through the night. Gulls return on the next daytime call. */
+  public setNight(night: boolean): void {
+    this.night = night;
   }
 
   public playTap(): void {
@@ -588,7 +594,7 @@ export class SoundEngine {
     if (!ctx || !this.musicBus || !this.musicAllowed() || this.music) return;
     const theme = nextTheme(this.lastTheme, this.musicRng);
     this.lastTheme = theme;
-    const piece = composePiece(theme, Math.floor(this.musicRng.next() * 2 ** 31), this.intensity);
+    const piece = composePiece(theme, Math.floor(this.musicRng.next() * 2 ** 31), this.night ? this.intensity * 0.35 : this.intensity);
     // Render what the opening needs now if background warming has not reached it yet.
     for (const e of piece.events) {
       if (e.time > 3) break;
@@ -747,6 +753,7 @@ export class SoundEngine {
   }
 
   private gullCry(pitch: number, seconds: number, peak: number, pan: number): void {
+    if (this.night) return;
     const ctx = this.ctx;
     if (ctx?.state !== "running") return;
     const now = ctx.currentTime;

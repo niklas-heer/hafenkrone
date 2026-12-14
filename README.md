@@ -11,6 +11,12 @@ Baue aus einem kleinen Kontor am Meer eine Hafenstadt. Folge den Karren durch di
 3. Tippe auf ein Haus, um zu sehen, was den Bewohnern zum Aufstieg fehlt. Die Schaffarm liefert Wolle für die Weberei. Für den Aufstieg zu Bürgern brauchen die Siedler auch eine Kapelle in der Nähe.
 4. Öffne das Hafenbuch. Es zeigt dir, wie weit du auf dem Weg zum Leuchtturm bist. Du kannst jederzeit frei weiterbauen.
 
+## Die Hafenzeit
+
+Tippe auf die Uhr oder öffne den **Inselkalender** im Menü. Jede Insel beginnt am Knospentag um 9 Uhr im Jahr 1. Bei einfachem Tempo dauert ein voller Tag sechs Minuten. Nach zwölf Tagen beginnt ein neues Jahr. In der Chronik steht bei jeder Meldung, wann sie auf deiner Insel eintraf.
+
+Wenn du nachts lieber bei Tageslicht baust, wähle im Kalender **Immer hell**. Die Uhr am Kontor läuft weiter. Eine Pause hält auch die Inselzeit an. Ernte und Handel bleiben in allen vier Jahreszeiten gleich.
+
 ## Wege und Werkstätten
 
 Wähle **Weg**. Tippe auf den Start und dann auf das Ziel. Das können zwei Gebäude sein. Prüfe den Verlauf und den Preis. Tippe auf ein anderes Ziel, um den Weg zu ändern. Mit **Weg bauen** legst du die ganze Strecke an. Ein Feldweg kostet 4 Taler pro Feld, eine Pflasterstraße 12. Für den Ausbau eines Feldwegs zahlst du nur die 8 Taler Unterschied. Bereits gepflasterte Abschnitte nutzt du kostenlos.

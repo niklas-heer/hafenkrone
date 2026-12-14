@@ -300,6 +300,22 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     sound.dispose();
   });
 
+  it("lets waves play alone overnight and brings back gulls in daylight", async () => {
+    const sound = new SoundEngine();
+    sound.musicEnabled = false;
+    sound.setNight(true);
+    sound.unlock();
+    await Promise.resolve();
+    const ctx = FakeAudioContext.instances[0]!;
+    vi.advanceTimersByTime(40_000);
+    expect(ctx.bufferSources.filter((s) => s.loop && !s.stopped)).toHaveLength(2);
+    expect(ctx.oscillators).toHaveLength(2);
+    sound.setNight(false);
+    vi.advanceTimersByTime(37_000);
+    expect(ctx.oscillators.length).toBeGreaterThan(2);
+    sound.dispose();
+  });
+
   it("respects mute immediately including already-scheduled SFX and gull timers, and persists preference", async () => {
     const sound = new SoundEngine();
     sound.unlock();

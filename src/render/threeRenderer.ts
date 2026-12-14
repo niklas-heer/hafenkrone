@@ -39,6 +39,13 @@ import {
   sculptedSurfaceY,
 } from "./threeNature.ts";
 import {
+  applySkyDomeLighting,
+  applyWaterDaylight,
+  createDaylightSample,
+  type DaylightSample,
+  sampleDaylight,
+} from "./threeDaylight.ts";
+import {
   animateWater,
   buildThreeTerrain,
   disposeTerrainRig,
@@ -139,10 +146,58 @@ interface TraderMotionState {
   moveElapsed: number;
 }
 
+interface BeaconNightRig {
+  light: THREE.PointLight;
+  lanternMats: Array<{ mat: THREE.MeshStandardMaterial; baseEmissive: number }>;
+  haloMats: THREE.MeshBasicMaterial[];
+  beamMats: Array<{ mat: THREE.MeshBasicMaterial; baseOpacity: number }>;
+}
+
 interface KontorBeaconEntry {
   key: string;
   wrapper: THREE.Group;
   model: AnimatedModel;
+  nightRig: BeaconNightRig;
+}
+
+function collectBeaconNightRig(modelRoot: THREE.Object3D, light: THREE.PointLight): BeaconNightRig {
+  const beamPivot = modelRoot.getObjectByName("beacon-light-pivot");
+  const beamMatSet = new Set<THREE.MeshBasicMaterial>();
+  const haloMatSet = new Set<THREE.MeshBasicMaterial>();
+  const lanternMatSet = new Set<THREE.MeshStandardMaterial>();
+
+  if (beamPivot) {
+    beamPivot.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+      const mat = mesh.material;
+      if (mat instanceof THREE.MeshBasicMaterial && mat.blending === THREE.AdditiveBlending) {
+        beamMatSet.add(mat);
+      }
+    });
+  }
+
+  modelRoot.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+    const mat = mesh.material;
+    if (mat instanceof THREE.MeshStandardMaterial && mat.transparent && mat.emissiveIntensity > 0.5) {
+      lanternMatSet.add(mat);
+    } else if (
+      mat instanceof THREE.MeshBasicMaterial &&
+      mat.blending === THREE.AdditiveBlending &&
+      !beamMatSet.has(mat)
+    ) {
+      haloMatSet.add(mat);
+    }
+  });
+
+  return {
+    light,
+    lanternMats: Array.from(lanternMatSet, (mat) => ({ mat, baseEmissive: mat.emissiveIntensity })),
+    haloMats: Array.from(haloMatSet),
+    beamMats: Array.from(beamMatSet, (mat) => ({ mat, baseOpacity: mat.opacity })),
+  };
 }
 
 /**
@@ -225,7 +280,14 @@ export class ThreeIslandRenderer {
   private camera: THREE.PerspectiveCamera;
   private mats: PaintedMaterialBank;
   private sharedMaterials: Set<THREE.Material>;
+  private hemi: THREE.HemisphereLight;
+  private reflected: THREE.DirectionalLight;
   private sun: THREE.DirectionalLight;
+  private baseFogDensity = 0.0064;
+  private daylight: DaylightSample = createDaylightSample();
+  private lastSkyAppliedHour = Number.NaN;
+  private lastSkyTerrainRig: TerrainRig | null = null;
+  private windowBaseColor: THREE.Color;
 
   private ghostValidMat: THREE.MeshStandardMaterial;
   private ghostInvalidMat: THREE.MeshStandardMaterial;
@@ -311,14 +373,14 @@ export class ThreeIslandRenderer {
     // Far plane cleanly encloses the 328-radius sky dome even from zoomed-out corners on 96x96 islands
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.35, 680);
 
-    // Warm golden afternoon European coastal sunlight
-    const hemi = new THREE.HemisphereLight(0xeef7ff, 0x7c914f, 0.96);
-    this.scene.add(hemi);
+    // Warm golden afternoon European coastal sunlight (modulated dynamically by lightHour)
+    this.hemi = new THREE.HemisphereLight(0xeef7ff, 0x7c914f, 0.96);
+    this.scene.add(this.hemi);
 
     // Low light reflected off the bay keeps shadowed wharf fronts legible.
-    const reflected = new THREE.DirectionalLight(0xfff6df, 0.63);
-    reflected.position.set(6, 2, 10);
-    this.scene.add(reflected);
+    this.reflected = new THREE.DirectionalLight(0xfff6df, 0.63);
+    this.reflected.position.set(6, 2, 10);
+    this.scene.add(this.reflected);
 
     this.sun = new THREE.DirectionalLight(0xfff0d2, 2.05);
     this.sun.castShadow = true;
@@ -337,6 +399,7 @@ export class ThreeIslandRenderer {
     this.scene.add(this.sun.target);
 
     this.mats = createPaintedMaterialBank();
+    this.windowBaseColor = this.mats.windowGlow.color.clone();
     this.ghostValidMat = new THREE.MeshStandardMaterial({
       color: 0x7df0a2,
       emissive: 0x227842,
@@ -431,9 +494,9 @@ export class ThreeIslandRenderer {
     const sunScale = shadowHalf / 26;
     this.sun.target.position.set(cam.targetX, LAND_ELEVATION, cam.targetZ);
     this.sun.position.set(
-      cam.targetX - 18 * sunScale,
-      LAND_ELEVATION + 27.5 * sunScale,
-      cam.targetZ - 14 * sunScale,
+      cam.targetX + this.daylight.keyOffset.x * sunScale,
+      LAND_ELEVATION + this.daylight.keyOffset.y * sunScale,
+      cam.targetZ + this.daylight.keyOffset.z * sunScale,
     );
     const sc = this.sun.shadow.camera;
     if (Math.abs(sc.right - shadowHalf) > 0.5) {
@@ -509,7 +572,14 @@ export class ThreeIslandRenderer {
     return hits.length > 0;
   }
 
-  public render(state: GameState, cam: Camera3D, overlay: RenderOverlayState, timeMs: number): void {
+  public render(
+    state: GameState,
+    cam: Camera3D,
+    overlay: RenderOverlayState,
+    timeMs: number,
+    lightHour = 10,
+    islandHour = lightHour,
+  ): void {
     const timeSec = timeMs * 0.001;
     const dtSec =
       this.lastRenderTimeMs === null ? 0 : Math.min(0.1, Math.max(0, (timeMs - this.lastRenderTimeMs) * 0.001));
@@ -528,10 +598,11 @@ export class ThreeIslandRenderer {
     }
 
     this.ensureTerrain(state);
+    this.applyDaylight(lightHour);
     this.ensureForest(state);
     this.ensureGroundDetails(state);
     this.ensureRoads(state);
-    this.syncBuildings(state, timeSec);
+    this.syncBuildings(state, timeSec, islandHour);
     this.festival.update(state, timeSec, worldReset);
     this.syncKontorBeacon(state, timeSec);
     this.syncCarriers(state, timeSec, dtSec, worldReset);
@@ -540,7 +611,7 @@ export class ThreeIslandRenderer {
     this.syncOverlay(state, overlay);
 
     if (this.terrainRig) {
-      animateWater(this.terrainRig, timeSec);
+      animateWater(this.terrainRig, timeSec, this.daylight.foamOpacityScale);
     }
 
     if (this.forestLayer) {
@@ -572,9 +643,14 @@ export class ThreeIslandRenderer {
     this.natureLayer = null;
     this.clearAndDisposeGroup(this.roadGroup);
     this.blocks.clear();
+    if (this.kontorBeacon) {
+      this.kontorBeacon.nightRig.light.dispose();
+    }
     this.clearAndDisposeGroup(this.buildingGroup);
     this.buildingEntries.clear();
     this.kontorBeacon = null;
+    this.lastSkyTerrainRig = null;
+    this.lastSkyAppliedHour = Number.NaN;
     disposeObject3D(this.fleet.group, this.sharedMaterials);
     disposeObject3D(this.festival.mesh, this.sharedMaterials);
     this.carrierEntries.clear();
@@ -596,7 +672,55 @@ export class ThreeIslandRenderer {
     this.gridLineMat.dispose();
     disposeRoadMaterials(this.roadMats);
     this.fireMat.dispose();
+    this.sun.dispose();
+    this.hemi.dispose();
+    this.reflected.dispose();
     this.renderer.dispose();
+  }
+
+  private applyDaylight(lightHour: number): void {
+    const d = sampleDaylight(lightHour, this.daylight);
+
+    this.renderer.toneMappingExposure = d.exposure;
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.copy(d.fogColor);
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(d.fogColor);
+      this.scene.fog.density = this.baseFogDensity * d.fogDensityScale;
+    }
+
+    this.sun.color.copy(d.keyColor);
+    this.sun.intensity = d.keyIntensity;
+    this.hemi.color.copy(d.hemiSky);
+    this.hemi.groundColor.copy(d.hemiGround);
+    this.hemi.intensity = d.hemiIntensity;
+    this.reflected.color.copy(d.fillColor);
+    this.reflected.intensity = d.fillIntensity;
+    this.reflected.position.copy(d.fillPosition);
+
+    // Warm glowing windows and harbor lanterns via the existing shared material
+    this.mats.windowGlow.color.copy(this.windowBaseColor).multiply(d.windowColor);
+    this.mats.windowGlow.emissive.copy(d.windowEmissive);
+    this.mats.windowGlow.emissiveIntensity = d.windowEmissiveIntensity;
+
+    // Keep placement ghosts and territory build grid clear and readable at night
+    this.ghostValidMat.emissiveIntensity = 0.42 + d.nightFactor * 0.24;
+    this.ghostInvalidMat.emissiveIntensity = 0.46 + d.nightFactor * 0.24;
+    this.gridLineMat.opacity = 0.24 + d.nightFactor * 0.08;
+
+    if (this.terrainRig) {
+      applyWaterDaylight(this.terrainRig, d);
+      const skyChanged =
+        this.lastSkyTerrainRig !== this.terrainRig ||
+        Number.isNaN(this.lastSkyAppliedHour) ||
+        Math.abs(d.hour - this.lastSkyAppliedHour) > 1e-4;
+      if (skyChanged) {
+        applySkyDomeLighting(this.terrainRig, d);
+        this.lastSkyAppliedHour = d.hour;
+        this.lastSkyTerrainRig = this.terrainRig;
+      }
+    }
   }
 
   private setRayFromScreen(clientX: number, clientY: number, viewportW: number, viewportH: number): void {
@@ -693,6 +817,7 @@ export class ThreeIslandRenderer {
     this.buildingEntries.clear();
 
     if (this.kontorBeacon) {
+      this.kontorBeacon.nightRig.light.dispose();
       this.buildingGroup.remove(this.kontorBeacon.wrapper);
       disposeObject3D(this.kontorBeacon.wrapper, this.sharedMaterials);
       this.kontorBeacon = null;
@@ -736,9 +861,11 @@ export class ThreeIslandRenderer {
 
     // Ease horizon fog density smoothly on wider 72x72 and 96x96 islands so far coasts stay crisp
     const mapSpan = Math.max(48, state.mapWidth, state.mapHeight);
+    this.baseFogDensity = Math.min(0.0064, 0.31 / mapSpan);
     if (this.scene.fog instanceof THREE.FogExp2) {
-      this.scene.fog.density = Math.min(0.0064, 0.31 / mapSpan);
+      this.scene.fog.density = this.baseFogDensity;
     }
+    this.lastSkyTerrainRig = null;
 
     this.forestHash = -1;
     this.natureHash = -1;
@@ -806,7 +933,7 @@ export class ThreeIslandRenderer {
     this.roadGroup.add(network.group);
   }
 
-  private syncBuildings(state: GameState, timeSec: number): void {
+  private syncBuildings(state: GameState, timeSec: number, islandHour: number): void {
     const activeIds = new Set<number>();
 
     for (const b of state.buildings) {
@@ -885,7 +1012,7 @@ export class ThreeIslandRenderer {
       }
 
       if (!b.paused && !b.onFire) {
-        entry.model.animate(timeSec);
+        entry.model.animate(timeSec, islandHour);
       }
 
       // Fire visual indicator
@@ -921,6 +1048,7 @@ export class ThreeIslandRenderer {
     const desiredKey = kontor && stage >= HARBOR_STAGE_COUNT ? `${kontor.id}:${kontor.x},${kontor.y}` : "";
 
     if (this.kontorBeacon && this.kontorBeacon.key !== desiredKey) {
+      this.kontorBeacon.nightRig.light.dispose();
       this.buildingGroup.remove(this.kontorBeacon.wrapper);
       disposeObject3D(this.kontorBeacon.wrapper, this.sharedMaterials);
       this.kontorBeacon = null;
@@ -952,16 +1080,39 @@ export class ThreeIslandRenderer {
 
       const model = buildBeacon3D(this.mats);
       batchArchitecture(model);
-      if (offset === QUAY_BEACON) model.group.scale.set(0.5, 0.8, 0.5);
+      const scaleY = offset === QUAY_BEACON ? 0.8 : 1;
+      if (offset === QUAY_BEACON) model.group.scale.set(0.5, scaleY, 0.5);
       model.group.position.set(offset.x, 0, offset.z);
       wrapper.add(model.group);
 
+      // Single lightweight unshadowed PointLight for warm lighthouse night illumination
+      const beaconLight = new THREE.PointLight(0xffcb6b, 0, 15, 1.7);
+      beaconLight.name = "beacon-night-light";
+      beaconLight.position.set(offset.x, 4.06 * scaleY, offset.z);
+      wrapper.add(beaconLight);
+      const nightRig = collectBeaconNightRig(model.group, beaconLight);
+
       this.buildingGroup.add(wrapper);
-      this.kontorBeacon = { key: desiredKey, wrapper, model };
+      this.kontorBeacon = { key: desiredKey, wrapper, model, nightRig };
     }
 
     if (this.kontorBeacon) {
       this.kontorBeacon.model.animate(timeSec);
+      const glow = this.daylight.beaconGlow;
+      const rig = this.kontorBeacon.nightRig;
+      rig.light.intensity = glow * 4.2;
+      for (let i = 0; i < rig.lanternMats.length; i++) {
+        const entry = rig.lanternMats[i]!;
+        entry.mat.emissiveIntensity = entry.baseEmissive * (1 + glow * 0.85);
+      }
+      for (let i = 0; i < rig.haloMats.length; i++) {
+        const mat = rig.haloMats[i]!;
+        mat.opacity = Math.min(0.85, mat.opacity * (1 + glow * 0.75));
+      }
+      for (let i = 0; i < rig.beamMats.length; i++) {
+        const entry = rig.beamMats[i]!;
+        entry.mat.opacity = entry.baseOpacity * (1 + glow * 1.45);
+      }
     }
   }
 

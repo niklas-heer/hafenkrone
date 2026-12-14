@@ -45,16 +45,20 @@ describe("Blender harbor art", () => {
     disposePaintedMaterialBank(mats);
   });
 
-  it("keeps the clock running on the batched facade", () => {
+  it("shows island time on the batched facade even while the world clock is paused", () => {
     const mats = createPaintedMaterialBank();
     const kontor = buildBuilding3D("kontor", 1, mats, 1);
     batchArchitecture(kontor);
     const minute = kontor.group.getObjectByName("clock-minute")!;
     const hour = kontor.group.getObjectByName("clock-hour")!;
-    const initial = [minute.rotation.z, hour.rotation.z] as const;
-    kontor.animate(15);
-    expect(minute.rotation.z - initial[0]).toBeCloseTo(-Math.PI / 2);
-    expect(hour.rotation.z - initial[1]).toBeCloseTo(-Math.PI / 24);
+    for (const animationTime of [0, 15, 60]) {
+      kontor.animate(animationTime, 21.25);
+      expect(minute.rotation.z).toBeCloseTo(-Math.PI / 2);
+      expect(hour.rotation.z).toBeCloseTo(-9.25 * Math.PI / 6);
+    }
+    kontor.animate(61, 0);
+    expect(minute.rotation.z).toBeCloseTo(0);
+    expect(hour.rotation.z).toBeCloseTo(0);
     disposePaintedMaterialBank(mats);
   });
 });
