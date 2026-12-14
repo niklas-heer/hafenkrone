@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TRADER_PRICES } from "./buildings.ts";
 import {
+  advanceHarborCharter,
   fulfillHarborOrder,
   getHarborStage,
   harborGoals,
@@ -16,6 +17,7 @@ import {
   createInitialState,
   extinguishFire,
   getKontor,
+  getStorageCapacity,
   placeBuilding,
   stepSimulation,
   woodcutterEfficiency,
@@ -123,6 +125,18 @@ describe("harbor charter", () => {
 
     expect(reloaded).not.toBeNull();
     expect(serializeGameState(reloaded!)).toBe(serializeGameState(state));
+  });
+
+  it("announces only supplies that fit in the warehouse", () => {
+    const state = startCity();
+    for (const b of state.buildings) b.buildProgress = 100;
+    const capacity = getStorageCapacity(state);
+    state.goods.wood = capacity;
+    state.goods.tools = capacity - 1;
+    advanceHarborCharter(state);
+    expect(state.goods.wood).toBe(capacity);
+    expect(state.goods.tools).toBe(capacity);
+    expect(state.notices[0]?.params).toEqual({ gold: 150, wood: 0, tools: 1 });
   });
 
   it("pays each reward exactly once and keeps completed goals done", () => {

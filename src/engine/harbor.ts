@@ -11,7 +11,7 @@ import { nextRandom } from "./rng.ts";
 import type { Building, BuildingType, GameState, GoodType, HarborOrder } from "./types.ts";
 
 /**
- * Harbor charter ("Hafenbrief"): an optional five-step journey that ends with the
+ * Harbor charter ("Hafenbuch"): an optional five-step journey that ends with the
  * lighthouse. Each step pays a one-time reward the moment it is reached, and every
  * step stays reachable from any city state, so the charter never dead-ends.
  */
@@ -100,16 +100,18 @@ export function advanceHarborCharter(state: GameState): void {
   while (stage < HARBOR_STAGE_COUNT && (raw[stage] ?? 0) >= HARBOR_TARGETS[stage]!) {
     const reward = HARBOR_REWARDS[stage]!;
     const cap = getStorageCapacity(state);
+    const wood = Math.max(0, Math.min(reward.wood, cap - state.goods.wood));
+    const tools = Math.max(0, Math.min(reward.tools, cap - state.goods.tools));
     state.gold += reward.gold;
-    state.goods.wood = Math.max(state.goods.wood, Math.min(cap, state.goods.wood + reward.wood));
-    state.goods.tools = Math.max(state.goods.tools, Math.min(cap, state.goods.tools + reward.tools));
+    state.goods.wood += wood;
+    state.goods.tools += tools;
     stage += 1;
     state.stats.harborStage = stage;
     pushNotice(
       state,
       "success",
       `harbor_${stage}`,
-      { gold: reward.gold, wood: reward.wood, tools: reward.tools },
+      { gold: reward.gold, wood, tools },
       kontor ? { x: kontor.x + 1, y: kontor.y + 1 } : undefined,
     );
   }
