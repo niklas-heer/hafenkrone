@@ -1,6 +1,7 @@
 import "./styles/main.css";
 import { SoundEngine } from "./audio/sound.ts";
-import { TICK_MS } from "./engine/buildings.ts";
+import { BUILDING_DEFS, TICK_MS } from "./engine/buildings.ts";
+import { advanceHarborCharter, fulfillHarborOrder } from "./engine/harbor.ts";
 import {
   clearBrowserStorage,
   deserializeGameState,
@@ -20,10 +21,11 @@ import {
   toggleBuildingPause,
   tradeWithMerchant,
 } from "./engine/simulation.ts";
-import type { BuildingType, GameState, GridPos } from "./engine/types.ts";
+import type { Building, GameState, GridPos } from "./engine/types.ts";
 import { DE } from "./i18n/de.ts";
 import { type Camera3D, ThreeIslandRenderer } from "./render/threeRenderer.ts";
-import { HudController, type ModalKind } from "./ui/hud.ts";
+import { anchorForTap, buildingCenterOf } from "./ui/advice.ts";
+import { HudController, type ModalKind, type ToastTone, type Tool } from "./ui/hud.ts";
 
 const canvas = document.getElementById("game-canvas") as HTMLCanvasElement | null;
 const hudRoot = document.getElementById("hud-root");
@@ -35,13 +37,23 @@ const sound = new SoundEngine();
 const renderer = new ThreeIslandRenderer(canvas);
 
 let state: GameState = loadFromBrowserStorage() ?? createInitialState(1492);
-let selectedTool: BuildingType | "demolish" | null = null;
+
+// --- Interaction state ------------------------------------------------------------
+
+let selectedTool: Tool | null = null;
+/** Footprint anchor of the pending placement, or the tapped building's anchor when demolishing. */
 let previewPos: GridPos | null = null;
+let demolishTargetId: number | null = null;
+let justBuilt = false;
 let selectedBuildingId: number | null = null;
 let activeModal: ModalKind = null;
-let transientMessage: string | null = null;
-let transientTimer: number | null = null;
+let toast: { text: string; tone: ToastTone } | null = null;
+let toastTimer: number | null = null;
 let lastSeenNoticeId = state.notices[0]?.id ?? 0;
+let resumeSpeed: 1 | 2 | 3 = state.speed === 0 ? 1 : state.speed;
+let saveFailed = false;
+
+// --- Camera -------------------------------------------------------------------------
 
 const camera: Camera3D = {
   targetX: 24,
@@ -50,7 +62,6 @@ const camera: Camera3D = {
   yaw: Math.PI * 0.25,
   pitchOffset: 0,
 };
-
 const goalCam: Camera3D = { ...camera };
 
 function clampDistance(d: number): number {
@@ -76,76 +87,172 @@ function centerOnGrid(pos: GridPos, smooth = false): void {
 
 function centerOnKontor(smooth = false): void {
   const kontor = getKontor(state);
-  if (kontor) {
-    centerOnGrid({ x: kontor.x + 1, y: kontor.y - 3 }, smooth);
-  }
+  if (!kontor) return;
+  // Leave the left of the island clear for the Hafenbuch and show the full quay.
+  const distance = window.innerHeight > window.innerWidth ? 29 : 23;
+  Object.assign(goalCam, { distance, yaw: 0.55, pitchOffset: 0.04 });
+  centerOnGrid({ x: kontor.x - 1, y: kontor.y - 0.15 }, smooth);
+  if (!smooth) Object.assign(camera, goalCam);
 }
 
-function showTransient(msg: string): void {
-  transientMessage = msg;
-  if (transientTimer !== null) window.clearTimeout(transientTimer);
-  transientTimer = window.setTimeout(() => {
-    transientMessage = null;
-    refreshHud();
-  }, 2600);
-  refreshHud();
+// --- Feedback & persistence ---------------------------------------------------------
+
+function showToast(text: string, tone: ToastTone = "info", durationMs = 2800): void {
+  toast = { text, tone };
+  if (toastTimer !== null) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toast = null;
+    toastTimer = null;
+    refreshHud(true);
+  }, durationMs);
+  refreshHud(true);
 }
+
+/** Saves to browser storage. Reports the first failure (and every explicit one) to the player. */
+function persist(explicit = false): boolean {
+  const ok = saveToBrowserStorage(state);
+  if (!ok && (explicit || !saveFailed)) showToast(DE.toasts.saveFailed, "error", 6000);
+  else if (ok && explicit) showToast(DE.toasts.saved, "success");
+  saveFailed = !ok;
+  return ok;
+}
+
+function findBuilding(id: number | null): Building | undefined {
+  return id === null ? undefined : state.buildings.find((b) => b.id === id);
+}
+
+// --- Commands -----------------------------------------------------------------------
+
+function clearPlacement(): void {
+  previewPos = null;
+  demolishTargetId = null;
+  justBuilt = false;
+}
+
+function selectTool(tool: Tool | null): void {
+  selectedTool = tool;
+  clearPlacement();
+  selectedBuildingId = null;
+}
+
+function openModal(modal: ModalKind): void {
+  activeModal = modal;
+  keysHeld.clear();
+  refreshHud(true);
+}
+
+function setSpeed(speed: 0 | 1 | 2 | 3): void {
+  if (speed !== 0) resumeSpeed = speed;
+  state.speed = speed;
+}
+
+function togglePause(): void {
+  setSpeed(state.speed === 0 ? resumeSpeed : 0);
+  sound.playTap();
+  refreshHud(true);
+}
+
+function confirmPlacement(): void {
+  if (!selectedTool || !previewPos) return;
+  if (selectedTool === "demolish") {
+    const target = findBuilding(demolishTargetId);
+    if (!target || target.type === "kontor") return;
+    const res = demolishBuilding(state, target.x, target.y);
+    if (res.ok) {
+      sound.playDemolish();
+      clearPlacement();
+      if (selectedBuildingId === target.id) selectedBuildingId = null;
+      persist();
+    }
+  } else {
+    const res = placeBuilding(state, selectedTool, previewPos.x, previewPos.y);
+    if (res.ok) {
+      sound.playBuild();
+      clearPlacement();
+      justBuilt = true;
+      persist();
+    } else {
+      showToast(DE.placementErrors[res.reason], "error");
+    }
+  }
+  refreshHud(true);
+}
+
+/** Escape: closes the innermost layer first (prompt, modal, preview, tool, inspector). */
+function handleEscape(): void {
+  if (hud.cancelLocalPrompt()) return;
+  if (activeModal) {
+    activeModal = null;
+  } else if (previewPos) {
+    clearPlacement();
+  } else if (selectedTool) {
+    selectTool(null);
+  } else if (selectedBuildingId !== null) {
+    selectedBuildingId = null;
+  }
+  refreshHud(true);
+}
+
+function startNewState(next: GameState, message: string): void {
+  state = next;
+  lastSeenNoticeId = state.notices[0]?.id ?? 0;
+  resumeSpeed = state.speed === 0 ? 1 : state.speed;
+  selectTool(null);
+  activeModal = null;
+  persist();
+  centerOnKontor(false);
+  showToast(message, "success");
+}
+
+// --- HUD ------------------------------------------------------------------------------
 
 const hud = new HudController(hudRoot, {
-  onSelectTool(tool) {
+  onSelectTool(tool, toggle) {
     sound.playTap();
-    selectedTool = selectedTool === tool ? null : tool;
-    previewPos = null;
-    selectedBuildingId = null;
-    refreshHud();
+    activeModal = null;
+    selectTool(toggle && selectedTool === tool ? null : tool);
+    refreshHud(true);
   },
-  onConfirmPlacement() {
-    if (!selectedTool || !previewPos) return;
-    if (selectedTool === "demolish") {
-      const res = demolishBuilding(state, previewPos.x, previewPos.y);
-      if (res.ok) {
-        sound.playDemolish();
-        previewPos = null;
-        saveToBrowserStorage(state);
-      }
-    } else {
-      const res = placeBuilding(state, selectedTool, previewPos.x, previewPos.y);
-      if (res.ok) {
-        sound.playBuild();
-        previewPos = null;
-        saveToBrowserStorage(state);
-      } else {
-        showTransient(DE.placementErrors[res.reason]);
-      }
-    }
-    refreshHud();
-  },
+  onConfirmPlacement: confirmPlacement,
   onCancelPlacement() {
     sound.playTap();
-    if (previewPos) {
-      previewPos = null;
-    } else {
-      selectedTool = null;
-    }
-    refreshHud();
+    if (previewPos) clearPlacement();
+    else selectTool(null);
+    refreshHud(true);
   },
   onSetSpeed(speed) {
     sound.playTap();
-    state.speed = speed;
-    refreshHud();
+    setSpeed(speed);
+    refreshHud(true);
   },
   onToggleSound() {
     sound.toggle();
-    refreshHud();
+    refreshHud(true);
   },
   onOpenModal(modal) {
     sound.playTap();
-    activeModal = modal;
-    refreshHud();
+    openModal(modal);
   },
-  onFocusPos(pos) {
+  onFocusNotice(id) {
+    const notice = state.notices.find((n) => n.id === id);
+    if (!notice?.focusPos) return;
     sound.playTap();
-    centerOnGrid(pos, true);
+    activeModal = null;
+    centerOnGrid(notice.focusPos, true);
+    refreshHud(true);
+  },
+  onFocusBuilding(id, pos) {
+    sound.playTap();
+    const b = findBuilding(id);
+    activeModal = null;
+    selectTool(null);
+    if (b) {
+      selectedBuildingId = b.id;
+      centerOnGrid(buildingCenterOf(b), true);
+    } else {
+      centerOnGrid(pos, true);
+    }
+    refreshHud(true);
   },
   onZoomDelta(factor) {
     goalCam.distance = clampDistance(goalCam.distance * factor);
@@ -170,55 +277,61 @@ const hud = new HudController(hudRoot, {
   },
   onCloseInspector() {
     selectedBuildingId = null;
-    refreshHud();
+    refreshHud(true);
   },
   onTogglePauseBuilding(id) {
     sound.playTap();
     toggleBuildingPause(state, id);
-    refreshHud();
+    refreshHud(true);
   },
   onExtinguishFire(id) {
     const res = extinguishFire(state, id);
-    if (res.ok) {
-      sound.playCoin();
-    } else if (res.reason === "not_enough_gold") {
-      showTransient("Nicht genügend Taler für die Eimerkette.");
-    }
-    refreshHud();
+    if (res.ok) sound.playCoin();
+    else if (res.reason === "not_enough_gold") showToast(DE.toasts.extinguishNoGold, "error");
+    refreshHud(true);
   },
-  onDemolishBuilding(x, y) {
-    const res = demolishBuilding(state, x, y);
+  onDemolishBuilding(id) {
+    const b = findBuilding(id);
+    if (!b || b.type === "kontor") return;
+    const res = demolishBuilding(state, b.x, b.y);
     if (res.ok) {
       sound.playDemolish();
       selectedBuildingId = null;
-      saveToBrowserStorage(state);
+      persist();
     }
-    refreshHud();
+    refreshHud(true);
   },
   onSetTaxLevel(level) {
     sound.playTap();
     setTaxLevel(state, level);
-    refreshHud();
+    refreshHud(true);
   },
   onTrade(dir, good, amount) {
     const res = tradeWithMerchant(state, dir, good, amount);
     if (res.ok) {
       sound.playCoin();
-      saveToBrowserStorage(state);
-    } else if (res.reason === "not_enough_gold") {
-      showTransient("Nicht genügend Taler.");
-    } else if (res.reason === "not_enough_goods") {
-      showTransient("Nicht genügend Waren vorhanden.");
-    } else if (res.reason === "storage_full") {
-      showTransient("Dein Lager ist voll. Baue einen weiteren Marktplatz.");
+      persist();
+    } else if (res.reason) {
+      showToast(DE.toasts.tradeFailed[res.reason] ?? DE.toasts.orderFailed, "error");
     }
-    refreshHud();
+    refreshHud(true);
+  },
+  onFulfillOrder() {
+    if (fulfillHarborOrder(state)) {
+      // Credit a completed harbor goal now, even though time rests while the dialog is open.
+      advanceHarborCharter(state);
+      sound.playCoin();
+      showToast(DE.toasts.orderDelivered, "success");
+      persist();
+    } else {
+      showToast(DE.toasts.orderFailed, "error");
+    }
+    refreshHud(true);
   },
   onSaveNow() {
-    saveToBrowserStorage(state);
     sound.playTap();
-    activeModal = null;
-    showTransient(DE.ui.savedToast);
+    if (persist(true)) activeModal = null;
+    refreshHud(true);
   },
   onExportSave() {
     const blob = new Blob([serializeGameState(state)], { type: "application/json" });
@@ -228,62 +341,179 @@ const hud = new HudController(hudRoot, {
     a.download = `hafenkrone-insel-${state.seed}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    showTransient("Spielstand exportiert.");
+    showToast(DE.toasts.exported, "success");
   },
   onImportSave(json) {
     const loaded = deserializeGameState(json);
     if (!loaded) {
-      showTransient("Die Datei ist kein gültiger Hafenkrone-Spielstand.");
+      showToast(DE.toasts.importInvalid, "error");
       return;
     }
-    state = loaded;
-    lastSeenNoticeId = state.notices[0]?.id ?? 0;
-    selectedTool = null;
-    previewPos = null;
-    selectedBuildingId = null;
-    activeModal = null;
-    saveToBrowserStorage(state);
-    centerOnKontor(false);
-    showTransient("Spielstand erfolgreich geladen!");
+    startNewState(loaded, DE.toasts.imported);
   },
   onNewIsland() {
     clearBrowserStorage();
-    const newSeed = Math.floor(Date.now() % 100000);
-    state = createInitialState(newSeed);
-    lastSeenNoticeId = state.notices[0]?.id ?? 0;
-    selectedTool = null;
-    previewPos = null;
-    selectedBuildingId = null;
-    activeModal = null;
-    saveToBrowserStorage(state);
-    centerOnKontor(false);
-    showTransient("Eine neue Insel erwartet dich!");
+    startNewState(createInitialState(Math.floor(Date.now() % 100000)), DE.toasts.newIsland);
   },
 });
 
-function refreshHud(): void {
-  hud.currentNoticeFocus = state.notices[0]?.focusPos ?? null;
-  hud.render({
-    state,
-    selectedTool,
-    previewPos,
-    selectedBuildingId,
-    soundEnabled: sound.enabled,
-    activeModal,
-    transientMessage,
-  });
+function refreshHud(force = false): void {
+  hud.render(
+    {
+      state,
+      selectedTool,
+      previewPos,
+      selectedBuildingId,
+      demolishTargetId,
+      justBuilt,
+      soundEnabled: sound.enabled,
+      activeModal,
+      toast,
+    },
+    force,
+  );
 }
 
-// --- Smooth 3D Orbit, Pan, Pinch-Zoom, Twist-Rotate & Keyboard Controls ---
+// --- Map picking ----------------------------------------------------------------------
 
-const activePointers = new Map<number, { x: number; y: number }>();
+interface CanvasPoint {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function canvasPoint(clientX: number, clientY: number): CanvasPoint {
+  const rect = canvas!.getBoundingClientRect();
+  return { x: clientX - rect.left, y: clientY - rect.top, w: rect.width, h: rect.height };
+}
+
+function gridAt(p: CanvasPoint): GridPos {
+  return renderer.screenToGrid(p.x, p.y, p.w, p.h, camera);
+}
+
+/** Building under the pointer: precise model hit first, footprint tile as fallback. */
+function pickBuilding(p: CanvasPoint): Building | undefined {
+  const modelHit = findBuilding(renderer.screenToBuildingId(p.x, p.y, p.w, p.h, camera));
+  if (modelHit) return modelHit;
+  const grid = gridAt(p);
+  return getBuildingAt(state, grid.x, grid.y);
+}
+
+function traderNear(grid: GridPos): boolean {
+  return (
+    state.trader.phase === "docked" &&
+    Math.hypot(grid.x - state.trader.x, grid.y - state.trader.y) <= 2.8
+  );
+}
+
+function handleMapTap(clientX: number, clientY: number): void {
+  const p = canvasPoint(clientX, clientY);
+
+  if (selectedTool === "demolish") {
+    const target = pickBuilding(p);
+    demolishTargetId = target?.id ?? null;
+    previewPos = target ? { x: target.x, y: target.y } : gridAt(p);
+    sound.playTap();
+    refreshHud(true);
+    return;
+  }
+
+  if (selectedTool) {
+    const def = BUILDING_DEFS[selectedTool];
+    const grid = gridAt(p);
+    previewPos = def.footprint > 1 ? anchorForTap(selectedTool, grid) : grid;
+    justBuilt = false;
+    sound.playTap();
+    refreshHud(true);
+    return;
+  }
+
+  if (renderer.screenHitsTrader(p.x, p.y, p.w, p.h, camera)) {
+    sound.playTap();
+    openModal("trader");
+    return;
+  }
+
+  const modelHit = findBuilding(renderer.screenToBuildingId(p.x, p.y, p.w, p.h, camera));
+  const grid = gridAt(p);
+  if (!modelHit && traderNear(grid)) {
+    sound.playTap();
+    openModal("trader");
+    return;
+  }
+
+  const b = modelHit ?? getBuildingAt(state, grid.x, grid.y);
+  if (b) {
+    sound.playTap();
+    selectedBuildingId = selectedBuildingId === b.id ? null : b.id;
+  } else {
+    selectedBuildingId = null;
+  }
+  refreshHud(true);
+}
+
+// --- Pointer gestures: pan, orbit, pinch-zoom, twist-rotate ------------------------------
+
+/** Movement in CSS pixels before a press counts as a drag instead of a tap. */
+const TAP_SLOP_PX = 9;
+/** Twist needed before a pinch also rotates, so plain zooming never spins the view. */
+const TWIST_DEADZONE_RAD = 0.14;
+
+interface TrackedPointer {
+  x: number;
+  y: number;
+}
+
+const activePointers = new Map<number, TrackedPointer>();
 let dragMode: "pan" | "orbit" | null = null;
+let pressStart: { x: number; y: number } | null = null;
 let lastPointer: { x: number; y: number } | null = null;
-let pointerMoved = false;
-let pinchStartDist = 0;
-let pinchStartAngle = 0;
-let pinchStartZoom = 20;
-let pinchStartYaw = 0;
+let dragging = false;
+let tapCandidate = false;
+let pinch: { dist: number; angle: number; zoom: number; yaw: number; midX: number; midY: number; twisting: boolean } | null =
+  null;
+
+function pointerPair(): [TrackedPointer, TrackedPointer] | null {
+  const pts = [...activePointers.values()];
+  return pts.length >= 2 ? [pts[0]!, pts[1]!] : null;
+}
+
+function startPinch(): void {
+  const pair = pointerPair();
+  if (!pair) return;
+  const [a, b] = pair;
+  pinch = {
+    dist: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+    angle: Math.atan2(b.y - a.y, b.x - a.x),
+    zoom: goalCam.distance,
+    yaw: goalCam.yaw,
+    midX: (a.x + b.x) / 2,
+    midY: (a.y + b.y) / 2,
+    twisting: false,
+  };
+}
+
+function panBy(dx: number, dy: number): void {
+  const panSpeed = goalCam.distance * 0.0018;
+  const cosY = Math.cos(camera.yaw);
+  const sinY = Math.sin(camera.yaw);
+  const worldDx = (-dx * cosY - dy * sinY) * panSpeed;
+  const worldDz = (dx * sinY - dy * cosY) * panSpeed;
+  const next = clampTarget(goalCam.targetX + worldDx, goalCam.targetZ + worldDz);
+  goalCam.targetX = next.x;
+  goalCam.targetZ = next.z;
+}
+
+function resetGesture(): void {
+  activePointers.clear();
+  dragMode = null;
+  pressStart = null;
+  lastPointer = null;
+  dragging = false;
+  tapCandidate = false;
+  pinch = null;
+}
 
 canvas.addEventListener("contextmenu", (ev) => ev.preventDefault());
 
@@ -293,96 +523,166 @@ canvas.addEventListener("pointerdown", (ev) => {
   activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
 
   if (activePointers.size === 1) {
-    // Right-click or Shift+drag orbits 360°; left-drag / 1-finger drag pans
     dragMode = ev.button === 2 || ev.shiftKey ? "orbit" : "pan";
+    pressStart = { x: ev.clientX, y: ev.clientY };
     lastPointer = { x: ev.clientX, y: ev.clientY };
-    pointerMoved = false;
+    dragging = false;
+    tapCandidate = ev.button === 0;
   } else if (activePointers.size === 2) {
-    const pts = [...activePointers.values()];
-    pinchStartDist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
-    pinchStartAngle = Math.atan2(pts[1]!.y - pts[0]!.y, pts[1]!.x - pts[0]!.x);
-    pinchStartZoom = goalCam.distance;
-    pinchStartYaw = goalCam.yaw;
-    pointerMoved = true;
+    // A second finger turns the gesture into pinch/twist and never ends in a tap.
+    tapCandidate = false;
     dragMode = null;
+    startPinch();
   }
 });
 
 canvas.addEventListener("pointermove", (ev) => {
-  if (!activePointers.has(ev.pointerId)) return;
-  activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+  const tracked = activePointers.get(ev.pointerId);
+  if (!tracked) return;
+  tracked.x = ev.clientX;
+  tracked.y = ev.clientY;
 
-  if (activePointers.size === 2) {
-    const pts = [...activePointers.values()];
-    const dist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
-    const angle = Math.atan2(pts[1]!.y - pts[0]!.y, pts[1]!.x - pts[0]!.x);
-    if (pinchStartDist > 12) {
-      goalCam.distance = clampDistance(pinchStartZoom * (pinchStartDist / dist));
-      const dAngle = angle - pinchStartAngle;
-      goalCam.yaw = pinchStartYaw - dAngle;
-    }
+  if (activePointers.size >= 2 && pinch) {
+    const pair = pointerPair();
+    if (!pair) return;
+    const [a, b] = pair;
+    const dist = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+    const angle = Math.atan2(b.y - a.y, b.x - a.x);
+    goalCam.distance = clampDistance(pinch.zoom * (pinch.dist / dist));
+    let dAngle = angle - pinch.angle;
+    dAngle = Math.atan2(Math.sin(dAngle), Math.cos(dAngle));
+    if (!pinch.twisting && Math.abs(dAngle) > TWIST_DEADZONE_RAD) pinch.twisting = true;
+    if (pinch.twisting) goalCam.yaw = pinch.yaw - dAngle;
+    const midX = (a.x + b.x) / 2;
+    const midY = (a.y + b.y) / 2;
+    panBy(midX - pinch.midX, midY - pinch.midY);
+    pinch.midX = midX;
+    pinch.midY = midY;
     return;
   }
 
-  if (activePointers.size === 1 && lastPointer && dragMode) {
-    const dx = ev.clientX - lastPointer.x;
-    const dy = ev.clientY - lastPointer.y;
-    if (Math.hypot(dx, dy) > 4) {
-      pointerMoved = true;
-    }
-    lastPointer = { x: ev.clientX, y: ev.clientY };
+  if (activePointers.size !== 1 || !dragMode || !pressStart || !lastPointer) return;
 
-    if (dragMode === "orbit") {
-      goalCam.yaw -= dx * 0.0075;
-      goalCam.pitchOffset = Math.max(-0.24, Math.min(0.28, goalCam.pitchOffset + dy * 0.0045));
-    } else if (pointerMoved) {
-      // Pan cleanly aligned with current 3D camera yaw
-      const panSpeed = goalCam.distance * 0.0018;
-      const cosY = Math.cos(camera.yaw);
-      const sinY = Math.sin(camera.yaw);
-      const worldDx = (-dx * cosY - dy * sinY) * panSpeed;
-      const worldDz = (dx * sinY - dy * cosY) * panSpeed;
-      const next = clampTarget(goalCam.targetX + worldDx, goalCam.targetZ + worldDz);
-      goalCam.targetX = next.x;
-      goalCam.targetZ = next.z;
-    }
+  // Measure from the press origin, so slow drags still register as drags.
+  if (!dragging && Math.hypot(ev.clientX - pressStart.x, ev.clientY - pressStart.y) > TAP_SLOP_PX) {
+    dragging = true;
+    tapCandidate = false;
+  }
+  if (!dragging) return;
+
+  const dx = ev.clientX - lastPointer.x;
+  const dy = ev.clientY - lastPointer.y;
+  lastPointer = { x: ev.clientX, y: ev.clientY };
+  if (dragMode === "orbit") {
+    goalCam.yaw -= dx * 0.0075;
+    goalCam.pitchOffset = Math.max(-0.24, Math.min(0.28, goalCam.pitchOffset + dy * 0.0045));
+  } else {
+    panBy(dx, dy);
   }
 });
 
-canvas.addEventListener("pointerup", (ev) => {
-  const wasSingleTap = activePointers.size === 1 && !pointerMoved && ev.button === 0;
+function endPointer(ev: PointerEvent, cancelled: boolean): void {
+  if (!activePointers.has(ev.pointerId)) return;
+  const wasTap = !cancelled && tapCandidate && activePointers.size === 1 && !dragging;
   activePointers.delete(ev.pointerId);
-  if (activePointers.size === 0) {
-    lastPointer = null;
-    dragMode = null;
-  }
-  if (wasSingleTap) {
-    handleMapTap(ev.clientX, ev.clientY);
-  }
-});
 
-canvas.addEventListener("pointercancel", (ev) => {
-  activePointers.delete(ev.pointerId);
-});
+  if (activePointers.size === 1) {
+    // Pinch ended with one finger still down: continue as a pan without jumping.
+    const rest = [...activePointers.values()][0]!;
+    pinch = null;
+    dragMode = "pan";
+    dragging = true;
+    tapCandidate = false;
+    pressStart = { x: rest.x, y: rest.y };
+    lastPointer = { x: rest.x, y: rest.y };
+  } else if (activePointers.size === 0) {
+    resetGesture();
+  } else {
+    startPinch();
+  }
+
+  if (wasTap) handleMapTap(ev.clientX, ev.clientY);
+}
+
+canvas.addEventListener("pointerup", (ev) => endPointer(ev, false));
+canvas.addEventListener("pointercancel", (ev) => endPointer(ev, true));
+canvas.addEventListener("lostpointercapture", (ev) => endPointer(ev, true));
 
 canvas.addEventListener(
   "wheel",
   (ev) => {
     ev.preventDefault();
-    const factor = ev.deltaY > 0 ? 1.1 : 0.9;
-    goalCam.distance = clampDistance(goalCam.distance * factor);
+    const delta = Math.max(-120, Math.min(120, ev.deltaY));
+    goalCam.distance = clampDistance(goalCam.distance * Math.exp(delta * 0.0022));
   },
   { passive: false },
 );
 
-// Smooth keyboard camera controls for desktop
+// Safari's own pinch gesture would zoom the page when it starts on the HUD.
+document.addEventListener("gesturestart", (ev) => ev.preventDefault());
+
+// --- Keyboard --------------------------------------------------------------------------
+
+const CAMERA_KEYS = new Set(["w", "a", "s", "d", "q", "e", "arrowup", "arrowdown", "arrowleft", "arrowright"]);
 const keysHeld = new Set<string>();
+
+function isTextInput(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")
+  );
+}
+
 window.addEventListener("keydown", (ev) => {
+  if (isTextInput(ev.target)) return;
+  const key = ev.key.toLowerCase();
+
+  if (key === "escape") {
+    ev.preventDefault();
+    handleEscape();
+    return;
+  }
+  if (key === " ") {
+    // Keep Space from also pressing the focused HUD button.
+    ev.preventDefault();
+    if (!ev.repeat && !activeModal) togglePause();
+    return;
+  }
+  // Modifier chords (Cmd+W, Ctrl+S…) must not start camera movement: macOS drops their keyup.
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) {
+    keysHeld.clear();
+    return;
+  }
+  if (key === "enter" && previewPos && !activeModal && document.activeElement === document.body) {
+    ev.preventDefault();
+    confirmPlacement();
+    return;
+  }
   if (activeModal) return;
-  keysHeld.add(ev.key.toLowerCase());
+  if (CAMERA_KEYS.has(key)) {
+    if (key.startsWith("arrow")) ev.preventDefault();
+    keysHeld.add(key);
+  }
 });
+
 window.addEventListener("keyup", (ev) => {
-  keysHeld.delete(ev.key.toLowerCase());
+  const key = ev.key.toLowerCase();
+  if (key === " " && !isTextInput(ev.target)) ev.preventDefault();
+  if (key === "meta" || key === "control" || key === "alt") keysHeld.clear();
+  keysHeld.delete(key);
+});
+
+// Never leave keys or fingers "stuck" when focus leaves the page.
+window.addEventListener("blur", () => {
+  keysHeld.clear();
+  resetGesture();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    keysHeld.clear();
+    resetGesture();
+    persist();
+  }
 });
 
 function applyKeyboardCamera(dtSec: number): void {
@@ -417,98 +717,44 @@ function applyKeyboardCamera(dtSec: number): void {
   if (keysHeld.has("e")) goalCam.yaw += 1.6 * dtSec;
 }
 
-function handleMapTap(clientX: number, clientY: number): void {
-  const rect = canvas!.getBoundingClientRect();
-  const grid = renderer.screenToGrid(
-    clientX - rect.left,
-    clientY - rect.top,
-    rect.width,
-    rect.height,
-    camera,
-  );
+// --- Notices -----------------------------------------------------------------------------
 
-  // Tapping the docked trader ship opens the trade dialog
-  if (
-    !selectedTool &&
-    state.trader.phase === "docked" &&
-    Math.hypot(grid.x - state.trader.x, grid.y - state.trader.y) <= 2.8
-  ) {
-    sound.playTap();
-    activeModal = "trader";
-    refreshHud();
+function processNewNotices(): void {
+  const fresh = state.notices.filter((n) => n.id > lastSeenNoticeId);
+  if (fresh.length === 0) return;
+  lastSeenNoticeId = Math.max(...fresh.map((n) => n.id));
+
+  if (fresh.some((n) => n.code === `harbor_5`)) {
+    sound.playUpgrade();
+    activeModal = "celebration";
+    keysHeld.clear();
+    centerOnKontor(true);
+    refreshHud(true);
     return;
   }
-
-  if (selectedTool === "road") {
-    const res = placeBuilding(state, "road", grid.x, grid.y);
-    if (res.ok) {
-      sound.playBuild();
-      previewPos = null;
-      saveToBrowserStorage(state);
-    } else {
-      previewPos = grid;
-      showTransient(DE.placementErrors[res.reason]);
-    }
-    refreshHud();
-    return;
-  }
-
-  if (selectedTool) {
-    if (previewPos && previewPos.x === grid.x && previewPos.y === grid.y) {
-      if (selectedTool === "demolish") {
-        const res = demolishBuilding(state, grid.x, grid.y);
-        if (res.ok) {
-          sound.playDemolish();
-          previewPos = null;
-          saveToBrowserStorage(state);
-        }
-      } else {
-        const res = placeBuilding(state, selectedTool, grid.x, grid.y);
-        if (res.ok) {
-          sound.playBuild();
-          previewPos = null;
-          saveToBrowserStorage(state);
-        } else {
-          showTransient(DE.placementErrors[res.reason]);
-        }
-      }
-    } else {
-      sound.playTap();
-      previewPos = grid;
-    }
-    refreshHud();
-    return;
-  }
-
-  const b = getBuildingAt(state, grid.x, grid.y);
-  if (b) {
-    sound.playTap();
-    selectedBuildingId = selectedBuildingId === b.id ? null : b.id;
+  const latest = fresh[0]!;
+  if (latest.code.startsWith("harbor_") || latest.code === "upgrade_settlers" || latest.code === "upgrade_citizens") {
+    sound.playUpgrade();
   } else {
-    selectedBuildingId = null;
+    sound.playAlert(latest.severity === "danger");
   }
-  refreshHud();
 }
 
-// --- Resize, Autosave & Main Loop ---
+// --- Resize, autosave & main loop ----------------------------------------------------------
 
 function handleResize(): void {
   renderer.resize(window.innerWidth, window.innerHeight);
 }
 
 window.addEventListener("resize", handleResize);
-window.addEventListener("pagehide", () => {
-  saveToBrowserStorage(state);
-});
+window.addEventListener("pagehide", () => persist());
 
 handleResize();
 centerOnKontor(false);
-refreshHud();
+refreshHud(true);
 
-// Expose clean camera hook for automated visual verification & debugging
-(window as unknown as { __setCamera?: (patch: Partial<Camera3D>) => void }).__setCamera = (
-  patch,
-) => {
+// Camera hook for automated visual verification and debugging.
+(window as unknown as { __setCamera?: (patch: Partial<Camera3D>) => void }).__setCamera = (patch) => {
   Object.assign(goalCam, patch);
   Object.assign(camera, patch);
 };
@@ -523,7 +769,7 @@ function loop(nowMs: number): void {
 
   applyKeyboardCamera(dt / 1000);
 
-  // Smooth spring interpolation for silky 3D camera feel
+  // Smooth spring interpolation for a calm camera.
   const lerp = 1 - Math.exp(-dt * 0.012);
   camera.targetX += (goalCam.targetX - camera.targetX) * lerp;
   camera.targetZ += (goalCam.targetZ - camera.targetZ) * lerp;
@@ -531,7 +777,8 @@ function loop(nowMs: number): void {
   camera.yaw += (goalCam.yaw - camera.yaw) * lerp;
   camera.pitchOffset += (goalCam.pitchOffset - camera.pitchOffset) * lerp;
 
-  if (state.speed > 0) {
+  // Time rests while a dialog is open, without changing the chosen speed.
+  if (state.speed > 0 && activeModal === null) {
     simAccumulator += dt * state.speed;
     let steps = 0;
     while (simAccumulator >= TICK_MS && steps < 6) {
@@ -540,35 +787,18 @@ function loop(nowMs: number): void {
       steps += 1;
       autosaveCounter += 1;
     }
+  } else {
+    simAccumulator = 0;
   }
 
-  const latest = state.notices[0];
-  if (latest && latest.id > lastSeenNoticeId) {
-    lastSeenNoticeId = latest.id;
-    if (latest.code === "upgrade_settlers" || latest.code === "upgrade_citizens") {
-      sound.playUpgrade();
-    } else if (latest.severity === "danger" || latest.severity === "warning") {
-      sound.playAlert(latest.severity === "danger");
-    } else {
-      sound.playAlert(false);
-    }
-  }
+  processNewNotices();
 
   if (autosaveCounter >= 60) {
     autosaveCounter = 0;
-    saveToBrowserStorage(state);
+    persist();
   }
 
-  renderer.render(
-    state,
-    camera,
-    {
-      selectedTool,
-      previewPos,
-      selectedBuildingId,
-    },
-    nowMs,
-  );
+  renderer.render(state, camera, { selectedTool, previewPos, selectedBuildingId }, nowMs);
 
   refreshHud();
   requestAnimationFrame(loop);

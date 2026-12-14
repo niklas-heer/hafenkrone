@@ -4,6 +4,7 @@ export const TICK_MS = 250; // 4 simulation ticks per second at 1x speed
 export const TAX_CYCLE_TICKS = 20; // every 5 seconds at 1x speed
 export const BASE_STORAGE_CAPACITY = 60;
 export const EMERGENCY_EXTINGUISH_COST = 40;
+export const UPGRADE_SATISFACTION = { 1: 72, 2: 76 } as const;
 
 /** Merchant ship timetable, in simulation ticks. */
 export const TRADER_APPROACH_TICKS = 48;

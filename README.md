@@ -1,38 +1,44 @@
 # Hafenkrone
 
-Ein friedliches, isometrisches Insel-Aufbauspiel für Browser und iPad — inspiriert vom Geist klassischer europäischer Aufbauspiele, vollständig neu und unter MIT-Lizenz entwickelt.
+Baue aus einem kleinen Kontor am Meer eine Hafenstadt. Folge den Karren durch die Gassen, schau den Schafen auf der Weide zu und erfülle Aufträge für den freien Händler. Du bestimmst das Tempo.
 
-## Spielidee
+## Deine erste Insel
 
-- **Friedliches Bauen mit inneren Herausforderungen:** Holzfäller, Fischerhütten, Schaffarmen, Webereien, Marktplätze, Kapellen, Feuerwachen und Medici halten deine Siedlung am Laufen. Feuer, Krankheit, Trockenheit und knappe Lagerbestände sorgen für Spannung ohne Kriegszwang.
-- **Drei Bevölkerungsstufen (Meilenstein 1):** Pioniere → Siedler → Bürger. Häuser steigen automatisch auf, sobald ihre Bedürfnisse gedeckt sind.
-- **Sichtbare Warenkreisläufe:** Marktkarren holen Waren über Feldwege und Wiesen ab und bringen sie ins Kontor oder zum Marktplatz. Ein freier Händler legt regelmäßig am Hafen an.
-- **iPad-first & offline-fähig:** Vollbild-PWA, Pinch-to-Zoom, flüssiges Verschieben mit einem Finger, Vorschau vor dem Bauen gegen Fehltipps und automatische Spielstand-Speicherung im Browser.
+1. Wähle den Holzfäller und probiere einen Platz am Waldrand. Die Vorschau zeigt dir, wie ergiebig der Standort ist. Bestätige erst dann mit „Bauen“.
+2. Setze eine Fischerhütte ans Ufer und baue zwei Wohnhäuser nahe dem Kontor. Feldwege verkürzen die Fahrt der Karren.
+3. Tippe auf ein Haus, um zu sehen, was den Bewohnern zum Aufstieg fehlt. Die Schaffarm liefert Wolle für die Weberei. Für den Aufstieg zu Bürgern brauchen die Siedler auch eine Kapelle in der Nähe.
+4. Öffne das Hafenbuch. Es zeigt dir, wie weit du auf dem Weg zum Leuchtturm bist. Du kannst jederzeit frei weiterbauen.
+
+## Steuerung
+
+| Aktion | Maus und Tastatur | Touchscreen |
+| --- | --- | --- |
+| Insel verschieben | Ziehen oder WASD | Mit einem Finger ziehen |
+| Kamera drehen | Rechte Maustaste halten und ziehen oder Q und E | Zwei Finger drehen |
+| Zoomen | Mausrad | Zwei Finger spreizen oder zusammenziehen |
+| Gebäude ansehen | Anklicken | Antippen |
+
+## Spielstand
+
+Hafenkrone speichert deine Insel automatisch in diesem Browser. Wenn du das Gerät wechselst oder Browserdaten löschst, exportiere den Spielstand vorher im Menü als JSON-Datei. Auf dem anderen Gerät kannst du ihn dort wieder laden.
+
+Die veröffentlichte Version lässt sich nach dem ersten vollständigen Laden auch offline öffnen. Dafür muss der Browser die Spieldaten auf dem Gerät behalten.
 
 ## Entwicklung
 
-Voraussetzungen: Node.js 24+ und pnpm (oder [`mise`](https://mise.jdx.dev)).
+Du brauchst Node.js 24 und pnpm. Das Projekt verwendet [mise](https://mise.jdx.dev) für die folgenden Befehle.
 
 ```sh
 mise run setup
 mise run dev
 ```
 
-Prüfungen vor dem Commit:
+`mise run check` prüft die TypeScript-Typen, führt die Tests aus und erstellt die Produktionsversion in `dist/`.
 
-```sh
-mise run check
-```
+- [Simulation](src/engine/) berechnet Insel, Produktion, Handel und Bevölkerungsentwicklung mit einem reproduzierbaren Zufallsgenerator.
+- [3D-Ansicht](src/render/threeRenderer.ts) stellt die Insel mit Three.js und WebGL dar.
+- [Bedienoberfläche](src/ui/) und [deutsche Texte](src/i18n/de.ts) bilden das Baumenü, das Hafenbuch und den Handel ab.
+- [Ton](src/audio/) erzeugt die Geräusche mit Web Audio.
+- [Entscheidungen](decisions/) dokumentieren die technischen und gestalterischen Grundlagen im [vrdx](https://github.com/niklas-heer/vrdx)-Format.
 
-## Projektstruktur
-
-- `src/engine/` — Deterministische Spielsimulation ohne DOM- oder Canvas-Abhängigkeiten (Karte, Gebäude, Marktkarren, Steuern, Ereignisse, Spielstand-Serialisierung).
-- `src/render/` — Isometrischer HTML5-Canvas-Renderer (HiDPI, Wasseranimation, Gebäude, Bäume, Karren, Handelsschiff, Reichweiten-Vorschau).
-- `src/ui/` — Touch-freundliches deutsches HUD, Bauleiste, Gebäude-Inspektor, Händler- und Steuer-Dialog, Beratermeldungen.
-- `src/audio/` — Synthetisierte Web-Audio-Klänge ohne externe Audiodateien.
-- `src/i18n/` — Sprachdateien (aktuell Deutsch in `de.ts`, erweiterbar).
-- `decisions/` — Architekturentscheidungen im [vrdx](https://github.com/niklas-heer/vrdx)-Format.
-
-## Lizenz
-
-MIT — siehe [LICENSE](LICENSE).
+Hafenkrone steht unter der [MIT-Lizenz](LICENSE).

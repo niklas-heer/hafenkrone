@@ -1,0 +1,277 @@
+/** Modal dialogs: trade, Hafenbuch, menu and the lighthouse celebration. */
+import { TICK_MS } from "../engine/buildings.ts";
+import { HARBOR_STAGE_COUNT, getHarborStage, harborGoals, harborOrder, traderCountdown } from "../engine/harbor.ts";
+import type { GameState, TaxLevel } from "../engine/types.ts";
+import { DE, formatAge, formatClock, formatNotice, formatNumber, formatSigned } from "../i18n/de.ts";
+import { tradeRows, type TradeRow } from "./advice.ts";
+import { coinIcon, escapeHtml, goodIcon, meter, noticeIconName, rewardChips } from "./format.ts";
+import { icon, type IconName } from "./icons.ts";
+import type { Economy } from "./panels.ts";
+
+export type ModalKind = "trader" | "menu" | "harbor" | "celebration" | null;
+export type BookTab = "goals" | "treasury" | "chronicle";
+
+export interface ModalUiState {
+  bookTab: BookTab;
+  confirmNewIsland: boolean;
+}
+
+function shell(id: string, iconName: IconName, title: string, body: string, footer = ""): string {
+  return `
+    <div class="modal-backdrop" data-action="close-modal-bg">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title-${id}">
+        <header class="modal-head">
+          <span class="modal-emblem">${icon(iconName)}</span>
+          <h2 id="modal-title-${id}">${escapeHtml(title)}</h2>
+          <button class="icon-btn icon-btn-light" data-action="open-modal" data-modal="" title="${DE.ui.close}" aria-label="${DE.ui.close}">${icon("close")}</button>
+        </header>
+        <div class="modal-body" data-scroll-key="modal-${id}">${body}</div>
+        <footer class="modal-foot">${footer}<span class="modal-paused">${icon("pause")}${DE.trade.pausedNote}</span></footer>
+      </div>
+    </div>`;
+}
+
+// --- Trade ---------------------------------------------------------------------
+
+function tradeButton(row: TradeRow, dir: "buy" | "sell"): string {
+  const q = dir === "buy" ? row.buy : row.sell;
+  const label =
+    dir === "buy"
+      ? DE.trade.buy(q.qty, formatNumber(q.amount))
+      : DE.trade.sell(q.qty, formatNumber(q.amount));
+  const reason = q.reason ? DE.trade.reasons[q.reason] : "";
+  return `<button class="btn btn-sm ${dir === "buy" ? "" : "btn-ghost"}" data-action="trade" data-dir="${dir}" data-good="${row.good}" ${q.ok ? "" : "disabled"} title="${escapeHtml(reason)}">
+    ${coinIcon()}<span>${escapeHtml(label)}</span>
+  </button>`;
+}
+
+function renderOrder(state: GameState): string {
+  const order = harborOrder(state);
+  const docked = state.trader.phase === "docked";
+  const have = state.goods[order.good];
+  const enough = have >= order.amount;
+  const goodName = DE.goods[order.good];
+  let status: string;
+  let canDeliver = false;
+  if (docked && order.fulfilled) {
+    status = `<span class="tone-good">${icon("check")}${DE.trade.orderFulfilled}</span>`;
+  } else if (!enough) {
+    status = `<span class="tone-warn">${DE.trade.orderNeedMore(order.amount - have, goodName)}</span>`;
+  } else if (!docked) {
+    status = `<span class="muted">${DE.trade.orderWaitDock}</span>`;
+  } else {
+    canDeliver = true;
+    status = "";
+  }
+  return `
+    <section class="order-card ${docked && order.fulfilled ? "is-done" : ""}">
+      <div class="order-main">
+        <span class="order-good">${goodIcon(order.good, "res-lg")}</span>
+        <div class="order-text">
+          <span class="eyebrow">${DE.trade.orderTitle}</span>
+          <strong>${escapeHtml(DE.trade.orderText(order.amount, goodName, formatNumber(order.gold)))}</strong>
+          <span class="order-have">${meter(Math.min(1, have / Math.max(1, order.amount)), enough ? "meter-good" : "meter-brass")}<span class="num small">${Math.min(have, order.amount)} / ${order.amount}</span></span>
+          ${status ? `<span class="small">${status}</span>` : ""}
+        </div>
+      </div>
+      <button class="btn btn-teal" data-action="fulfill-order" ${canDeliver ? "" : "disabled"}>${icon("ship")}<span>${DE.trade.orderDeliver}</span></button>
+    </section>`;
+}
+
+function renderTrader(state: GameState): string {
+  const phase = state.trader.phase;
+  const docked = phase === "docked";
+  const time = formatClock(traderCountdown(state));
+  const countdown = docked
+    ? DE.trade.departsIn(time)
+    : phase === "departing"
+      ? `${DE.trade.leavingNow} · ${DE.trade.arrivesIn(time)}`
+      : DE.trade.arrivesIn(time);
+
+  const rows = tradeRows(state)
+    .map(
+      (row) => `
+      <tr class="${row.have >= row.cap ? "is-full" : ""}">
+        <th scope="row"><span class="good-cell">${goodIcon(row.good)}${escapeHtml(DE.goods[row.good])}</span></th>
+        <td class="num">${row.have}<span class="muted"> / ${row.cap}</span></td>
+        <td class="num">${docked ? row.shipStock : "–"}</td>
+        <td><div class="trade-actions">${tradeButton(row, "buy")}${tradeButton(row, "sell")}</div></td>
+      </tr>`,
+    )
+    .join("");
+
+  const body = `
+    <div class="ship-status ${docked ? "is-docked" : ""}">
+      ${icon(docked ? "anchor" : "ship")}
+      <div><strong>${escapeHtml(DE.traderPhases[phase])}</strong><span class="muted">${icon("clock", "inline-icon")}${escapeHtml(countdown)}</span></div>
+    </div>
+    ${renderOrder(state)}
+    <h3 class="section-title">${DE.trade.goods}</h3>
+    ${docked ? "" : `<p class="muted small">${DE.trade.notDocked}</p>`}
+    <div class="table-wrap">
+      <table class="trade-table">
+        <thead><tr><th scope="col">${DE.trade.colGood}</th><th scope="col">${DE.trade.colYours}</th><th scope="col">${DE.trade.colShip}</th><th scope="col" class="right">${DE.trade.colTrade}</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+  return shell("trader", "ship", DE.trade.title, body);
+}
+
+// --- Hafenbuch ------------------------------------------------------------------
+
+function renderGoalsTab(state: GameState): string {
+  const stage = getHarborStage(state);
+  const goals = harborGoals(state);
+  const items = goals
+    .map((g, i) => {
+      const done = i < stage;
+      const current = i === stage;
+      const status = done ? DE.goals.done : current ? DE.goals.current : DE.goals.locked;
+      return `
+      <li class="book-goal ${done ? "is-done" : current ? "is-current" : "is-locked"}">
+        <span class="book-goal-num">${done ? icon("check") : i + 1}</span>
+        <div class="book-goal-body">
+          <div class="book-goal-top"><strong>${escapeHtml(DE.goals.titles[i] ?? "")}</strong><span class="tag">${status}</span></div>
+          <p class="small muted">${escapeHtml(DE.goals.descs[i] ?? "")}</p>
+          <div class="book-goal-progress">${meter(g.target > 0 ? g.current / g.target : 1, done ? "meter-good" : "meter-brass")}<span class="num small">${DE.goals.progress(g.current, g.target)}</span></div>
+          <div class="book-goal-reward"><span class="eyebrow">${done ? DE.goals.rewardReceived : DE.goals.reward}</span>${rewardChips(g.reward)}</div>
+        </div>
+      </li>`;
+    })
+    .join("");
+  const lit = stage >= HARBOR_STAGE_COUNT;
+  return `
+    <p class="muted">${DE.book.goalsIntro}</p>
+    <ol class="book-goals">${items}</ol>
+    <div class="lighthouse-row ${lit ? "is-lit" : ""}">${icon("lighthouse")}<span>${lit ? DE.goals.lighthouseLit : DE.book.lighthousePending}</span></div>`;
+}
+
+function renderTreasuryTab(state: GameState, econ: Economy): string {
+  const levels: TaxLevel[] = ["low", "normal", "high"];
+  const taxButtons = levels
+    .map(
+      (l) => `<button class="tax-opt ${state.taxLevel === l ? "is-active" : ""}" data-action="tax" data-level="${l}" aria-pressed="${state.taxLevel === l}">
+        <strong>${DE.taxes[l]}</strong><span class="small">${DE.taxEffects[l]}</span>
+      </button>`,
+    )
+    .join("");
+  return `
+    <p class="muted">${DE.book.treasuryIntro}</p>
+    <div class="ledger">
+      <div><span>${DE.book.income}</span><span class="num tone-good">${formatSigned(econ.taxIncomePerCycle)}</span></div>
+      <div><span>${DE.book.upkeep}</span><span class="num tone-bad">${formatSigned(-econ.upkeepPerCycle)}</span></div>
+      <div class="ledger-total"><span>${DE.book.net}</span><span class="num ${econ.netPerCycle >= 0 ? "tone-good" : "tone-bad"}">${formatSigned(econ.netPerCycle)}</span></div>
+    </div>
+    <h3 class="section-title">${DE.book.taxRate}</h3>
+    <div class="tax-row">${taxButtons}</div>`;
+}
+
+function statGrid(state: GameState, econ: Economy): string {
+  const s = state.stats;
+  const L = DE.book.statLabels;
+  const minutes = Math.floor((state.tick * TICK_MS) / 60000);
+  const entries: Array<[IconName, string, string]> = [
+    ["people", L.population, formatNumber(econ.totalPopulation)],
+    ["star", L.peakPopulation, formatNumber(s.peakPopulation)],
+    ["house", L.buildings, formatNumber(state.buildings.filter((b) => b.type !== "road").length)],
+    ["sparkle", L.upgrades(s.upgradesCompleted), formatNumber(s.upgradesCompleted)],
+    ["ship", L.contracts(s.contractsCompleted ?? 0), formatNumber(s.contractsCompleted ?? 0)],
+    ["coin", L.trades(s.tradesCompleted), formatNumber(s.tradesCompleted)],
+    ["wood", L.deliveries(s.deliveriesCompleted), formatNumber(s.deliveriesCompleted)],
+    ["fire", L.fires(s.firesExtinguished), formatNumber(s.firesExtinguished)],
+    ["clock", L.playtime, DE.book.playtime(minutes)],
+  ];
+  return `<div class="stat-grid">${entries
+    .map(([ic, label, value]) => `<div class="stat-tile">${icon(ic)}<span class="num strong">${value}</span><span class="small muted">${escapeHtml(label)}</span></div>`)
+    .join("")}</div>`;
+}
+
+function renderChronicleTab(state: GameState, econ: Economy): string {
+  const log = state.notices
+    .map((n) => {
+      const age = ((state.tick - n.tick) * TICK_MS) / 1000;
+      return `<li><button class="log-item notice-${n.severity}" data-action="focus-notice" data-id="${n.id}" ${n.focusPos ? "" : 'aria-disabled="true"'}>
+        ${icon(noticeIconName(n.severity))}<span>${escapeHtml(formatNotice(n.code, n.params))}</span><span class="small muted">${formatAge(age)}</span>
+      </button></li>`;
+    })
+    .join("");
+  return `
+    <h3 class="section-title">${DE.book.stats}</h3>
+    ${statGrid(state, econ)}
+    <h3 class="section-title">${DE.book.log}</h3>
+    ${log ? `<ul class="log">${log}</ul>` : `<p class="muted">${DE.book.logEmpty}</p>`}`;
+}
+
+function renderBook(state: GameState, econ: Economy, tab: BookTab): string {
+  const tabs = (Object.keys(DE.book.tabs) as BookTab[])
+    .map(
+      (t) => `<button class="tab ${tab === t ? "is-active" : ""}" role="tab" aria-selected="${tab === t}" data-action="book-tab" data-tab="${t}">${DE.book.tabs[t]}</button>`,
+    )
+    .join("");
+  const content =
+    tab === "goals" ? renderGoalsTab(state) : tab === "treasury" ? renderTreasuryTab(state, econ) : renderChronicleTab(state, econ);
+  return shell("harbor", "book", DE.book.title, `<div class="tabs" role="tablist">${tabs}</div>${content}`);
+}
+
+// --- Menu ------------------------------------------------------------------------
+
+function renderMenu(ui: ModalUiState): string {
+  const newIsland = ui.confirmNewIsland
+    ? `<div class="confirm-box">
+         <p>${DE.menu.newIslandQuestion}</p>
+         <div class="row">
+           <button class="btn btn-ghost" data-action="cancel-new-island">${DE.ui.cancel}</button>
+           <button class="btn btn-danger" data-action="confirm-new-island">${icon("island")}<span>${DE.menu.newIslandConfirm}</span></button>
+         </div>
+       </div>`
+    : `<button class="btn btn-ghost btn-danger-text" data-action="new-island">${icon("island")}<span>${DE.ui.newIsland}</span></button>`;
+  const guide = DE.menu.guide
+    .map(([k, v]) => `<li><strong>${escapeHtml(k)}</strong><span>${escapeHtml(v)}</span></li>`)
+    .join("");
+  const body = `
+    <div class="menu-list">
+      <button class="btn btn-teal" data-action="save-now">${icon("save")}<span>${DE.ui.saveNow}</span></button>
+      <button class="btn" data-action="export-save">${icon("download")}<span>${DE.ui.exportSave}</span></button>
+      <button class="btn" data-action="import-save">${icon("upload")}<span>${DE.ui.importSave}</span></button>
+      ${newIsland}
+    </div>
+    <h3 class="section-title">${DE.ui.guideTitle}</h3>
+    <ul class="guide">${guide}</ul>`;
+  return shell("menu", "menu", DE.menu.title, body);
+}
+
+// --- Celebration --------------------------------------------------------------------
+
+function renderCelebration(state: GameState, econ: Economy): string {
+  return `
+    <div class="modal-backdrop is-celebration" data-action="close-modal-bg">
+      <div class="modal modal-celebration" role="dialog" aria-modal="true" aria-labelledby="modal-title-celebration">
+        <div class="celebration-art" aria-hidden="true">
+          <span class="beam beam-l"></span><span class="beam beam-r"></span>
+          ${icon("lighthouse", "celebration-lighthouse")}
+          <span class="spark s1">${icon("sparkle")}</span><span class="spark s2">${icon("sparkle")}</span><span class="spark s3">${icon("sparkle")}</span>
+        </div>
+        <div class="modal-body celebration-body">
+          <h2 id="modal-title-celebration">${DE.celebration.title}</h2>
+          <p class="lead">${DE.celebration.lead}</p>
+          <h3 class="section-title">${DE.celebration.statsTitle}</h3>
+          ${statGrid(state, econ)}
+          <p class="muted small">${DE.celebration.sandboxNote}</p>
+          <button class="btn btn-teal btn-lg" data-action="open-modal" data-modal="">${icon("house")}<span>${DE.celebration.continue}</span></button>
+        </div>
+      </div>
+    </div>`;
+}
+
+export function renderModal(state: GameState, econ: Economy, modal: Exclude<ModalKind, null>, ui: ModalUiState): string {
+  switch (modal) {
+    case "trader":
+      return renderTrader(state);
+    case "harbor":
+      return renderBook(state, econ, ui.bookTab);
+    case "menu":
+      return renderMenu(ui);
+    case "celebration":
+      return renderCelebration(state, econ);
+  }
+}

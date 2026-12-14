@@ -11,6 +11,7 @@ import {
   TRADER_DEPART_TICKS,
   TRADER_DOCK_TICKS,
   TRADER_PRICES,
+  UPGRADE_SATISFACTION,
 } from "./buildings.ts";
 import { getStorageCapacity, pushNotice } from "./common.ts";
 import {
@@ -885,7 +886,7 @@ function updateHousesAndConsumption(state: GameState): void {
       house.residents >= cfg.maxResidents &&
       hasMarket &&
       hasFish &&
-      house.satisfaction >= 72;
+      house.satisfaction >= UPGRADE_SATISFACTION[1];
 
     const canUpgradeTier2 =
       house.tier === 2 &&
@@ -894,7 +895,7 @@ function updateHousesAndConsumption(state: GameState): void {
       hasFish &&
       hasCloth &&
       hasChapel &&
-      house.satisfaction >= 76;
+      house.satisfaction >= UPGRADE_SATISFACTION[2];
 
     if ((canUpgradeTier1 || canUpgradeTier2) && cfg.upgradeCost && cfg.upgradeTicksRequired) {
       // Holds at the threshold while waiting for wood/tools instead of growing forever.

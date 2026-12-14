@@ -158,6 +158,16 @@ function activeHubs(state: GameState): Hub[] {
   return hubs;
 }
 
+/** Shared by the inspector and the periodic supply check. */
+export function hasPickupRoute(state: GameState, producer: Building, hubs = activeHubs(state)): boolean {
+  const center = buildingCenter(producer);
+  return hubs.some((hub) => {
+    if (Math.hypot(hub.center.x - center.x, hub.center.y - center.y) > hub.radius) return false;
+    const path = findBuildingPath(state, hub.building, producer);
+    return path !== null && path.length >= 2;
+  });
+}
+
 /** A market Baustelle within reach means the player is already fixing coverage. */
 function marketPlannedNear(state: GameState, center: GridPos): boolean {
   const radius = BUILDING_DEFS.market.serviceRadius ?? 16;
@@ -194,12 +204,7 @@ function findStrandedProducer(state: GameState): Building | undefined {
     if (marketPlannedNear(state, center)) continue;
 
     hubs ??= activeHubs(state);
-    const reachable = hubs.some((hub) => {
-      if (Math.hypot(hub.center.x - center.x, hub.center.y - center.y) > hub.radius) return false;
-      const path = findBuildingPath(state, hub.building, b);
-      return path !== null && path.length >= 2;
-    });
-    if (!reachable) return b;
+    if (!hasPickupRoute(state, b, hubs)) return b;
   }
   return undefined;
 }

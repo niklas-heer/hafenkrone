@@ -1,0 +1,327 @@
+/** Always-visible HUD regions: top bar, goal card, notices, camera controls, build dock, placement bar. */
+import { ALL_GOODS, BUILD_MENU_ORDER, TICK_MS } from "../engine/buildings.ts";
+import { traderCountdown } from "../engine/harbor.ts";
+import type { computeEconomySummary } from "../engine/simulation.ts";
+import type { BuildingType, GameState, GridPos } from "../engine/types.ts";
+import { DE, formatAge, formatClock, formatNotice, formatNumber, formatSigned } from "../i18n/de.ts";
+import {
+  buildPreview,
+  canAfford,
+  costLines,
+  currentGoal,
+  demolishPreview,
+} from "./advice.ts";
+import {
+  actionAttrs,
+  actionIcon,
+  actionLabel,
+  buildingVisual,
+  coinIcon,
+  costChips,
+  escapeHtml,
+  formatAdvice,
+  formatPreviewNote,
+  goodIcon,
+  meter,
+  noticeIconName,
+  rewardChips,
+} from "./format.ts";
+import { icon } from "./icons.ts";
+
+export type Economy = ReturnType<typeof computeEconomySummary>;
+export type Tool = BuildingType | "demolish";
+
+/** How long a notice stays in the on-map list, in simulation ticks (20 s at 1×). */
+const NOTICE_VISIBLE_TICKS = 80;
+const NOTICE_LIST_MAX = 1;
+/** Notices younger than this slide in; older ones re-render without animating. */
+const NOTICE_FRESH_TICKS = 6;
+
+export function renderTopBar(
+  state: GameState,
+  econ: Economy,
+  soundEnabled: boolean,
+): string {
+  const cap = econ.storageCapacity;
+  const goods = ALL_GOODS.map((g) => {
+    const have = state.goods[g];
+    const full = have >= cap;
+    const low = have === 0;
+    return `<span class="res ${full ? "is-full" : ""} ${low ? "is-empty" : ""}" title="${escapeHtml(DE.hud.goodTitle(DE.goods[g], have, cap))}">
+      ${goodIcon(g)}<span class="num">${formatNumber(have)}</span>
+    </span>`;
+  }).join("");
+
+  const net = econ.netPerCycle;
+  const docked = state.trader.phase === "docked";
+  const countdown = formatClock(traderCountdown(state));
+
+  const speeds = ([0, 1, 2, 3] as const)
+    .map((s) => {
+      const label = s === 0 ? icon("pause") : `${s}×`;
+      const active = state.speed === s;
+      return `<button class="seg ${active ? "is-active" : ""}" data-action="speed" data-speed="${s}" aria-pressed="${active}" title="${DE.hud.speedLabels[s]}" aria-label="${DE.hud.speedLabels[s]}">${label}</button>`;
+    })
+    .join("");
+
+  return `
+    <div class="bar bar-resources" role="group" aria-label="${DE.ui.storage}">
+      <button class="res res-gold-btn" data-action="open-modal" data-modal="harbor" data-tab="treasury" title="${escapeHtml(DE.hud.goldTitle(formatSigned(net)))}">
+        ${coinIcon()}<span class="num strong">${formatNumber(state.gold)}</span>
+        <span class="delta ${net >= 0 ? "is-pos" : "is-neg"}">${formatSigned(net)}</span>
+      </button>
+      <span class="res res-pop" title="${escapeHtml(DE.hud.populationTitle(econ.populationByTier[1], econ.populationByTier[2], econ.populationByTier[3]))}">
+        ${icon("people", "res-icon res-people")}<span class="num strong">${formatNumber(econ.totalPopulation)}</span>
+      </span>
+      <span class="bar-divider" aria-hidden="true"></span>
+      ${goods}
+    </div>
+    <div class="bar bar-controls">
+      <div class="segmented" role="group" aria-label="${DE.hud.speedGroup}">${speeds}</div>
+      <button class="ctl ctl-trader ${docked ? "is-docked" : ""}" data-action="open-modal" data-modal="trader" title="${escapeHtml(DE.hud.traderTitle(DE.traderPhases[state.trader.phase]))}">
+        ${icon("ship")}<span class="ctl-label">${DE.ui.trader}</span>
+        <span class="ctl-sub">${docked ? DE.hud.traderDockedBadge : countdown}</span>
+      </button>
+      <button class="ctl" data-action="open-modal" data-modal="harbor" title="${DE.hud.harborBook}">
+        ${icon("book")}<span class="ctl-label">${DE.hud.harborBook}</span>
+      </button>
+      <button class="ctl ctl-icon" data-action="toggle-sound" aria-pressed="${soundEnabled}" title="${soundEnabled ? DE.ui.soundOn : DE.ui.soundOff}" aria-label="${soundEnabled ? DE.ui.soundOn : DE.ui.soundOff}">
+        ${icon(soundEnabled ? "soundOn" : "soundOff")}
+      </button>
+      <button class="ctl ctl-icon" data-action="open-modal" data-modal="menu" title="${DE.hud.menu}" aria-label="${DE.hud.menu}">
+        ${icon("menu")}
+      </button>
+    </div>
+  `;
+}
+
+export function renderGoalCard(state: GameState, collapsed: boolean): string {
+  const goal = currentGoal(state);
+  const sandbox = goal.index >= goal.total;
+  const title = sandbox ? DE.goals.sandboxTitle : DE.goals.titles[goal.index] ?? "";
+  const ratio = goal.target > 0 ? goal.current / goal.target : 1;
+  const stageLabel = sandbox ? DE.goals.lighthouseLit : DE.goals.stageOf(goal.index + 1, goal.total);
+  const pips = Array.from({ length: goal.total }, (_, i) => {
+    const cls = i < goal.stage ? "is-done" : i === goal.index ? "is-current" : "";
+    return `<span class="pip ${cls}"></span>`;
+  }).join("");
+
+  const toggle = `<button class="icon-btn goal-toggle" data-action="toggle-goal" aria-expanded="${!collapsed}" title="${collapsed ? DE.goals.expand : DE.goals.collapse}" aria-label="${collapsed ? DE.goals.expand : DE.goals.collapse}">${icon(collapsed ? "chevronDown" : "chevronUp")}</button>`;
+
+  if (collapsed) {
+    return `
+      <section class="panel goal-card is-collapsed" aria-label="${DE.goals.sectionLabel}">
+        <div class="goal-head">
+          <span class="goal-emblem">${icon(sandbox ? "lighthouse" : "flag")}</span>
+          <div class="goal-head-text">
+            <span class="goal-title">${escapeHtml(title)}</span>
+            ${sandbox ? "" : `<span class="goal-mini">${meter(ratio, "meter-brass")}<span class="num">${DE.goals.progress(goal.current, goal.target)}</span></span>`}
+          </div>
+          ${toggle}
+        </div>
+      </section>`;
+  }
+
+  const advice = goal.advice;
+  const adviceBtn = advice.action
+    ? `<button class="btn btn-teal btn-sm" ${actionAttrs(advice.action)}>${actionIcon(advice.action)}<span>${escapeHtml(actionLabel(advice.action))}</span></button>`
+    : "";
+
+  return `
+    <section class="panel goal-card" aria-label="${DE.goals.sectionLabel}">
+      <div class="goal-head">
+        <span class="goal-emblem">${icon(sandbox ? "lighthouse" : "flag")}</span>
+        <div class="goal-head-text">
+          <span class="eyebrow">${escapeHtml(stageLabel)}</span>
+          <span class="goal-title">${escapeHtml(title)}</span>
+        </div>
+        ${toggle}
+      </div>
+      <div class="goal-pips" aria-hidden="true">${pips}</div>
+      ${
+        sandbox
+          ? `<p class="goal-desc">${escapeHtml(DE.goals.sandboxDesc)}</p>`
+          : `<p class="goal-desc">${escapeHtml(DE.goals.descs[goal.index] ?? "")}</p>
+             <div class="goal-progress">${meter(ratio, "meter-brass")}<span class="num">${DE.goals.progress(goal.current, goal.target)}</span></div>
+             ${goal.reward ? `<div class="goal-reward"><span class="eyebrow">${DE.goals.reward}</span>${rewardChips(goal.reward)}</div>` : ""}`
+      }
+      <div class="goal-advice">
+        ${sandbox ? "" : `<span class="advice-label">${icon("compass")}${DE.goals.nextStep}</span>
+        <p>${escapeHtml(formatAdvice(advice))}</p>`}
+        <div class="goal-actions">
+          ${sandbox ? `<button class="btn btn-teal btn-sm" data-action="open-modal" data-modal="trader">${icon("ship")}<span>${DE.ui.trader}</span></button>` : adviceBtn}
+          <button class="btn btn-ghost btn-sm" data-action="open-modal" data-modal="harbor" data-tab="goals">${icon("book")}<span>${DE.goals.openBook}</span></button>
+        </div>
+      </div>
+    </section>`;
+}
+
+export function renderNotices(state: GameState): string {
+  const recent = state.notices
+    .filter((n) => n.code !== "welcome" && state.tick - n.tick <= NOTICE_VISIBLE_TICKS)
+    .slice(0, NOTICE_LIST_MAX);
+  if (recent.length === 0) return "";
+  const items = recent
+    .map((n, i) => {
+      const age = ((state.tick - n.tick) * TICK_MS) / 1000;
+      const focusable = Boolean(n.focusPos);
+      return `<li>
+        <button class="notice notice-${n.severity} ${i === 0 ? "is-latest" : ""} ${state.tick - n.tick <= NOTICE_FRESH_TICKS ? "is-new" : ""}" data-action="focus-notice" data-id="${n.id}" ${focusable ? "" : 'aria-disabled="true"'} title="${focusable ? DE.hud.noticeFocus : ""}">
+          <span class="notice-icon">${icon(noticeIconName(n.severity))}</span>
+          <span class="notice-text">${escapeHtml(formatNotice(n.code, n.params))}</span>
+          <span class="notice-meta">${formatAge(age)}${focusable ? icon("pin", "notice-pin") : ""}</span>
+        </button>
+      </li>`;
+    })
+    .join("");
+  return `<ul class="notice-list" aria-label="${DE.hud.noticesTitle}" aria-live="polite">${items}</ul>`;
+}
+
+export function renderCameraControls(): string {
+  const btn = (action: string, extra: string, iconName: Parameters<typeof icon>[0], label: string) =>
+    `<button class="ctl ctl-icon" data-action="${action}" ${extra} title="${label}" aria-label="${label}">${icon(iconName)}</button>`;
+  return `
+    <div class="bar bar-camera" role="group" aria-label="${DE.hud.cameraGroup}">
+      ${btn("zoom", 'data-factor="0.78"', "plus", DE.hud.zoomIn)}
+      ${btn("zoom", 'data-factor="1.28"', "minus", DE.hud.zoomOut)}
+      ${btn("rotate", 'data-delta="-0.7854"', "rotateLeft", DE.hud.rotateLeft)}
+      ${btn("rotate", 'data-delta="0.7854"', "rotateRight", DE.hud.rotateRight)}
+      ${btn("closeup", "", "eye", DE.hud.closeup)}
+      ${btn("center-kontor", "", "anchor", DE.hud.centerKontor)}
+    </div>`;
+}
+
+export function renderBuildDock(state: GameState, selectedTool: Tool | null): string {
+  const items = BUILD_MENU_ORDER.map((type) => {
+    const info = DE.buildings[type];
+    const active = selectedTool === type;
+    const affordable = canAfford(state, type);
+    return `
+      <button class="dock-item ${active ? "is-active" : ""} ${affordable ? "" : "is-unaffordable"}" data-action="select-tool" data-tool="${type}" aria-pressed="${active}" title="${escapeHtml(`${info.name}: ${info.desc}`)}">
+        <span class="dock-thumb">${buildingVisual(type, "dock-img")}</span>
+        <span class="dock-name">${escapeHtml(info.short)}</span>
+        <span class="dock-cost">${costChips(costLines(state, type))}</span>
+      </button>`;
+  }).join("");
+
+  const demActive = selectedTool === "demolish";
+  return `
+    <nav class="bar dock" aria-label="${DE.hud.buildDock}">
+      <div class="dock-scroll" data-scroll-key="dock">
+        ${items}
+        <span class="dock-sep" aria-hidden="true"></span>
+        <button class="dock-item dock-demolish ${demActive ? "is-active" : ""}" data-action="select-tool" data-tool="demolish" aria-pressed="${demActive}" title="${DE.ui.demolish}">
+          <span class="dock-thumb"><span class="dock-img dock-img--icon">${icon("trash")}</span></span>
+          <span class="dock-name">${DE.ui.demolish}</span>
+          <span class="dock-cost"><span class="cost-chip">${goodIcon("wood")}<span class="num">½</span></span></span>
+        </button>
+      </div>
+    </nav>`;
+}
+
+/** Placement sheet: guidance before a spot is chosen, then a full preview with explicit confirm. */
+export function renderPlacementBar(
+  state: GameState,
+  tool: Tool | null,
+  pos: GridPos | null,
+  demolishTargetId: number | null,
+  justBuilt: boolean,
+): string {
+  if (!tool) return "";
+  const cancel = `<button class="btn btn-ghost" data-action="cancel-placement">${icon("close")}<span>${DE.ui.cancel}</span></button>`;
+
+  if (tool === "demolish") {
+    const target = demolishTargetId !== null ? state.buildings.find((b) => b.id === demolishTargetId) : undefined;
+    if (!pos || !target) {
+      const msg = pos ? DE.placement.nothingToDemolish : DE.placement.pickDemolish;
+      return `
+        <div class="panel place-bar is-demolish">
+          <div class="place-main">
+            <span class="place-visual place-visual--icon">${icon("trash")}</span>
+            <div class="place-text"><strong>${DE.ui.demolish}</strong><span class="${pos ? "tone-warn" : "muted"}">${escapeHtml(msg)}</span></div>
+          </div>
+          <div class="place-actions">${cancel}</div>
+        </div>`;
+    }
+    const prev = demolishPreview(target, state);
+    const name = DE.buildings[target.type].name;
+    if (!prev.allowed) {
+      return `
+        <div class="panel place-bar is-demolish">
+          <div class="place-main">
+            <span class="place-visual">${buildingVisual(target.type, "place-img", target.tier)}</span>
+            <div class="place-text"><strong>${escapeHtml(name)}</strong><span class="tone-warn">${DE.placement.kontorStays}</span></div>
+          </div>
+          <div class="place-actions">${cancel}</div>
+        </div>`;
+    }
+    const lines = [DE.placement.demolishRefund(prev.refundWood)];
+    if (prev.residents > 0) lines.push(DE.placement.demolishResidents(prev.residents));
+    return `
+      <div class="panel place-bar is-demolish">
+        <div class="place-main">
+          <span class="place-visual">${buildingVisual(target.type, "place-img", target.tier)}</span>
+          <div class="place-text">
+            <strong>${escapeHtml(DE.placement.demolishQuestion(name))}</strong>
+            ${lines.map((l) => `<span class="muted">${escapeHtml(l)}</span>`).join("")}
+          </div>
+        </div>
+        <div class="place-actions">
+          ${cancel}
+          <button class="btn btn-danger" data-action="confirm-placement">${icon("trash")}<span>${DE.inspector.confirmDemolish}</span></button>
+        </div>
+      </div>`;
+  }
+
+  const info = DE.buildings[tool];
+  if (!pos) {
+    const costs = costLines(state, tool);
+    return `
+      <div class="panel place-bar">
+        <div class="place-main">
+          <span class="place-visual">${buildingVisual(tool, "place-img")}</span>
+          <div class="place-text">
+            <strong>${escapeHtml(justBuilt ? DE.placement.keepBuilding : DE.placement.pickSpot(info.name))}</strong>
+            <span class="place-costs">${costChips(costs, true)}</span>
+          </div>
+        </div>
+        <div class="place-actions">${cancel}</div>
+      </div>`;
+  }
+
+  const preview = buildPreview(state, tool, pos);
+  const notes = preview.notes
+    .map((n) => `<li class="tone-${n.tone}">${escapeHtml(formatPreviewNote(n))}</li>`)
+    .join("");
+  const yieldMeter =
+    preview.yieldRatio !== undefined
+      ? `<div class="yield">${meter(preview.yieldRatio, preview.yieldRatio >= 0.75 ? "meter-good" : preview.yieldRatio >= 0.45 ? "meter-brass" : "meter-warn")}</div>`
+      : "";
+  const headline = preview.valid
+    ? DE.placement.readyToBuild(info.name)
+    : DE.placementErrors[preview.reason ?? "cannot_build_type"];
+
+  return `
+    <div class="panel place-bar ${preview.valid ? "is-valid" : "is-invalid"}">
+      <div class="place-main">
+        <span class="place-visual">${buildingVisual(tool, "place-img")}</span>
+        <div class="place-text">
+          <strong class="${preview.valid ? "" : "tone-bad"}">${escapeHtml(headline)}</strong>
+          <span class="place-costs">${costChips(preview.costs, true)}</span>
+          ${yieldMeter}
+          ${notes ? `<ul class="place-notes">${notes}</ul>` : ""}
+          ${preview.valid ? `<span class="muted small">${DE.placement.confirmHint}</span>` : ""}
+        </div>
+      </div>
+      <div class="place-actions">
+        ${cancel}
+        ${preview.valid ? `<button class="btn btn-teal" data-action="confirm-placement">${icon("check")}<span>${DE.ui.buildConfirm}</span></button>` : ""}
+      </div>
+    </div>`;
+}
+
+export function renderToast(toast: { text: string; tone: "info" | "error" | "success" } | null): string {
+  if (!toast) return "";
+  const iconName = toast.tone === "error" ? "warning" : toast.tone === "success" ? "check" : "info";
+  return `<div class="toast toast-${toast.tone}" role="status">${icon(iconName)}<span>${escapeHtml(toast.text)}</span></div>`;
+}
