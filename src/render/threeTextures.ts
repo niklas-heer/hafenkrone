@@ -233,34 +233,40 @@ function makeLighthouseBandTexture(): THREE.CanvasTexture | null {
     ctx.fillStyle = "#f7f0df";
     ctx.fillRect(0, 0, s, s);
 
-    // Subtle hand-troweled limewash texture
+    // Subtle hand-troweled limewash texture, drawn wrapped so no speck breaks at the seam
     for (let i = 0; i < 240; i++) {
       ctx.fillStyle = i % 2 === 0 ? "rgba(186, 168, 134, 0.14)" : "rgba(255, 253, 246, 0.22)";
-      ctx.fillRect((i * 41) % s, (i * 67) % s, 10, 5);
+      const x = (i * 41) % s;
+      const y = (i * 67) % s;
+      ctx.fillRect(x, y, 10, 5);
+      if (x + 10 > s) ctx.fillRect(x - s, y, 10, 5);
     }
 
-    // Classic maritime spiral band (seamless horizontally when wrapped around a cylinder)
-    ctx.fillStyle = "#c43f2d";
-    const bandWidth = s * 0.2;
-    for (let rep = -1; rep <= 1; rep++) {
-      ctx.beginPath();
-      ctx.moveTo(rep * s, s * 0.14);
-      ctx.lineTo((rep + 1) * s, s * 0.64);
-      ctx.lineTo((rep + 1) * s, s * 0.64 + bandWidth);
-      ctx.lineTo(rep * s, s * 0.14 + bandWidth);
-      ctx.closePath();
-      ctx.fill();
-
-      // Subtle darker lower edge for painterly depth
-      ctx.fillStyle = "rgba(110, 26, 18, 0.28)";
-      ctx.beginPath();
-      ctx.moveTo(rep * s, s * 0.14 + bandWidth - 4);
-      ctx.lineTo((rep + 1) * s, s * 0.64 + bandWidth - 4);
-      ctx.lineTo((rep + 1) * s, s * 0.64 + bandWidth);
-      ctx.lineTo(rep * s, s * 0.14 + bandWidth);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = "#c43f2d";
+    // Twin maritime crimson helix bands. Each band climbs exactly one texture height per
+    // turn, so with wrapping in both directions its ends meet with no seam on the tower.
+    const bandWidth = s * 0.17;
+    const edge = 3;
+    const drawBand = (y0: number, height: number, color: string): void => {
+      ctx.fillStyle = color;
+      for (let tx = -1; tx <= 1; tx++) {
+        for (let ty = -2; ty <= 1; ty++) {
+          const ox = tx * s;
+          const oy = y0 + ty * s;
+          // Canvas y grows downward, so the band rises (toward v = 1) as u increases
+          ctx.beginPath();
+          ctx.moveTo(ox, oy + s);
+          ctx.lineTo(ox + s, oy);
+          ctx.lineTo(ox + s, oy + height);
+          ctx.lineTo(ox, oy + s + height);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+    };
+    for (const y0 of [s * 0.08, s * 0.58]) {
+      drawBand(y0, bandWidth, "#c43f2d");
+      // Painterly darker lower edge
+      drawBand(y0 + bandWidth - edge, edge, "rgba(110, 26, 18, 0.28)");
     }
 
     // Fine stone course lines

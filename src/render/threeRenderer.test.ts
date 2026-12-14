@@ -9,6 +9,7 @@ import {
   placeBuilding,
 } from "../engine/simulation.ts";
 import type { GameState } from "../engine/types.ts";
+import { kontorBeaconOffset } from "./coastLayout.ts";
 import { buildBeacon3D } from "./threeModels.ts";
 import { buildGroundDetails, buildInstancedForest } from "./threeNature.ts";
 import {
@@ -323,12 +324,13 @@ describe("ThreeIslandRenderer picking, overlays, harborStage beacon, smoothing, 
     const ext = scene.getObjectByName("kontor-beacon-extension");
     expect(ext).toBeDefined();
 
+    const beaconOffset = kontorBeaconOffset(state, kc, kontor.id);
     const towerScreen = projectWorldToScreen(
       renderer,
       new THREE.Vector3(
-        kc.x + KONTOR_BEACON_LOCAL_OFFSET.x,
+        kc.x + beaconOffset.x,
         LAND_ELEVATION + 2.2,
-        kc.y + KONTOR_BEACON_LOCAL_OFFSET.z,
+        kc.y + beaconOffset.z,
       ),
       1280,
       720,
@@ -469,6 +471,143 @@ describe("ThreeIslandRenderer picking, overlays, harborStage beacon, smoothing, 
     expect(kontorObj).toBeDefined();
     expect(kontorObj!.position.x).toBeCloseTo(kcB.x, 4);
     expect(kontorObj!.position.z).toBeCloseTo(kcB.y, 4);
+
+    renderer.dispose();
+  });
+});
+
+describe("Fishery coast orientation", () => {
+  const dummyCanvas = {} as HTMLCanvasElement;
+
+  it("floats the built and previewed fishery boat on an adjacent water tile", () => {
+    const renderer = new ThreeIslandRenderer(dummyCanvas);
+    const state = createInitialState(1492);
+    state.gold = 5000;
+    state.goods.wood = 200;
+    state.goods.tools = 50;
+    const kontor = getKontor(state)!;
+    const kc = buildingCenter(kontor);
+    const cam = makeTestCamera(kc.x, kc.y, 18);
+    const scene = (renderer as unknown as { scene: THREE.Scene }).scene;
+
+    let spot: { x: number; y: number } | null = null;
+    for (let y = 0; y < state.mapHeight - 1 && !spot; y++) {
+      for (let x = 0; x < state.mapWidth - 1; x++) {
+        if (canPlaceBuilding(state, "fishery", x, y).ok) {
+          spot = { x, y };
+          break;
+        }
+      }
+    }
+    expect(spot).not.toBeNull();
+
+    const boatWorld = (root: THREE.Object3D): THREE.Vector3 => {
+      const boat = root.getObjectByName("fishery-boat");
+      expect(boat).toBeDefined();
+      expect(boat!.visible).toBe(true);
+      root.updateMatrixWorld(true);
+      return boat!.getWorldPosition(new THREE.Vector3());
+    };
+    const expectOnWater = (p: THREE.Vector3): void => {
+      const tile = state.tiles[Math.round(p.z) * state.mapWidth + Math.round(p.x)];
+      expect(tile?.terrain === "shallow_water" || tile?.terrain === "deep_water").toBe(true);
+      expect(Math.abs(p.y)).toBeLessThan(0.15);
+    };
+
+    // Translucent preview first
+    renderer.render(
+      state,
+      cam,
+      { selectedTool: "fishery", previewPos: spot, selectedBuildingId: null },
+      100,
+    );
+    const ghost = scene.getObjectByName("placement-ghost-valid");
+    expect(ghost).toBeDefined();
+    const ghostBoat = boatWorld(ghost!);
+    expectOnWater(ghostBoat);
+
+    // Built fishery matches the preview
+    const res = placeBuilding(state, "fishery", spot!.x, spot!.y);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    res.building.buildProgress = 100;
+    const emptyOverlay = { selectedTool: null, previewPos: null, selectedBuildingId: null };
+    renderer.render(state, cam, emptyOverlay, 200);
+    let built: THREE.Object3D | undefined;
+    scene.traverse((o) => {
+      if (o.userData.buildingId === res.building.id && !built) built = o;
+    });
+    expect(built).toBeDefined();
+    const builtBoat = boatWorld(built!);
+    expectOnWater(builtBoat);
+    expect(builtBoat.x).toBeCloseTo(ghostBoat.x, 1);
+    expect(builtBoat.z).toBeCloseTo(ghostBoat.z, 1);
+
+    renderer.dispose();
+  });
+});
+
+describe("Building grounding on sand", () => {
+  const dummyCanvas = {} as HTMLCanvasElement;
+
+  it("seats houses on sloping sand with a foundation skirt, and the preview matches", () => {
+    const renderer = new ThreeIslandRenderer(dummyCanvas);
+    const state = createInitialState(1492);
+    state.gold = 5000;
+    state.goods.wood = 200;
+    state.goods.tools = 50;
+    const kontor = getKontor(state)!;
+    const kc = buildingCenter(kontor);
+    const cam = makeTestCamera(kc.x, kc.y, 18);
+    const scene = (renderer as unknown as { scene: THREE.Scene }).scene;
+    const emptyOverlay = { selectedTool: null, previewPos: null, selectedBuildingId: null };
+    renderer.render(state, cam, emptyOverlay, 50);
+
+    let spot: { x: number; y: number } | null = null;
+    for (let y = 0; y < state.mapHeight - 1 && !spot; y++) {
+      for (let x = 0; x < state.mapWidth - 1; x++) {
+        const sandy = [0, 1, 2, 3].some(
+          (i) => state.tiles[(y + (i >> 1)) * state.mapWidth + x + (i & 1)]?.terrain === "sand",
+        );
+        if (sandy && canPlaceBuilding(state, "house", x, y).ok) {
+          spot = { x, y };
+          break;
+        }
+      }
+    }
+    expect(spot).not.toBeNull();
+
+    renderer.render(
+      state,
+      cam,
+      { selectedTool: "house", previewPos: spot, selectedBuildingId: null },
+      100,
+    );
+    const ghost = scene.getObjectByName("placement-ghost-valid")!;
+    const ghostY = ghost.position.y;
+    const ghostSkirt = ghost.getObjectByName("ground-skirt");
+
+    const res = placeBuilding(state, "house", spot!.x, spot!.y);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    res.building.buildProgress = 100;
+    renderer.render(state, cam, emptyOverlay, 200);
+    let built: THREE.Object3D | undefined;
+    scene.traverse((o) => {
+      if (o.userData.buildingId === res.building.id && !built) built = o;
+    });
+    expect(built).toBeDefined();
+    expect(built!.position.y).toBeCloseTo(ghostY, 5);
+    // Sand sits well below the meadow plateau, so the house no longer floats at meadow height
+    expect(built!.position.y).toBeLessThan(LAND_ELEVATION + 0.1);
+
+    const skirt = built!.getObjectByName("ground-skirt") as THREE.Mesh | undefined;
+    expect(Boolean(skirt)).toBe(Boolean(ghostSkirt));
+    if (skirt) {
+      skirt.geometry.computeBoundingBox();
+      const skirtBottom = built!.position.y + skirt.position.y + skirt.geometry.boundingBox!.min.y;
+      expect(skirtBottom).toBeLessThan(built!.position.y - 0.08);
+    }
 
     renderer.dispose();
   });

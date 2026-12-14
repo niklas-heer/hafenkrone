@@ -4,6 +4,7 @@ import { getHarborStage, HARBOR_STAGE_COUNT } from "../engine/harbor.ts";
 import { buildingCenter, getTile, isLandTile } from "../engine/pathfinding.ts";
 import { canPlaceBuilding, hasAdjacentWater, isWithinTerritory } from "../engine/simulation.ts";
 import type { Building, BuildingType, GameState, GridPos } from "../engine/types.ts";
+import { fisheryWaterLayout, KONTOR_BEACON_CANDIDATES, QUAY_BEACON, kontorBeaconOffset } from "./coastLayout.ts";
 import {
   type AnimatedModel,
   buildBeacon3D,
@@ -57,12 +58,32 @@ export interface RenderOverlayState {
   selectedBuildingId: number | null;
 }
 
-/** Local offset of the Harbor Stage 5 coastal lighthouse relative to the Kontor center (seaward-east, clear of docked trader). */
-export const KONTOR_BEACON_LOCAL_OFFSET = { x: 2.05, z: 1.85 } as const;
+/**
+ * Preferred offset of the Harbor Stage 5 coastal lighthouse relative to the Kontor center
+ * (seaward-east, clear of the docked trader). The renderer moves it to another spot in the
+ * same keep-out zone when this one would stand on land; see `kontorBeaconOffset`.
+ */
+export const KONTOR_BEACON_LOCAL_OFFSET = KONTOR_BEACON_CANDIDATES[0]!;
+
+/** Height of a pier-like building's deck base (Kontor quay, fishery jetty) above the sea. */
+const PIER_GROUND_Y = LAND_ELEVATION - 0.14;
+/** Terrain drop under a footprint below which no foundation skirt is needed. */
+const SKIRT_MIN_DROP = 0.08;
+
+/** Adds a modest stone foundation below a building so it never floats above sloping sand. */
+function addGroundSkirt(group: THREE.Object3D, footprint: number, depth: number, mat: THREE.Material): void {
+  const size = footprint * 0.74;
+  const skirt = new THREE.Mesh(new THREE.BoxGeometry(size, depth, size), mat);
+  skirt.name = "ground-skirt";
+  skirt.position.y = 0.02 - depth / 2;
+  skirt.receiveShadow = true;
+  group.add(skirt);
+}
 
 interface BuildingEntry {
   signature: string;
   isSite: boolean;
+  groundY: number;
   model: AnimatedModel;
   setProgress?: (pct: number) => void;
   fireMesh?: THREE.Mesh;
@@ -576,6 +597,58 @@ export class ThreeIslandRenderer {
     return Math.max(WATER_LEVEL + 0.08, surf) + lift;
   }
 
+  /**
+   * Base height for a building anchored at (x, y) and the depth of the foundation skirt
+   * that hides any gap to lower ground (sand slopes). Shared by built models, construction
+   * sites and the placement ghost so the preview matches the result.
+   */
+  private placementGround(
+    type: BuildingType,
+    x: number,
+    y: number,
+  ): { groundY: number; skirtDepth: number } {
+    if (type === "kontor" || type === "fishery" || !this.terrainRig) {
+      return { groundY: PIER_GROUND_Y, skirtDepth: 0 };
+    }
+    const fp = BUILDING_DEFS[type].footprint;
+    const half = fp / 2 - 0.15;
+    const cx = x + (fp - 1) / 2;
+    const cz = y + (fp - 1) / 2;
+    const n = fp * 2;
+    let top = Number.NEGATIVE_INFINITY;
+    let bottom = Number.POSITIVE_INFINITY;
+    for (let i = 0; i <= n; i++) {
+      for (let j = 0; j <= n; j++) {
+        const h = this.sampleOverlayY(cx - half + (i / n) * half * 2, cz - half + (j / n) * half * 2, 0);
+        if (h > top) top = h;
+        if (h < bottom) bottom = h;
+      }
+    }
+    const drop = top - bottom;
+    return { groundY: top, skirtDepth: drop > SKIRT_MIN_DROP ? drop + 0.05 : 0 };
+  }
+
+  /** Builds a finished building model; fisheries turn their jetty and boat toward real water. */
+  private buildPlacedModel(
+    state: GameState,
+    type: BuildingType,
+    tier: Building["tier"],
+    seedId: number,
+    x: number,
+    y: number,
+    groundY: number,
+  ): AnimatedModel {
+    if (type !== "fishery") return buildBuilding3D(type, tier, this.mats, seedId);
+    const layout = fisheryWaterLayout(state, x, y);
+    const model = buildBuilding3D(type, tier, this.mats, seedId, {
+      boatAlong: layout.boatAlong,
+      waterLocalY: WATER_LEVEL - groundY,
+      hasWater: layout.hasWater,
+    });
+    model.group.rotation.y = layout.yaw;
+    return model;
+  }
+
   private clearAndDisposeGroup(group: THREE.Group): void {
     while (group.children.length > 0) {
       const child = group.children[group.children.length - 1]!;
@@ -754,10 +827,6 @@ export class ThreeIslandRenderer {
       const isSite = b.buildProgress < 100;
       const sig = `${b.type}:${b.tier}:${isSite ? "site" : "done"}:${b.x},${b.y}`;
       const bc = buildingCenter(b);
-      const groundY =
-        b.type === "kontor" || b.type === "fishery"
-          ? LAND_ELEVATION - 0.14
-          : LAND_ELEVATION;
 
       let entry = this.buildingEntries.get(b.id);
 
@@ -767,28 +836,32 @@ export class ThreeIslandRenderer {
           disposeObject3D(entry.model.group, this.sharedMaterials);
         }
         const fp = BUILDING_DEFS[b.type].footprint;
+        const { groundY, skirtDepth } = this.placementGround(b.type, b.x, b.y);
 
         if (isSite) {
           const site = buildConstructionSite3D(this.mats, fp);
+          if (skirtDepth > 0) addGroundSkirt(site.group, fp, skirtDepth, this.mats.stoneMasonry);
           site.group.position.set(bc.x, groundY, bc.y);
           site.group.userData.buildingId = b.id;
           this.buildingGroup.add(site.group);
           entry = {
             signature: sig,
             isSite: true,
+            groundY,
             model: { group: site.group, animate: site.animate },
             setProgress: site.setProgress,
           };
         } else {
-          const model = buildBuilding3D(b.type, b.tier, this.mats, b.id);
+          const model = this.buildPlacedModel(state, b.type, b.tier, b.id, b.x, b.y, groundY);
+          if (skirtDepth > 0) addGroundSkirt(model.group, fp, skirtDepth, this.mats.stoneMasonry);
           model.group.position.set(bc.x, groundY, bc.y);
           model.group.userData.buildingId = b.id;
           this.buildingGroup.add(model.group);
-          entry = { signature: sig, isSite: false, model };
+          entry = { signature: sig, isSite: false, groundY, model };
         }
         this.buildingEntries.set(b.id, entry);
       } else {
-        entry.model.group.position.set(bc.x, groundY, bc.y);
+        entry.model.group.position.set(bc.x, entry.groundY, bc.y);
       }
 
       if (entry.isSite && entry.setProgress) {
@@ -827,8 +900,8 @@ export class ThreeIslandRenderer {
   private syncKontorBeacon(state: GameState, timeSec: number): void {
     const kontor: Building | undefined = state.buildings.find((b) => b.type === "kontor");
     const stage = getHarborStage(state);
-    const desiredKey =
-      kontor && stage >= HARBOR_STAGE_COUNT ? `${kontor.id}:${kontor.x},${kontor.y}` : "";
+    const desiredKey = kontor && stage >= HARBOR_STAGE_COUNT
+      ? `${kontor.id}:${kontor.x},${kontor.y}` : "";
 
     if (this.kontorBeacon && this.kontorBeacon.key !== desiredKey) {
       this.buildingGroup.remove(this.kontorBeacon.wrapper);
@@ -838,22 +911,31 @@ export class ThreeIslandRenderer {
 
     if (!this.kontorBeacon && desiredKey && kontor) {
       const bc = buildingCenter(kontor);
-      const groundY = LAND_ELEVATION - 0.14;
+      const offset = kontorBeaconOffset(state, bc, kontor.id);
       const wrapper = new THREE.Group();
       wrapper.name = "kontor-beacon-extension";
       wrapper.userData.buildingId = kontor.id;
-      wrapper.position.set(bc.x, groundY, bc.y);
+      wrapper.position.set(bc.x, PIER_GROUND_Y, bc.y);
 
-      const causeway = buildKontorBeaconCauseway(this.mats);
-      causeway.position.set(1.56, 0, 1.48);
-      causeway.rotation.y = -Math.atan2(
-        KONTOR_BEACON_LOCAL_OFFSET.z - 1.12,
-        KONTOR_BEACON_LOCAL_OFFSET.x - 1.12,
-      );
-      wrapper.add(causeway);
+      // Causeway from the nearest quay edge into the lighthouse plinth
+      const startX = Math.max(-1.2, Math.min(1.2, offset.x));
+      const startZ = Math.max(-1.2, Math.min(1.2, offset.z));
+      const dx = offset.x - startX;
+      const dz = offset.z - startZ;
+      const span = Math.hypot(dx, dz);
+      if (span > 0.6) {
+        const endX = offset.x - (dx / span) * 0.5;
+        const endZ = offset.z - (dz / span) * 0.5;
+        const causeway = buildKontorBeaconCauseway(this.mats);
+        causeway.position.set((startX + endX) / 2, 0, (startZ + endZ) / 2);
+        causeway.rotation.y = -Math.atan2(dz, dx);
+        causeway.scale.x = Math.max(0.5, Math.hypot(endX - startX, endZ - startZ) / 1.15);
+        wrapper.add(causeway);
+      }
 
       const model = buildBeacon3D(this.mats);
-      model.group.position.set(KONTOR_BEACON_LOCAL_OFFSET.x, 0, KONTOR_BEACON_LOCAL_OFFSET.z);
+      if (offset === QUAY_BEACON) model.group.scale.set(0.5, 0.8, 0.5);
+      model.group.position.set(offset.x, 0, offset.z);
       wrapper.add(model.group);
 
       this.buildingGroup.add(wrapper);
@@ -1001,8 +1083,14 @@ export class ThreeIslandRenderer {
 
       this.traderShip.group.position.x = tm.displayX;
       this.traderShip.group.position.z = tm.displayZ;
-      this.traderShip.group.rotation.y =
-        state.trader.phase === "departing" ? 0.15 : state.trader.phase === "approaching" ? -0.25 : 0;
+      // The bow points along local +X. Follow bends by turning through the shorter arc.
+      const rotation = this.traderShip.group.rotation;
+      const heading = state.trader.phase === "docked" ? 0 : Math.atan2(tm.fromZ - tm.toZ, tm.toX - tm.fromX);
+      const turn = heading - rotation.y;
+      if (worldReset || !tm.wasVisible) rotation.y = heading;
+      else if (state.speed > 0) {
+        rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-dtSec * 9));
+      }
       this.traderShip.animate(timeSec);
     }
     this.traderMotion.wasVisible = visible;
@@ -1353,7 +1441,15 @@ export class ThreeIslandRenderer {
 
         // Translucent valid/invalid 3D building ghost preview
         if (overlay.selectedTool !== "road") {
-          const ghost = buildBuilding3D(overlay.selectedTool, 1, this.mats, 0);
+          const { groundY: ghostY, skirtDepth } = this.placementGround(
+            overlay.selectedTool,
+            pos.x,
+            pos.y,
+          );
+          const ghost = this.buildPlacedModel(state, overlay.selectedTool, 1, 0, pos.x, pos.y, ghostY);
+          if (skirtDepth > 0) {
+            addGroundSkirt(ghost.group, def.footprint, skirtDepth, this.mats.stoneMasonry);
+          }
           ghost.group.name = valid ? "placement-ghost-valid" : "placement-ghost-invalid";
           const ghostMat = valid ? this.ghostValidMat : this.ghostInvalidMat;
 
@@ -1376,10 +1472,6 @@ export class ThreeIslandRenderer {
             m.dispose();
           }
 
-          const ghostY =
-            overlay.selectedTool === "fishery"
-              ? LAND_ELEVATION - 0.14
-              : LAND_ELEVATION + 0.02;
           ghost.group.position.set(cx, ghostY, cz);
           this.overlayGroup.add(ghost.group);
         }

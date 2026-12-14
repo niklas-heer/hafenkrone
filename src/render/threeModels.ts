@@ -168,11 +168,22 @@ function animateWalk(v: VillagerRig, phase: number): void {
 
 // --- Building Models (Warm Stylized 3D Architecture + Living Workers) ---
 
+/** Coast-facing layout for a fishery: built facing local +Z, turned toward real water. */
+export interface FisheryModelLayout {
+  /** Local X of the adjacent water tile where the rowboat moors (-0.5, 0 or 0.5). */
+  boatAlong: number;
+  /** Water surface height in the model's local frame. */
+  waterLocalY: number;
+  /** False when no adjacent water exists (for example an invalid placement preview). */
+  hasWater: boolean;
+}
+
 export function buildBuilding3D(
   type: BuildingType,
   tier: CitizenTier,
   mats: PaintedMaterialBank,
   seedId: number,
+  fisheryLayout?: FisheryModelLayout,
 ): AnimatedModel {
   switch (type) {
     case "kontor":
@@ -182,7 +193,7 @@ export function buildBuilding3D(
     case "woodcutter":
       return buildWoodcutter3D(mats, seedId);
     case "fishery":
-      return buildFishery3D(mats, seedId);
+      return buildFishery3D(mats, seedId, fisheryLayout);
     case "sheep_farm":
       return buildSheepFarm3D(mats, seedId);
     case "weaver":
@@ -630,37 +641,55 @@ export function buildBeacon3D(mats: PaintedMaterialBank): AnimatedModel {
   beamPivot.name = "beacon-light-pivot";
   beamPivot.position.y = 4.03;
 
+  // Soft warm beams: front faces only (one additive layer) and vertex colors that fade
+  // from the lantern to nothing, so the sweep tints the air instead of hiding roofs.
   const outerBeamMat = new THREE.MeshBasicMaterial({
-    color: 0xffe494,
+    color: 0xffd98a,
+    vertexColors: true,
     transparent: true,
-    opacity: 0.19,
+    opacity: 0.1,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
+    fog: false,
   });
   const innerBeamMat = new THREE.MeshBasicMaterial({
-    color: 0xfff5cb,
+    color: 0xffe6ad,
+    vertexColors: true,
     transparent: true,
-    opacity: 0.26,
+    opacity: 0.13,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
+    fog: false,
   });
+
+  const makeFadingBeamGeo = (radius: number, length: number, segments: number, dirSign: 1 | -1) => {
+    const geo = new THREE.ConeGeometry(radius, length, segments, 4, true);
+    // Tip at origin, flaring outward along -Y before tilting
+    geo.translate(0, -length / 2, 0);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const t = Math.min(1, Math.max(0, -pos.getY(i) / length));
+      const fade = Math.pow(1 - t, 1.8);
+      colors[i * 3] = fade;
+      colors[i * 3 + 1] = fade;
+      colors[i * 3 + 2] = fade;
+    }
+    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    // Tilt a few degrees above the horizon so the sweep passes over the town's roofs
+    geo.rotateX(dirSign * -Math.PI * 0.53);
+    return geo;
+  };
 
   const makeBeamArm = (dirSign: 1 | -1): THREE.Group => {
     const arm = new THREE.Group();
-    const outerConeGeo = new THREE.ConeGeometry(0.95, 5.2, 14, 1, true);
-    // Tip at origin, flaring outward along +Z (or -Z)
-    outerConeGeo.translate(0, -2.6, 0);
-    outerConeGeo.rotateX(dirSign * -Math.PI * 0.47);
-    const outerCone = new THREE.Mesh(outerConeGeo, outerBeamMat);
+    const outerCone = new THREE.Mesh(makeFadingBeamGeo(0.7, 4.2, 14, dirSign), outerBeamMat);
     outerCone.userData.ignorePick = true;
     arm.add(outerCone);
 
-    const innerConeGeo = new THREE.ConeGeometry(0.42, 3.1, 10, 1, true);
-    innerConeGeo.translate(0, -1.55, 0);
-    innerConeGeo.rotateX(dirSign * -Math.PI * 0.47);
-    const innerCone = new THREE.Mesh(innerConeGeo, innerBeamMat);
+    const innerCone = new THREE.Mesh(makeFadingBeamGeo(0.28, 2.6, 10, dirSign), innerBeamMat);
     innerCone.userData.ignorePick = true;
     arm.add(innerCone);
     return arm;
@@ -898,8 +927,15 @@ function buildWoodcutter3D(mats: PaintedMaterialBank, seedId: number): AnimatedM
   };
 }
 
-function buildFishery3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel {
+function buildFishery3D(
+  mats: PaintedMaterialBank,
+  seedId: number,
+  layout: FisheryModelLayout = { boatAlong: 0.5, waterLocalY: -0.38, hasWater: true },
+): AnimatedModel {
   const g = new THREE.Group();
+  // The model faces its water side along local +Z; the renderer turns it toward the sea.
+  const boatX = layout.boatAlong;
+  const side = boatX >= 0 ? 1 : -1;
 
   // Wooden pier deck on pilings
   const deck = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.12, 1.8), mats.woodPlank);
@@ -920,6 +956,22 @@ function buildFishery3D(mats: PaintedMaterialBank, seedId: number): AnimatedMode
     g.add(p);
   }
 
+  // Narrow finger jetty reaching over the adjacent water tile beside the moored boat
+  const fingerX = boatX - side * 0.37;
+  const finger = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.08, 0.82), mats.woodPlank);
+  finger.position.set(fingerX, 0.16, 1.3);
+  finger.castShadow = true;
+  finger.receiveShadow = true;
+  g.add(finger);
+  const fingerPileTop = 0.12;
+  const fingerPileBottom = layout.waterLocalY - 0.3;
+  const fingerPileGeo = new THREE.CylinderGeometry(0.05, 0.06, fingerPileTop - fingerPileBottom, 6);
+  for (const fz of [1.12, 1.62]) {
+    const fp = new THREE.Mesh(fingerPileGeo, mats.woodDark);
+    fp.position.set(fingerX, (fingerPileTop + fingerPileBottom) / 2, fz);
+    g.add(fp);
+  }
+
   // Fisherman's hut
   const hut = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.68, 0.95), mats.timberLog);
   hut.position.set(-0.22, 0.58, -0.25);
@@ -935,20 +987,23 @@ function buildFishery3D(mats: PaintedMaterialBank, seedId: number): AnimatedMode
   barrel.position.set(0.45, 0.39, -0.25);
   g.add(barrel);
 
-  // Bobbing wooden rowboat moored beside the jetty
+  // Rowboat floating on the adjacent water tile, bow pointing out to sea
+  const boatBaseY = layout.waterLocalY + 0.05;
   const boat = new THREE.Group();
-  boat.position.set(0.45, -0.1, 0.85);
-  const hull = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.22, 0.4), mats.woodDark);
+  boat.name = "fishery-boat";
+  boat.position.set(boatX, boatBaseY, 1.55);
+  boat.visible = layout.hasWater;
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.22, 0.82), mats.woodDark);
   hull.castShadow = true;
   boat.add(hull);
-  const bench = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.05, 0.36), mats.woodPlank);
+  const bench = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.05, 0.14), mats.woodPlank);
   bench.position.y = 0.08;
   boat.add(bench);
   g.add(boat);
 
-  // Animated fisherman casting a rod from the jetty edge
+  // Animated fisherman casting a rod from the seaward deck edge
   const fisher = createVillager3D(mats, 0x3b6e8c, 0x7a5c38);
-  fisher.group.position.set(-0.25, 0.24, 0.62);
+  fisher.group.position.set(-side * 0.45, 0.24, 0.66);
   const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.02, 0.95, 5), mats.woodPlank);
   rod.position.set(0, -0.05, 0.42);
   rod.rotation.x = Math.PI / 3;
@@ -959,7 +1014,7 @@ function buildFishery3D(mats: PaintedMaterialBank, seedId: number): AnimatedMode
     group: g,
     animate(timeSec: number) {
       const t = timeSec * 1.8 + seedId;
-      boat.position.y = -0.1 + Math.sin(t) * 0.04;
+      boat.position.y = boatBaseY + Math.sin(t) * 0.03;
       boat.rotation.z = Math.cos(t * 0.8) * 0.06;
       fisher.rightArm.rotation.x = -0.2 + Math.sin(t * 0.9) * 0.18;
     },
