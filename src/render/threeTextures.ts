@@ -37,10 +37,18 @@ export interface PaintedMaterialBank {
   pennantCream: THREE.MeshStandardMaterial;
 }
 
+/** Deterministic integer hash in [0, 1) for painterly procedural textures. */
+function texHash(x: number, y: number, seed = 1): number {
+  let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
 function makeCanvasTexture(
   size: number,
   draw: (ctx: CanvasRenderingContext2D, s: number) => void,
   repeat = 1,
+  linear = false,
 ): THREE.CanvasTexture | null {
   if (typeof document === "undefined") {
     return null;
@@ -53,7 +61,7 @@ function makeCanvasTexture(
     draw(ctx, size);
   }
   const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = linear ? THREE.NoColorSpace : THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   if (repeat !== 1) {
@@ -63,166 +71,692 @@ function makeCanvasTexture(
   return tex;
 }
 
-function makeRoofTexture(base: string, light: string, dark: string): THREE.CanvasTexture | null {
-  return makeCanvasTexture(128, (ctx, s) => {
-    ctx.fillStyle = base;
+type RoofTileStyle = "terracotta" | "shingle" | "slate";
+
+/**
+ * Painterly historic roof tile texture with overlapping courses, sunlit top ridges,
+ * soft cast bottom shadows, subtle weathering, and optional lichen flecks.
+ */
+function makeRoofTexture(
+  base: string,
+  light: string,
+  dark: string,
+  accent: string,
+  style: RoofTileStyle,
+): THREE.CanvasTexture | null {
+  return makeCanvasTexture(256, (ctx, s) => {
+    ctx.fillStyle = dark;
     ctx.fillRect(0, 0, s, s);
-    const rows = 8;
-    const cols = 8;
+
+    const rows = style === "shingle" ? 10 : 12;
+    const cols = style === "shingle" ? 12 : 10;
     const rh = s / rows;
     const cw = s / cols;
 
     for (let r = 0; r < rows; r++) {
-      const offset = (r % 2) * (cw / 2);
+      const offset = (r % 2) * (cw * 0.5);
       for (let c = -1; c <= cols; c++) {
+        const h = texHash(c + 17, r + 31, style === "shingle" ? 9 : 3);
         const x = c * cw + offset;
         const y = r * rh;
-        const shade = ((r * 7 + c * 13) & 3) === 0 ? light : ((r * 5 + c * 3) & 3) === 1 ? dark : base;
-        ctx.fillStyle = shade;
+        const w = cw - (style === "shingle" ? 1.5 : 1.2);
+        const tileH = rh * (style === "shingle" ? 1.06 : 1.12);
+
+        // Soft cast shadow beneath each overlapping tile course
+        ctx.fillStyle = "rgba(28, 14, 8, 0.34)";
         ctx.beginPath();
-        ctx.roundRect(x + 0.5, y + 0.5, cw - 1, rh - 1, [0, 0, 5, 5]);
+        if (style === "slate") {
+          ctx.moveTo(x + 1, y + 3);
+          ctx.lineTo(x + w, y + 3);
+          ctx.lineTo(x + w, y + tileH * 0.65 + 2.5);
+          ctx.quadraticCurveTo(x + w * 0.5, y + tileH + 3.5, x + 1, y + tileH * 0.65 + 2.5);
+          ctx.closePath();
+        } else {
+          const rad = style === "shingle" ? 2 : 7;
+          ctx.roundRect(x + 0.8, y + 2.5, w, tileH, [0, 0, rad, rad]);
+        }
         ctx.fill();
-        ctx.strokeStyle = "rgba(48, 22, 12, 0.35)";
-        ctx.lineWidth = 1;
+
+        // Tile body with vertical sunlight gradient
+        const grad = ctx.createLinearGradient(x, y, x, y + tileH);
+        const topCol = h < 0.25 ? light : h > 0.78 ? accent : base;
+        const botCol = h > 0.65 ? dark : base;
+        grad.addColorStop(0, topCol);
+        grad.addColorStop(0.55, h < 0.3 ? light : base);
+        grad.addColorStop(1, botCol);
+        ctx.fillStyle = grad;
+
+        ctx.beginPath();
+        if (style === "slate") {
+          ctx.moveTo(x + 0.6, y);
+          ctx.lineTo(x + w, y);
+          ctx.lineTo(x + w, y + tileH * 0.62);
+          ctx.quadraticCurveTo(x + w * 0.5, y + tileH, x + 0.6, y + tileH * 0.62);
+          ctx.closePath();
+        } else {
+          const rad = style === "shingle" ? 2 : 7;
+          ctx.roundRect(x + 0.6, y, w, tileH, [0, 0, rad, rad]);
+        }
+        ctx.fill();
+
+        // Subtle sunlit ridge catchlight & wood/clay texture strokes
+        if (style === "terracotta") {
+          ctx.fillStyle = "rgba(255, 240, 210, 0.16)";
+          ctx.fillRect(x + w * 0.22, y + 1.5, w * 0.24, tileH * 0.65);
+          ctx.strokeStyle = "rgba(44, 18, 10, 0.28)";
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+        } else if (style === "shingle") {
+          ctx.strokeStyle = "rgba(62, 34, 14, 0.24)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x + w * 0.35, y + 1);
+          ctx.lineTo(x + w * 0.35, y + tileH - 1);
+          ctx.moveTo(x + w * 0.7, y + 1);
+          ctx.lineTo(x + w * 0.7, y + tileH - 1);
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = "rgba(210, 228, 242, 0.2)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+
+        // Occasional subtle warm moss / patina speck for organic charm
+        if (h > 0.89 && style !== "slate") {
+          ctx.fillStyle = "rgba(92, 126, 68, 0.22)";
+          ctx.beginPath();
+          ctx.ellipse(x + w * 0.5, y + tileH * 0.72, w * 0.24, rh * 0.16, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  });
+}
+
+function makeRoofBumpTexture(style: RoofTileStyle): THREE.CanvasTexture | null {
+  return makeCanvasTexture(
+    128,
+    (ctx, s) => {
+      ctx.fillStyle = "#303030";
+      ctx.fillRect(0, 0, s, s);
+      const rows = style === "shingle" ? 10 : 12;
+      const cols = style === "shingle" ? 12 : 10;
+      const rh = s / rows;
+      const cw = s / cols;
+
+      for (let r = 0; r < rows; r++) {
+        const offset = (r % 2) * (cw * 0.5);
+        for (let c = -1; c <= cols; c++) {
+          const x = c * cw + offset;
+          const y = r * rh;
+          const grad = ctx.createLinearGradient(x, y, x, y + rh);
+          grad.addColorStop(0, "#707070");
+          grad.addColorStop(0.75, "#e2e2e2");
+          grad.addColorStop(1, "#262626");
+          ctx.fillStyle = grad;
+          ctx.fillRect(x + 0.8, y + 0.5, cw - 1.6, rh - 0.8);
+        }
+      }
+    },
+    1,
+    true,
+  );
+}
+
+/**
+ * Rich Hanseatic half-timbered plaster texture (Fachwerk):
+ * sunlit troweled limewash bays, weathered oak rails/posts, diagonal braces,
+ * wood grain, peg accents, and soft ambient occlusion under horizontal timbers.
+ * (Real 3D recessed windows are modeled on every facade instead of flat painted squares.)
+ */
+function makeFachwerkTexture(): THREE.CanvasTexture | null {
+  return makeCanvasTexture(256, (ctx, s) => {
+    // Warm sunlit coastal limewash plaster base
+    const baseGrad = ctx.createLinearGradient(0, 0, 0, s);
+    baseGrad.addColorStop(0, "#f6edd8");
+    baseGrad.addColorStop(0.65, "#efe2c6");
+    baseGrad.addColorStop(1, "#e2d2b0");
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, s, s);
+
+    // Painterly plaster trowel grain
+    for (let i = 0; i < 320; i++) {
+      const rx = texHash(i, 1, 7) * s;
+      const ry = texHash(i, 2, 7) * s;
+      const rw = 8 + texHash(i, 3, 7) * 16;
+      const rh = 3 + texHash(i, 4, 7) * 6;
+      ctx.fillStyle =
+        i % 3 === 0
+          ? "rgba(255, 252, 240, 0.2)"
+          : i % 3 === 1
+            ? "rgba(182, 158, 120, 0.13)"
+            : "rgba(198, 168, 126, 0.09)";
+      ctx.fillRect(rx, ry, rw, rh);
+    }
+
+    const b = 16;
+    const midY = s * 0.5;
+    const midX = s * 0.5;
+
+    // Soft ambient-occlusion shadow painted onto plaster alongside timber beams
+    ctx.fillStyle = "rgba(68, 44, 24, 0.16)";
+    ctx.fillRect(0, b, s, 6);
+    ctx.fillRect(0, midY + b / 2, s, 6);
+    ctx.fillRect(b, 0, 4, s);
+    ctx.fillRect(midX + b / 2, 0, 4, s);
+
+    // Draw weathered walnut-oak timber helper
+    const drawBeam = (x: number, y: number, w: number, h: number, horiz: boolean): void => {
+      const grad = horiz
+        ? ctx.createLinearGradient(x, y, x, y + h)
+        : ctx.createLinearGradient(x, y, x + w, y);
+      grad.addColorStop(0, "#6e4b2c");
+      grad.addColorStop(0.45, "#593b21");
+      grad.addColorStop(1, "#422915");
+      ctx.fillStyle = grad;
+      ctx.fillRect(x, y, w, h);
+
+      // Subtle timber grain streaks
+      ctx.strokeStyle = "rgba(32, 18, 8, 0.28)";
+      ctx.lineWidth = 1;
+      const lines = 3;
+      for (let k = 1; k <= lines; k++) {
+        ctx.beginPath();
+        if (horiz) {
+          const ly = y + (h / (lines + 1)) * k;
+          ctx.moveTo(x, ly);
+          ctx.lineTo(x + w, ly);
+        } else {
+          const lx = x + (w / (lines + 1)) * k;
+          ctx.moveTo(lx, y);
+          ctx.lineTo(lx, y + h);
+        }
         ctx.stroke();
       }
-    }
-  });
-}
+    };
 
-function makeFachwerkTexture(): THREE.CanvasTexture | null {
-  return makeCanvasTexture(128, (ctx, s) => {
-    // Warm sunlit cream plaster
-    ctx.fillStyle = "#f2e7cc";
-    ctx.fillRect(0, 0, s, s);
-    // Subtle plaster grain
-    for (let i = 0; i < 180; i++) {
-      ctx.fillStyle = i % 2 === 0 ? "rgba(180,155,115,0.12)" : "rgba(255,250,235,0.18)";
-      ctx.fillRect((i * 37) % s, (i * 53) % s, 6, 4);
-    }
-
-    // Dark walnut oak Fachwerk beams
-    ctx.fillStyle = "#5c3d22";
-    const b = 10;
-    ctx.fillRect(0, 0, s, b);
-    ctx.fillRect(0, s - b, s, b);
-    ctx.fillRect(0, s / 2 - b / 2, s, b);
-    ctx.fillRect(0, 0, b, s);
-    ctx.fillRect(s - b, 0, b, s);
-    ctx.fillRect(s / 2 - b / 2, 0, b, s);
-
-    // Diagonal European braces in upper bays
-    ctx.strokeStyle = "#5c3d22";
-    ctx.lineWidth = 7;
-    ctx.beginPath();
-    ctx.moveTo(b, s / 2);
-    ctx.lineTo(s / 2, b);
-    ctx.moveTo(s - b, s / 2);
-    ctx.lineTo(s / 2, b);
-    ctx.stroke();
-
-    // Cozy warm-lit shuttered windows
-    const drawWin = (wx: number, wy: number): void => {
-      ctx.fillStyle = "#f8d474";
-      ctx.fillRect(wx, wy, 20, 22);
-      ctx.strokeStyle = "#4d311a";
-      ctx.lineWidth = 2.5;
-      ctx.strokeRect(wx, wy, 20, 22);
+    // Diagonal European knee-braces (Streben) in both upper and lower bays
+    const drawBrace = (x1: number, y1: number, x2: number, y2: number): void => {
+      ctx.strokeStyle = "rgba(52, 32, 16, 0.22)";
+      ctx.lineWidth = 15;
       ctx.beginPath();
-      ctx.moveTo(wx + 10, wy);
-      ctx.lineTo(wx + 10, wy + 22);
-      ctx.moveTo(wx, wy + 11);
-      ctx.lineTo(wx + 20, wy + 11);
+      ctx.moveTo(x1 + 2, y1 + 3);
+      ctx.lineTo(x2 + 2, y2 + 3);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#5c3d22";
+      ctx.lineWidth = 11;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(136, 98, 60, 0.35)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x1 - 2, y1 - 2);
+      ctx.lineTo(x2 - 2, y2 - 2);
       ctx.stroke();
     };
-    drawWin(22, 22);
-    drawWin(86, 22);
-  });
-}
 
-function makeStoneTexture(): THREE.CanvasTexture | null {
-  return makeCanvasTexture(128, (ctx, s) => {
-    ctx.fillStyle = "#aba18d";
-    ctx.fillRect(0, 0, s, s);
-    const rows = 6;
-    const rh = s / rows;
-    for (let r = 0; r < rows; r++) {
-      let x = (r % 2) * -14;
-      while (x < s) {
-        const w = 24 + ((r * 17 + Math.abs(x)) % 14);
-        const palette = ["#cfc6b2", "#c3b9a4", "#d8d0be", "#b8ae99"];
-        ctx.fillStyle = palette[(r + Math.floor(x / 10)) & 3] ?? "#c8bfa9";
-        ctx.fillRect(x + 1.5, r * rh + 1.5, w - 3, rh - 3);
-        x += w;
+    // Upper corner braces
+    drawBrace(b * 0.7, midY - b * 0.3, midX - b * 0.4, b * 0.7);
+    drawBrace(s - b * 0.7, midY - b * 0.3, midX + b * 0.4, b * 0.7);
+    // Lower subtle K-braces
+    drawBrace(b * 0.7, s - b * 0.7, midX * 0.55, midY + b * 0.3);
+    drawBrace(s - b * 0.7, s - b * 0.7, s - midX * 0.55, midY + b * 0.3);
+
+    // Main horizontal & vertical oak beams
+    drawBeam(0, 0, s, b, true);
+    drawBeam(0, s - b, s, b, true);
+    drawBeam(0, midY - b / 2, s, b, true);
+    drawBeam(0, 0, b, s, false);
+    drawBeam(s - b, 0, b, s, false);
+    drawBeam(midX - b / 2, 0, b, s, false);
+
+    // Subtle oak peg dots at timber intersections
+    ctx.fillStyle = "#3a2210";
+    for (const px of [b * 0.5, midX, s - b * 0.5]) {
+      for (const py of [b * 0.5, midY, s - b * 0.5]) {
+        ctx.beginPath();
+        ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
   });
+}
+
+function makeFachwerkBumpTexture(): THREE.CanvasTexture | null {
+  return makeCanvasTexture(
+    128,
+    (ctx, s) => {
+      ctx.fillStyle = "#7a7a7a";
+      ctx.fillRect(0, 0, s, s);
+      const b = 8;
+      ctx.fillStyle = "#e0e0e0";
+      ctx.fillRect(0, 0, s, b);
+      ctx.fillRect(0, s - b, s, b);
+      ctx.fillRect(0, s / 2 - b / 2, s, b);
+      ctx.fillRect(0, 0, b, s);
+      ctx.fillRect(s - b, 0, b, s);
+      ctx.fillRect(s / 2 - b / 2, 0, b, s);
+      ctx.strokeStyle = "#d4d4d4";
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(b, s / 2);
+      ctx.lineTo(s / 2, b);
+      ctx.moveTo(s - b, s / 2);
+      ctx.lineTo(s / 2, b);
+      ctx.stroke();
+    },
+    1,
+    true,
+  );
+}
+
+function makePlasterPlainTexture(): THREE.CanvasTexture | null {
+  return makeCanvasTexture(128, (ctx, s) => {
+    const g = ctx.createLinearGradient(0, 0, 0, s);
+    g.addColorStop(0, "#f7efdc");
+    g.addColorStop(0.7, "#efe4ca");
+    g.addColorStop(1, "#dfd0b0");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, s, s);
+
+    for (let i = 0; i < 200; i++) {
+      const x = texHash(i, 1, 13) * s;
+      const y = texHash(i, 2, 13) * s;
+      ctx.fillStyle = i % 2 === 0 ? "rgba(255,252,242,0.22)" : "rgba(176,154,118,0.12)";
+      ctx.fillRect(x, y, 10, 4);
+    }
+  });
+}
+
+function makeStoneTexture(dark = false): THREE.CanvasTexture | null {
+  return makeCanvasTexture(256, (ctx, s) => {
+    // Recessed mortar bed
+    ctx.fillStyle = dark ? "#5c5548" : "#968c78";
+    ctx.fillRect(0, 0, s, s);
+
+    const rows = 8;
+    const rh = s / rows;
+    const lightPalette = ["#d9d0bc", "#cec4ae", "#c5ba9f", "#dfd7c6", "#b9ae95"];
+    const darkPalette = ["#8b8272", "#7e7566", "#968c7b", "#71695b", "#867c6b"];
+    const palette = dark ? darkPalette : lightPalette;
+
+    for (let r = 0; r < rows; r++) {
+      let x = (r % 2) * -22;
+      let col = 0;
+      while (x < s) {
+        const h = texHash(col, r, dark ? 23 : 19);
+        const w = 32 + Math.floor(h * 26);
+        const bx = x + 2;
+        const by = r * rh + 2;
+        const bw = w - 4;
+        const bh = rh - 4;
+        const base = palette[Math.floor(h * palette.length)] ?? palette[0]!;
+
+        ctx.fillStyle = base;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bw, bh, 3);
+        ctx.fill();
+
+        // Sunlit top bevel & shaded lower bevel for dressed ashlar depth
+        ctx.fillStyle = dark ? "rgba(220, 212, 195, 0.15)" : "rgba(255, 250, 238, 0.28)";
+        ctx.fillRect(bx + 1, by + 1, bw - 2, 3);
+        ctx.fillStyle = "rgba(42, 36, 28, 0.22)";
+        ctx.fillRect(bx + 1, by + bh - 3, bw - 2, 3);
+
+        // Subtle stone grain speckling
+        if (h > 0.55) {
+          ctx.fillStyle = "rgba(86, 78, 64, 0.14)";
+          ctx.fillRect(bx + bw * 0.2, by + bh * 0.35, bw * 0.35, bh * 0.22);
+        }
+        x += w;
+        col++;
+      }
+    }
+  });
+}
+
+function makeStoneBumpTexture(): THREE.CanvasTexture | null {
+  return makeCanvasTexture(
+    128,
+    (ctx, s) => {
+      ctx.fillStyle = "#222222";
+      ctx.fillRect(0, 0, s, s);
+      const rows = 8;
+      const rh = s / rows;
+      for (let r = 0; r < rows; r++) {
+        let x = (r % 2) * -11;
+        let col = 0;
+        while (x < s) {
+          const h = texHash(col, r, 19);
+          const w = 16 + Math.floor(h * 13);
+          const shade = 175 + Math.floor(h * 55);
+          ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
+          ctx.beginPath();
+          ctx.roundRect(x + 1.2, r * rh + 1.2, w - 2.4, rh - 2.4, 2);
+          ctx.fill();
+          x += w;
+          col++;
+        }
+      }
+    },
+    1,
+    true,
+  );
 }
 
 function makeCobbleTexture(): THREE.CanvasTexture | null {
-  return makeCanvasTexture(128, (ctx, s) => {
-    ctx.fillStyle = "#9b8f77";
+  return makeCanvasTexture(256, (ctx, s) => {
+    ctx.fillStyle = "#8f826b";
     ctx.fillRect(0, 0, s, s);
-    for (let y = 0; y < s; y += 16) {
-      const off = ((y / 16) & 1) * 8;
-      for (let x = -8; x < s; x += 16) {
-        const colors = ["#d5c8ad", "#c9ba9d", "#ded2b9", "#bfb093"];
-        ctx.fillStyle = colors[(x + y) & 3] ?? "#cfc1a4";
+    const step = 20;
+    const colors = ["#d8ccb2", "#cbbda0", "#e0d5be", "#bfb093", "#d0c2a5"];
+    for (let row = 0; row * step < s + step; row++) {
+      const y = row * step;
+      const off = (row & 1) * (step * 0.5);
+      for (let col = -1; col * step < s + step; col++) {
+        const x = col * step + off;
+        const h = texHash(col + 10, row + 10, 41);
+        const w = step - 3.5 + (h - 0.5) * 2.5;
+        const hh = step - 3.5;
+        ctx.fillStyle = colors[Math.floor(h * colors.length)] ?? "#d0c2a5";
         ctx.beginPath();
-        ctx.roundRect(x + off + 1.5, y + 1.5, 13, 13, 4);
+        ctx.roundRect(x + 1.5, y + 1.5, w, hh, 5);
+        ctx.fill();
+        // Sunlit pebble dome highlight
+        ctx.fillStyle = "rgba(255, 250, 236, 0.26)";
+        ctx.beginPath();
+        ctx.ellipse(x + w * 0.45, y + hh * 0.34, w * 0.28, hh * 0.16, 0, 0, Math.PI * 2);
         ctx.fill();
       }
     }
   });
 }
 
+function makeCobbleBumpTexture(): THREE.CanvasTexture | null {
+  return makeCanvasTexture(
+    128,
+    (ctx, s) => {
+      ctx.fillStyle = "#262626";
+      ctx.fillRect(0, 0, s, s);
+      const step = 10;
+      for (let row = 0; row * step < s + step; row++) {
+        const y = row * step;
+        const off = (row & 1) * (step * 0.5);
+        for (let col = -1; col * step < s + step; col++) {
+          const x = col * step + off;
+          ctx.fillStyle = "#d8d8d8";
+          ctx.beginPath();
+          ctx.roundRect(x + 1, y + 1, step - 2, step - 2, 3);
+          ctx.fill();
+        }
+      }
+    },
+    1,
+    true,
+  );
+}
+
 function makeLogTexture(): THREE.CanvasTexture | null {
-  return makeCanvasTexture(128, (ctx, s) => {
-    for (let y = 0; y < s; y += 16) {
-      const g = ctx.createLinearGradient(0, y, 0, y + 16);
-      g.addColorStop(0, "#ba8854");
-      g.addColorStop(0.5, "#9c6b3b");
-      g.addColorStop(1, "#664120");
+  return makeCanvasTexture(256, (ctx, s) => {
+    const count = 8;
+    const lh = s / count;
+    for (let i = 0; i < count; i++) {
+      const y = i * lh;
+      const g = ctx.createLinearGradient(0, y, 0, y + lh);
+      g.addColorStop(0, "#4a2c14");
+      g.addColorStop(0.14, "#c28f58");
+      g.addColorStop(0.45, "#a6733f");
+      g.addColorStop(0.84, "#7a4e26");
+      g.addColorStop(1, "#3d220e");
       ctx.fillStyle = g;
-      ctx.fillRect(0, y, s, 16);
+      ctx.fillRect(0, y, s, lh);
+
+      // Horizontal wood fiber grain & knots
+      ctx.strokeStyle = "rgba(56, 32, 14, 0.25)";
+      ctx.lineWidth = 1.2;
+      for (let k = 0; k < 4; k++) {
+        const gy = y + lh * (0.22 + k * 0.18);
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.bezierCurveTo(s * 0.33, gy + 1.5, s * 0.66, gy - 1.5, s, gy);
+        ctx.stroke();
+      }
+      const knotX = texHash(i, 5, 51) * (s - 30) + 15;
+      ctx.fillStyle = "rgba(56, 32, 14, 0.32)";
+      ctx.beginPath();
+      ctx.ellipse(knotX, y + lh * 0.52, 8, 3.5, 0.08, 0, Math.PI * 2);
+      ctx.fill();
     }
+  });
+}
+
+function makeWoodPlankTexture(dark: boolean): THREE.CanvasTexture | null {
+  return makeCanvasTexture(256, (ctx, s) => {
+    const planks = 8;
+    const ph = s / planks;
+    const lightPalette = ["#c2905a", "#b6834e", "#ca9862", "#ad7b47"];
+    const darkPalette = ["#644226", "#583920", "#6d4a2c", "#4f321b"];
+    const pal = dark ? darkPalette : lightPalette;
+
+    for (let i = 0; i < planks; i++) {
+      const y = i * ph;
+      const h = texHash(i, 3, dark ? 71 : 67);
+      ctx.fillStyle = pal[Math.floor(h * pal.length)] ?? pal[0]!;
+      ctx.fillRect(0, y, s, ph);
+
+      // Subtle sunlit upper edge & plank gap seam
+      ctx.fillStyle = dark ? "rgba(180, 134, 86, 0.1)" : "rgba(255, 232, 192, 0.16)";
+      ctx.fillRect(0, y + 1, s, 2);
+      ctx.fillStyle = "rgba(28, 16, 8, 0.42)";
+      ctx.fillRect(0, y + ph - 2, s, 2);
+
+      // Fine woodgrain streaks
+      ctx.strokeStyle = dark ? "rgba(24, 13, 6, 0.24)" : "rgba(86, 52, 24, 0.18)";
+      ctx.lineWidth = 1;
+      for (let g = 0; g < 3; g++) {
+        const gy = y + ph * (0.25 + g * 0.24);
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.lineTo(s, gy + (texHash(i, g, 73) - 0.5) * 3);
+        ctx.stroke();
+      }
+
+      // Vertical butt-joint + iron peg dots
+      const jointX = Math.floor(texHash(i, 9, 77) * (s - 40) + 20);
+      ctx.fillStyle = "rgba(28, 16, 8, 0.36)";
+      ctx.fillRect(jointX, y, 2, ph);
+      ctx.fillStyle = "rgba(24, 14, 8, 0.45)";
+      ctx.beginPath();
+      ctx.arc(jointX - 5, y + ph * 0.32, 1.8, 0, Math.PI * 2);
+      ctx.arc(jointX - 5, y + ph * 0.68, 1.8, 0, Math.PI * 2);
+      ctx.arc(jointX + 7, y + ph * 0.32, 1.8, 0, Math.PI * 2);
+      ctx.arc(jointX + 7, y + ph * 0.68, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+}
+
+function makeWoodBumpTexture(): THREE.CanvasTexture | null {
+  return makeCanvasTexture(
+    128,
+    (ctx, s) => {
+      ctx.fillStyle = "#b8b8b8";
+      ctx.fillRect(0, 0, s, s);
+      const planks = 8;
+      const ph = s / planks;
+      for (let i = 0; i < planks; i++) {
+        const y = i * ph;
+        ctx.fillStyle = "#2c2c2c";
+        ctx.fillRect(0, y + ph - 1.5, s, 1.5);
+        ctx.fillStyle = "#d8d8d8";
+        ctx.fillRect(0, y + 1, s, 1.5);
+      }
+    },
+    1,
+    true,
+  );
+}
+
+/** Cozy candlelit & sunlit leaded-glass mullion window texture. */
+function makeWindowGlowTexture(): THREE.CanvasTexture | null {
+  return makeCanvasTexture(128, (ctx, s) => {
+    // Warm sunlit honey-amber glass gradient (glows warmly from center)
+    const rad = ctx.createRadialGradient(s * 0.5, s * 0.55, s * 0.08, s * 0.5, s * 0.5, s * 0.72);
+    rad.addColorStop(0, "#fff2b5");
+    rad.addColorStop(0.55, "#f5cc6c");
+    rad.addColorStop(1, "#c98b34");
+    ctx.fillStyle = rad;
+    ctx.fillRect(0, 0, s, s);
+
+    // Subtle sunlit upper sky reflection corner
+    ctx.fillStyle = "rgba(255, 252, 236, 0.32)";
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(s * 0.65, 0);
+    ctx.lineTo(0, s * 0.55);
+    ctx.closePath();
+    ctx.fill();
+
+    // Fine leaded-glass diamond cames
+    ctx.strokeStyle = "rgba(62, 42, 24, 0.45)";
+    ctx.lineWidth = 2;
+    const step = s / 4;
+    for (let k = -s; k <= s * 2; k += step) {
+      ctx.beginPath();
+      ctx.moveTo(k, 0);
+      ctx.lineTo(k + s, s);
+      ctx.moveTo(k + s, 0);
+      ctx.lineTo(k, s);
+      ctx.stroke();
+    }
+
+    // Main cross mullions & sash border
+    ctx.strokeStyle = "#48301a";
+    ctx.lineWidth = 7;
+    ctx.strokeRect(3, 3, s - 6, s - 6);
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(s * 0.5, 0);
+    ctx.lineTo(s * 0.5, s);
+    ctx.moveTo(0, s * 0.48);
+    ctx.lineTo(s, s * 0.48);
+    ctx.stroke();
   });
 }
 
 function makeStripeTexture(stripeColor: string): THREE.CanvasTexture | null {
-  return makeCanvasTexture(64, (ctx, s) => {
-    ctx.fillStyle = "#faf3e0";
+  return makeCanvasTexture(128, (ctx, s) => {
+    ctx.fillStyle = "#faf2de";
     ctx.fillRect(0, 0, s, s);
     ctx.fillStyle = stripeColor;
-    for (let x = 0; x < s; x += 16) {
-      ctx.fillRect(x, 0, 8, s);
+    for (let x = 0; x < s; x += 32) {
+      ctx.fillRect(x, 0, 16, s);
     }
+    // Woven canvas cross-threads & soft drape shading
+    ctx.fillStyle = "rgba(50, 32, 16, 0.08)";
+    for (let y = 0; y < s; y += 6) {
+      ctx.fillRect(0, y, s, 1.5);
+    }
+    const drape = ctx.createLinearGradient(0, 0, 0, s);
+    drape.addColorStop(0, "rgba(255, 250, 236, 0.14)");
+    drape.addColorStop(0.75, "rgba(0, 0, 0, 0)");
+    drape.addColorStop(1, "rgba(42, 24, 12, 0.22)");
+    ctx.fillStyle = drape;
+    ctx.fillRect(0, 0, s, s);
   });
 }
 
 function makeSailTexture(): THREE.CanvasTexture | null {
-  return makeCanvasTexture(128, (ctx, s) => {
-    ctx.fillStyle = "#faf2de";
+  return makeCanvasTexture(256, (ctx, s) => {
+    // Sunlit woven linen canvas
+    const grad = ctx.createLinearGradient(0, 0, 0, s);
+    grad.addColorStop(0, "#fcf5e4");
+    grad.addColorStop(0.55, "#f7ecd2");
+    grad.addColorStop(1, "#e7d7b4");
+    ctx.fillStyle = grad;
     ctx.fillRect(0, 0, s, s);
-    // Warm heraldic golden band & diamond crest
-    ctx.fillStyle = "#dfa338";
-    ctx.fillRect(0, s * 0.42, s, s * 0.16);
-    ctx.fillStyle = "#c48422";
-    ctx.beginPath();
-    ctx.moveTo(s / 2, s * 0.28);
-    ctx.lineTo(s * 0.62, s * 0.5);
-    ctx.lineTo(s / 2, s * 0.72);
-    ctx.lineTo(s * 0.38, s * 0.5);
-    ctx.closePath();
-    ctx.fill();
-    // Subtle cloth stitching
-    ctx.strokeStyle = "rgba(140, 115, 78, 0.28)";
-    ctx.lineWidth = 1.5;
-    for (let x = 16; x < s; x += 16) {
+
+    // Woven cloth panel seams & reefing stitch rows
+    ctx.strokeStyle = "rgba(138, 112, 74, 0.28)";
+    ctx.lineWidth = 2;
+    for (let x = 32; x < s; x += 32) {
       ctx.beginPath();
       ctx.moveTo(x, 0);
       ctx.lineTo(x, s);
       ctx.stroke();
+    }
+    ctx.strokeStyle = "rgba(128, 102, 66, 0.22)";
+    ctx.lineWidth = 1.5;
+    for (const ry of [s * 0.22, s * 0.78]) {
+      ctx.beginPath();
+      ctx.moveTo(0, ry);
+      ctx.lineTo(s, ry);
+      ctx.stroke();
+    }
+
+    // Crisp Hanseatic crimson-and-gold horizontal heraldic bands
+    ctx.fillStyle = "#c43f2d";
+    ctx.fillRect(0, s * 0.39, s, s * 0.22);
+    ctx.fillStyle = "#e3a634";
+    ctx.fillRect(0, s * 0.42, s, s * 0.16);
+
+    // Original Hafenkrone maritime compass-diamond crest in center
+    ctx.fillStyle = "#b93927";
+    ctx.beginPath();
+    ctx.moveTo(s * 0.5, s * 0.24);
+    ctx.lineTo(s * 0.66, s * 0.5);
+    ctx.lineTo(s * 0.5, s * 0.76);
+    ctx.lineTo(s * 0.34, s * 0.5);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#f4c450";
+    ctx.beginPath();
+    ctx.moveTo(s * 0.5, s * 0.31);
+    ctx.lineTo(s * 0.6, s * 0.5);
+    ctx.lineTo(s * 0.5, s * 0.69);
+    ctx.lineTo(s * 0.4, s * 0.5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle hem border
+    ctx.strokeStyle = "rgba(116, 90, 56, 0.4)";
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, s - 6, s - 6);
+  });
+}
+
+function makeWoolTexture(): THREE.CanvasTexture | null {
+  return makeCanvasTexture(128, (ctx, s) => {
+    ctx.fillStyle = "#f7f1e3";
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 120; i++) {
+      const x = texHash(i, 1, 89) * s;
+      const y = texHash(i, 2, 89) * s;
+      const r = 6 + texHash(i, 3, 89) * 7;
+      ctx.fillStyle = i % 2 === 0 ? "rgba(255, 253, 246, 0.55)" : "rgba(210, 198, 174, 0.24)";
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+}
+
+function makeBarkTexture(): THREE.CanvasTexture | null {
+  return makeCanvasTexture(128, (ctx, s) => {
+    ctx.fillStyle = "#694528";
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 90; i++) {
+      const x = texHash(i, 1, 97) * s;
+      const y = texHash(i, 2, 97) * s;
+      const w = 2 + texHash(i, 3, 97) * 4;
+      const h = 14 + texHash(i, 4, 97) * 26;
+      ctx.fillStyle = i % 2 === 0 ? "rgba(42, 24, 12, 0.34)" : "rgba(136, 94, 58, 0.2)";
+      ctx.fillRect(x, y, w, h);
     }
   });
 }
@@ -234,8 +768,8 @@ function makeLighthouseBandTexture(): THREE.CanvasTexture | null {
     ctx.fillRect(0, 0, s, s);
 
     // Subtle hand-troweled limewash texture, drawn wrapped so no speck breaks at the seam
-    for (let i = 0; i < 240; i++) {
-      ctx.fillStyle = i % 2 === 0 ? "rgba(186, 168, 134, 0.14)" : "rgba(255, 253, 246, 0.22)";
+    for (let i = 0; i < 260; i++) {
+      ctx.fillStyle = i % 2 === 0 ? "rgba(186, 168, 134, 0.14)" : "rgba(255, 253, 246, 0.24)";
       const x = (i * 41) % s;
       const y = (i * 67) % s;
       ctx.fillRect(x, y, 10, 5);
@@ -252,7 +786,6 @@ function makeLighthouseBandTexture(): THREE.CanvasTexture | null {
         for (let ty = -2; ty <= 1; ty++) {
           const ox = tx * s;
           const oy = y0 + ty * s;
-          // Canvas y grows downward, so the band rises (toward v = 1) as u increases
           ctx.beginPath();
           ctx.moveTo(ox, oy + s);
           ctx.lineTo(ox + s, oy);
@@ -265,12 +798,12 @@ function makeLighthouseBandTexture(): THREE.CanvasTexture | null {
     };
     for (const y0 of [s * 0.08, s * 0.58]) {
       drawBand(y0, bandWidth, "#c43f2d");
-      // Painterly darker lower edge
-      drawBand(y0 + bandWidth - edge, edge, "rgba(110, 26, 18, 0.28)");
+      drawBand(y0, edge, "rgba(242, 136, 108, 0.22)");
+      drawBand(y0 + bandWidth - edge, edge, "rgba(110, 26, 18, 0.3)");
     }
 
     // Fine stone course lines
-    ctx.strokeStyle = "rgba(128, 114, 92, 0.16)";
+    ctx.strokeStyle = "rgba(128, 114, 92, 0.18)";
     ctx.lineWidth = 1.5;
     for (let y = 24; y < s; y += 32) {
       ctx.beginPath();
@@ -284,25 +817,23 @@ function makeLighthouseBandTexture(): THREE.CanvasTexture | null {
 function makeCopperPatinaTexture(): THREE.CanvasTexture | null {
   return makeCanvasTexture(128, (ctx, s) => {
     const grad = ctx.createLinearGradient(0, 0, 0, s);
-    grad.addColorStop(0, "#4c9a87");
-    grad.addColorStop(0.55, "#3f8474");
-    grad.addColorStop(1, "#5c7a62");
+    grad.addColorStop(0, "#55a894");
+    grad.addColorStop(0.5, "#3f8474");
+    grad.addColorStop(1, "#4e6d5b");
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, s, s);
 
-    // Standing copper seam ribs
-    ctx.strokeStyle = "rgba(28, 62, 54, 0.38)";
-    ctx.lineWidth = 2;
+    // Standing copper seam ribs with sunlit highlight
     for (let x = 0; x < s; x += 16) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, s);
-      ctx.stroke();
+      ctx.fillStyle = "rgba(24, 56, 48, 0.42)";
+      ctx.fillRect(x, 0, 2, s);
+      ctx.fillStyle = "rgba(166, 228, 210, 0.26)";
+      ctx.fillRect(x + 2, 0, 1.5, s);
     }
 
-    // Soft sunlit verdigris highlights
-    for (let i = 0; i < 90; i++) {
-      ctx.fillStyle = i % 3 === 0 ? "rgba(148, 212, 192, 0.18)" : "rgba(196, 134, 86, 0.1)";
+    // Soft sunlit verdigris patina mottling
+    for (let i = 0; i < 100; i++) {
+      ctx.fillStyle = i % 3 === 0 ? "rgba(156, 220, 200, 0.2)" : "rgba(196, 134, 86, 0.11)";
       ctx.fillRect((i * 29) % s, (i * 47) % s, 8, 6);
     }
   });
@@ -316,7 +847,6 @@ export function createWaterDetailTexture(): THREE.CanvasTexture | null {
       ctx.fillStyle = "#e6f5fa";
       ctx.fillRect(0, 0, s, s);
 
-      // Soft undulating painterly wave bands (tileable in both axes)
       for (let i = 0; i < 48; i++) {
         const y = (i / 48) * s;
         const amp = 4 + (i % 4) * 1.8;
@@ -336,10 +866,9 @@ export function createWaterDetailTexture(): THREE.CanvasTexture | null {
         ctx.stroke();
       }
 
-      // Soft sunlit caustic ovals
       for (let i = 0; i < 64; i++) {
-        const cx = ((i * 53 + 17) % s);
-        const cy = ((i * 89 + 31) % s);
+        const cx = (i * 53 + 17) % s;
+        const cy = (i * 89 + 31) % s;
         const rx = 10 + (i % 5) * 4;
         const ry = 4 + (i % 3) * 2;
         ctx.fillStyle = i % 2 === 0 ? "rgba(255, 252, 236, 0.14)" : "rgba(110, 190, 215, 0.12)";
@@ -364,7 +893,6 @@ export function createSeafoamTexture(): THREE.CanvasTexture | null {
   if (ctx) {
     ctx.clearRect(0, 0, 256, 64);
 
-    // Two soft undulating foam crests fading smoothly toward shore and deep water
     for (let x = 0; x < 256; x += 2) {
       const t = (x / 256) * Math.PI * 2;
       const wave1 = Math.sin(t * 3) * 5 + Math.cos(t * 7) * 2.5;
@@ -411,7 +939,6 @@ export function createSparkleTexture(): THREE.CanvasTexture | null {
     ctx.fillStyle = rad;
     ctx.fillRect(0, 0, 64, 64);
 
-    // Subtle 4-point sun-star glint
     ctx.fillStyle = "rgba(255, 253, 242, 0.85)";
     ctx.beginPath();
     ctx.ellipse(32, 32, 22, 3.2, 0, 0, Math.PI * 2);
@@ -425,109 +952,167 @@ export function createSparkleTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
+function matWithOptionalMap(
+  map: THREE.CanvasTexture | null,
+  fallbackHex: number,
+  params: THREE.MeshStandardMaterialParameters,
+): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    ...params,
+    map,
+    color: map ? (params.color ?? 0xffffff) : fallbackHex,
+  });
+}
+
 export function createPaintedMaterialBank(): PaintedMaterialBank {
+  // Share lightweight linear bump maps across matching material families to save VRAM on iPad
+  const terracottaBump = makeRoofBumpTexture("terracotta");
+  const shingleBump = makeRoofBumpTexture("shingle");
+  const slateBump = makeRoofBumpTexture("slate");
+  const stoneBump = makeStoneBumpTexture();
+  const cobbleBump = makeCobbleBumpTexture();
+  const woodBump = makeWoodBumpTexture();
+  const fachwerkBump = makeFachwerkBumpTexture();
+
+  const cobbleMap = makeCobbleTexture();
+  const windowMap = makeWindowGlowTexture();
+
   return {
-    plasterFachwerk: new THREE.MeshStandardMaterial({
-      map: makeFachwerkTexture(),
-      roughness: 0.88,
+    plasterFachwerk: matWithOptionalMap(makeFachwerkTexture(), 0xf0e4c8, {
+      bumpMap: fachwerkBump,
+      bumpScale: 0.025,
+      roughness: 0.87,
     }),
-    plasterPlain: new THREE.MeshStandardMaterial({ color: 0xf4ebd6, roughness: 0.9 }),
-    stoneMasonry: new THREE.MeshStandardMaterial({
-      map: makeStoneTexture(),
-      roughness: 0.92,
-    }),
-    stoneDark: new THREE.MeshStandardMaterial({ color: 0x8e8472, roughness: 0.94 }),
-    timberLog: new THREE.MeshStandardMaterial({
-      map: makeLogTexture(),
+    plasterPlain: matWithOptionalMap(makePlasterPlainTexture(), 0xf4ebd6, {
       roughness: 0.9,
     }),
-    woodPlank: new THREE.MeshStandardMaterial({ color: 0xb88652, roughness: 0.88 }),
-    woodDark: new THREE.MeshStandardMaterial({ color: 0x5c3c22, roughness: 0.92 }),
-    roofTerracotta: new THREE.MeshStandardMaterial({
-      map: makeRoofTexture("#c95a36", "#dc714a", "#9f3f21"),
-      roughness: 0.82,
+    stoneMasonry: matWithOptionalMap(makeStoneTexture(false), 0xc8bfa9, {
+      bumpMap: stoneBump,
+      bumpScale: 0.032,
+      roughness: 0.91,
     }),
-    roofCrimson: new THREE.MeshStandardMaterial({
-      map: makeRoofTexture("#b53d2b", "#ca513d", "#88281a"),
-      roughness: 0.8,
+    stoneDark: matWithOptionalMap(makeStoneTexture(true), 0x857c6c, {
+      bumpMap: stoneBump,
+      bumpScale: 0.028,
+      roughness: 0.93,
     }),
-    roofShingle: new THREE.MeshStandardMaterial({
-      map: makeRoofTexture("#b67c42", "#cc9255", "#8a5929"),
-      roughness: 0.88,
+    timberLog: matWithOptionalMap(makeLogTexture(), 0x9c6b3b, {
+      bumpMap: woodBump,
+      bumpScale: 0.03,
+      roughness: 0.89,
     }),
-    roofSlate: new THREE.MeshStandardMaterial({
-      map: makeRoofTexture("#5b7188", "#7088a1", "#445669"),
-      roughness: 0.82,
+    woodPlank: matWithOptionalMap(makeWoodPlankTexture(false), 0xb88652, {
+      bumpMap: woodBump,
+      bumpScale: 0.022,
+      roughness: 0.86,
     }),
-    roofGreen: new THREE.MeshStandardMaterial({
-      map: makeRoofTexture("#488a5d", "#5ea373", "#326643"),
-      roughness: 0.84,
+    woodDark: matWithOptionalMap(makeWoodPlankTexture(true), 0x5c3c22, {
+      bumpMap: woodBump,
+      bumpScale: 0.02,
+      roughness: 0.9,
     }),
-    cobble: new THREE.MeshStandardMaterial({
-      map: makeCobbleTexture(),
-      roughness: 0.94,
+    roofTerracotta: matWithOptionalMap(
+      makeRoofTexture("#c95a36", "#df744c", "#983b1e", "#b84e2d", "terracotta"),
+      0xc95a36,
+      {
+        bumpMap: terracottaBump,
+        bumpScale: 0.036,
+        roughness: 0.8,
+      },
+    ),
+    roofCrimson: matWithOptionalMap(
+      makeRoofTexture("#b03a2a", "#cb523e", "#822518", "#9e3022", "terracotta"),
+      0xb53d2b,
+      {
+        bumpMap: terracottaBump,
+        bumpScale: 0.036,
+        roughness: 0.76,
+      },
+    ),
+    roofShingle: matWithOptionalMap(
+      makeRoofTexture("#b27940", "#ca9258", "#845426", "#9d6834", "shingle"),
+      0xb67c42,
+      {
+        bumpMap: shingleBump,
+        bumpScale: 0.032,
+        roughness: 0.87,
+      },
+    ),
+    roofSlate: matWithOptionalMap(
+      makeRoofTexture("#566c84", "#7088a2", "#3e5064", "#4d6178", "slate"),
+      0x5b7188,
+      {
+        bumpMap: slateBump,
+        bumpScale: 0.028,
+        roughness: 0.78,
+      },
+    ),
+    roofGreen: matWithOptionalMap(
+      makeRoofTexture("#46885b", "#60a674", "#2f6440", "#3d7a50", "terracotta"),
+      0x488a5d,
+      {
+        bumpMap: terracottaBump,
+        bumpScale: 0.034,
+        roughness: 0.81,
+      },
+    ),
+    cobble: matWithOptionalMap(cobbleMap, 0xcfc1a4, {
+      bumpMap: cobbleBump,
+      bumpScale: 0.026,
+      roughness: 0.93,
     }),
-    roadDirt: new THREE.MeshStandardMaterial({
-      map: makeCobbleTexture(),
+    roadDirt: matWithOptionalMap(cobbleMap, 0xd8c6a2, {
       color: 0xe6d7ba,
+      bumpMap: cobbleBump,
+      bumpScale: 0.018,
       roughness: 0.96,
     }),
-    sailCloth: new THREE.MeshStandardMaterial({
-      map: makeSailTexture(),
+    sailCloth: matWithOptionalMap(makeSailTexture(), 0xfaf2de, {
       side: THREE.DoubleSide,
-      roughness: 0.85,
+      roughness: 0.84,
     }),
     gold: new THREE.MeshStandardMaterial({
       color: 0xeab948,
-      metalness: 0.45,
-      roughness: 0.35,
+      metalness: 0.5,
+      roughness: 0.32,
     }),
-    windowGlow: new THREE.MeshStandardMaterial({
-      color: 0xf9d87c,
+    windowGlow: matWithOptionalMap(windowMap, 0xf9d87c, {
       emissive: 0xd99b2e,
-      emissiveIntensity: 0.45,
-      roughness: 0.4,
+      emissiveIntensity: 0.42,
+      roughness: 0.35,
+      metalness: 0.08,
     }),
-    stripeRed: new THREE.MeshStandardMaterial({
-      map: makeStripeTexture("#c94734"),
+    stripeRed: matWithOptionalMap(makeStripeTexture("#c94734"), 0xc94734, {
       side: THREE.DoubleSide,
-      roughness: 0.85,
+      roughness: 0.84,
     }),
-    stripeOchre: new THREE.MeshStandardMaterial({
-      map: makeStripeTexture("#dfa038"),
+    stripeOchre: matWithOptionalMap(makeStripeTexture("#dfa038"), 0xdfa038, {
       side: THREE.DoubleSide,
-      roughness: 0.85,
+      roughness: 0.84,
     }),
-    stripeBlue: new THREE.MeshStandardMaterial({
-      map: makeStripeTexture("#3c6f9e"),
+    stripeBlue: matWithOptionalMap(makeStripeTexture("#3c6f9e"), 0x3c6f9e, {
       side: THREE.DoubleSide,
-      roughness: 0.85,
+      roughness: 0.84,
     }),
     foliagePineDark: new THREE.MeshStandardMaterial({ color: 0x2e6432, roughness: 0.9 }),
     foliagePineLight: new THREE.MeshStandardMaterial({ color: 0x4b8a42, roughness: 0.88 }),
     foliageOak: new THREE.MeshStandardMaterial({ color: 0x5d9640, roughness: 0.88 }),
     foliageOakSun: new THREE.MeshStandardMaterial({ color: 0x90ba52, roughness: 0.86 }),
-    bark: new THREE.MeshStandardMaterial({ color: 0x694528, roughness: 0.95 }),
-    woolWhite: new THREE.MeshStandardMaterial({ color: 0xfaf5e8, roughness: 0.95 }),
-    skinTone: new THREE.MeshStandardMaterial({ color: 0xf2cca4, roughness: 0.85 }),
-    copperPatina: (() => {
-      const map = makeCopperPatinaTexture();
-      return new THREE.MeshStandardMaterial({
-        map,
-        color: map ? 0xffffff : 0x4c9a87,
-        metalness: 0.32,
-        roughness: 0.46,
-      });
-    })(),
-    lighthouseBand: (() => {
-      const map = makeLighthouseBandTexture();
-      return new THREE.MeshStandardMaterial({
-        map,
-        color: map ? 0xffffff : 0xf4ecdc,
-        roughness: 0.86,
-      });
-    })(),
-    ropeHemp: new THREE.MeshStandardMaterial({ color: 0xc2a26b, roughness: 0.96 }),
+    bark: matWithOptionalMap(makeBarkTexture(), 0x694528, {
+      roughness: 0.94,
+    }),
+    woolWhite: matWithOptionalMap(makeWoolTexture(), 0xfaf5e8, {
+      roughness: 0.94,
+    }),
+    skinTone: new THREE.MeshStandardMaterial({ color: 0xf2cca4, roughness: 0.84 }),
+    copperPatina: matWithOptionalMap(makeCopperPatinaTexture(), 0x4c9a87, {
+      metalness: 0.34,
+      roughness: 0.44,
+    }),
+    lighthouseBand: matWithOptionalMap(makeLighthouseBandTexture(), 0xf4ecdc, {
+      roughness: 0.85,
+    }),
+    ropeHemp: new THREE.MeshStandardMaterial({ color: 0xc2a26b, roughness: 0.95 }),
     pennantRed: new THREE.MeshStandardMaterial({
       color: 0xc93f2e,
       side: THREE.DoubleSide,
@@ -557,11 +1142,16 @@ export function collectBankMaterials(bank: PaintedMaterialBank): Set<THREE.Mater
 
 export function disposePaintedMaterialBank(bank: PaintedMaterialBank): void {
   const seenTextures = new Set<THREE.Texture>();
-  for (const mat of Object.values(bank) as THREE.MeshStandardMaterial[]) {
-    if (mat.map && !seenTextures.has(mat.map)) {
-      seenTextures.add(mat.map);
-      mat.map.dispose();
+  const disposeTex = (tex: THREE.Texture | null | undefined): void => {
+    if (tex && !seenTextures.has(tex)) {
+      seenTextures.add(tex);
+      tex.dispose();
     }
+  };
+  for (const mat of Object.values(bank) as THREE.MeshStandardMaterial[]) {
+    disposeTex(mat.map);
+    disposeTex(mat.bumpMap);
+    disposeTex(mat.roughnessMap);
     mat.dispose();
   }
 }

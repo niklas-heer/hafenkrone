@@ -1,6 +1,6 @@
 /**
  * Maritime Atlas & Medals modal: hand-drawn SVG nautical charts for all named islands,
- * captain's rank progression, and 12 illustrated cloisonné achievement medals.
+ * captain's rank progression, and illustrated cloisonné achievement medals.
  */
 import type { GameState } from "../engine/types.ts";
 import {

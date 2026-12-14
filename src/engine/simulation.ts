@@ -2,15 +2,24 @@ import {
   ALL_GOODS,
   BUILDING_DEFS,
   EMERGENCY_EXTINGUISH_COST,
+  FESTIVAL_GOODS,
+  FESTIVAL_INTERVAL_TICKS,
+  FESTIVAL_MIN_HOUSES,
+  GUILDHALL_BONUS_PER_TIER,
+  PROSPERITY_GOODS,
+  PROSPERITY_RESIDENTS_PER_UNIT,
   TAX_CYCLE_TICKS,
   TAX_HAPPINESS_MODIFIER,
   TAX_MULTIPLIER,
+  TAVERN_BONUS_BASE,
+  TAVERN_BONUS_PER_TIER,
   TIER_CONFIGS,
   TRADER_APPROACH_TICKS,
   TRADER_AWAY_TICKS,
   TRADER_DEPART_TICKS,
   TRADER_DOCK_TICKS,
   TRADER_PRICES,
+  TRADER_STOCK,
   UPGRADE_SATISFACTION,
 } from "./buildings.ts";
 import { getStorageCapacity, pushNotice } from "./common.ts";
@@ -42,7 +51,14 @@ export { getStorageCapacity, pushNotice } from "./common.ts";
 
 const CART_STEP_ON_ROAD = 0.68; // fast crisp movement along 1x1 Anno streets
 const CART_STEP_OFF_ROAD = 0.32;
-const INPUT_BUFFER_CAPACITY = 4;
+export const INPUT_BUFFER_CAPACITY = 4;
+/** Workshops ask for more input while holding fewer units than this. */
+const SUPPLY_REQUEST_BELOW = 3;
+/** Producers hand goods straight to workshops within this distance. */
+const DIRECT_SUPPLY_RANGE = 16;
+/** Own-cart workshops set off once this many units wait, carrying up to the max. */
+const OWN_CART_MIN_LOAD = 2;
+const OWN_CART_MAX_LOAD = 4;
 const MIN_INCIDENT_GRACE_TICKS = 220;
 // At least one real minute between incidents even at triple speed.
 const MIN_TICKS_BETWEEN_INCIDENTS = 720;
@@ -69,6 +85,12 @@ export function createInitialState(seed = 1492, size = DEFAULT_MAP_SIZE): GameSt
       fish: 16,
       wool: 0,
       cloth: 0,
+      grain: 0,
+      flour: 0,
+      bread: 0,
+      ore: 0,
+      apples: 0,
+      cider: 0,
     },
     gold: 2400,
     taxLevel: "normal",
@@ -83,6 +105,12 @@ export function createInitialState(seed = 1492, size = DEFAULT_MAP_SIZE): GameSt
         fish: 10,
         wool: 10,
         cloth: 8,
+        grain: 8,
+        flour: 6,
+        bread: 4,
+        ore: 8,
+        apples: 8,
+        cider: 4,
       },
       visits: 0,
     },
@@ -426,15 +454,90 @@ export function computeEconomySummary(state: GameState): EconomySummary {
 
   const totalPopulation = populationByTier[1] + populationByTier[2] + populationByTier[3];
   const taxRounded = Math.round(taxIncome);
+  const prosperity = prosperitySummary(state).bonus;
 
   return {
     taxIncomePerCycle: taxRounded,
     upkeepPerCycle: upkeep,
-    netPerCycle: taxRounded - upkeep,
+    prosperityPerCycle: prosperity,
+    netPerCycle: taxRounded + prosperity - upkeep,
     populationByTier,
     totalPopulation,
     storageCapacity: getStorageCapacity(state),
   };
+}
+
+export interface ProsperitySummary {
+  /** Bread is in stock for Tavern and Gildehaus guests. */
+  bread: boolean;
+  /** Cider is in stock for Tavern and Gildehaus guests. */
+  cider: boolean;
+  /** Finished houses (not burning) within reach of an active Tavern. */
+  tavernHouses: number;
+  /** Finished houses (not burning) within reach of an active Gildehaus. */
+  guildhallHouses: number;
+  /** Extra gold per tax cycle, already part of `computeEconomySummary().netPerCycle`. */
+  bonus: number;
+}
+
+interface ProsperityDetail extends ProsperitySummary {
+  /** Houses served by a Tavern or a Gildehaus (each counted once). */
+  servedHouses: number;
+  /** Residents of those houses. */
+  servedResidents: number;
+}
+
+export function prosperityDetail(state: GameState): ProsperityDetail {
+  const bread = state.goods.bread > 0;
+  const cider = state.goods.cider > 0;
+  const result: ProsperityDetail = {
+    bread,
+    cider,
+    tavernHouses: 0,
+    guildhallHouses: 0,
+    bonus: 0,
+    servedHouses: 0,
+    servedResidents: 0,
+  };
+  const providers = state.buildings.filter(
+    (b) => (b.type === "tavern" || b.type === "guildhall") && isActive(b),
+  );
+  if (providers.length === 0) return result;
+
+  const goodsServed = (bread ? 1 : 0) + (cider ? 1 : 0);
+  let bonus = 0;
+  for (const house of state.buildings) {
+    if (house.type !== "house" || house.buildProgress < 100 || house.onFire) continue;
+    const hc = buildingCenter(house);
+    let tavern = false;
+    let guildhall = false;
+    for (const p of providers) {
+      const pc = buildingCenter(p);
+      if (Math.hypot(pc.x - hc.x, pc.y - hc.y) > (BUILDING_DEFS[p.type].serviceRadius ?? 0)) continue;
+      if (p.type === "tavern") tavern = true;
+      else guildhall = true;
+    }
+    if (!tavern && !guildhall) continue;
+    if (tavern) result.tavernHouses += 1;
+    if (guildhall) result.guildhallHouses += 1;
+    result.servedHouses += 1;
+    result.servedResidents += house.residents;
+    const rate =
+      (tavern ? TAVERN_BONUS_BASE + TAVERN_BONUS_PER_TIER * house.tier : 0) +
+      (guildhall ? GUILDHALL_BONUS_PER_TIER * house.tier : 0);
+    bonus += house.residents * rate * goodsServed;
+  }
+  result.bonus = Math.round(bonus);
+  return result;
+}
+
+/**
+ * Optional late-game prosperity: houses near a Tavern or Gildehaus pay a bonus each
+ * tax cycle for every prosperity good (bread, cider) in stock. Pure read of the state.
+ */
+export function prosperitySummary(state: GameState): ProsperitySummary {
+  const { bread, cider, tavernHouses, guildhallHouses, bonus } = prosperityDetail(state);
+  return { bread, cider, tavernHouses, guildhallHouses, bonus };
 }
 
 export function stepSimulation(state: GameState): void {
@@ -452,6 +555,7 @@ export function stepSimulation(state: GameState): void {
   dispatchCarriers(state);
   updateCarts(state);
   updateHousesAndConsumption(state);
+  updateProsperity(state);
   checkSupplies(state);
   updateIncidents(state);
   updateTraderShip(state);
@@ -476,6 +580,23 @@ function updateConstruction(state: GameState): void {
   }
 }
 
+/** Field farms slow down while a drought lasts. */
+const DROUGHT_EFFICIENCY: Partial<Record<BuildingType, number>> = {
+  sheep_farm: 0.45,
+  grain_farm: 0.45,
+  orchard: 0.6,
+};
+export const DROUGHT_FARMS: ReadonlySet<BuildingType> = new Set(Object.keys(DROUGHT_EFFICIENCY) as BuildingType[]);
+
+/** Workshops whose finished units are counted in `state.stats` (optional fields). */
+const PRODUCTION_STATS: Partial<
+  Record<BuildingType, "breadProduced" | "toolsProduced" | "ciderProduced">
+> = {
+  bakery: "breadProduced",
+  smithy: "toolsProduced",
+  cider_press: "ciderProduced",
+};
+
 function updateProduction(state: GameState): void {
   for (const b of state.buildings) {
     if (b.buildProgress < 100) continue;
@@ -497,8 +618,8 @@ function updateProduction(state: GameState): void {
 
     if (b.type === "woodcutter") {
       efficiency = woodcutterEfficiency(state, b.x, b.y);
-    } else if (b.type === "sheep_farm" && state.droughtTicksRemaining > 0) {
-      efficiency = 0.45;
+    } else if (state.droughtTicksRemaining > 0) {
+      efficiency = DROUGHT_EFFICIENCY[b.type] ?? 1;
     }
 
     if (def.consumes) {
@@ -521,6 +642,8 @@ function updateProduction(state: GameState): void {
       }
       b.productionProgress -= def.productionTicks;
       b.outputBuffer += 1;
+      const stat = PRODUCTION_STATS[b.type];
+      if (stat) state.stats[stat] = (state.stats[stat] ?? 0) + 1;
     }
   }
 }
@@ -608,31 +731,57 @@ function dispatchCarriers(state: GameState): void {
     routes.set(state, cache);
   }
 
-  // 1. Direct Schaffarm -> Weberei physical wool delivery (nearest reachable farm)
-  const weaversNeedingWool = state.buildings.filter(
+  // 1. Direct producer -> workshop deliveries (Schaffarm -> Weberei, Kornfeld -> Mühle,
+  //    Mühle -> Bäckerei, ...), nearest reachable producer of the needed good first.
+  const workshopsNeedingInput = state.buildings.filter(
     (b) =>
-      b.type === "weaver" &&
+      BUILDING_DEFS[b.type].consumes !== undefined &&
       isActive(b) &&
-      b.inputBuffer < 3 &&
+      b.inputBuffer < SUPPLY_REQUEST_BELOW &&
       !targetedByRole.has(`supply:${b.id}`),
   );
-  for (const weaver of weaversNeedingWool) {
-    const farms = state.buildings
+  for (const workshop of workshopsNeedingInput) {
+    const good = BUILDING_DEFS[workshop.type].consumes!;
+    const sources = state.buildings
       .filter(
-        (farm) =>
-          farm.type === "sheep_farm" &&
-          farm.outputBuffer >= 1 &&
-          !farm.onFire &&
-          distanceBetween(farm, weaver) <= 16,
+        (source) =>
+          source !== workshop &&
+          BUILDING_DEFS[source.type].produces === good &&
+          source.buildProgress >= 100 &&
+          source.outputBuffer >= 1 &&
+          !source.onFire &&
+          distanceBetween(source, workshop) <= DIRECT_SUPPLY_RANGE,
       )
-      .sort((a, b) => distanceBetween(a, weaver) - distanceBetween(b, weaver));
-    const pick = pickReachable(farms, (farm) => cachedPath(state, cache, farm, weaver, 64));
+      .sort((a, b) => distanceBetween(a, workshop) - distanceBetween(b, workshop));
+    const pick = pickReachable(sources, (source) => cachedPath(state, cache, source, workshop, 64));
     if (!pick) continue;
-    const farm = pick.target;
-    const take = Math.min(2, farm.outputBuffer);
-    farm.outputBuffer -= take;
-    targetedByRole.add(`supply:${weaver.id}`);
-    spawnCart(state, "supply", farm, weaver, "wool", take, pick.path);
+    const source = pick.target;
+    const take = Math.min(2, source.outputBuffer);
+    source.outputBuffer -= take;
+    targetedByRole.add(`supply:${workshop.id}`);
+    spawnCart(state, "supply", source, workshop, good, take, pick.path);
+  }
+
+  // 1b. Workshops with their own carrier haul full loads to the nearest reachable hub,
+  //     so a growing production district does not wait on Kontor and market carts.
+  if (hubs.length > 0) {
+    const busy = new Set(state.carts.map((c) => c.homeBuildingId));
+    for (const workshop of state.buildings) {
+      const def = BUILDING_DEFS[workshop.type];
+      if (!def.ownCart || !def.produces || !isActive(workshop)) continue;
+      if (workshop.outputBuffer < OWN_CART_MIN_LOAD || busy.has(workshop.id)) continue;
+      const good = def.produces;
+      if (state.goods[good] >= cap) continue;
+      const near = hubs
+        .filter((hub) => distanceBetween(hub, workshop) <= (BUILDING_DEFS[hub.type].serviceRadius ?? 16))
+        .sort((a, b) => distanceBetween(a, workshop) - distanceBetween(b, workshop));
+      const pick = pickReachable(near, (hub) => cachedPath(state, cache, workshop, hub));
+      if (!pick) continue;
+      const take = Math.min(OWN_CART_MAX_LOAD, workshop.outputBuffer);
+      workshop.outputBuffer -= take;
+      busy.add(workshop.id);
+      spawnCart(state, "supply", workshop, pick.target, good, take, pick.path);
+    }
   }
 
   for (const hub of hubs) {
@@ -659,26 +808,28 @@ function dispatchCarriers(state: GameState): void {
       continue;
     }
 
-    // 3. Supply wool from storage to the hungriest reachable Weberei
-    if (state.goods.wool >= 1) {
-      const weavers = state.buildings
-        .filter(
-          (b) =>
-            b.type === "weaver" &&
-            isActive(b) &&
-            b.inputBuffer < 3 &&
-            !targetedByRole.has(`supply:${b.id}`) &&
-            distanceBetween(hub, b) <= radius,
-        )
-        .sort((a, b) => a.inputBuffer - b.inputBuffer || distanceBetween(hub, a) - distanceBetween(hub, b));
-      const weaver = pickReachable(weavers, fromHub);
-      if (weaver) {
-        const take = Math.min(2, state.goods.wool);
-        state.goods.wool -= take;
-        targetedByRole.add(`supply:${weaver.target.id}`);
-        spawnCart(state, "supply", hub, weaver.target, "wool", take, weaver.path);
-        continue;
-      }
+    // 3. Supply raw goods from storage to the hungriest reachable workshop
+    const workshops = state.buildings
+      .filter((b) => {
+        const input = BUILDING_DEFS[b.type].consumes;
+        return (
+          input !== undefined &&
+          state.goods[input] >= 1 &&
+          isActive(b) &&
+          b.inputBuffer < SUPPLY_REQUEST_BELOW &&
+          !targetedByRole.has(`supply:${b.id}`) &&
+          distanceBetween(hub, b) <= radius
+        );
+      })
+      .sort((a, b) => a.inputBuffer - b.inputBuffer || distanceBetween(hub, a) - distanceBetween(hub, b));
+    const workshop = pickReachable(workshops, fromHub);
+    if (workshop) {
+      const input = BUILDING_DEFS[workshop.target.type].consumes!;
+      const take = Math.min(2, state.goods[input]);
+      state.goods[input] -= take;
+      targetedByRole.add(`supply:${workshop.target.id}`);
+      spawnCart(state, "supply", hub, workshop.target, input, take, workshop.path);
+      continue;
     }
 
     // 4. Collect finished goods: fullest reachable producer first
@@ -702,7 +853,13 @@ function dispatchCarriers(state: GameState): void {
     }
 
     // 5. Visible market deliveries to houses
-    if (state.tick % 24 === 0 && (state.goods.fish > 0 || state.goods.cloth > 0)) {
+    if (
+      state.tick % 24 === 0 &&
+      (state.goods.fish > 0 ||
+        state.goods.cloth > 0 ||
+        state.goods.bread > 0 ||
+        state.goods.cider > 0)
+    ) {
       const houses = state.buildings.filter(
         (b) =>
           b.type === "house" &&
@@ -717,13 +874,29 @@ function dispatchCarriers(state: GameState): void {
         const house = houses[pick.value];
         const path = house ? fromHub(house) : null;
         if (house && path) {
-          const good: GoodType = house.tier >= 2 && state.goods.cloth > 0 ? "cloth" : "fish";
+          const good = houseDeliveryGood(state, house);
           targetedByRole.add(`deliver_house:${house.id}`);
           spawnCart(state, "deliver_house", hub, house, good, 1, path);
         }
       }
     }
   }
+}
+
+/**
+ * Which good a visible market cart brings to a house. Classic towns keep the old
+ * choice (cloth for settlers, otherwise fish); every third beat a house may get bread
+ * or cider instead when there is some in stock. Costs no randomness.
+ */
+function houseDeliveryGood(state: GameState, house: Building): GoodType {
+  const treats = PROSPERITY_GOODS.filter((g) => state.goods[g] > 0);
+  const beat = Math.floor(state.tick / 24) + house.id;
+  if (treats.length > 0 && beat % 3 === 0) {
+    return treats[Math.floor(beat / 3) % treats.length]!;
+  }
+  if (house.tier >= 2 && state.goods.cloth > 0) return "cloth";
+  if (state.goods.fish > 0 || treats.length === 0) return "fish";
+  return treats[0]!;
 }
 
 function isHub(b: Building | undefined): boolean {
@@ -771,6 +944,13 @@ function updateCarts(state: GameState): void {
             target.outputBuffer -= pickup;
             cart.amount = pickup;
           }
+        } else if (cart.role === "supply" && isHub(target)) {
+          // A workshop's own carrier unloads into the shared warehouse.
+          const room = Math.max(0, cap - state.goods[cart.good]);
+          const accepted = Math.min(room, cart.amount);
+          state.goods[cart.good] += accepted;
+          cart.amount -= accepted;
+          if (accepted > 0) state.stats.deliveriesCompleted += 1;
         } else if (cart.role === "supply") {
           if (target && target.buildProgress >= 100) {
             const accepted = Math.max(
@@ -924,6 +1104,48 @@ function updateHousesAndConsumption(state: GameState): void {
   }
 }
 
+/**
+ * Tavern and Gildehaus guests eat bread and drink cider on the household beat, and
+ * now and then the town holds a festival that serves both and pays a one-time gift.
+ * Does nothing (and costs nothing) in a town without these services.
+ */
+function updateProsperity(state: GameState): void {
+  const consumeNow = state.tick % 32 === 0;
+  const festivalNow = state.tick % FESTIVAL_INTERVAL_TICKS === 0;
+  if (!consumeNow && !festivalNow) return;
+  const detail = prosperityDetail(state);
+  if (detail.servedResidents <= 0) return;
+
+  if (consumeNow) {
+    const needed = Math.max(1, Math.round(detail.servedResidents / PROSPERITY_RESIDENTS_PER_UNIT));
+    for (const good of PROSPERITY_GOODS) {
+      state.goods[good] = Math.max(0, state.goods[good] - needed);
+    }
+  }
+
+  if (
+    festivalNow &&
+    detail.servedHouses >= FESTIVAL_MIN_HOUSES &&
+    state.goods.bread >= FESTIVAL_GOODS &&
+    state.goods.cider >= FESTIVAL_GOODS
+  ) {
+    state.goods.bread -= FESTIVAL_GOODS;
+    state.goods.cider -= FESTIVAL_GOODS;
+    const gold = festivalReward(detail.servedHouses);
+    state.gold += gold;
+    state.stats.festivals = (state.stats.festivals ?? 0) + 1;
+    const host =
+      state.buildings.find((b) => b.type === "guildhall" && isActive(b)) ??
+      state.buildings.find((b) => b.type === "tavern" && isActive(b));
+    pushNotice(state, "success", "festival", { gold }, host ? buildingCenter(host) : undefined);
+  }
+}
+
+/** One-time festival gift in gold for a town with this many served houses. */
+export function festivalReward(servedHouses: number): number {
+  return Math.min(200, 30 + 5 * Math.max(0, Math.floor(servedHouses)));
+}
+
 function updateIncidents(state: GameState): void {
   for (const b of state.buildings) {
     const bc = buildingCenter(b);
@@ -973,7 +1195,9 @@ function updateIncidents(state: GameState): void {
     const hc = buildingCenter(h);
     return !isCoveredBy(state, hc.x, hc.y, "healer");
   });
-  const hasSheepFarm = state.buildings.some((b) => b.type === "sheep_farm" && b.buildProgress >= 100);
+  const hasFieldFarm = state.buildings.some(
+    (b) => DROUGHT_FARMS.has(b.type) && b.buildProgress >= 100,
+  );
 
   if (rType.value < 0.5 && uncoveredFlammable.length > 0) {
     const pick = randomInt(state.rngState, 0, uncoveredFlammable.length - 1);
@@ -995,7 +1219,7 @@ function updateIncidents(state: GameState): void {
       state.lastIncidentTick = state.tick;
       pushNotice(state, "warning", "illness_started", undefined, { x: target.x, y: target.y });
     }
-  } else if (hasSheepFarm && state.droughtTicksRemaining === 0) {
+  } else if (hasFieldFarm && state.droughtTicksRemaining === 0) {
     state.droughtTicksRemaining = 100;
     state.lastIncidentTick = state.tick;
     pushNotice(state, "warning", "drought_started");
@@ -1015,7 +1239,7 @@ function updateTraderShip(state: GameState): void {
         Object.assign(state.trader, merchantPosition(state, "approaching", 0));
         state.trader.phaseTicks = 0;
         for (const good of ALL_GOODS) {
-          state.trader.stock[good] = good === "tools" ? 14 : 20;
+          state.trader.stock[good] = TRADER_STOCK[good];
         }
       }
       break;

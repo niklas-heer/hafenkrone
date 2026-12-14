@@ -1,7 +1,8 @@
 /** Shared view helpers: escaping, resource chips, thumbnails and advice wording. */
+import { BUILDING_DEFS, TICK_MS } from "../engine/buildings.ts";
 import type { BuildingType, CitizenTier, GoodType } from "../engine/types.ts";
 import { DE, formatClock, formatNumber } from "../i18n/de.ts";
-import type { Advice, CostLine, GoalAction, PreviewNote, ResourceKey } from "./advice.ts";
+import { producerOf, type Advice, type CostLine, type GoalAction, type PreviewNote, type ProductionStatus, type ResourceKey } from "./advice.ts";
 import { icon, type IconName } from "./icons.ts";
 
 export function escapeHtml(text: string): string {
@@ -19,6 +20,12 @@ export const RESOURCE_ICONS: Record<ResourceKey, IconName> = {
   fish: "fish",
   wool: "wool",
   cloth: "cloth",
+  grain: "grain",
+  flour: "flour",
+  bread: "bread",
+  ore: "ore",
+  apples: "apples",
+  cider: "cider",
 };
 
 export function resourceName(res: ResourceKey): string {
@@ -42,7 +49,7 @@ export function thumbnailSrc(type: BuildingType, tier: CitizenTier = 1): string 
 
 export function buildingVisual(type: BuildingType, cls: string, tier: CitizenTier = 1): string {
   const src = thumbnailSrc(type, tier);
-  if (src) return `<img class="${cls}" src="${src}" alt="" draggable="false" decoding="async" />`;
+  if (src) return `<img class="${cls}" src="${src}" alt="" draggable="false" decoding="${cls === "dock-img" ? "sync" : "async"}" />`;
   return `<span class="${cls} ${cls}--icon">${icon("road")}</span>`;
 }
 
@@ -75,6 +82,40 @@ function goodName(value: number | string | undefined): string {
   return DE.goods[good] ?? "";
 }
 
+const PER_MINUTE = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
+
+/** Units a workshop makes per real minute at 1× speed and the given efficiency. */
+export function unitsPerMinute(type: BuildingType, efficiency: number): number {
+  const ticks = BUILDING_DEFS[type].productionTicks;
+  if (!ticks) return 0;
+  return (60_000 / (ticks * TICK_MS)) * efficiency;
+}
+
+/** German rate with at most one decimal (2,7). */
+export function formatPerMinute(value: number): string {
+  return PER_MINUTE.format(value);
+}
+
+/** One-line explanation of a workshop's state, naming the goods it makes or waits for. */
+export function productionStatusText(status: ProductionStatus, type: BuildingType): string {
+  const def = BUILDING_DEFS[type];
+  const p = DE.production;
+  const made = def.produces ? DE.goods[def.produces] : "";
+  const input = def.consumes ? DE.goods[def.consumes] : "";
+  switch (status) {
+    case "storage_full":
+      return p.storage_full(made);
+    case "no_input_stock":
+      return p.no_input_stock(input);
+    case "awaiting_input":
+      return p.awaiting_input(input);
+    case "drought":
+      return p.drought(made);
+    default:
+      return p[status];
+  }
+}
+
 export function formatAdvice(advice: Advice): string {
   const p = advice.params ?? {};
   const num = (key: string): number => Number(p[key] ?? 0);
@@ -102,6 +143,18 @@ export function formatAdvice(advice: Advice): string {
       return a.deliver_order({ good: goodName(p.good), amount: num("amount"), gold: formatNumber(num("gold")) });
     case "await_trader":
       return a.await_trader({ time: formatClock(num("seconds")) });
+    case "build_building":
+      return a.build_building({ name: buildingName(p.type) });
+    case "need_good":
+      return a.need_good({ good: goodName(p.good) });
+    case "first_batch":
+      return a.first_batch({ name: buildingName(p.type) });
+    case "festival_houses":
+      return a.festival_houses({count:num("count"),target:num("target")});
+    case "prosperity_next":
+      return a.prosperity_next({ name: buildingName(p.type) });
+    case "prosperity_flowing":
+      return a.prosperity_flowing({ bonus: num("bonus") });
     default:
       return a[advice.code]();
   }
@@ -113,6 +166,7 @@ export function actionLabel(action: GoalAction): string {
       return DE.adviceActions.build(DE.buildings[action.tool].name);
     case "modal":
       if (action.modal === "trader") return DE.adviceActions.trader;
+      if (action.modal === "economy") return DE.adviceActions.economy;
       return action.tab === "treasury" ? DE.adviceActions.treasury : DE.adviceActions.book;
     case "focus":
       return DE.adviceActions.focus;
@@ -136,7 +190,7 @@ export function actionIcon(action: GoalAction): string {
     case "tool":
       return icon("house");
     case "modal":
-      return icon(action.modal === "trader" ? "ship" : "book");
+      return icon(action.modal === "trader" ? "ship" : action.modal === "economy" ? "warehouse" : "book");
     case "focus":
       return icon("pin");
   }
@@ -152,6 +206,14 @@ export function formatPreviewNote(note: PreviewNote): string {
       return pr.covers_houses({ count: p.count ?? 0, fresh: p.fresh ?? 0 });
     case "market_storage":
       return pr.market_storage({ bonus: p.bonus ?? 0 });
+    case "needs_input": {
+      const good = note.good;
+      const producer = good ? producerOf(good) : undefined;
+      return pr.needs_input({
+        good: good ? DE.goods[good] : "",
+        producer: producer ? DE.buildings[producer].name : "",
+      });
+    }
     default:
       return pr[note.code]();
   }

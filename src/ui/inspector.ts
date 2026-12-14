@@ -1,6 +1,13 @@
 /** Building inspector: status, house upgrade checklist, production bottlenecks and actions. */
-import { BUILDING_DEFS, EMERGENCY_EXTINGUISH_COST, TIER_CONFIGS } from "../engine/buildings.ts";
-import { isCoveredBy, isCoveredByMarketOrKontor, woodcutterEfficiency } from "../engine/simulation.ts";
+import { BUILDING_DEFS, EMERGENCY_EXTINGUISH_COST, PROSPERITY_GOODS, TIER_CONFIGS } from "../engine/buildings.ts";
+import {
+  INPUT_BUFFER_CAPACITY,
+  computeEconomySummary,
+  isCoveredBy,
+  isCoveredByMarketOrKontor,
+  prosperitySummary,
+  woodcutterEfficiency,
+} from "../engine/simulation.ts";
 import type { Building, GameState } from "../engine/types.ts";
 import { DE } from "../i18n/de.ts";
 import {
@@ -10,9 +17,8 @@ import {
   productionStatus,
   statusTone,
   type ChecklistItem,
-  type ProductionStatus,
 } from "./advice.ts";
-import { buildingVisual, escapeHtml, goodIcon, meter } from "./format.ts";
+import { buildingVisual, escapeHtml, formatPerMinute, goodIcon, meter, productionStatusText, unitsPerMinute } from "./format.ts";
 import { icon } from "./icons.ts";
 
 function stat(label: string, value: string): string {
@@ -26,23 +32,12 @@ function checklistLabel(item: ChecklistItem): string {
       return c.residents(item.current ?? 0, item.target ?? 0);
     case "satisfaction":
       return c.satisfaction(item.current ?? 0, item.target ?? 0);
+    case "market":
+      return c.market;
+    case "chapel":
+      return c.chapel;
     default:
-      return c[item.key];
-  }
-}
-
-function statusText(status: ProductionStatus, b: Building): string {
-  const def = BUILDING_DEFS[b.type];
-  const p = DE.production;
-  switch (status) {
-    case "storage_full":
-      return p.storage_full(def.produces ? DE.goods[def.produces] : "");
-    case "no_input_stock":
-      return p.no_input_stock(def.consumes ? DE.goods[def.consumes] : "");
-    case "awaiting_input":
-      return p.awaiting_input(def.consumes ? DE.goods[def.consumes] : "");
-    default:
-      return p[status];
+      return c.good(DE.goods[item.key]);
   }
 }
 
@@ -57,6 +52,10 @@ function houseBody(state: GameState, b: Building): string {
     cov(isCoveredBy(state, c.x, c.y, "chapel"), ci.chapel),
     cov(isCoveredBy(state, c.x, c.y, "fire_station"), ci.fire_station),
     cov(isCoveredBy(state, c.x, c.y, "healer"), ci.healer),
+    // Prosperity venues appear once the town has one, so early houses stay uncluttered.
+    ...(["tavern", "guildhall"] as const)
+      .filter((t) => state.buildings.some((o) => o.type === t))
+      .map((t) => cov(isCoveredBy(state, c.x, c.y, t), ci[t])),
   ].join("");
 
   const head = `
@@ -103,13 +102,21 @@ function productionBody(state: GameState, b: Building): string {
   if (out) stats.push(stat(DE.inspector.produces, `${goodIcon(out)} ${escapeHtml(DE.goods[out])}`));
   stats.push(stat(DE.inspector.efficiency, `${Math.round(b.efficiency * 100)} %`));
   if (out) stats.push(stat(DE.inspector.output, `${b.outputBuffer} / ${def.maxOutputBuffer ?? 4}`));
-  if (def.consumes) stats.push(stat(DE.inspector.input(DE.goods[def.consumes]), `${goodIcon(def.consumes)} ${b.inputBuffer}`));
+  if (def.consumes) {
+    const input = DE.inspector.inputValue(Math.min(b.inputBuffer, INPUT_BUFFER_CAPACITY), INPUT_BUFFER_CAPACITY);
+    stats.push(stat(DE.inspector.input(DE.goods[def.consumes]), `${goodIcon(def.consumes)} ${input}`));
+    const cap = computeEconomySummary(state).storageCapacity;
+    stats.push(stat(DE.inspector.stock(DE.goods[def.consumes]), `${state.goods[def.consumes] ?? 0} / ${cap}`));
+  }
+  if (status === "working" || status === "few_trees" || status === "drought") {
+    stats.push(stat(DE.inspector.rate, DE.inspector.rateValue(formatPerMinute(unitsPerMinute(b.type, b.efficiency)))));
+  }
   if (b.type === "woodcutter") {
     stats.push(stat(DE.inspector.forestYield, `${Math.round(woodcutterEfficiency(state, b.x, b.y) * 100)} %`));
   }
   stats.push(stat(DE.inspector.upkeep, DE.inspector.upkeepValue(def.upkeep)));
   return `
-    <div class="status-line tone-${tone}">${icon(tone === "good" ? "check" : tone === "neutral" ? "hourglass" : "warning")}<span>${escapeHtml(statusText(status, b))}</span></div>
+    <div class="status-line tone-${tone}">${icon(tone === "good" ? "check" : tone === "neutral" ? "hourglass" : "warning")}<span>${escapeHtml(productionStatusText(status, b.type))}</span></div>
     <div class="stats">${stats.join("")}</div>`;
 }
 
@@ -123,7 +130,25 @@ function serviceBody(state: GameState, b: Building): string {
   }
   if (def.upkeep > 0) stats.push(stat(DE.inspector.upkeep, DE.inspector.upkeepValue(def.upkeep)));
   const note = b.type === "kontor" ? `<p class="muted small">${DE.inspector.kontorNote}</p>` : "";
-  return `${note}${stats.length ? `<div class="stats">${stats.join("")}</div>` : ""}`;
+  const prosperity = b.type === "tavern" || b.type === "guildhall" ? prosperityBody(state) : "";
+  return `${note}${stats.length ? `<div class="stats">${stats.join("")}</div>` : ""}${prosperity}`;
+}
+
+/** Taverns and the Gildehaus explain the bonus and which prosperity goods are in stock. */
+function prosperityBody(state: GameState): string {
+  const p = prosperitySummary(state);
+  const inStock = { bread: p.bread, cider: p.cider };
+  const chips = PROSPERITY_GOODS.map(
+    (g) =>
+      `<span class="cov ${inStock[g] ? "is-ok" : "is-missing"}">${goodIcon(g)}${escapeHtml(DE.economy.prosperityStock(DE.goods[g], inStock[g]))}</span>`,
+  ).join("");
+  const missing = PROSPERITY_GOODS.filter((g) => !inStock[g]).map((g) => DE.goods[g]);
+  return `
+    <div class="section-label">${DE.inspector.prosperityTitle}</div>
+    <div class="cov-row">${chips}</div>
+    <div class="stats">${stat(DE.inspector.prosperityBonus, p.bonus > 0 ? `<span class="tone-good">+${p.bonus} ${DE.ui.gold}</span>` : DE.economy.prosperityNone)}</div>
+    <p class="muted small">${escapeHtml(missing.length === PROSPERITY_GOODS.length ? DE.inspector.prosperityMissing(missing.join(" und ")) : DE.inspector.prosperityNote)}</p>
+    <button class="btn btn-sm" data-action="open-modal" data-modal="economy">${icon("warehouse")}<span>${DE.inspector.openEconomy}</span></button>`;
 }
 
 export function renderInspector(state: GameState, b: Building, confirmingDemolish: boolean): string {

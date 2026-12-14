@@ -336,7 +336,7 @@ describe("achievements and ranks", () => {
       stepSimulation(state);
       if (i % 40 === 0) progress = updateProgress(progress, state);
     }
-    const singleIsland = ACHIEVEMENTS.filter((a) => a.id !== "fleet" && a.id !== "crown").map((a) => a.id);
+    const singleIsland = ["timber","fish","village","cloth","citizens","order","light","city","trade","carriers"];
     expect(progress.earned, `after ${state.tick - lighthouseTick} more ticks`).toEqual(singleIsland);
     expect(rankFor(progress)).toBe(3);
   });
@@ -354,7 +354,7 @@ describe("achievements and ranks", () => {
       "trade",
       "carriers",
       "fleet",
-      "crown",
+      "crown", "baker", "forge", "vintage", "guild",
     ]);
     for (const a of ACHIEVEMENTS) {
       expect(a.xp).toBeGreaterThanOrEqual(20);

@@ -36,7 +36,7 @@ function blankState(): GameState {
     buildings: [],
     nextCartId: 1,
     carts: [],
-    goods: { wood: 10, tools: 10, fish: 10, wool: 0, cloth: 0 },
+    goods: { wood: 10, tools: 10, fish: 10, wool: 0, cloth: 0, grain: 0, flour: 0, bread: 0, ore: 0, apples: 0, cider: 0 },
     gold: 500,
     taxLevel: "normal",
     trader: {
@@ -44,7 +44,7 @@ function blankState(): GameState {
       x: 0,
       y: 0,
       phaseTicks: 0,
-      stock: { wood: 0, tools: 0, fish: 0, wool: 0, cloth: 0 },
+      stock: { wood: 0, tools: 0, fish: 0, wool: 0, cloth: 0, grain: 0, flour: 0, bread: 0, ore: 0, apples: 0, cider: 0 },
     },
     droughtTicksRemaining: 0,
     nextNoticeId: 1,

@@ -1,5 +1,5 @@
 /**
- * Original cloisonné-style SVG illustrations for all 12 maritime medals
+ * Original cloisonné-style SVG illustrations for all maritime medals
  * and the Captain's Rank Compass Crest. No external assets or shared SVG IDs.
  */
 
@@ -181,6 +181,22 @@ const MEDAL_ART: Readonly<Record<string, MedalArt>> = {
       <path d="M40.2 26.5l-5.5 9.5h5.5z" fill="#e8d6b0"/>
       <path d="M13 46c5-2.5 10-2.5 15 0s10 2.5 15 0 6-1.8 8 0" fill="none" stroke="#8fd0d9" stroke-width="1.8" stroke-linecap="round"/>`,
   },
+  baker: {
+    bg:"#21452f",bgSoft:"#508359",accent:"#f6d887",fg:"#fff8e4",
+    draw:`<g transform="rotate(-23 32 32)"><ellipse cx="32" cy="33" rx="18" ry="11" fill="#c37e39" stroke="#572e13" stroke-width="1.5"/><ellipse cx="32" cy="31" rx="17" ry="9" fill="#f3bb62"/><path d="M22 25l4 9m3-12 5 11m3-10 5 9" stroke="#fff1b5" stroke-width="3" stroke-linecap="round"/></g>`,
+  },
+  forge: {
+    bg:"#662e29",bgSoft:"#b45939",accent:"#f6d887",fg:"#fff8e4",
+    draw:`<path d="M14 30h36l-7 7h-5l-1 5 6 4H23l6-4-1-5h-7z" fill="#b8d3d5" stroke="#173540" stroke-width="1.6"/><path d="M15 30h34" stroke="white" stroke-width="2"/><path d="M23 18l19 9" stroke="#e9b367" stroke-width="4"/><path d="M20 14l10 4-5 10-10-4z" fill="#f7ead1" stroke="#252735" stroke-width="1.5"/>`,
+  },
+  vintage: {
+    bg:"#264135",bgSoft:"#579070",accent:"#f6d887",fg:"#fff8e4",
+    draw:`<path d="M32 27C18 18 12 33 23 46Q27 50 32 47Q38 50 41 46C52 33 46 18 32 27" fill="#cb4a2d" stroke="#56251c" stroke-width="1.6"/><path d="M32 28l-3-11" stroke="#eac37e" stroke-width="3"/><path d="M32 25Q33 15 45 16Q44 25 32 25" fill="#bad955"/><path d="M22 35q0-6 5-6" fill="none" stroke="#ffd28d" stroke-width="3"/>`,
+  },
+  guild: {
+    bg:"#133e56",bgSoft:"#306987",accent:"#f6d887",fg:"#fff8e4",grand:true,
+    draw:`<path d="M18 45V28l14-10 14 10v17z" fill="#ffe2a2" stroke="#673918" stroke-width="1.3"/><path d="M14 29l18-14 18 14H14" fill="#d87944" stroke="#63321c" stroke-width="1.5"/><path d="M23 32v10m9-10v10m9-10v10" stroke="#53391a" stroke-width="4"/><path d="M15 46h34" stroke="#f6c361" stroke-width="3"/><circle cx="32" cy="23" r="3" fill="#fff3ba"/>`,
+  },
   crown: {
     bg: "#1a3c44",
     bgSoft: "#285a64",
@@ -212,7 +228,7 @@ const FALLBACK_ART: MedalArt = {
   draw: `<path d="M32 16l4.2 10.6L47 31l-10.8 4.4L32 46l-4.2-10.6L17 31l10.8-4.4z" fill="#f0c878" stroke="#5b3f15" stroke-width="1.3"/>`,
 };
 
-/** Renders a 64×64 cloisonné SVG medallion for any of the 12 achievements. */
+/** Renders a 64×64 cloisonné SVG medallion for any of the achievements. */
 export function renderMedalBadge(id: string, earned: boolean): string {
   const art = MEDAL_ART[id] ?? FALLBACK_ART;
   const outerRim = earned ? "#c99843" : "#9c8d77";

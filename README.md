@@ -6,14 +6,26 @@ Baue aus einem kleinen Kontor am Meer eine Hafenstadt. Folge den Karren durch di
 
 ## Deine erste Insel
 
-1. Wähle den Holzfäller und probiere einen Platz am Waldrand. Die Vorschau zeigt dir, wie ergiebig der Standort ist. Bestätige erst dann mit „Bauen“.
+1. Wähle den Holzfäller. Grüne Ringe zeigen gute Standorte, gelbe Rauten brauchbare und rote Dreiecke ungünstige Plätze. Ein Kreuz sperrt den Platz. „Platz zeigen“ schlägt dir einen Standort vor. Die Vorschau zeigt den Holzertrag. Erst „Bauen“ kostet dich etwas.
 2. Setze eine Fischerhütte ans Ufer und baue zwei Wohnhäuser nahe dem Kontor. Feldwege verkürzen die Fahrt der Karren.
 3. Tippe auf ein Haus, um zu sehen, was den Bewohnern zum Aufstieg fehlt. Die Schaffarm liefert Wolle für die Weberei. Für den Aufstieg zu Bürgern brauchen die Siedler auch eine Kapelle in der Nähe.
 4. Öffne das Hafenbuch. Es zeigt dir, wie weit du auf dem Weg zum Leuchtturm bist. Du kannst jederzeit frei weiterbauen.
 
+## Wege und Werkstätten
+
+Wähle **Weg**. Tippe auf den Start und dann auf das Ziel. Das können zwei Gebäude sein. Prüfe den Verlauf und den Preis. Tippe auf ein anderes Ziel, um den Weg zu ändern. Mit **Weg bauen** legst du die ganze Strecke an. Du zahlst nur für neue Felder.
+
+Unter **Gewerbe** findest du die neuen Werkstätten. Tippe oben auf das Lager neben dem Stoff. In **Lager & Wirtschaft** siehst du die Vorräte und erfährst, wo eine Lieferung fehlt.
+
+- Die Erzgrube liefert Erz. Die Schmiede macht daraus Werkzeug für den nächsten Bau.
+- Der Kornhof versorgt die Windmühle. Die Bäckerei braucht ihr Mehl für Brot.
+- Im Obstgarten wachsen Äpfel. Die Mosterei presst daraus Most.
+
+Baue die Taverne und das Gildehaus zwischen Wohnhäusern. Die Bewohner zahlen mehr, wenn Brot oder Most im Lager liegt. Erreichst du mindestens vier Häuser und bleiben je drei Einheiten Brot und Most übrig, feiert die Stadt beim nächsten Festtermin. Die Gäste bringen Taler mit.
+
 ## Auf zu neuen Inseln
 
-Im **Seeatlas** kannst du von Anfang an zwischen der Heimatküste und der Silberbucht wechseln. Jede Stadt bleibt erhalten und wartet auf dich. Für den ersten Holzeinschlag, den ersten Fischfang und zehn weitere Erfolge bekommst du Ehrenzeichen. Mit jedem wächst dein Ruhm. So steigst du im Rang auf und schaltest drei weitere Inseln frei.
+Im **Seeatlas** kannst du von Anfang an zwischen der Heimatküste und der Silberbucht wechseln. Jede Stadt bleibt erhalten und wartet auf dich. Für den ersten Holzeinschlag, den ersten Fischfang und vierzehn weitere Erfolge bekommst du Ehrenzeichen. Mit jedem wächst dein Ruhm. So steigst du im Rang auf und schaltest drei weitere Inseln frei.
 
 Im Menü kannst du außerdem eine freie Insel beginnen. Eine neue freie Insel ersetzt die bisherige freie Insel. Die fünf Städte im Atlas bleiben erhalten.
 
@@ -26,6 +38,8 @@ Im Menü kannst du außerdem eine freie Insel beginnen. Eine neue freie Insel er
 | Zoomen | Mausrad | Zwei Finger spreizen oder zusammenziehen |
 | Gebäude ansehen | Anklicken | Antippen |
 
+Über den Lautsprecher schaltest du den gesamten Ton ein und aus. Im Menü kannst du nur die Musik ausschalten und den Hafen weiter hören.
+
 ## Spielstand
 
 Als Gast spielst du sofort los. Der Browser speichert deine Inseln auf diesem Gerät. Über das Menü kannst du alle Inseln und Ehrenzeichen in einer Datei sichern und später wieder laden.
@@ -35,6 +49,8 @@ Tippe auf **Gast**, gib einen Kapitänsnamen ein und wähle **Passkey erstellen*
 Wähle vor einem Gerätewechsel im Kapitänskonto **Jetzt abgleichen**. Warte, bis dort „In der Cloud gespeichert“ steht. Öffne auf dem anderen Gerät [Hafenkrone](https://hafenkrone.heer.family/) und wähle **Gast** und **Mit Passkey anmelden**. Du brauchst Zugriff auf denselben Passkey.
 
 Wenn du auf zwei Geräten unabhängig weitergespielt hast, kannst du im Kapitänskonto eine der beiden Fassungen wählen. Sichere vorher deine lokalen Inseln über **Spielstand exportieren**. Die Auswahl gilt für alle Inseln zusammen.
+
+Wenn du auf mehreren Geräten spielst, öffne das Spiel auf jedem Gerät einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Sobald du unten **Gewerbe** siehst, kannst du die neuen Werkstätten auf diesem Gerät laden. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.
 
 Die veröffentlichte Version lässt sich nach dem ersten vollständigen Laden auch offline öffnen. Dafür muss der Browser die Spieldaten auf dem Gerät behalten.
 
@@ -54,7 +70,7 @@ mise run dev
 - [Simulation](src/engine/) berechnet Insel, Produktion, Handel und Bevölkerungsentwicklung mit einem reproduzierbaren Zufallsgenerator.
 - [3D-Ansicht](src/render/threeRenderer.ts) stellt die Insel mit Three.js und WebGL dar.
 - [Bedienoberfläche](src/ui/) und [deutsche Texte](src/i18n/de.ts) bilden das Baumenü, das Hafenbuch und den Handel ab.
-- [Ton](src/audio/) erzeugt die Geräusche mit Web Audio.
+- [Ton](src/audio/) erzeugt Musik, Hafengeräusche und Baueffekte mit Web Audio.
 - [Entscheidungen](decisions/) dokumentieren die technischen und gestalterischen Grundlagen im [vrdx](https://github.com/niklas-heer/vrdx)-Format.
 
 Hafenkrone steht unter der [MIT-Lizenz](LICENSE).

@@ -47,6 +47,12 @@ export const DE = {
     fish: "Fisch",
     wool: "Wolle",
     cloth: "Stoff",
+    grain: "Korn",
+    flour: "Mehl",
+    bread: "Brot",
+    ore: "Erz",
+    apples: "Äpfel",
+    cider: "Most",
   } satisfies Record<GoodType, string>,
 
   /** Legacy emoji markers, kept for other modules. The HUD uses SVG icons. */
@@ -56,6 +62,12 @@ export const DE = {
     fish: "🐟",
     wool: "🐑",
     cloth: "🧵",
+    grain: "🌾",
+    flour: "🥣",
+    bread: "🍞",
+    ore: "🪨",
+    apples: "🍎",
+    cider: "🍺",
   } satisfies Record<GoodType, string>,
 
   tiers: {
@@ -119,6 +131,41 @@ export const DE = {
       short: "Weberei",
       desc: "Verarbeitet Wolle aus dem Lager zu feinem Stoff für Siedler und Bürger.",
     },
+    grain_farm: {
+      name: "Kornhof",
+      short: "Korn",
+      desc: "Lässt goldenes Korn auf weiten Feldern reifen. Bei Trockenheit wächst es langsamer.",
+    },
+    windmill: {
+      name: "Windmühle",
+      short: "Mühle",
+      desc: "Mahlt Korn aus dem Lager zu feinem Mehl.",
+    },
+    bakery: {
+      name: "Bäckerei",
+      short: "Bäcker",
+      desc: "Backt aus Mehl duftendes Brot für Taverne und Gildehaus.",
+    },
+    iron_mine: {
+      name: "Erzgrube",
+      short: "Erz",
+      desc: "Fördert Eisenerz aus dem Inselgestein. Die Schmiede braucht es.",
+    },
+    smithy: {
+      name: "Schmiede",
+      short: "Schmiede",
+      desc: "Schmiedet aus Erz neues Werkzeug. So hängt dein Bau nicht mehr am Händler.",
+    },
+    orchard: {
+      name: "Obstgarten",
+      short: "Obst",
+      desc: "Apfelbäume tragen reiche Ernte. Bei Trockenheit fällt sie kleiner aus.",
+    },
+    cider_press: {
+      name: "Mosterei",
+      short: "Most",
+      desc: "Presst Äpfel aus dem Lager zu süßem Most.",
+    },
     market: {
       name: "Marktplatz",
       short: "Markt",
@@ -138,6 +185,16 @@ export const DE = {
       name: "Medicus",
       short: "Medicus",
       desc: "Heilt Krankheiten in der Nachbarschaft und hält die Siedlung gesund.",
+    },
+    tavern: {
+      name: "Taverne",
+      short: "Taverne",
+      desc: "Treffpunkt der Nachbarschaft. Mit Brot und Most im Lager zahlen Häuser in Reichweite einen Wohlstandsbonus.",
+    },
+    guildhall: {
+      name: "Gildehaus",
+      short: "Gilde",
+      desc: "Sitz der Zünfte. Teuer, aber es hebt den Wohlstand aller Häuser in weiter Reichweite, vor allem der Bürger.",
     },
   } satisfies Record<BuildingType, { name: string; short: string; desc: string }>,
 
@@ -164,7 +221,7 @@ export const DE = {
     welcome:
       "Willkommen auf Hafenkrone! Lass zwischen den Häusern Platz für die Karren. Auf Feldwegen sind sie doppelt so schnell.",
     trader_arrived:
-      "Ein freier Händler hat am Kontor festgemacht! Tippe auf das Schiff oder „Händler“, um zu handeln.",
+      "Der Händler ist da! Tippe auf sein Schiff oder oben auf das goldene Schiffssymbol.",
     trader_departed: "Der freie Händler setzt die Segel und kehrt bald wieder zurück.",
     upgrade_settlers: "Freudige Kunde: Ein Wohnhaus ist zu Siedlern aufgestiegen!",
     upgrade_citizens: "Die Stadt blüht auf: Neue Bürger beziehen ihre Häuser!",
@@ -215,6 +272,10 @@ export const DE = {
     menu: "Menü",
     soundOn: "Ton an",
     soundOff: "Ton aus",
+    musicOn: "Musik an",
+    musicOff: "Musik aus",
+    musicLabel: "Hintergrundmusik",
+    warehouse: "Lager & Wirtschaft",
     pause: "Pause",
     resume: "Weiter",
     extinguish: "Eimerkette",
@@ -290,7 +351,7 @@ export const DE = {
     openBook: "Alle Ziele",
     sandboxTitle: "Freies Spiel",
     sandboxDesc:
-      "Deine Stadt wächst weiter. Mit jedem Schiff kommt ein neuer Auftrag.",
+      "Schmiede Werkzeug, backe Brot und keltere Most. Mit Taverne und Gildehaus steigt dein Wohlstand.",
     lighthouseLit: "Leuchtturm entzündet",
     nextStep: "Nächster Schritt",
   },
@@ -304,6 +365,7 @@ export const DE = {
     build_sheep_farm: () => "Baue eine Schaffarm auf einer freien Wiese.",
     build_weaver: () => "Baue eine Weberei. Sie macht aus Wolle feinen Stoff.",
     build_chapel: () => "Siedler wünschen sich eine Kapelle in der Nähe ihrer Häuser.",
+    build_building: (p: { name: string }) => `Als Nächstes fehlt: ${p.name}. Tippe auf „${p.name} bauen“.`,
     under_construction: (p: { name: string }) =>
       `${p.name} wird gerade gebaut. Die Träger bringen das Material.`,
     unpause: (p: { name: string }) => `${p.name} ist pausiert. Tippe darauf und setze die Arbeit fort.`,
@@ -318,6 +380,7 @@ export const DE = {
     raise_satisfaction: (p: { current: number; target: number }) =>
       `Zufriedenheit ${p.current} %, nötig sind ${p.target} %. Senke die Steuern oder decke alle Bedürfnisse.`,
     need_cloth: () => "Siedler brauchen Stoff. Halte Schaffarm und Weberei in Gang.",
+    need_good: (p: { good: string }) => `${p.good} fehlt im Lager. Unter „Lager & Wirtschaft“ siehst du, wo die Kette hakt.`,
     need_wood: (p: { missing: number }) => `Für den Aufstieg fehlen ${p.missing} Holz im Lager.`,
     need_tools: (p: { missing: number }) =>
       `Kaufe beim Händler noch ${p.missing} Werkzeug für den Aufstieg.`,
@@ -333,6 +396,16 @@ export const DE = {
     order_done: () => "Auftrag erfüllt. Die Belohnung folgt sofort.",
     resume_play: () => "Ziel erreicht. Tippe auf 1×, um weiterzuspielen und die Belohnung abzuholen.",
     sandbox: () => "Jeder Schiffsbesuch bringt einen neuen Auftrag. Im Hafenbuch siehst du deine Chronik.",
+    first_batch: (p: { name: string }) => `Warte auf die erste Lieferung. Bei „${p.name}“ siehst du, ob noch Rohstoffe fehlen.`,
+    tavern_homes: () => "Die Taverne hat noch keine Nachbarn. Baue ein Wohnhaus in ihrer Nähe.",
+    guildhall_homes: () => "Das Gildehaus erreicht noch niemanden. Baue ein Wohnhaus in seiner Nähe.",
+    festival_houses: (p: {count:number;target:number}) => `Baue Wohnhäuser für das erste Stadtfest. Taverne und Gildehaus erreichen ${p.count} von ${p.target} Häusern.`,
+    prosperity_next: (p: { name: string }) =>
+      `Als Nächstes lohnt sich der Bau von „${p.name}“.`,
+    prosperity_goods: () =>
+      "Taverne oder Gildehaus stehen. Halte Brot und Most im Lager, dann fließt der Wohlstandsbonus.",
+    prosperity_flowing: (p: { bonus: number }) =>
+      `Deine Stadt lebt im Wohlstand: +${p.bonus} Taler je Steuerzyklus. Weitere Häuser in Reichweite bringen mehr.`,
   },
 
   adviceActions: {
@@ -340,6 +413,7 @@ export const DE = {
     trader: "Zum Händler",
     book: "Hafenbuch",
     treasury: "Steuern",
+    economy: "Zum Lager",
     focus: "Zeigen",
   },
 
@@ -354,7 +428,7 @@ export const DE = {
     nothingToDemolish: "Hier steht nichts, das abgerissen werden kann.",
     kontorStays: "Das Kontor bleibt stehen. Es ist das Herz deines Hafens.",
     missing: (amount: number) => `fehlt ${amount}`,
-    keepBuilding: "Gebaut! Tippe auf den nächsten Bauplatz oder beende mit Esc.",
+    keepBuilding: "Gebaut! Wähle den nächsten Platz oder tippe auf „Abbrechen“.",
   },
 
   preview: {
@@ -368,11 +442,14 @@ export const DE = {
       p.count === 0
         ? "Erreicht hier noch kein Wohnhaus."
         : p.fresh > 0
-          ? `Erreicht ${p.count} Wohnhäuser, davon ${p.fresh} neu versorgt.`
-          : `Erreicht ${p.count} Wohnhäuser (alle schon versorgt).`,
+          ? p.count === 1 ? "Versorgt ein weiteres Wohnhaus." : `Erreicht ${p.count} Wohnhäuser, davon ${p.fresh} neu versorgt.`
+          : p.count === 1 ? "Erreicht ein bereits versorgtes Wohnhaus." : `Erreicht ${p.count} Wohnhäuser (alle schon versorgt).`,
     market_storage: (p: { bonus: number }) => `Erweitert das Bauland und das Lager um ${p.bonus}.`,
-    drought_now: () => "Gerade herrscht Trockenheit. Die Weide liefert vorerst weniger.",
+    drought_now: () => "Gerade herrscht Trockenheit. Felder und Weiden liefern vorerst weniger.",
     weaver_needs_wool: () => "Noch keine Schaffarm. Ohne Wolle steht der Webstuhl still.",
+    needs_input: (p: { good: string; producer: string }) =>
+      `Noch kein Betrieb liefert ${p.good}. Baue dazu: ${p.producer}.`,
+    prosperity_goods: () => "Mit Brot und Most im Lager zahlen versorgte Häuser einen Wohlstandsbonus.",
     road_speed: () => "Karren fahren auf Wegen doppelt so schnell.",
   },
 
@@ -390,9 +467,8 @@ export const DE = {
     checklist: {
       residents: (c: number, t: number) => `Haus voll bewohnt (${c}/${t})`,
       market: "Markt in Reichweite",
-      fish: "Fisch im Lager",
-      cloth: "Stoff im Lager",
       chapel: "Kapelle in Reichweite",
+      good: (good: string) => `${good} im Lager`,
       satisfaction: (c: number, t: number) => `Zufriedenheit ${c} % (nötig ${t} %)`,
     },
     coverage: "Versorgung",
@@ -401,6 +477,8 @@ export const DE = {
       chapel: "Kapelle",
       fire_station: "Feuerwache",
       healer: "Medicus",
+      tavern: "Taverne",
+      guildhall: "Gildehaus",
     },
     sick: "Krank",
     healthy: "Gesund",
@@ -408,6 +486,16 @@ export const DE = {
     efficiency: "Auslastung",
     output: "Abholbereit",
     input: (good: string) => `Vorrat ${good}`,
+    inputValue: (have: number, cap: number) => `${have} / ${cap}`,
+    rate: "Leistung",
+    rateValue: (perMinute: string) => `≈ ${perMinute} je Minute`,
+    stock: (good: string) => `${good} im Lager`,
+    prosperityTitle: "Wohlstand",
+    prosperityBonus: "Bonus je Zyklus",
+    prosperityNote:
+      "Häuser in Reichweite zahlen für Brot und für Most im Lager je einen Bonus. Bürger zahlen am meisten.",
+    prosperityMissing: (goods: string) => `Im Lager fehlt: ${goods}. Ohne die Waren gibt es keinen Bonus.`,
+    openEconomy: "Lager & Wirtschaft",
     upkeep: "Unterhalt",
     upkeepValue: (n: number) => `${n} Taler`,
     radius: "Reichweite",
@@ -436,7 +524,7 @@ export const DE = {
     no_input_stock: (good: string) => `${good} fehlt im Lager. Die Werkstatt wartet.`,
     awaiting_input: (good: string) => `Träger bringen ${good}.`,
     few_trees: "Wenig Wald in der Nähe. Ein Platz tiefer im Wald bringt mehr.",
-    drought: "Trockenheit: Die Weide liefert weniger Wolle.",
+    drought: (good: string) => `Trockenheit: Hier wächst vorerst weniger ${good}.`,
     working: "Arbeitet zuverlässig.",
   },
 
@@ -459,6 +547,11 @@ export const DE = {
     colYours: "Dein Lager",
     colShip: "Schiff",
     colTrade: "Handeln",
+    buyPlain: "Kaufen",
+    sellPlain: "Verkaufen",
+    usedBy: (names: string) => `Rohstoff für ${names}`,
+    keepForWorkshops:
+      "Waren mit dem Hinweis „Rohstoff“ braucht eine deiner Werkstätten. Verkaufst du sie, steht sie still.",
     buy: (qty: number, cost: string) => `Kaufe ${qty} · ${cost}`,
     sell: (qty: number, gain: string) => `Verkaufe ${qty} · +${gain}`,
     reasons: {
@@ -508,13 +601,101 @@ export const DE = {
     newIslandQuestion: "Eine freie Insel beginnen? Sie ersetzt nur die bisherige freie Insel. Die fünf Inseln im Atlas bleiben erhalten.",
     newIslandConfirm: "Ja, neue Insel",
     controls: "Steuerung",
+    economy: "Lager & Wirtschaft",
+    music: (on: boolean) => (on ? "Musik ausschalten" : "Musik einschalten"),
     guide: [
       ["Kamera", "Mit einem Finger verschieben, mit zwei Fingern zoomen und drehen. Am Rechner: WASD, Q/E, Mausrad."],
-      ["Bauen", "Gebäude unten wählen, auf einen Bauplatz tippen und mit „Bauen“ bestätigen."],
+      ["Bauen", "Wähle ein Gebäude. Grüne Ringe zeigen gute Plätze. Mit „Platz zeigen“ bekommst du einen Vorschlag. Bestätige mit „Bauen“."],
+      ["Wege", "Wähle „Weg“. Tippe auf Start und Ziel, auch direkt auf Gebäude. Prüfe den Preis und tippe auf „Weg bauen“."],
+      ["Gewerbe", "Wie wird aus Korn Brot? Tippe oben auf das Lager. Dort siehst du die Lieferwege und was den Betrieben fehlt."],
       ["Aufstieg", "Volle Häuser mit Fisch und Markt werden zu Siedlern. Mit Stoff und Kapelle werden daraus Bürger."],
       ["Schutz", "Feuerwache und Medicus schützen deine Viertel vor Bränden und Krankheit."],
+      ["Wohlstand", "Nach dem Leuchtturm: Brot und Most backen und pressen, dann bringen Taverne und Gildehaus Bonustaler."],
       ["Tasten", "Leertaste pausiert, Esc bricht ab, Enter bestätigt."],
     ] as Array<[string, string]>,
+  },
+
+  economy: {
+    title: "Lager & Wirtschaft",
+    intro: "Was dein Hafen lagert, herstellt und braucht, auf einen Blick.",
+    stockTitle: "Lagerbestand",
+    stockCap: (cap: number) => `${cap} je Ware`,
+    stockHint: "Jeder Marktplatz vergrößert das Lager.",
+    full: "Voll",
+    empty: "Leer",
+    madeBy: (names: string) => `Aus ${names}`,
+    usedBy: (names: string) => `Für ${names}`,
+    residents: "Bewohner",
+    prosperityUse: "Wohlstand",
+    buildMaterial: "Baustoff",
+    chainsTitle: "Produktionsketten",
+    chainsIntro: "Von links nach rechts: vom Rohstoff zur fertigen Ware.",
+    chainNames: {
+      wood: "Holz",
+      fish: "Fisch",
+      cloth: "Stoff",
+      tools: "Werkzeug",
+      bread: "Brot",
+      cider: "Most",
+    },
+    chainPurpose: {
+      wood: "Baustoff für jedes Gebäude und jeden Aufstieg.",
+      fish: "Grundnahrung aller Bewohner.",
+      cloth: "Bedarf von Siedlern und Bürgern.",
+      tools: "Baustoff für größere Gebäude. Spart den Einkauf beim Händler.",
+      bread: "Für den Wohlstand in Taverne und Gildehaus.",
+      cider: "Für den Wohlstand in Taverne und Gildehaus.",
+    },
+    chainState: {
+      running: "Läuft",
+      stalled: "Stockt",
+      building: "Im Bau",
+      missing: "Fehlt",
+    },
+    working: (n: number) => (n === 1 ? "1 arbeitet" : `${n} arbeiten`),
+    blocked: (n: number) => (n === 1 ? "1 stockt" : `${n} stocken`),
+    constructing: (n: number) => `${n} im Bau`,
+    notBuilt: "Noch nicht gebaut",
+    rate: (perMinute: string) => `≈ ${perMinute}/min`,
+    build: (name: string) => `${name} bauen`,
+    servicesTitle: "Markt & Dienste",
+    servicesIntro: "Wie viele deiner Wohnhäuser jedes Angebot erreicht.",
+    coverage: (covered: number, total: number) => `${covered} von ${total} Häusern`,
+    serviceBenefit: {
+      market: "Versorgt Häuser mit Waren. Erweitert Lager und Bauland.",
+      chapel: "Siedler brauchen sie für den Aufstieg zu Bürgern.",
+      fire_station: "Löscht Brände in der Nähe von selbst.",
+      healer: "Heilt Krankheiten. Kranke Häuser zahlen nur halbe Steuern.",
+      tavern: "Wohlstandsbonus für Häuser in Reichweite.",
+      guildhall: "Starker Wohlstandsbonus, vor allem für Bürger.",
+    },
+    marketLabel: "Markt oder Kontor",
+    prosperityTitle: "Wohlstand",
+    prosperityIntro:
+      "Häuser im Umkreis einer Taverne oder eines Gildehauses zahlen zusätzliche Taler: einmal für Brot und einmal für Most im Lager. Sind vier Häuser versorgt und je drei Brot und Most übrig, feiert die Stadt ein Fest.",
+    prosperityBonus: (n: number) => `+${n} Taler je Steuerzyklus`,
+    prosperityNone: "Noch kein Bonus",
+    prosperityStock: (good: string, ok: boolean) => (ok ? `${good} im Lager` : `${good} fehlt`),
+    tavernHouses: (n: number) => (n === 1 ? "1 Haus an einer Taverne" : `${n} Häuser an einer Taverne`),
+    guildhallHouses: (n: number) => (n === 1 ? "1 Haus am Gildehaus" : `${n} Häuser am Gildehaus`),
+    festivalNotice: (gold: number) => `Stadtfest! Die Gäste schenken der Stadt ${formatNumber(gold)} Taler.`,
+    festivals: (n: number) => (n === 1 ? "1 Stadtfest gefeiert" : `${n} Stadtfeste gefeiert`),
+    goalTitle: "Über den Leuchtturm hinaus",
+    goalIntroLit: "Der Leuchtturm brennt. Jetzt wächst deine Stadt zur wohlhabenden Hafenkrone.",
+    goalIntroPending: "Nach dem Leuchtturm geht es weiter. Du kannst schon jetzt vorbauen.",
+    goalSteps: {
+      tools: "Werkzeug selbst schmieden",
+      bread: "Eigenes Brot backen",
+      cider: "Most pressen",
+      tavern: "Eine Taverne versorgt Häuser",
+      guildhall: "Ein Gildehaus krönt die Stadt",
+    },
+    goalDone: "Deine Hafenkrone ist vollendet. Jedes weitere Haus in Reichweite steigert den Bonus.",
+    goalProgress: (done: number, total: number) => `${done} von ${total}`,
+    missingTitle: "Was noch fehlt",
+    missingIntro: "Diese Gebäude stehen noch nicht auf deiner Insel. Tippe auf „Bauen“ und wähle einen Platz.",
+    missingNone: "Jedes Gebäude steht mindestens einmal auf deiner Insel.",
+    needsFirst: (name: string) => `Braucht Nachschub von: ${name}`,
   },
 
   celebration: {
@@ -559,6 +740,7 @@ function rewardSuffix(params: Record<string, string | number> | undefined): stri
 }
 
 export function formatNotice(code: string, params?: Record<string, string | number>): string {
+  if (code === "festival") return DE.economy.festivalNotice(Number(params?.gold ?? 0));
   const text = Object.hasOwn(DE.notices, code) ? DE.notices[code]! : DE.noticeFallback;
   return code.startsWith("harbor_") ? `${text}${rewardSuffix(params)}` : text;
 }

@@ -1,20 +1,26 @@
+import { FestivalStreamers } from "./threeFestival.ts";
+import { CarrierFleet } from "./threeFleet.ts";
+import { batchArchitecture, TownBlocks } from "./threeBatch.ts";
+import { roadSurface } from "./threeRoads.ts";
+import { surveySites } from "../engine/sites.ts";
+import type { RoadPlan } from "../engine/roads.ts";
+import { siteMarkers, previewRoad } from "./threePlanning.ts";
+import { buildIndustry3D } from "./threeIndustries.ts";
 import * as THREE from "three";
 import { BUILDING_DEFS, TICK_MS } from "../engine/buildings.ts";
 import { getHarborStage, HARBOR_STAGE_COUNT } from "../engine/harbor.ts";
 import { buildingCenter, getTile, isLandTile } from "../engine/pathfinding.ts";
-import { canPlaceBuilding, hasAdjacentWater, isWithinTerritory } from "../engine/simulation.ts";
+import { canPlaceBuilding, isWithinTerritory } from "../engine/simulation.ts";
 import type { Building, BuildingType, GameState, GridPos } from "../engine/types.ts";
 import { fisheryWaterLayout, KONTOR_BEACON_CANDIDATES, QUAY_BEACON, kontorBeaconOffset } from "./coastLayout.ts";
 import {
   type AnimatedModel,
   buildBeacon3D,
   buildBuilding3D,
-  buildCarrier3D,
   buildConstructionSite3D,
   buildKontorBeaconCauseway,
   buildSeagull3D,
   buildTraderShip3D,
-  type Carrier3D,
 } from "./threeModels.ts";
 import {
   buildGroundDetails,
@@ -53,6 +59,8 @@ export interface Camera3D {
 }
 
 export interface RenderOverlayState {
+  roadPlan?: RoadPlan | null;
+  showSites?: boolean;
   selectedTool: BuildingType | "demolish" | null;
   previewPos: GridPos | null;
   selectedBuildingId: number | null;
@@ -90,7 +98,7 @@ interface BuildingEntry {
 }
 
 interface CarrierEntry {
-  rig: Carrier3D;
+  phase: number;
   simX: number;
   simZ: number;
   fromX: number;
@@ -124,16 +132,10 @@ interface KontorBeaconEntry {
   model: AnimatedModel;
 }
 
-const ROAD_DUMMY = new THREE.Object3D();
-const HINT_DUMMY = new THREE.Object3D();
-
 /**
  * Safely disposes geometries and non-shared materials/textures in a detached Three.js subtree.
  */
-export function disposeObject3D(
-  root: THREE.Object3D,
-  sharedMaterials: ReadonlySet<THREE.Material>,
-): void {
+export function disposeObject3D(root: THREE.Object3D, sharedMaterials: ReadonlySet<THREE.Material>): void {
   const disposedGeos = new Set<THREE.BufferGeometry>();
   const disposedMats = new Set<THREE.Material>();
   const disposedTex = new Set<THREE.Texture>();
@@ -188,15 +190,6 @@ function computePreviewTileMask(state: GameState, tool: BuildingType, pos: GridP
   return mask;
 }
 
-function canAffordTool(state: GameState, tool: BuildingType): boolean {
-  const cost = BUILDING_DEFS[tool].cost;
-  return (
-    state.gold >= cost.gold &&
-    state.goods.wood >= cost.wood &&
-    state.goods.tools >= cost.tools
-  );
-}
-
 function findBuildingIdOnHierarchy(obj: THREE.Object3D | null): number | null {
   let cur: THREE.Object3D | null = obj;
   while (cur) {
@@ -218,8 +211,8 @@ export class ThreeIslandRenderer {
 
   private ghostValidMat: THREE.MeshStandardMaterial;
   private ghostInvalidMat: THREE.MeshStandardMaterial;
+  private streetMat: THREE.MeshStandardMaterial;
   private gridLineMat: THREE.LineBasicMaterial;
-  private fisheryHintMat: THREE.MeshBasicMaterial;
   private fireMat: THREE.MeshBasicMaterial;
 
   private terrainSeed: number | null = null;
@@ -242,12 +235,14 @@ export class ThreeIslandRenderer {
   private roadGroup = new THREE.Group();
 
   private buildingEntries = new Map<number, BuildingEntry>();
+  private blocks = new TownBlocks();
   private buildingGroup = new THREE.Group();
   private kontorBeacon: KontorBeaconEntry | null = null;
   private lastKontorCenterKey = "";
 
   private carrierEntries = new Map<number, CarrierEntry>();
-  private carrierGroup = new THREE.Group();
+  private festival = new FestivalStreamers();
+  private fleet: CarrierFleet;
 
   private traderShip: AnimatedModel;
   private traderMotion: TraderMotionState = {
@@ -268,8 +263,8 @@ export class ThreeIslandRenderer {
   private buildGridGroup = new THREE.Group();
   private lastBuildGridSig = "";
 
-  private fisheryHintGroup = new THREE.Group();
-  private lastFisheryHintSig = "";
+  private siteGroup = new THREE.Group();
+  private lastSurvey = "";
 
   private overlayGroup = new THREE.Group();
   private lastOverlaySig = "";
@@ -284,9 +279,7 @@ export class ThreeIslandRenderer {
       antialias: true,
       powerPreference: "high-performance",
     });
-    this.renderer.setPixelRatio(
-      typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 2) : 1,
-    );
+    this.renderer.setPixelRatio(typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 2) : 1);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -343,32 +336,30 @@ export class ThreeIslandRenderer {
       opacity: 0.24,
       depthWrite: false,
     });
-    this.fisheryHintMat = new THREE.MeshBasicMaterial({
-      color: 0x45e8c8,
-      transparent: true,
-      opacity: 0.46,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
     this.fireMat = new THREE.MeshBasicMaterial({ color: 0xff621a });
 
     this.sharedMaterials = collectBankMaterials(this.mats);
     this.sharedMaterials.add(this.ghostValidMat);
     this.sharedMaterials.add(this.ghostInvalidMat);
     this.sharedMaterials.add(this.gridLineMat);
-    this.sharedMaterials.add(this.fisheryHintMat);
+    this.streetMat = this.mats.roadDirt.clone();
+    this.streetMat.vertexColors = true;
+    this.sharedMaterials.add(this.streetMat);
     this.sharedMaterials.add(this.fireMat);
 
     this.scene.add(this.forestGroup);
     this.scene.add(this.natureGroup);
     this.scene.add(this.roadGroup);
-    this.scene.add(this.buildingGroup);
-    this.scene.add(this.carrierGroup);
+    this.scene.add(this.buildingGroup, this.blocks.group);
+    this.raycaster.layers.enable(1);
+    this.fleet = new CarrierFleet(this.mats);
+    this.scene.add(this.fleet.group, this.festival.mesh);
     this.scene.add(this.buildGridGroup);
-    this.scene.add(this.fisheryHintGroup);
+    this.scene.add(this.siteGroup);
     this.scene.add(this.overlayGroup);
 
     this.traderShip = buildTraderShip3D(this.mats);
+    batchArchitecture(this.traderShip);
     this.scene.add(this.traderShip.group);
 
     for (let i = 0; i < 4; i++) {
@@ -412,13 +403,7 @@ export class ThreeIslandRenderer {
     this.sun.position.set(cam.targetX - 18, 28, cam.targetZ - 14);
   }
 
-  public screenToGrid(
-    clientX: number,
-    clientY: number,
-    viewportW: number,
-    viewportH: number,
-    cam: Camera3D,
-  ): GridPos {
+  public screenToGrid(clientX: number, clientY: number, viewportW: number, viewportH: number, cam: Camera3D): GridPos {
     if (viewportW <= 0 || viewportH <= 0) {
       return { x: -1, y: -1 };
     }
@@ -480,17 +465,10 @@ export class ThreeIslandRenderer {
     return hits.length > 0;
   }
 
-  public render(
-    state: GameState,
-    cam: Camera3D,
-    overlay: RenderOverlayState,
-    timeMs: number,
-  ): void {
+  public render(state: GameState, cam: Camera3D, overlay: RenderOverlayState, timeMs: number): void {
     const timeSec = timeMs * 0.001;
     const dtSec =
-      this.lastRenderTimeMs === null
-        ? 0
-        : Math.min(0.1, Math.max(0, (timeMs - this.lastRenderTimeMs) * 0.001));
+      this.lastRenderTimeMs === null ? 0 : Math.min(0.1, Math.max(0, (timeMs - this.lastRenderTimeMs) * 0.001));
     this.lastRenderTimeMs = timeMs;
 
     const worldReset =
@@ -510,10 +488,11 @@ export class ThreeIslandRenderer {
     this.ensureGroundDetails(state);
     this.ensureRoads(state);
     this.syncBuildings(state, timeSec);
+    this.festival.update(state, timeSec, worldReset);
     this.syncKontorBeacon(state, timeSec);
     this.syncCarriers(state, timeSec, dtSec, worldReset);
     this.syncTraderAndBirds(state, timeSec, dtSec, worldReset);
-    this.syncBuildHelpers(state, overlay, timeSec);
+    this.syncBuildHelpers(state, overlay);
     this.syncOverlay(state, overlay);
 
     if (this.terrainRig) {
@@ -548,13 +527,15 @@ export class ThreeIslandRenderer {
     this.clearAndDisposeGroup(this.natureGroup);
     this.natureLayer = null;
     this.clearAndDisposeGroup(this.roadGroup);
+    this.blocks.clear();
     this.clearAndDisposeGroup(this.buildingGroup);
     this.buildingEntries.clear();
     this.kontorBeacon = null;
-    this.clearAndDisposeGroup(this.carrierGroup);
+    disposeObject3D(this.fleet.group, this.sharedMaterials);
+    disposeObject3D(this.festival.mesh, this.sharedMaterials);
     this.carrierEntries.clear();
     this.clearAndDisposeGroup(this.buildGridGroup);
-    this.clearAndDisposeGroup(this.fisheryHintGroup);
+    this.clearAndDisposeGroup(this.siteGroup);
     this.clearAndDisposeGroup(this.overlayGroup);
 
     this.scene.remove(this.traderShip.group);
@@ -569,17 +550,12 @@ export class ThreeIslandRenderer {
     this.ghostValidMat.dispose();
     this.ghostInvalidMat.dispose();
     this.gridLineMat.dispose();
-    this.fisheryHintMat.dispose();
+    this.streetMat.dispose();
     this.fireMat.dispose();
     this.renderer.dispose();
   }
 
-  private setRayFromScreen(
-    clientX: number,
-    clientY: number,
-    viewportW: number,
-    viewportH: number,
-  ): void {
+  private setRayFromScreen(clientX: number, clientY: number, viewportW: number, viewportH: number): void {
     const aspect = Math.max(0.1, viewportW / Math.max(1, viewportH));
     if (Math.abs(this.camera.aspect - aspect) > 1e-4) {
       this.camera.aspect = aspect;
@@ -602,11 +578,7 @@ export class ThreeIslandRenderer {
    * that hides any gap to lower ground (sand slopes). Shared by built models, construction
    * sites and the placement ghost so the preview matches the result.
    */
-  private placementGround(
-    type: BuildingType,
-    x: number,
-    y: number,
-  ): { groundY: number; skirtDepth: number } {
+  private placementGround(type: BuildingType, x: number, y: number): { groundY: number; skirtDepth: number } {
     if (type === "kontor" || type === "fishery" || !this.terrainRig) {
       return { groundY: PIER_GROUND_Y, skirtDepth: 0 };
     }
@@ -638,6 +610,8 @@ export class ThreeIslandRenderer {
     y: number,
     groundY: number,
   ): AnimatedModel {
+    const industry = buildIndustry3D(type, this.mats, seedId);
+    if (industry) return industry;
     if (type !== "fishery") return buildBuilding3D(type, tier, this.mats, seedId);
     const layout = fisheryWaterLayout(state, x, y);
     const model = buildBuilding3D(type, tier, this.mats, seedId, {
@@ -658,8 +632,9 @@ export class ThreeIslandRenderer {
   }
 
   private resetDynamicWorldState(): void {
+    this.blocks.clear();
     this.clearAndDisposeGroup(this.buildGridGroup);
-    this.clearAndDisposeGroup(this.fisheryHintGroup);
+    this.clearAndDisposeGroup(this.siteGroup);
     // Tear down cached entries so reused IDs on a new island or imported save never retain stale transforms
     for (const entry of this.buildingEntries.values()) {
       this.buildingGroup.remove(entry.model.group);
@@ -673,10 +648,6 @@ export class ThreeIslandRenderer {
       this.kontorBeacon = null;
     }
 
-    for (const entry of this.carrierEntries.values()) {
-      this.carrierGroup.remove(entry.rig.group);
-      disposeObject3D(entry.rig.group, this.sharedMaterials);
-    }
     this.carrierEntries.clear();
 
     this.traderMotion.initialized = false;
@@ -686,7 +657,7 @@ export class ThreeIslandRenderer {
     this.natureHash = -1;
     this.roadHash = "";
     this.lastBuildGridSig = "";
-    this.lastFisheryHintSig = "";
+    this.lastSurvey = "";
     this.lastOverlaySig = "";
   }
 
@@ -715,7 +686,7 @@ export class ThreeIslandRenderer {
     this.natureHash = -1;
     this.roadHash = "";
     this.lastBuildGridSig = "";
-    this.lastFisheryHintSig = "";
+    this.lastSurvey = "";
     this.lastOverlaySig = "";
   }
 
@@ -725,9 +696,7 @@ export class ThreeIslandRenderer {
     this.forestHash = hash;
 
     this.clearAndDisposeGroup(this.forestGroup);
-    const sampleHeight = this.terrainRig
-      ? this.terrainRig.sampleHeight
-      : () => LAND_ELEVATION;
+    const sampleHeight = this.terrainRig ? this.terrainRig.sampleHeight : () => LAND_ELEVATION;
     this.forestLayer = buildInstancedForest(state, this.mats, sampleHeight);
     this.forestGroup.add(this.forestLayer.group);
   }
@@ -738,9 +707,7 @@ export class ThreeIslandRenderer {
     this.natureHash = hash;
 
     this.clearAndDisposeGroup(this.natureGroup);
-    const sampleHeight = this.terrainRig
-      ? this.terrainRig.sampleHeight
-      : () => LAND_ELEVATION;
+    const sampleHeight = this.terrainRig ? this.terrainRig.sampleHeight : () => LAND_ELEVATION;
     this.natureLayer = buildGroundDetails(state, sampleHeight);
     this.natureGroup.add(this.natureLayer.group);
   }
@@ -754,67 +721,10 @@ export class ThreeIslandRenderer {
     this.clearAndDisposeGroup(this.roadGroup);
     if (roads.length === 0) return;
 
-    const buildingById = new Map(state.buildings.map((b) => [b.id, b]));
-    const armXPositions: Array<{ x: number; z: number }> = [];
-    const armZPositions: Array<{ x: number; z: number }> = [];
-
-    const dirs: Array<[number, number, boolean]> = [
-      [1, 0, true],
-      [-1, 0, true],
-      [0, 1, false],
-      [0, -1, false],
-    ];
-
-    const centerGeo = new THREE.BoxGeometry(0.68, 0.06, 0.68);
-    const centers = new THREE.InstancedMesh(centerGeo, this.mats.roadDirt, roads.length);
-    centers.receiveShadow = true;
-
-    for (let i = 0; i < roads.length; i++) {
-      const r = roads[i]!;
-      ROAD_DUMMY.position.set(r.x, LAND_ELEVATION + 0.025, r.y);
-      ROAD_DUMMY.rotation.set(0, 0, 0);
-      ROAD_DUMMY.scale.setScalar(1);
-      ROAD_DUMMY.updateMatrix();
-      centers.setMatrixAt(i, ROAD_DUMMY.matrix);
-
-      for (const [dx, dy, isX] of dirs) {
-        const nt = getTile(state, r.x + dx, r.y + dy);
-        if (nt && nt.buildingId !== null && buildingById.has(nt.buildingId)) {
-          const target = isX ? armXPositions : armZPositions;
-          target.push({ x: r.x + dx * 0.3, z: r.y + dy * 0.3 });
-        }
-      }
-    }
-    centers.instanceMatrix.needsUpdate = true;
-    this.roadGroup.add(centers);
-
-    if (armXPositions.length > 0) {
-      const armGeoX = new THREE.BoxGeometry(0.55, 0.055, 0.56);
-      const armsX = new THREE.InstancedMesh(armGeoX, this.mats.roadDirt, armXPositions.length);
-      armsX.receiveShadow = true;
-      for (let i = 0; i < armXPositions.length; i++) {
-        const p = armXPositions[i]!;
-        ROAD_DUMMY.position.set(p.x, LAND_ELEVATION + 0.022, p.z);
-        ROAD_DUMMY.updateMatrix();
-        armsX.setMatrixAt(i, ROAD_DUMMY.matrix);
-      }
-      armsX.instanceMatrix.needsUpdate = true;
-      this.roadGroup.add(armsX);
-    }
-
-    if (armZPositions.length > 0) {
-      const armGeoZ = new THREE.BoxGeometry(0.56, 0.055, 0.55);
-      const armsZ = new THREE.InstancedMesh(armGeoZ, this.mats.roadDirt, armZPositions.length);
-      armsZ.receiveShadow = true;
-      for (let i = 0; i < armZPositions.length; i++) {
-        const p = armZPositions[i]!;
-        ROAD_DUMMY.position.set(p.x, LAND_ELEVATION + 0.022, p.z);
-        ROAD_DUMMY.updateMatrix();
-        armsZ.setMatrixAt(i, ROAD_DUMMY.matrix);
-      }
-      armsZ.instanceMatrix.needsUpdate = true;
-      this.roadGroup.add(armsZ);
-    }
+    const mesh = new THREE.Mesh(roadSurface(state, roads, this.sampleOverlayY.bind(this)), this.streetMat);
+    mesh.receiveShadow = true;
+    mesh.name = "cobbled-streets";
+    this.roadGroup.add(mesh);
   }
 
   private syncBuildings(state: GameState, timeSec: number): void {
@@ -832,6 +742,7 @@ export class ThreeIslandRenderer {
 
       if (!entry || entry.signature !== sig) {
         if (entry) {
+          if (!entry.isSite) this.blocks.change(entry.model.group, false);
           this.buildingGroup.remove(entry.model.group);
           disposeObject3D(entry.model.group, this.sharedMaterials);
         }
@@ -854,9 +765,11 @@ export class ThreeIslandRenderer {
         } else {
           const model = this.buildPlacedModel(state, b.type, b.tier, b.id, b.x, b.y, groundY);
           if (skirtDepth > 0) addGroundSkirt(model.group, fp, skirtDepth, this.mats.stoneMasonry);
+          batchArchitecture(model);
           model.group.position.set(bc.x, groundY, bc.y);
           model.group.userData.buildingId = b.id;
           this.buildingGroup.add(model.group);
+          this.blocks.change(model.group, true);
           entry = { signature: sig, isSite: false, groundY, model };
         }
         this.buildingEntries.set(b.id, entry);
@@ -890,18 +803,19 @@ export class ThreeIslandRenderer {
 
     for (const [id, entry] of this.buildingEntries) {
       if (!activeIds.has(id)) {
+        if (!entry.isSite) this.blocks.change(entry.model.group, false);
         this.buildingGroup.remove(entry.model.group);
         disposeObject3D(entry.model.group, this.sharedMaterials);
         this.buildingEntries.delete(id);
       }
     }
+    this.blocks.flush();
   }
 
   private syncKontorBeacon(state: GameState, timeSec: number): void {
     const kontor: Building | undefined = state.buildings.find((b) => b.type === "kontor");
     const stage = getHarborStage(state);
-    const desiredKey = kontor && stage >= HARBOR_STAGE_COUNT
-      ? `${kontor.id}:${kontor.x},${kontor.y}` : "";
+    const desiredKey = kontor && stage >= HARBOR_STAGE_COUNT ? `${kontor.id}:${kontor.x},${kontor.y}` : "";
 
     if (this.kontorBeacon && this.kontorBeacon.key !== desiredKey) {
       this.buildingGroup.remove(this.kontorBeacon.wrapper);
@@ -934,6 +848,7 @@ export class ThreeIslandRenderer {
       }
 
       const model = buildBeacon3D(this.mats);
+      batchArchitecture(model);
       if (offset === QUAY_BEACON) model.group.scale.set(0.5, 0.8, 0.5);
       model.group.position.set(offset.x, 0, offset.z);
       wrapper.add(model.group);
@@ -947,24 +862,17 @@ export class ThreeIslandRenderer {
     }
   }
 
-  private syncCarriers(
-    state: GameState,
-    timeSec: number,
-    dtSec: number,
-    worldReset: boolean,
-  ): void {
+  private syncCarriers(state: GameState, timeSec: number, dtSec: number, worldReset: boolean): void {
     const activeIds = new Set<number>();
     const segDuration = (TICK_MS * 0.001) / Math.max(1, state.speed || 1);
 
+    this.fleet.begin(state.carts.length);
     for (const cart of state.carts) {
       activeIds.add(cart.id);
       let entry = this.carrierEntries.get(cart.id);
       if (!entry) {
-        const rig = buildCarrier3D(this.mats);
-        rig.group.position.set(cart.x, LAND_ELEVATION + 0.04, cart.y);
-        this.carrierGroup.add(rig.group);
         entry = {
-          rig,
+          phase: cart.id,
           simX: cart.x,
           simZ: cart.y,
           fromX: cart.x,
@@ -980,8 +888,7 @@ export class ThreeIslandRenderer {
         this.carrierEntries.set(cart.id, entry);
       }
 
-      const simChanged =
-        Math.abs(cart.x - entry.simX) > 1e-4 || Math.abs(cart.y - entry.simZ) > 1e-4;
+      const simChanged = Math.abs(cart.x - entry.simX) > 1e-4 || Math.abs(cart.y - entry.simZ) > 1e-4;
       const jumpDist = Math.hypot(cart.x - entry.displayX, cart.y - entry.displayZ);
 
       if (worldReset || jumpDist > 3.5) {
@@ -1020,31 +927,26 @@ export class ThreeIslandRenderer {
         entry.displayYaw = entry.targetYaw;
       }
 
-      entry.rig.group.position.set(entry.displayX, LAND_ELEVATION + 0.04, entry.displayZ);
-      entry.rig.group.rotation.y = entry.displayYaw;
-
       const carrying =
         (cart.role === "collect" && cart.state === "to_home" && cart.amount > 0) ||
         (cart.role !== "collect" && cart.state === "to_target" && cart.amount > 0);
-      entry.rig.setCargo(carrying ? cart.good : null);
-      entry.rig.animate(timeSec + cart.id, state.speed > 0);
+      if (state.speed > 0) entry.phase = timeSec + cart.id;
+      this.fleet.add(
+        entry.displayX,
+        this.sampleOverlayY(entry.displayX, entry.displayZ, 0.05),
+        entry.displayZ,
+        entry.displayYaw,
+        carrying ? cart.good : null,
+        entry.phase,
+      );
     }
-
-    for (const [id, entry] of this.carrierEntries) {
-      if (!activeIds.has(id)) {
-        this.carrierGroup.remove(entry.rig.group);
-        disposeObject3D(entry.rig.group, this.sharedMaterials);
-        this.carrierEntries.delete(id);
-      }
+    this.fleet.end();
+    for (const id of this.carrierEntries.keys()) {
+      if (!activeIds.has(id)) this.carrierEntries.delete(id);
     }
   }
 
-  private syncTraderAndBirds(
-    state: GameState,
-    timeSec: number,
-    dtSec: number,
-    worldReset: boolean,
-  ): void {
+  private syncTraderAndBirds(state: GameState, timeSec: number, dtSec: number, worldReset: boolean): void {
     const visible = state.trader.phase !== "away";
     this.traderShip.group.visible = visible;
 
@@ -1058,10 +960,7 @@ export class ThreeIslandRenderer {
         tm.fromZ = tm.toZ = tm.simZ = tm.displayZ = state.trader.y;
         tm.moveElapsed = segDuration;
         tm.initialized = true;
-      } else if (
-        Math.abs(state.trader.x - tm.simX) > 1e-4 ||
-        Math.abs(state.trader.y - tm.simZ) > 1e-4
-      ) {
+      } else if (Math.abs(state.trader.x - tm.simX) > 1e-4 || Math.abs(state.trader.y - tm.simZ) > 1e-4) {
         tm.fromX = tm.displayX;
         tm.fromZ = tm.displayZ;
         tm.toX = state.trader.x;
@@ -1125,13 +1024,9 @@ export class ThreeIslandRenderer {
 
   /**
    * Maintains subtle territory build grid (when any tool is active) and
-   * glowing valid fishery anchor tile highlights (when fishery tool is active).
+   * per-building suitability at the grid square the player would tap.
    */
-  private syncBuildHelpers(
-    state: GameState,
-    overlay: RenderOverlayState,
-    timeSec: number,
-  ): void {
+  private syncBuildHelpers(state: GameState, overlay: RenderOverlayState): void {
     const buildingActive = overlay.selectedTool !== null;
     const territoryHash = computeTerritoryHash(state);
     const gridSig = buildingActive ? `${state.seed}:${territoryHash}` : "";
@@ -1176,10 +1071,7 @@ export class ThreeIslandRenderer {
 
         if (linePositions.length > 0) {
           const gridGeo = new THREE.BufferGeometry();
-          gridGeo.setAttribute(
-            "position",
-            new THREE.Float32BufferAttribute(linePositions, 3),
-          );
+          gridGeo.setAttribute("position", new THREE.Float32BufferAttribute(linePositions, 3));
           const gridLines = new THREE.LineSegments(gridGeo, this.gridLineMat);
           gridLines.renderOrder = 2;
           this.buildGridGroup.add(gridLines);
@@ -1187,71 +1079,15 @@ export class ThreeIslandRenderer {
       }
     }
 
-    // Highlight valid 2x2 fishery anchor tiles whenever the fishery tool is selected
-    const showFisheryHints = overlay.selectedTool === "fishery";
-    const fisheryAffordable = showFisheryHints && canAffordTool(state, "fishery");
-    const occHash = computeOccupancyHash(state);
-    const fisherySig = showFisheryHints
-      ? `${state.seed}:${territoryHash}:${occHash}:${fisheryAffordable ? 1 : 0}`
-      : "";
-
-    if (fisherySig !== this.lastFisheryHintSig) {
-      this.lastFisheryHintSig = fisherySig;
-      this.clearAndDisposeGroup(this.fisheryHintGroup);
-
-      if (showFisheryHints) {
-        const validAnchors: GridPos[] = [];
-        const mw = state.mapWidth;
-        const mh = state.mapHeight;
-
-        for (let ty = 0; ty < mh - 1; ty++) {
-          for (let tx = 0; tx < mw - 1; tx++) {
-            let footprintOpen = true;
-            for (let dy = 0; dy < 2 && footprintOpen; dy++) {
-              for (let dx = 0; dx < 2; dx++) {
-                const tile = getTile(state, tx + dx, ty + dy);
-                if (!tile || !isLandTile(tile) || tile.buildingId !== null) {
-                  footprintOpen = false;
-                  break;
-                }
-              }
-            }
-            if (!footprintOpen) continue;
-            if (!hasAdjacentWater(state, tx, ty, 2)) continue;
-            if (!isWithinTerritory(state, tx, ty, 2)) continue;
-            validAnchors.push({ x: tx, y: ty });
-          }
-        }
-
-        this.fisheryHintMat.color.setHex(fisheryAffordable ? 0x45e8c8 : 0xf0be54);
-
-        if (validAnchors.length > 0) {
-          const padGeo = new THREE.PlaneGeometry(0.84, 0.84);
-          padGeo.rotateX(-Math.PI / 2);
-          const hintMesh = new THREE.InstancedMesh(
-            padGeo,
-            this.fisheryHintMat,
-            validAnchors.length,
-          );
-          hintMesh.name = "fishery-anchor-hints";
-          hintMesh.renderOrder = 3;
-
-          for (let i = 0; i < validAnchors.length; i++) {
-            const p = validAnchors[i]!;
-            HINT_DUMMY.position.set(p.x, this.sampleOverlayY(p.x, p.y, 0.055), p.y);
-            HINT_DUMMY.rotation.set(0, 0, 0);
-            HINT_DUMMY.scale.setScalar(1);
-            HINT_DUMMY.updateMatrix();
-            hintMesh.setMatrixAt(i, HINT_DUMMY.matrix);
-          }
-          hintMesh.instanceMatrix.needsUpdate = true;
-          this.fisheryHintGroup.add(hintMesh);
-        }
-      }
-    }
-
-    if (showFisheryHints) {
-      this.fisheryHintMat.opacity = 0.36 + (0.5 + 0.5 * Math.sin(timeSec * 3.4)) * 0.24;
+    const tool = overlay.selectedTool;
+    const show = tool && tool !== "demolish" && tool !== "road" && overlay.showSites !== false;
+    const survey = show ? surveySites(state, tool) : null;
+    const sig = survey?.key ?? "";
+    if (this.forestLayer) this.forestLayer.setPlanningMode(Boolean(show || tool === "road"));
+    if (sig !== this.lastSurvey) {
+      this.lastSurvey = sig;
+      this.clearAndDisposeGroup(this.siteGroup);
+      if (show && survey) this.siteGroup.add(siteMarkers(tool, survey.sites.values(), this.sampleOverlayY.bind(this)));
     }
   }
 
@@ -1267,10 +1103,7 @@ export class ThreeIslandRenderer {
       const pos = overlay.previewPos;
       if (overlay.selectedTool === "demolish") {
         const tile = getTile(state, pos.x, pos.y);
-        const b =
-          tile && tile.buildingId !== null
-            ? state.buildings.find((i) => i.id === tile.buildingId)
-            : undefined;
+        const b = tile && tile.buildingId !== null ? state.buildings.find((i) => i.id === tile.buildingId) : undefined;
         previewSig = `dem:${pos.x},${pos.y}:${b ? `${b.id}:${b.type}:${b.x},${b.y}` : "none"}`;
       } else {
         const check = canPlaceBuilding(state, overlay.selectedTool, pos.x, pos.y);
@@ -1279,6 +1112,11 @@ export class ThreeIslandRenderer {
       }
     }
 
+    if (overlay.roadPlan) {
+      const p = overlay.roadPlan;
+      previewSig =
+        "way:" + p.from.x + "," + p.from.y + ":" + p.to?.x + "," + p.to?.y + ":" + Number(state.gold >= p.gold);
+    }
     const selSig = selBuilding
       ? `sel:${selBuilding.id}:${selBuilding.type}:${selBuilding.x},${selBuilding.y}`
       : "sel:none";
@@ -1305,13 +1143,7 @@ export class ThreeIslandRenderer {
       this.overlayGroup.add(ring);
     };
 
-    const addBorderFrame = (
-      cx: number,
-      cz: number,
-      size: number,
-      color: number,
-      yOffset = 0.105,
-    ): void => {
+    const addBorderFrame = (cx: number, cz: number, size: number, color: number, yOffset = 0.105): void => {
       const h = size / 2;
       const y = LAND_ELEVATION + yOffset;
       const pts = [
@@ -1350,6 +1182,15 @@ export class ThreeIslandRenderer {
       this.overlayGroup.add(frame);
     };
 
+    if (overlay.roadPlan) {
+      previewRoad(
+        this.overlayGroup,
+        overlay.roadPlan,
+        state.gold >= overlay.roadPlan.gold,
+        this.sampleOverlayY.bind(this),
+      );
+      return;
+    }
     if (selBuilding) {
       const def = BUILDING_DEFS[selBuilding.type];
       const bc = buildingCenter(selBuilding);
@@ -1377,10 +1218,7 @@ export class ThreeIslandRenderer {
       const pos = overlay.previewPos;
       if (overlay.selectedTool === "demolish") {
         const tile = getTile(state, pos.x, pos.y);
-        const b =
-          tile && tile.buildingId !== null
-            ? state.buildings.find((i) => i.id === tile.buildingId)
-            : undefined;
+        const b = tile && tile.buildingId !== null ? state.buildings.find((i) => i.id === tile.buildingId) : undefined;
         const fp = b ? BUILDING_DEFS[b.type].footprint : 1;
         const c = b ? buildingCenter(b) : pos;
         const canDemolish = Boolean(b && b.type !== "kontor");
@@ -1441,15 +1279,20 @@ export class ThreeIslandRenderer {
 
         // Translucent valid/invalid 3D building ghost preview
         if (overlay.selectedTool !== "road") {
-          const { groundY: ghostY, skirtDepth } = this.placementGround(
+          const { groundY: ghostY, skirtDepth } = this.placementGround(overlay.selectedTool, pos.x, pos.y);
+          const ghost = this.buildPlacedModel(
+            state,
             overlay.selectedTool,
+            1,
+            state.nextBuildingId,
             pos.x,
             pos.y,
+            ghostY,
           );
-          const ghost = this.buildPlacedModel(state, overlay.selectedTool, 1, 0, pos.x, pos.y, ghostY);
           if (skirtDepth > 0) {
             addGroundSkirt(ghost.group, def.footprint, skirtDepth, this.mats.stoneMasonry);
           }
+          batchArchitecture(ghost);
           ghost.group.name = valid ? "placement-ghost-valid" : "placement-ghost-invalid";
           const ghostMat = valid ? this.ghostValidMat : this.ghostInvalidMat;
 

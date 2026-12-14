@@ -12,7 +12,36 @@ export const TRADER_DOCK_TICKS = 140;
 export const TRADER_DEPART_TICKS = 48;
 export const TRADER_AWAY_TICKS = 160;
 
-export const ALL_GOODS: readonly GoodType[] = ["wood", "tools", "fish", "wool", "cloth"] as const;
+export const ALL_GOODS: readonly GoodType[] = [
+  "wood",
+  "tools",
+  "fish",
+  "wool",
+  "cloth",
+  "grain",
+  "flour",
+  "bread",
+  "ore",
+  "apples",
+  "cider",
+] as const;
+
+/** Goods that Tavern and Gildehaus residents enjoy for the optional prosperity bonus. */
+export const PROSPERITY_GOODS = ["bread", "cider"] as const satisfies readonly GoodType[];
+
+/**
+ * Prosperity bonus, in gold per resident per tax cycle for each prosperity good in
+ * stock. Tavern: 0.05 + 0.05 x tier. Gildehaus: 0.08 x tier. Both stack.
+ */
+export const TAVERN_BONUS_BASE = 0.05;
+export const TAVERN_BONUS_PER_TIER = 0.05;
+export const GUILDHALL_BONUS_PER_TIER = 0.08;
+/** Covered residents eat one bread (and drink one cider) per this many residents, every consumption beat. */
+export const PROSPERITY_RESIDENTS_PER_UNIT = 80;
+/** Festival beat (ticks), the houses it needs and the bread/cider it serves. */
+export const FESTIVAL_INTERVAL_TICKS = 240;
+export const FESTIVAL_MIN_HOUSES = 4;
+export const FESTIVAL_GOODS = 3;
 
 /**
  * Fine classic-Anno multi-tile footprints:
@@ -117,6 +146,101 @@ export const BUILDING_DEFS: Record<BuildingType, BuildingDef> = {
     flammable: true,
     buildable: true,
   },
+  grain_farm: {
+    type: "grain_farm",
+    category: "production",
+    footprint: 3,
+    cost: { gold: 120, wood: 5, tools: 2 },
+    upkeep: 3,
+    produces: "grain",
+    productionTicks: 20,
+    maxOutputBuffer: 4,
+    ownCart: true,
+    flammable: true,
+    buildable: true,
+  },
+  windmill: {
+    type: "windmill",
+    category: "production",
+    footprint: 2,
+    cost: { gold: 140, wood: 6, tools: 3 },
+    upkeep: 3,
+    consumes: "grain",
+    produces: "flour",
+    productionTicks: 20,
+    maxOutputBuffer: 4,
+    ownCart: true,
+    flammable: true,
+    buildable: true,
+  },
+  bakery: {
+    type: "bakery",
+    category: "production",
+    footprint: 2,
+    cost: { gold: 160, wood: 6, tools: 3 },
+    upkeep: 4,
+    consumes: "flour",
+    produces: "bread",
+    productionTicks: 22,
+    maxOutputBuffer: 4,
+    ownCart: true,
+    flammable: true,
+    buildable: true,
+  },
+  iron_mine: {
+    type: "iron_mine",
+    category: "production",
+    footprint: 2,
+    cost: { gold: 200, wood: 8, tools: 3 },
+    upkeep: 4,
+    produces: "ore",
+    productionTicks: 26,
+    maxOutputBuffer: 4,
+    ownCart: true,
+    flammable: false,
+    buildable: true,
+  },
+  smithy: {
+    type: "smithy",
+    category: "production",
+    footprint: 2,
+    cost: { gold: 220, wood: 8, tools: 4 },
+    upkeep: 5,
+    consumes: "ore",
+    produces: "tools",
+    productionTicks: 30,
+    maxOutputBuffer: 4,
+    ownCart: true,
+    flammable: true,
+    buildable: true,
+  },
+  orchard: {
+    type: "orchard",
+    category: "production",
+    footprint: 3,
+    cost: { gold: 130, wood: 5, tools: 2 },
+    upkeep: 3,
+    produces: "apples",
+    productionTicks: 22,
+    maxOutputBuffer: 4,
+    ownCart: true,
+    flammable: true,
+    buildable: true,
+  },
+  cider_press: {
+    type: "cider_press",
+    category: "production",
+    footprint: 2,
+    cost: { gold: 170, wood: 6, tools: 3 },
+    upkeep: 4,
+    consumes: "apples",
+    produces: "cider",
+    productionTicks: 22,
+    maxOutputBuffer: 4,
+    ownCart: true,
+    flammable: true,
+    buildable: true,
+  },
   chapel: {
     type: "chapel",
     category: "services",
@@ -145,6 +269,26 @@ export const BUILDING_DEFS: Record<BuildingType, BuildingDef> = {
     upkeep: 6,
     serviceRadius: 14,
     flammable: false,
+    buildable: true,
+  },
+  tavern: {
+    type: "tavern",
+    category: "services",
+    footprint: 2,
+    cost: { gold: 260, wood: 10, tools: 4 },
+    upkeep: 5,
+    serviceRadius: 13,
+    flammable: true,
+    buildable: true,
+  },
+  guildhall: {
+    type: "guildhall",
+    category: "services",
+    footprint: 3,
+    cost: { gold: 900, wood: 24, tools: 12 },
+    upkeep: 12,
+    serviceRadius: 18,
+    flammable: true,
     buildable: true,
   },
 };
@@ -209,6 +353,27 @@ export const TRADER_PRICES: Record<GoodType, { buy: number; sell: number }> = {
   fish: { buy: 14, sell: 8 },
   wool: { buy: 18, sell: 10 },
   cloth: { buy: 30, sell: 18 },
+  grain: { buy: 10, sell: 5 },
+  flour: { buy: 18, sell: 10 },
+  bread: { buy: 30, sell: 18 },
+  ore: { buy: 16, sell: 9 },
+  apples: { buy: 10, sell: 5 },
+  cider: { buy: 32, sell: 20 },
+};
+
+/** What the merchant ship carries on each arrival. */
+export const TRADER_STOCK: Record<GoodType, number> = {
+  wood: 20,
+  tools: 14,
+  fish: 20,
+  wool: 20,
+  cloth: 20,
+  grain: 12,
+  flour: 10,
+  bread: 8,
+  ore: 12,
+  apples: 12,
+  cider: 8,
 };
 
 export const BUILD_MENU_ORDER: readonly BuildingType[] = [
@@ -218,8 +383,17 @@ export const BUILD_MENU_ORDER: readonly BuildingType[] = [
   "fishery",
   "sheep_farm",
   "weaver",
+  "grain_farm",
+  "windmill",
+  "bakery",
+  "orchard",
+  "cider_press",
+  "iron_mine",
+  "smithy",
   "market",
   "chapel",
   "fire_station",
   "healer",
+  "tavern",
+  "guildhall",
 ] as const;

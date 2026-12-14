@@ -20,6 +20,37 @@ export interface InstancedForestLayer {
   group: THREE.Group;
   canopyGroup: THREE.Group;
   treeCount: number;
+  setPlanningMode: (active:boolean)=>void;
+}
+
+// Layered, drooping boughs. Each irregular skirt is shared by every pine.
+function pineWhorl(radius: number, height: number, bottom: number, seed: number) {
+  const geo = new THREE.CylinderGeometry(0.018, radius, height, 24, 3);
+  const pos = geo.getAttribute("position");
+  for (let i=0;i<pos.count;i++) {
+    const x=pos.getX(i), z=pos.getZ(i), t=0.5-pos.getY(i)/height;
+    const a=Math.atan2(z,x);
+    const branch=Math.cos(a*8+seed+t*1.5);
+    const wave=0.78+0.12*branch+0.1*Math.sin(a*5+seed)+0.04*Math.sin(a*3+seed*3);
+    const r=(1-t*0.52)+t*0.62*wave+0.19*t*branch;
+    const drape=t*t*(0.16-branch*0.12+Math.sin(3*a)*0.07);
+    pos.setXYZ(i,x*r,bottom+height*(1-t+drape),z*r);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// The same displacement at seams keeps leaf clusters closed under sunlight.
+function oakCrown(radius:number, x:number,y:number,z:number, seed:number) {
+  const geo=new THREE.IcosahedronGeometry(1,2);
+  const pos=geo.getAttribute("position");
+  for(let i=0;i<pos.count;i++){
+    const u=pos.getX(i), v=pos.getY(i), w=pos.getZ(i);
+    const r=radius*(1+0.13*Math.sin(u*8+seed)*Math.cos(6*w)+0.085*Math.cos(8*v+3*w)+0.07*Math.sin(10*w+4*v));
+    pos.setXYZ(i,x+u*r*1.09,y+v*r*0.86,z+w*r);
+  }
+  geo.computeVertexNormals();
+  return geo;
 }
 
 const DUMMY = new THREE.Object3D();
@@ -156,8 +187,8 @@ export function buildInstancedForest(
       const baseY = Math.max(LAND_ELEVATION, sculptedSurfaceY(rawH));
       const rot = ((x * 7 + y * 13) % 6) * 1.04;
       const jitter = hash2D(x, y, state.seed + 41);
-      const scaleVar = 0.88 + jitter * 0.26;
-      const tint = (hash2D(x + 19, y + 7, state.seed + 97) - 0.5) * 0.14;
+      const scaleVar = 0.77 + jitter * 0.52;
+      const tint = (hash2D(x + 19, y + 7, state.seed + 97) - 0.5) * 0.57;
 
       if (tile.variant % 2 === 0) {
         const cosR = Math.cos(rot);
@@ -180,12 +211,9 @@ export function buildInstancedForest(
   if (pines.length > 0) {
     const trunkGeo = new THREE.CylinderGeometry(0.08, 0.12, 0.55, 6);
     trunkGeo.translate(0, 0.275, 0);
-    const c1Geo = new THREE.ConeGeometry(0.54, 0.85, 7);
-    c1Geo.translate(0, 0.82, 0);
-    const c2Geo = new THREE.ConeGeometry(0.42, 0.75, 7);
-    c2Geo.translate(0, 1.28, 0);
-    const c3Geo = new THREE.ConeGeometry(0.28, 0.58, 7);
-    c3Geo.translate(0, 1.68, 0);
+    const c1Geo = pineWhorl(0.55,1.04,0.28,0);
+    const c2Geo = pineWhorl(0.45,0.95,0.73,2);
+    const c3Geo = pineWhorl(0.32,0.88,1.19,3);
 
     const pineTrunks = new THREE.InstancedMesh(trunkGeo, mats.bark, pines.length);
     const pineC1 = new THREE.InstancedMesh(c1Geo, mats.foliagePineDark, pines.length);
@@ -208,7 +236,7 @@ export function buildInstancedForest(
       pineC2.setMatrixAt(i, DUMMY.matrix);
       pineC3.setMatrixAt(i, DUMMY.matrix);
 
-      COLOR.setRGB(1 + p.tint * 0.4, 1 + p.tint * 0.5, 1 - p.tint * 0.2);
+      COLOR.setRGB(0.78 + p.tint * 0.9, 0.91 + p.tint * 0.65, 1.17 - p.tint * 0.48);
       pineC1.setColorAt(i, COLOR);
       pineC2.setColorAt(i, COLOR);
       pineC3.setColorAt(i, COLOR);
@@ -229,12 +257,9 @@ export function buildInstancedForest(
   if (oaks.length > 0) {
     const trunkGeo = new THREE.CylinderGeometry(0.11, 0.17, 0.65, 7);
     trunkGeo.translate(0, 0.32, 0);
-    const crown1Geo = new THREE.DodecahedronGeometry(0.55, 1);
-    crown1Geo.translate(0, 1.05, 0);
-    const crown2Geo = new THREE.DodecahedronGeometry(0.4, 1);
-    crown2Geo.translate(-0.22, 1.32, -0.15);
-    const crown3Geo = new THREE.DodecahedronGeometry(0.36, 1);
-    crown3Geo.translate(0.28, 0.95, 0.22);
+    const crown1Geo = oakCrown(0.58,-0.06,1.00,0,2);
+    const crown2Geo = oakCrown(0.45,-0.19,1.33,-0.12,5);
+    const crown3Geo = oakCrown(0.37,0.32,1.09,0.21,6);
 
     const oakTrunks = new THREE.InstancedMesh(trunkGeo, mats.bark, oaks.length);
     const oakC1 = new THREE.InstancedMesh(crown1Geo, mats.foliageOak, oaks.length);
@@ -257,7 +282,7 @@ export function buildInstancedForest(
       oakC2.setMatrixAt(i, DUMMY.matrix);
       oakC3.setMatrixAt(i, DUMMY.matrix);
 
-      COLOR.setRGB(1 + o.tint * 0.5, 1 + o.tint * 0.35, 1 - o.tint * 0.25);
+      COLOR.setRGB(1 + o.tint * 1.25, 0.94 + o.tint * 0.59, 0.92 - o.tint * 0.51);
       oakC1.setColorAt(i, COLOR);
       oakC2.setColorAt(i, COLOR);
       oakC3.setColorAt(i, COLOR);
@@ -275,7 +300,27 @@ export function buildInstancedForest(
     canopyGroup.add(oakC1, oakC2, oakC3);
   }
 
-  return { group, canopyGroup, treeCount: pines.length + oaks.length };
+  // Miniaturize the trees on the survey map. Keep their root coordinates so the
+  // player can still see the forest boundary when choosing a woodcutter site.
+  let planning=false;
+  const originals=new Map<THREE.InstancedMesh,Float32Array>();
+  group.traverse(o=>{ if(o instanceof THREE.InstancedMesh)originals.set(o,new Float32Array(o.instanceMatrix.array)); });
+  const matrix=new THREE.Matrix4();
+  const scale=new THREE.Vector3(0.43,0.43,0.43);
+  function setPlanningMode(active:boolean){
+    if(planning===active)return;
+    planning=active;
+    for(const [mesh,transforms] of originals){
+      for(let i=0;i<mesh.count;i++){
+        matrix.fromArray(transforms,i*16);
+        if(active)matrix.scale(scale);
+        mesh.setMatrixAt(i,matrix);
+      }
+      mesh.instanceMatrix.needsUpdate=true;
+      mesh.boundingSphere=null;
+    }
+  }
+  return { group, canopyGroup, treeCount: pines.length + oaks.length, setPlanningMode };
 }
 
 /**

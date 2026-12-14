@@ -1,4 +1,5 @@
 import {
+  PROSPERITY_GOODS,
   TICK_MS,
   TRADER_APPROACH_TICKS,
   TRADER_AWAY_TICKS,
@@ -124,6 +125,9 @@ const ORDER_SOURCES: ReadonlyArray<readonly [BuildingType, GoodType]> = [
   ["fishery", "fish"],
   ["sheep_farm", "wool"],
   ["weaver", "cloth"],
+  // Workshops need the raw inputs. Reserve special orders for finished goods.
+  ["bakery", "bread"],
+  ["cider_press", "cider"],
 ];
 
 const ORDER_BASE_AMOUNT: Record<GoodType, number> = {
@@ -132,7 +136,16 @@ const ORDER_BASE_AMOUNT: Record<GoodType, number> = {
   fish: 6,
   wool: 5,
   cloth: 4,
+  grain: 8,
+  flour: 6,
+  bread: 5,
+  ore: 6,
+  apples: 8,
+  cider: 5,
 };
+
+/** Merchants pay extra for the island's bread and cider (Tavern fare travels well). */
+const PROSPERITY_ORDER_PREMIUM = 1.25;
 
 /** Goods the island can produce itself, so orders ask for real surplus, never tools. */
 function orderCandidates(state: GameState): GoodType[] {
@@ -161,7 +174,8 @@ function computeOrder(state: GameState, visit: number): HarborOrder {
   const scale = 1 + 0.15 * stage + 0.04 * Math.min(visit, 25);
   const amount = Math.max(1, Math.min(getStorageCapacity(state), Math.round(ORDER_BASE_AMOUNT[good] * scale)));
   const price = TRADER_PRICES[good];
-  const unit = (price.buy + price.sell) / 2;
+  const premium = (PROSPERITY_GOODS as readonly GoodType[]).includes(good) ? PROSPERITY_ORDER_PREMIUM : 1;
+  const unit = ((price.buy + price.sell) / 2) * premium;
   const gold = Math.round(amount * unit + 10 + 4 * stage);
   return { good, amount, gold, fulfilled: false };
 }

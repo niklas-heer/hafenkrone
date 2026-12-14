@@ -82,7 +82,7 @@ describe("renderAtlas modal", () => {
     expect(html).toMatch(new RegExp(`data-action="sail" data-seed="${riffSeed}" disabled`));
   });
 
-  it("renders all 12 illustrated medals with earned and live progress states", () => {
+  it("renders all illustrated medals with earned and live progress states", () => {
     const state = createInitialState(1492);
     const progress: Progress = { ...emptyProgress(), earned: ["timber", "light"], lit: ["heimat"] };
 
@@ -94,6 +94,6 @@ describe("renderAtlas modal", () => {
       expect(html).toContain(achievementName(ach.id));
     }
     const badgeCount = (html.match(/class="atlas-medal-svg /g) ?? []).length;
-    expect(badgeCount).toBe(12);
+    expect(badgeCount).toBe(ACHIEVEMENTS.length);
   });
 });

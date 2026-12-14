@@ -63,7 +63,8 @@ export function serializeGameState(state: GameState): string {
 /**
  * Parses a save (browser storage or an imported file) and repairs it into a state
  * the simulation can run. Valid saves, including older v3 saves without the harbor
- * charter fields, load unchanged; malformed or hostile input returns null or is
+ * charter fields or the later goods (grain, flour, bread, ore, apples, cider, which
+ * start at 0), load unchanged; malformed or hostile input returns null or is
  * repaired field by field, so it can never crash or corrupt the simulation.
  */
 export function deserializeGameState(raw: string): GameState | null {
@@ -251,10 +252,9 @@ function sanitizeGameState(parsed: unknown): GameState | null {
       ? Math.max(0, Math.min(5, Math.floor(stats.harborStage)))
       : 0;
   }
-  if (stats.contractsCompleted !== undefined) {
-    stats.contractsCompleted = isNum(stats.contractsCompleted)
-      ? Math.max(0, Math.floor(stats.contractsCompleted))
-      : 0;
+  for (const key of ["contractsCompleted", "breadProduced", "toolsProduced", "ciderProduced", "festivals"]) {
+    if (stats[key] === undefined) continue;
+    stats[key] = isNum(stats[key]) ? Math.max(0, Math.floor(stats[key])) : 0;
   }
 
   return parsed as unknown as GameState;

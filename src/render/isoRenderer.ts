@@ -706,7 +706,7 @@ export class IsoRenderer {
       tools: "#7a8c9e",
       fish: "#4e9ec4",
       wool: "#f6f2e4",
-      cloth: "#d44c38",
+      cloth: "#d44c38", grain:"#d4a449", flour:"#eee4cf", bread:"#b47836", ore:"#785d56", apples:"#ab432b", cider:"#e3a32f",
     };
     ctx.save();
     ctx.fillStyle = colors[good];

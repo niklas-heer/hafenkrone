@@ -1,27 +1,30 @@
-/** Modal dialogs: trade, Hafenbuch, menu and the lighthouse celebration. */
+/** Modal dialogs: trade, Hafenbuch, warehouse planner, menu and the lighthouse celebration. */
 import { ACCOUNT } from "../i18n/account.ts";
 import { TICK_MS } from "../engine/buildings.ts";
 import { HARBOR_STAGE_COUNT, getHarborStage, harborGoals, harborOrder, traderCountdown } from "../engine/harbor.ts";
 import type { GameState, TaxLevel } from "../engine/types.ts";
 import { DE, formatAge, formatClock, formatNotice, formatNumber, formatSigned } from "../i18n/de.ts";
 import { tradeRows, type TradeRow } from "./advice.ts";
+import { renderEconomy } from "./economy.ts";
 import { coinIcon, escapeHtml, goodIcon, meter, noticeIconName, rewardChips } from "./format.ts";
 import { icon, type IconName } from "./icons.ts";
 import type { Economy } from "./panels.ts";
 
-export type ModalKind = "trader" | "menu" | "harbor" | "celebration" | "atlas" | "account" | null;
+export type ModalKind = "trader" | "menu" | "harbor" | "economy" | "celebration" | "atlas" | "account" | null;
 export type BookTab = "goals" | "treasury" | "chronicle";
 
 export interface ModalUiState {
   freeSeed?: number;
   bookTab: BookTab;
   confirmNewIsland: boolean;
+  /** Background music state; the menu offers to toggle it when known. */
+  musicEnabled?: boolean;
 }
 
-function shell(id: string, iconName: IconName, title: string, body: string, footer = ""): string {
+function shell(id: string, iconName: IconName, title: string, body: string, footer = "", cls = ""): string {
   return `
     <div class="modal-backdrop" data-action="close-modal-bg">
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title-${id}">
+      <div class="modal ${cls}" role="dialog" aria-modal="true" aria-labelledby="modal-title-${id}">
         <header class="modal-head">
           <span class="modal-emblem">${icon(iconName)}</span>
           <h2 id="modal-title-${id}">${escapeHtml(title)}</h2>
@@ -37,10 +40,15 @@ function shell(id: string, iconName: IconName, title: string, body: string, foot
 
 function tradeButton(row: TradeRow, dir: "buy" | "sell"): string {
   const q = dir === "buy" ? row.buy : row.sell;
+  // A blocked trade that would move nothing shows the plain verb instead of "0 · 0".
   const label =
-    dir === "buy"
-      ? DE.trade.buy(q.qty, formatNumber(q.amount))
-      : DE.trade.sell(q.qty, formatNumber(q.amount));
+    q.qty <= 0
+      ? dir === "buy"
+        ? DE.trade.buyPlain
+        : DE.trade.sellPlain
+      : dir === "buy"
+        ? DE.trade.buy(q.qty, formatNumber(q.amount))
+        : DE.trade.sell(q.qty, formatNumber(q.amount));
   const reason = q.reason ? DE.trade.reasons[q.reason] : "";
   return `<button class="btn btn-sm ${dir === "buy" ? "" : "btn-ghost"}" data-action="trade" data-dir="${dir}" data-good="${row.good}" ${q.ok ? "" : "disabled"} title="${escapeHtml(reason)}">
     ${coinIcon()}<span>${escapeHtml(label)}</span>
@@ -90,11 +98,16 @@ function renderTrader(state: GameState): string {
       ? `${DE.trade.leavingNow} · ${DE.trade.arrivesIn(time)}`
       : DE.trade.arrivesIn(time);
 
-  const rows = tradeRows(state)
+  const all = tradeRows(state);
+  const rows = all
     .map(
       (row) => `
       <tr class="${row.have >= row.cap ? "is-full" : ""}">
-        <th scope="row"><span class="good-cell">${goodIcon(row.good)}${escapeHtml(DE.goods[row.good])}</span></th>
+        <th scope="row"><span class="good-cell">${goodIcon(row.good)}<span class="good-cell-text">${escapeHtml(DE.goods[row.good])}${
+          row.usedBy.length
+            ? `<span class="trade-used small">${escapeHtml(DE.trade.usedBy(row.usedBy.map((t) => DE.buildings[t].name).join(", ")))}</span>`
+            : ""
+        }</span></span></th>
         <td class="num">${row.have}<span class="muted"> / ${row.cap}</span></td>
         <td class="num">${docked ? row.shipStock : "–"}</td>
         <td><div class="trade-actions">${tradeButton(row, "buy")}${tradeButton(row, "sell")}</div></td>
@@ -110,6 +123,7 @@ function renderTrader(state: GameState): string {
     ${renderOrder(state)}
     <h3 class="section-title">${DE.trade.goods}</h3>
     ${docked ? "" : `<p class="muted small">${DE.trade.notDocked}</p>`}
+    ${all.some((r) => r.usedBy.length > 0) ? `<p class="muted small">${DE.trade.keepForWorkshops}</p>` : ""}
     <div class="table-wrap">
       <table class="trade-table">
         <thead><tr><th scope="col">${DE.trade.colGood}</th><th scope="col">${DE.trade.colYours}</th><th scope="col">${DE.trade.colShip}</th><th scope="col" class="right">${DE.trade.colTrade}</th></tr></thead>
@@ -161,6 +175,7 @@ function renderTreasuryTab(state: GameState, econ: Economy): string {
     <p class="muted">${DE.book.treasuryIntro}</p>
     <div class="ledger">
       <div><span>${DE.book.income}</span><span class="num tone-good">${formatSigned(econ.taxIncomePerCycle)}</span></div>
+      ${econ.prosperityPerCycle ? `<div><span>${DE.economy.prosperityTitle}</span><span class="num tone-good">${formatSigned(econ.prosperityPerCycle)}</span></div>` : ""}
       <div><span>${DE.book.upkeep}</span><span class="num tone-bad">${formatSigned(-econ.upkeepPerCycle)}</span></div>
       <div class="ledger-total"><span>${DE.book.net}</span><span class="num ${econ.netPerCycle >= 0 ? "tone-good" : "tone-bad"}">${formatSigned(econ.netPerCycle)}</span></div>
     </div>
@@ -218,6 +233,7 @@ function renderBook(state: GameState, econ: Economy, tab: BookTab): string {
 // --- Menu ------------------------------------------------------------------------
 
 function renderMenu(ui: ModalUiState): string {
+  const music = ui.musicEnabled === true;
   const newIsland = ui.confirmNewIsland
     ? `<div class="confirm-box">
          <p>${DE.menu.newIslandQuestion}</p>
@@ -234,7 +250,9 @@ function renderMenu(ui: ModalUiState): string {
     <div class="menu-list">
       <button class="btn" data-action="open-modal" data-modal="atlas" data-tab="maps">${icon("compass")}<span>${ACCOUNT.maps}</span></button>
       ${ui.freeSeed === undefined ? "" : `<button class="btn" data-action="sail" data-seed="${ui.freeSeed}">${icon("ship")}<span>${ACCOUNT.resumeExtra}</span></button>`}
+      <button class="btn" data-action="open-modal" data-modal="economy">${icon("warehouse")}<span>${DE.menu.economy}</span></button>
       <button class="btn" data-action="open-modal" data-modal="account">${icon("people")}<span>${ACCOUNT.title}</span></button>
+      <button class="btn" data-action="toggle-music" aria-pressed="${music}">${icon(music ? "music" : "musicOff")}<span>${DE.menu.music(music)}</span></button>
       <button class="btn btn-teal" data-action="save-now">${icon("save")}<span>${DE.ui.saveNow}</span></button>
       <button class="btn" data-action="export-save">${icon("download")}<span>${DE.ui.exportSave}</span></button>
       <button class="btn" data-action="import-save">${icon("upload")}<span>${DE.ui.importSave}</span></button>
@@ -277,6 +295,8 @@ export function renderModal(state: GameState, econ: Economy, modal: Exclude<Moda
       return renderBook(state, econ, ui.bookTab);
     case "menu":
       return renderMenu(ui);
+    case "economy":
+      return shell("economy", "warehouse", DE.economy.title, renderEconomy(state, econ), "", "modal-economy");
     case "celebration":
       return renderCelebration(state, econ);
   }

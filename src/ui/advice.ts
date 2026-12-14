@@ -3,21 +3,26 @@
  * the current harbor goal's next step, house upgrade checklists, production
  * bottlenecks, build previews and trade quotes. Views format these with i18n.
  */
-import { BUILDING_DEFS, TIER_CONFIGS, TRADER_PRICES, ALL_GOODS, UPGRADE_SATISFACTION } from "../engine/buildings.ts";
 import {
-  HARBOR_STAGE_COUNT,
-  getHarborStage,
-  harborGoals,
-  harborOrder,
-  traderCountdown,
-} from "../engine/harbor.ts";
+  FESTIVAL_MIN_HOUSES,
+  BUILDING_DEFS,
+  TIER_CONFIGS,
+  TRADER_PRICES,
+  ALL_GOODS,
+  UPGRADE_SATISFACTION,
+} from "../engine/buildings.ts";
+import { HARBOR_STAGE_COUNT, getHarborStage, harborGoals, harborOrder, traderCountdown } from "../engine/harbor.ts";
 import {
+  DROUGHT_FARMS,
+  getStorageCapacity,
   canPlaceBuilding,
   computeEconomySummary,
   demolitionRefund,
   getBuildingAt,
   isCoveredBy,
   isCoveredByMarketOrKontor,
+  prosperityDetail,
+  prosperitySummary,
   woodcutterEfficiency,
 } from "../engine/simulation.ts";
 import { hasPickupRoute } from "../engine/townCare.ts";
@@ -38,7 +43,7 @@ export type ResourceKey = "gold" | GoodType;
 
 export type GoalAction =
   | { kind: "tool"; tool: BuildingType }
-  | { kind: "modal"; modal: "trader" | "harbor"; tab?: "goals" | "treasury" | "chronicle" }
+  | { kind: "modal"; modal: "trader" | "harbor" | "economy"; tab?: "goals" | "treasury" | "chronicle" }
   | { kind: "focus"; pos: GridPos; buildingId: number };
 
 export type AdviceCode =
@@ -49,6 +54,7 @@ export type AdviceCode =
   | "build_sheep_farm"
   | "build_weaver"
   | "build_chapel"
+  | "build_building"
   | "under_construction"
   | "unpause"
   | "need_fish"
@@ -59,6 +65,7 @@ export type AdviceCode =
   | "house_fill"
   | "raise_satisfaction"
   | "need_cloth"
+  | "need_good"
   | "need_wood"
   | "need_tools"
   | "upgrading"
@@ -68,6 +75,13 @@ export type AdviceCode =
   | "await_trader"
   | "order_done"
   | "resume_play"
+  | "first_batch"
+  | "tavern_homes"
+  | "guildhall_homes"
+  | "festival_houses"
+  | "prosperity_next"
+  | "prosperity_goods"
+  | "prosperity_flowing"
   | "sandbox";
 
 export interface Advice {
@@ -125,12 +139,28 @@ function focusOf(b: Building): GoalAction {
   return { kind: "focus", pos: { x: b.x, y: b.y }, buildingId: b.id };
 }
 
+/** Buildings with their own hand-written "build" advice; all others share `build_building`. */
+const NAMED_BUILD_ADVICE: Partial<Record<BuildingType, AdviceCode>> = {
+  woodcutter: "build_woodcutter",
+  fishery: "build_fishery",
+  house: "build_house",
+  market: "build_market",
+  sheep_farm: "build_sheep_farm",
+  weaver: "build_weaver",
+  chapel: "build_chapel",
+};
+
+export function buildAdvice(type: BuildingType): Advice {
+  const code = NAMED_BUILD_ADVICE[type];
+  return code
+    ? { code, action: { kind: "tool", tool: type } }
+    : { code: "build_building", params: { type }, action: { kind: "tool", tool: type } };
+}
+
 /** Explains why a set of buildings of one type is not yet working, if it is not. */
 function blockedChainStep(state: GameState, type: BuildingType): Advice | null {
   const list = ofType(state, type);
-  if (list.length === 0) {
-    return { code: `build_${type}` as AdviceCode, action: { kind: "tool", tool: type } };
-  }
+  if (list.length === 0) return buildAdvice(type);
   if (list.some(isWorking)) return null;
   const building = list.find((b) => !isDone(b));
   if (building) {
@@ -143,7 +173,8 @@ function blockedChainStep(state: GameState, type: BuildingType): Advice | null {
 
 // --- House upgrade checklist ---------------------------------------------------
 
-export type ChecklistKey = "residents" | "market" | "fish" | "cloth" | "chapel" | "satisfaction";
+/** A checklist line: a fixed requirement or a good that must be in stock. */
+export type ChecklistKey = "residents" | "market" | "chapel" | "satisfaction" | GoodType;
 
 export interface ChecklistItem {
   key: ChecklistKey;
@@ -180,13 +211,13 @@ export function houseUpgradeChecklist(state: GameState, house: Building): Upgrad
       current: house.residents,
       target: cfg.maxResidents,
     },
-    { key: "market", ok: isCoveredByMarketOrKontor(state, c.x, c.y) },
-    { key: "fish", ok: state.goods.fish > 0 },
   ];
-  if (tier === 2) {
-    items.push({ key: "cloth", ok: state.goods.cloth > 0 });
-    items.push({ key: "chapel", ok: isCoveredBy(state, c.x, c.y, "chapel") });
-  }
+  // The next tier asks for the needs of the current one plus whatever it adds.
+  const next = TIER_CONFIGS[(tier + 1) as CitizenTier];
+  if (cfg.needsMarket || next.needsMarket)
+    items.push({ key: "market", ok: isCoveredByMarketOrKontor(state, c.x, c.y) });
+  for (const good of cfg.needsGoods) items.push({ key: good, ok: (state.goods[good] ?? 0) > 0 });
+  if (cfg.needsChapel) items.push({ key: "chapel", ok: isCoveredBy(state, c.x, c.y, "chapel") });
   items.push({
     key: "satisfaction",
     ok: house.satisfaction >= UPGRADE_SATISFACTION[tier],
@@ -228,18 +259,15 @@ function serviceAdvice(state: GameState, house: Building, type: "market" | "chap
 
 function checklistAdvice(state: GameState, house: Building, list: UpgradeChecklist): Advice {
   // Missing supplies can prevent new residents from arriving in the first place.
-  const failing = list.items.find((i) => !i.ok && i.key !== "residents" && i.key !== "satisfaction")
-    ?? list.items.find((i) => !i.ok);
+  const failing =
+    list.items.find((i) => !i.ok && i.key !== "residents" && i.key !== "satisfaction") ?? list.items.find((i) => !i.ok);
   if (!failing) {
     const missing = list.materials.find((m) => m.have < m.need);
     if (missing && list.progress >= 0.95) {
       return {
         code: missing.good === "tools" ? "need_tools" : "need_wood",
         params: { missing: missing.need - missing.have },
-        action:
-          missing.good === "tools"
-            ? { kind: "modal", modal: "trader" }
-            : { kind: "tool", tool: "woodcutter" },
+        action: missing.good === "tools" ? { kind: "modal", modal: "trader" } : { kind: "tool", tool: "woodcutter" },
       };
     }
     return { code: "upgrading", params: { pct: Math.round(list.progress * 100) }, action: focusOf(house) };
@@ -253,11 +281,6 @@ function checklistAdvice(state: GameState, house: Building, list: UpgradeCheckli
       };
     case "market":
       return serviceAdvice(state, house, "market");
-    case "fish":
-      return { code: "need_fish", action: { kind: "tool", tool: "fishery" } };
-    case "cloth":
-      return blockedChainStep(state, "sheep_farm") ??
-        blockedChainStep(state, "weaver") ?? { code: "need_cloth", action: focusOf(house) };
     case "chapel":
       return serviceAdvice(state, house, "chapel");
     case "satisfaction":
@@ -266,7 +289,23 @@ function checklistAdvice(state: GameState, house: Building, list: UpgradeCheckli
         params: { current: failing.current ?? 0, target: failing.target ?? 0 },
         action: { kind: "modal", modal: "harbor", tab: "treasury" },
       };
+    default:
+      return goodAdvice(state, failing.key, house);
   }
+}
+
+/** Walks a good's production chain from the raw material forward and names the first gap. */
+function goodAdvice(state: GameState, good: GoodType, house?: Building): Advice {
+  if (good === "fish") {
+    return blockedChainStep(state, "fishery") ?? { code: "need_fish", action: { kind: "tool", tool: "fishery" } };
+  }
+  for (const type of productionChain(good)) {
+    const step = blockedChainStep(state, type);
+    if (step) return step;
+  }
+  if (good === "cloth")
+    return { code: "need_cloth", action: house ? focusOf(house) : { kind: "modal", modal: "economy" } };
+  return { code: "need_good", params: { good }, action: { kind: "modal", modal: "economy" } };
 }
 
 /** The house closest to its next upgrade: most checklist items met, then most progress. */
@@ -289,20 +328,35 @@ function mostPromisingHouse(state: GameState, tier: CitizenTier): Building | und
 
 // --- Goal guidance -------------------------------------------------------------
 
-const PRODUCER_OF: Partial<Record<GoodType, BuildingType>> = {
-  wood: "woodcutter",
-  fish: "fishery",
-  wool: "sheep_farm",
-  cloth: "weaver",
-};
+/** The buildable workshop that makes a good (the smithy for tools), if any. */
+export function producerOf(good: GoodType): BuildingType | undefined {
+  return (Object.keys(BUILDING_DEFS) as BuildingType[]).find(
+    (t) => BUILDING_DEFS[t].produces === good && BUILDING_DEFS[t].buildable,
+  );
+}
+
+/** Workshop types from raw material to the given good, e.g. cloth: sheep farm, weaver. */
+export function productionChain(good: GoodType): BuildingType[] {
+  const chain: BuildingType[] = [];
+  let current: GoodType | undefined = good;
+  while (current) {
+    const producer = producerOf(current);
+    if (!producer || chain.includes(producer)) break;
+    chain.unshift(producer);
+    current = BUILDING_DEFS[producer].consumes;
+  }
+  return chain;
+}
+
+/** Workshop types that use a good as their raw material. */
+export function consumersOf(good: GoodType): BuildingType[] {
+  return (Object.keys(BUILDING_DEFS) as BuildingType[]).filter((t) => BUILDING_DEFS[t].consumes === good);
+}
 
 function adviceForGoal(state: GameState, index: number): Advice {
   switch (index) {
     case 0:
-      return (
-        blockedChainStep(state, "woodcutter") ??
-        blockedChainStep(state, "fishery") ?? { code: "wait_residents" }
-      );
+      return blockedChainStep(state, "woodcutter") ?? blockedChainStep(state, "fishery") ?? { code: "wait_residents" };
     case 1: {
       const houses = ofType(state, "house");
       if (houses.length === 0) return { code: "build_house", action: { kind: "tool", tool: "house" } };
@@ -350,17 +404,90 @@ function adviceForGoal(state: GameState, index: number): Advice {
     case 4:
       return orderAdvice(state);
     default:
-      return { code: "sandbox", action: { kind: "modal", modal: "harbor", tab: "chronicle" } };
+      return prosperityAdvice(state);
   }
+}
+
+// --- Beyond the lighthouse: prosperity ---------------------------------------------
+
+export type ProsperityStepKey = "tools" | "bread" | "cider" | "tavern" | "guildhall";
+
+export interface ProsperityStep {
+  key: ProsperityStepKey;
+  done: boolean;
+  /** The building that completes this step next, when one is still missing or idle. */
+  tool: BuildingType;
+}
+
+/** Optional late-game ladder: make tools, bread and cider at home, then serve them. */
+export function prosperitySteps(state: GameState): ProsperityStep[] {
+  const p = prosperitySummary(state);
+  const s = state.stats;
+  return [
+    { key: "tools", done: (s.toolsProduced ?? 0) > 0, tool: "smithy" },
+    { key: "bread", done: (s.breadProduced ?? 0) > 0, tool: "bakery" },
+    { key: "cider", done: (s.ciderProduced ?? 0) > 0, tool: "cider_press" },
+    { key: "tavern", done: p.tavernHouses > 0, tool: "tavern" },
+    { key: "guildhall", done: p.guildhallHouses > 0, tool: "guildhall" },
+  ];
+}
+
+/** The first missing building of a prosperity step: e.g. a grain farm before the bakery. */
+function nextBuildFor(state: GameState, step: ProsperityStep): Advice {
+  if (step.key === "tavern" || step.key === "guildhall") {
+    return (
+      blockedChainStep(state, step.tool) ?? {
+        code: step.key === "tavern" ? "tavern_homes" : "guildhall_homes",
+        action: { kind: "tool", tool: "house" },
+      }
+    );
+  }
+  const good = BUILDING_DEFS[step.tool].produces;
+  if (good) {
+    for (const type of productionChain(good)) {
+      const blocked = blockedChainStep(state, type);
+      if (blocked) return blocked;
+    }
+  }
+  const workshop = ofType(state, step.tool).find(isWorking);
+  return {
+    code: "first_batch",
+    params: { type: step.tool },
+    action: workshop ? focusOf(workshop) : { kind: "modal", modal: "economy" },
+  };
+}
+
+/** Guidance once the lighthouse burns: the next prosperity building, then keeping bread and cider in stock. */
+export function prosperityAdvice(state: GameState): Advice {
+  const next = prosperitySteps(state).find((s) => !s.done);
+  if (next) {
+    const step = nextBuildFor(state, next);
+    // A missing building is framed as the next prosperity step; anything else keeps its own advice.
+    if (step.code.startsWith("build_") && step.action?.kind === "tool") {
+      return { code: "prosperity_next", params: { type: step.action.tool }, action: step.action };
+    }
+    return step;
+  }
+  const { bonus, servedHouses } = prosperityDetail(state);
+  if (!state.stats.festivals && servedHouses < FESTIVAL_MIN_HOUSES && state.goods.bread && state.goods.cider) {
+    return {
+      code: "festival_houses",
+      params: { count: servedHouses, target: FESTIVAL_MIN_HOUSES },
+      action: { kind: "tool", tool: "house" },
+    };
+  }
+  if (bonus <= 0) return { code: "prosperity_goods", action: { kind: "modal", modal: "economy" } };
+  return { code: "prosperity_flowing", params: { bonus }, action: { kind: "modal", modal: "economy" } };
 }
 
 function orderAdvice(state: GameState): Advice {
   const order = harborOrder(state);
   const docked = state.trader.phase === "docked";
   if (docked && order.fulfilled) return { code: "order_done" };
-  const have = state.goods[order.good];
+  const have = state.goods[order.good] ?? 0;
   if (have < order.amount) {
-    const producer = PRODUCER_OF[order.good];
+    const chain = productionChain(order.good);
+    const producer = chain.find((t) => ofType(state, t).length === 0) ?? chain[chain.length - 1];
     return {
       code: "gather_order",
       params: { good: order.good, missing: order.amount - have },
@@ -428,7 +555,7 @@ export function productionStatus(state: GameState, b: Building): ProductionStatu
   if (b.onFire) return "on_fire";
   if (b.paused) return "paused";
   if (!def.produces) return "working";
-  const cap = computeEconomySummary(state).storageCapacity;
+  const cap = getStorageCapacity(state);
   if (b.outputBuffer >= (def.maxOutputBuffer ?? 4)) {
     if (state.goods[def.produces] >= cap) return "storage_full";
     return hasPickupRoute(state, b) ? "awaiting_pickup" : "unreachable";
@@ -437,7 +564,7 @@ export function productionStatus(state: GameState, b: Building): ProductionStatu
     return state.goods[def.consumes] <= 0 ? "no_input_stock" : "awaiting_input";
   }
   if (b.type === "woodcutter" && woodcutterEfficiency(state, b.x, b.y) < 0.6) return "few_trees";
-  if (b.type === "sheep_farm" && state.droughtTicksRemaining > 0) return "drought";
+  if (DROUGHT_FARMS.has(b.type) && state.droughtTicksRemaining > 0) return "drought";
   return "working";
 }
 
@@ -474,9 +601,7 @@ export function houseCoverage(
     if (Math.hypot(c.x - center.x, c.y - center.y) > radius) continue;
     count += 1;
     const already =
-      provider === "market"
-        ? isCoveredByMarketOrKontor(state, c.x, c.y)
-        : isCoveredBy(state, c.x, c.y, provider);
+      provider === "market" ? isCoveredByMarketOrKontor(state, c.x, c.y) : isCoveredBy(state, c.x, c.y, provider);
     if (!already) fresh += 1;
   }
   return { count, fresh };
@@ -501,12 +626,16 @@ export type PreviewNoteCode =
   | "market_storage"
   | "drought_now"
   | "weaver_needs_wool"
+  | "needs_input"
+  | "prosperity_goods"
   | "road_speed";
 
 export interface PreviewNote {
   code: PreviewNoteCode;
   tone: "good" | "neutral" | "warn";
   params?: Record<string, number>;
+  /** The good a note is about (raw material of a workshop). */
+  good?: GoodType;
 }
 
 export interface BuildPreview {
@@ -561,7 +690,9 @@ export function buildPreview(state: GameState, type: BuildingType, pos: GridPos)
     case "market":
     case "chapel":
     case "fire_station":
-    case "healer": {
+    case "healer":
+    case "tavern":
+    case "guildhall": {
       const radius = def.serviceRadius ?? 0;
       const cov = houseCoverage(state, center, radius, type);
       notes.push({
@@ -572,19 +703,28 @@ export function buildPreview(state: GameState, type: BuildingType, pos: GridPos)
       if (type === "market") {
         notes.push({ code: "market_storage", tone: "neutral", params: { bonus: def.storageBonus ?? 0 } });
       }
+      if (type === "tavern" || type === "guildhall") {
+        const p = prosperitySummary(state);
+        notes.push({ code: "prosperity_goods", tone: p.bread && p.cider ? "good" : "neutral" });
+      }
       break;
     }
-    case "sheep_farm":
-      if (state.droughtTicksRemaining > 0) notes.push({ code: "drought_now", tone: "warn" });
-      break;
-    case "weaver":
-      if (ofType(state, "sheep_farm").length === 0) notes.push({ code: "weaver_needs_wool", tone: "warn" });
-      break;
     case "road":
       notes.push({ code: "road_speed", tone: "neutral" });
       break;
     default:
       break;
+  }
+  if (DROUGHT_FARMS.has(type) && state.droughtTicksRemaining > 0) notes.push({ code: "drought_now", tone: "warn" });
+  if (def.consumes) {
+    const supplier = producerOf(def.consumes);
+    if (supplier && ofType(state, supplier).length === 0) {
+      notes.push(
+        type === "weaver"
+          ? { code: "weaver_needs_wool", tone: "warn" }
+          : { code: "needs_input", tone: "warn", good: def.consumes },
+      );
+    }
   }
 
   return {
@@ -638,16 +778,21 @@ export interface TradeRow {
   shipStock: number;
   buy: TradeQuote;
   sell: TradeQuote;
+  /** Workshop types on this island that consume the good; selling it can stall them. */
+  usedBy: BuildingType[];
 }
 
 /** Quotes exactly what one press of a trade button would do (mirrors tradeWithMerchant). */
 export function tradeRows(state: GameState): TradeRow[] {
   const docked = state.trader.phase === "docked";
   const cap = computeEconomySummary(state).storageCapacity;
-  return ALL_GOODS.map((good) => {
+  const built = new Set(state.buildings.map((b) => b.type));
+  return ALL_GOODS.filter((good) => TRADER_PRICES[good] !== undefined).map((good) => {
     const price = TRADER_PRICES[good];
-    const have = state.goods[good];
-    const shipStock = state.trader.stock[good];
+    // Older saves may lack the newer goods until they are migrated; treat them as empty.
+    const have = state.goods[good] ?? 0;
+    const shipStock = state.trader.stock[good] ?? 0;
+    const usedBy = consumersOf(good).filter((t) => built.has(t));
 
     const room = Math.max(0, Math.min(TRADE_STEP, shipStock, cap - have));
     let buy: TradeQuote = { qty: room, amount: room * price.buy, ok: true };
@@ -660,6 +805,6 @@ export function tradeRows(state: GameState): TradeRow[] {
     if (!docked) sell = { ...sell, ok: false, reason: "trader_away" };
     else if (have < TRADE_STEP) sell = { ...sell, ok: false, reason: "not_enough_goods" };
 
-    return { good, have, cap, shipStock, buy, sell };
+    return { good, have, cap, shipStock, buy, sell, usedBy };
   });
 }

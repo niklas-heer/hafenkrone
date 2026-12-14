@@ -29,7 +29,7 @@ export interface Achievement {
 }
 
 /**
- * Lighting the first lighthouse earns 210 XP, enough for Wald and Riff; a second
+ * The original harbor journey earns 210 XP, enough for Wald and Riff. A second
  * lighthouse (Fleet) passes 240 and opens Krone.
  */
 export const ACHIEVEMENTS: readonly Achievement[] = [
@@ -45,6 +45,10 @@ export const ACHIEVEMENTS: readonly Achievement[] = [
   { id: "carriers", xp: 40, target: 250 },
   { id: "fleet", xp: 70, target: 2 },
   { id: "crown", xp: 100, target: 5 },
+  { id: "baker", xp: 35, target: 12 },
+  { id: "forge", xp: 35, target: 10 },
+  { id: "vintage", xp: 35, target: 12 },
+  { id: "guild", xp: 60, target: 1 },
 ];
 
 /** XP thresholds of the five ranks, lowest first. */
@@ -112,6 +116,14 @@ function rawValue(id: string, progress: Progress, state: GameState): number {
       return getHarborStage(state);
     case "carriers":
       return stats.deliveriesCompleted;
+    case "baker":
+      return stats.breadProduced ?? 0;
+    case "forge":
+      return stats.toolsProduced ?? 0;
+    case "vintage":
+      return stats.ciderProduced ?? 0;
+    case "guild":
+      return isWorking(state,"guildhall") && isWorking(state,"tavern") && stats.peakPopulation>=75 ? 1 : 0;
     case "fleet":
     case "crown":
       return litIslands(progress, state).length;

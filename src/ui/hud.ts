@@ -4,6 +4,8 @@
  * HUD, updates wait, so a button is never replaced between press and release.
  * Scroll positions and keyboard focus survive every patch.
  */
+import type { RoadPlan } from "../engine/roads.ts";
+import { renderSurvey } from "./planning.ts";
 import type { AccountView } from "../account/profile.ts";
 import { ISLANDS, type Progress } from "../engine/voyages.ts";
 import { renderAccount, renderCompass, type AccountAction, type Confirmation } from "./account.ts";
@@ -14,7 +16,8 @@ import { TRADE_STEP } from "./advice.ts";
 import { renderInspector } from "./inspector.ts";
 import { renderModal, type BookTab, type ModalKind, type ModalUiState } from "./modals.ts";
 import {
-  renderBuildDock,
+  industryTool,
+  updateBuildDock,
   renderCameraControls,
   renderGoalCard,
   renderNotices,
@@ -35,6 +38,9 @@ export interface HudCallbacks {
   onConfirmPlacement: () => void;
   onCancelPlacement: () => void;
   onSetSpeed: (speed: 0 | 1 | 2 | 3) => void;
+  onToggleMusic: () => void;
+  onMapToggle: () => void;
+  onSuggest: () => void;
   onToggleSound: () => void;
   onOpenModal: (modal: ModalKind) => void;
   onFocusNotice: (noticeId: number) => void;
@@ -71,6 +77,9 @@ export interface HudViewState {
   /** True right after a successful placement while the tool stays selected. */
   justBuilt: boolean;
   soundEnabled: boolean;
+  showSites: boolean;
+  roadPlan: RoadPlan | null;
+  musicEnabled: boolean;
   activeModal: ModalKind;
   toast: { text: string; tone: ToastTone; medal?: string } | null;
 }
@@ -114,6 +123,7 @@ export class HudController {
   private pendingView: HudViewState | null = null;
   private lastView: HudViewState | null = null;
 
+  private industry = false;
   private goalCollapsed =
     readFlag(GOAL_COLLAPSED_KEY) ?? window.matchMedia("(max-width: 580px), (max-height: 580px)").matches;
   private expandedDuringPlacement = false;
@@ -217,12 +227,21 @@ export class HudController {
     const selected =
       view.selectedBuildingId !== null ? state.buildings.find((b) => b.id === view.selectedBuildingId) : undefined;
     const ui: ModalUiState = {
+      musicEnabled: view.musicEnabled,
       bookTab: this.bookTab,
       confirmNewIsland: this.confirmNewIsland,
       freeSeed: view.visited.find((seed) => seed !== state.seed && !ISLANDS.some((i) => i.seed === seed)),
     };
 
-    this.patch("compass", view.selectedTool || selected ? "" : renderCompass(state.seed, view.progress, view.account));
+    const tool = view.selectedTool;
+    this.patch(
+      "compass",
+      tool && tool !== "demolish" && tool !== "road"
+        ? renderSurvey(state, tool, view.previewPos, view.showSites)
+        : tool || selected
+          ? ""
+          : renderCompass(state.seed, view.progress, view.account),
+    );
     this.patch("top", renderTopBar(state, econ, view.soundEnabled));
     const showToast =
       !view.activeModal ||
@@ -235,13 +254,21 @@ export class HudController {
     this.patch("camera", renderCameraControls());
     this.patch(
       "place",
-      renderPlacementBar(state, view.selectedTool, view.previewPos, view.demolishTargetId, view.justBuilt),
+      renderPlacementBar(
+        state,
+        view.selectedTool,
+        view.previewPos,
+        view.demolishTargetId,
+        view.justBuilt,
+        view.roadPlan,
+      ),
     );
     this.patch(
       "inspector",
       selected && !view.selectedTool ? renderInspector(state, selected, this.confirmDemolishId === selected.id) : "",
     );
-    this.patch("dock", renderBuildDock(state, view.selectedTool));
+    if (tool && tool !== "demolish" && tool !== "road") this.industry = industryTool(tool);
+    updateBuildDock(this.regions.get("dock")!, state, tool, this.industry);
 
     let modal = "";
     if (view.activeModal === "atlas") modal = renderAtlas(state, view.progress, this.atlasTab, view.visited);
@@ -311,6 +338,20 @@ export class HudController {
       case "speed":
         this.cb.onSetSpeed(Number(d.speed) as 0 | 1 | 2 | 3);
         return;
+      case "toggle-music":
+        this.cb.onToggleMusic();
+        return;
+      case "map-toggle":
+        this.cb.onMapToggle();
+        return;
+      case "suggest":
+        this.cb.onSuggest();
+        return;
+      case "dock-page":
+        this.industry = d.page === "craft";
+        if (this.lastView?.selectedTool) this.cb.onSelectTool(this.lastView.selectedTool, true);
+        this.repaint();
+        return;
       case "toggle-sound":
         this.cb.onToggleSound();
         return;
@@ -344,7 +385,9 @@ export class HudController {
         if (d.tab === "goals" || d.tab === "treasury" || d.tab === "chronicle") this.bookTab = d.tab;
         else if (m === "harbor") this.bookTab = "goals";
         this.cb.onOpenModal(
-          m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account" ? m : null,
+          m === "economy" || m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account"
+            ? m
+            : null,
         );
         return;
       }

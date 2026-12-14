@@ -1,5 +1,10 @@
 import { parseName } from "./account/rules.ts";
 import "./styles/main.css";
+import "./styles/planning.css";
+import "./styles/economy.css";
+import { buildRoad, planRoad, roadAccess, type RoadPlan } from "./engine/roads.ts";
+import { surveySites } from "./engine/sites.ts";
+import { PLAN } from "./i18n/planning.ts";
 import "./styles/atlas.css";
 import "./styles/account.css";
 import { activeTown, canVisit, decodeArchive, encodeArchive, selectTown } from "./account/archive.ts";
@@ -51,6 +56,8 @@ let selectedTool: Tool | null = null;
 let previewPos: GridPos | null = null;
 let demolishTargetId: number | null = null;
 let justBuilt = false;
+let roadPlan: RoadPlan | null = null;
+let showSites = true;
 let selectedBuildingId: number | null = null;
 let activeModal: ModalKind = null;
 let toast: { text: string; tone: ToastTone; medal?: string } | null = null;
@@ -150,6 +157,7 @@ function findBuilding(id: number | null): Building | undefined {
 // --- Commands -----------------------------------------------------------------------
 
 function clearPlacement(): void {
+  roadPlan = null;
   previewPos = null;
   demolishTargetId = null;
   justBuilt = false;
@@ -180,7 +188,19 @@ function togglePause(): void {
 
 function confirmPlacement(): void {
   if (!selectedTool || !previewPos) return;
-  if (selectedTool === "demolish") {
+  if (selectedTool === "road") {
+    if (!roadPlan) return;
+    if (!buildRoad(state, roadPlan)) {
+      showToast(state.gold < roadPlan.gold ? PLAN.funds : PLAN.blocked, "error");
+      return;
+    }
+    // A longer lane gets a short cascade of cobbles, capped at four impacts.
+    const impacts = Math.min(4, Math.ceil(roadPlan.fresh.length / 3));
+    for (let i = 0; i < impacts; i++) sound.playRoad();
+    clearPlacement();
+    justBuilt = true;
+    persist();
+  } else if (selectedTool === "demolish") {
     const target = findBuilding(demolishTargetId);
     if (!target || target.type === "kontor") return;
     const res = demolishBuilding(state, target.x, target.y);
@@ -288,9 +308,27 @@ const hud = new HudController(hudRoot, {
   onSail(seed) {
     if (!canVisit(profile.archive, seed) || state.seed === seed) return;
     const town = profile.archive.towns.find((s) => s.seed === seed) ?? createInitialState(seed);
-    sound.playUpgrade();
+    sound.playSail();
     startNewState(town, ACCOUNT.sail(ISLANDS.some((i) => i.seed === seed) ? islandName(seed) : ACCOUNT.extra));
     void profile.sync();
+  },
+  onToggleMusic() {
+    sound.toggleMusic();
+    refreshHud(true);
+  },
+  onMapToggle() {
+    showSites = !showSites;
+    refreshHud(true);
+  },
+  onSuggest() {
+    if (!selectedTool || selectedTool === "demolish" || selectedTool === "road") return;
+    const site = surveySites(state, selectedTool).best;
+    if (!site) return;
+    previewPos = { x: site.x, y: site.y };
+    const off = (BUILDING_DEFS[selectedTool].footprint - 1) / 2;
+    centerOnGrid({ x: site.x + off, y: site.y + off }, true);
+    sound.playTap();
+    refreshHud(true);
   },
   onSelectTool(tool, toggle) {
     sound.playTap();
@@ -448,6 +486,7 @@ const hud = new HudController(hudRoot, {
 });
 
 function refreshHud(force = false): void {
+  sound.setMusicIntensity(Math.min(1, state.stats.peakPopulation / 130));
   hud.render(
     {
       state,
@@ -460,6 +499,9 @@ function refreshHud(force = false): void {
       demolishTargetId,
       justBuilt,
       soundEnabled: sound.enabled,
+      musicEnabled: sound.musicEnabled,
+      showSites,
+      roadPlan,
       activeModal,
       toast,
     },
@@ -509,6 +551,21 @@ function handleMapTap(clientX: number, clientY: number): void {
     return;
   }
 
+  if (selectedTool === "road") {
+    const grid = gridAt(p);
+    const building = pickBuilding(p);
+    const point = building && building.type !== "road" ? { x: building.x, y: building.y } : grid;
+    if (!roadPlan && !roadAccess(state, point).length) {
+      showToast(PLAN.badStart, "error");
+      return;
+    }
+    roadPlan = roadPlan ? planRoad(state, roadPlan.from, point) : planRoad(state, point, null);
+    previewPos = point;
+    justBuilt = false;
+    sound.playTap();
+    refreshHud(true);
+    return;
+  }
   if (selectedTool) {
     const def = BUILDING_DEFS[selectedTool];
     const grid = gridAt(p);
@@ -535,7 +592,7 @@ function handleMapTap(clientX: number, clientY: number): void {
 
   const b = modelHit ?? getBuildingAt(state, grid.x, grid.y);
   if (b) {
-    sound.playTap();
+    sound.playSelect(b.type);
     selectedBuildingId = selectedBuildingId === b.id ? null : b.id;
   } else {
     selectedBuildingId = null;
@@ -833,7 +890,13 @@ function processNewNotices(): void {
     refreshHud(true);
     return;
   }
+  if (fresh.some((n) => n.code === "trader_arrived")) sound.playShip();
   const latest = fresh[0]!;
+  if (latest.code === "trader_arrived") return;
+  if (latest.code === "festival") {
+    sound.playUpgrade();
+    return;
+  }
   if (latest.code.startsWith("harbor_") || latest.code === "upgrade_settlers" || latest.code === "upgrade_citizens") {
     sound.playUpgrade();
   } else {
@@ -900,7 +963,7 @@ function loop(nowMs: number): void {
     persist();
   }
 
-  renderer.render(state, camera, { selectedTool, previewPos, selectedBuildingId }, nowMs);
+  renderer.render(state, camera, { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites }, nowMs);
 
   refreshHud();
   requestAnimationFrame(loop);

@@ -9,10 +9,40 @@ import {
   woodcutterEfficiency,
 } from "../engine/simulation.ts";
 import type { BuildingType, GridPos } from "../engine/types.ts";
+import { surveySites } from "../engine/sites.ts";
+import { ISLANDS } from "../engine/voyages.ts";
+import { formatNotice } from "../i18n/de.ts";
 import { currentGoal } from "./advice.ts";
 import { formatAdvice } from "./format.ts";
 
 describe("Hafenbuch guidance", () => {
+  it.each(ISLANDS)("keeps delivery lanes open all the way to a festival on $id", ({ seed }) => {
+    const state = createInitialState(seed);
+    // Always use 'Platz zeigen'. Don't build duplicate suppliers while a cart is on its way.
+    while (state.tick < 5000 && !state.stats.festivals) {
+      if (state.tick % 16 === 0) {
+        const { advice } = currentGoal(state);
+        const action = advice.action;
+        if (action?.kind === "tool") {
+          const type = action.tool;
+          if (type === "house" || !state.buildings.some((b) => b.type === type)) {
+            const spot = surveySites(state, type).best;
+            if (spot) placeBuilding(state, type, spot.x, spot.y);
+          }
+        }
+        if (advice.code === "deliver_order") fulfillHarborOrder(state);
+      }
+      stepSimulation(state);
+    }
+    expect(getHarborStage(state)).toBe(5);
+    expect(state.stats.toolsProduced).toBeGreaterThan(0);
+    expect(state.stats.breadProduced).toBeGreaterThan(0);
+    expect(state.stats.ciderProduced).toBeGreaterThan(0);
+    expect(state.stats.festivals, formatAdvice(currentGoal(state).advice)).toBe(1);
+    const notice = state.notices.find((n) => n.code === "festival")!;
+    expect(formatNotice(notice.code, notice.params)).toContain("50 Taler");
+  });
+
   it.each([1492, 0, 15, 38, 40, 42])("guides a new player to the lighthouse on island %i", (seed) => {
     const state = createInitialState(seed);
     const port = getKontor(state)!;
@@ -44,6 +74,9 @@ describe("Hafenbuch guidance", () => {
 
     expect(getHarborStage(state), formatAdvice(currentGoal(state).advice)).toBe(5);
     expect(counts.get("chapel")).toBe(1);
-    expect(currentGoal(state).advice.code).toBe("sandbox");
+    // Past the lighthouse the card keeps going: the first prosperity building to raise.
+    const next = currentGoal(state).advice;
+    expect(next.code).toBe("prosperity_next");
+    expect(next.action).toEqual({ kind: "tool", tool: "iron_mine" });
   });
 });

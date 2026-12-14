@@ -1,0 +1,175 @@
+.stock-button {
+  color: var(--brass-300);
+  background: #ffffff0b;
+  border-radius: 9px;
+}
+.dock-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 3px;
+  align-self: stretch;
+}
+.dock-tabs button {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 3px;
+  min-height: 44px;
+  min-width: 70px;
+  flex: 1;
+  background: #ffffff0b;
+  border-radius: 9px;
+  border: 1px solid #fff2;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 650;
+}
+.dock-tabs button[aria-pressed="true"] {
+  color: var(--ink);
+  background: linear-gradient(var(--brass-300), var(--brass-400));
+}
+.dock-tabs button:hover {
+  border-color: var(--brass-300);
+}
+.site-survey {
+  width: min(312px, 100%);
+  pointer-events: auto;
+  padding: 12px;
+  display: grid;
+  gap: 7px;
+  font-size: 14px;
+}
+.site-survey strong {
+  font-family: var(--font-display);
+  font-size: 18px;
+}
+.site-tip {
+  color: var(--ink-soft);
+}
+.grade-key {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 10px;
+  font-weight: 600;
+}
+.site-survey span::before {
+  display: inline-block;
+  text-align: center;
+  font: bold 13px/15px var(--font-ui);
+  color: white;
+  width: 15px;
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+.grade-prime::before {
+  content: "○";
+  background: #087855;
+  border-radius: 50%;
+}
+.grade-fair::before {
+  content: "◆";
+  background: #936b0b;
+  border-radius: 3px;
+}
+.grade-poor::before {
+  content: "▲";
+  background: #b5411f;
+  border-radius: 3px;
+}
+.grade-blocked::before {
+  content: "×";
+  background: #514751;
+  border-radius: 3px;
+}
+.site-controls {
+  display: flex;
+  gap: 6px;
+}
+.site-controls .btn {
+  flex: 1 1 auto;
+  font-size: 13px;
+  padding: 5px 8px;
+}
+/* Keep gold on its own line. Wood and tools stay together, even for the guildhall. */
+.dock-cost .cost-chip {
+  padding-inline: 0;
+}
+.dock-cost .cost-chip:first-child {
+  flex-basis: 100%;
+  justify-content: center;
+}
+@media (min-width: 960px) and (max-width: 1110px) {
+  .bar-resources .res {
+    padding-inline: 3px;
+    gap: 3px;
+  }
+  .bar-controls .ctl-trader {
+    padding-inline: 5px;
+  }
+  .bar-resources, .bar-controls {
+    gap: 2px;
+  }
+}
+@media (min-width: 970px) and (max-width: 1160px) {
+  .dock .dock-item {
+    width: calc((100vw - 194px - var(--safe-left) - var(--safe-right)) / 11);
+    padding-inline: 1px;
+  }
+  .dock .dock-name {
+    font-size: 12px;
+  }
+  .dock .dock-cost {
+    gap: 2px;
+  }
+}
+@media (max-width: 760px), (max-height: 650px) {
+  .site-survey {
+    width: min(273px, 100%);
+    padding: 7px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .site-survey strong {
+    font-size: 15px;
+  }
+  .site-controls .btn {
+    padding: 3px;
+    font-size: 12px;
+  }
+  .dock-tabs button {
+    min-width: 58px;
+    font-size: 11px;
+  }
+}
+@media (max-height: 580px) {
+  .site-tip,
+  .site-survey strong,
+  .dock-tabs .icon {
+    display: none;
+  }
+  .dock-tabs {
+    flex-direction: row;
+  }
+}
+@media (max-width: 580px) {
+  .site-survey .site-tip {
+    display: none;
+  }
+  .site-survey {
+    width: 228px;
+  }
+  .grade-key {
+    gap: 2px;
+  }
+  .site-controls .btn .icon {
+    display: none;
+  }
+  .bar-resources .stock-button {
+    min-width: 44px;
+  }
+}
+.dock .dock-item[hidden] {
+  display: none;
+}

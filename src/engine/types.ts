@@ -1,6 +1,17 @@
 export type TerrainType = "deep_water" | "shallow_water" | "sand" | "grass" | "forest";
 
-export type GoodType = "wood" | "tools" | "fish" | "wool" | "cloth";
+export type GoodType =
+  | "wood"
+  | "tools"
+  | "fish"
+  | "wool"
+  | "cloth"
+  | "grain"
+  | "flour"
+  | "bread"
+  | "ore"
+  | "apples"
+  | "cider";
 
 export type BuildingType =
   | "kontor"
@@ -9,10 +20,19 @@ export type BuildingType =
   | "fishery"
   | "sheep_farm"
   | "weaver"
+  | "grain_farm"
+  | "windmill"
+  | "bakery"
+  | "iron_mine"
+  | "smithy"
+  | "orchard"
+  | "cider_press"
   | "market"
   | "chapel"
   | "fire_station"
   | "healer"
+  | "tavern"
+  | "guildhall"
   | "house";
 
 export type CitizenTier = 1 | 2 | 3;
@@ -66,6 +86,8 @@ export interface BuildingDef {
   maxOutputBuffer?: number;
   storageBonus?: number;
   maxCarts?: number;
+  /** Workshop keeps its own carrier that hauls full loads to the nearest Kontor or market. */
+  ownCart?: boolean;
   requiresCoast?: boolean;
   flammable: boolean;
   buildable: boolean;
@@ -152,6 +174,9 @@ export interface AdvisorNotice {
 export interface EconomySummary {
   taxIncomePerCycle: number;
   upkeepPerCycle: number;
+  /** Optional Tavern/Gildehaus bonus for serving bread and cider (see `prosperitySummary`). */
+  prosperityPerCycle: number;
+  /** Tax plus prosperity bonus minus upkeep: what the treasury gains each tax cycle. */
   netPerCycle: number;
   populationByTier: Record<CitizenTier, number>;
   totalPopulation: number;
@@ -189,5 +214,11 @@ export interface GameState {
     harborStage?: number;
     /** Merchant contracts fulfilled (absent in older saves). */
     contractsCompleted?: number;
+    /** Cumulative local production (absent until the first unit is made). */
+    breadProduced?: number;
+    toolsProduced?: number;
+    ciderProduced?: number;
+    /** Town festivals held with bread and cider (absent until the first one). */
+    festivals?: number;
   };
 }

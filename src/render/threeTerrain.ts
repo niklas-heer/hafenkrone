@@ -420,8 +420,8 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
   group.add(seabedMesh);
 
   // Subdivided terrain plane covering [0..mw] x [0..mh] in XZ
-  const segX = mw * 2;
-  const segZ = mh * 2;
+  const segX = mw * 3;
+  const segZ = mh * 3;
   const geo = new THREE.PlaneGeometry(mw, mh, segX, segZ);
   geo.rotateX(-Math.PI / 2);
   geo.translate(centerX, 0, centerZ);
@@ -488,7 +488,29 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
 
+  // A seamless field of fine strokes breaks up the large flat meadow patches.
+  // Keep the modulation subtle on pale sand and allow mipmaps to soften it at a distance.
+  const side=256;
+  const pixels=new Uint8Array(side*side*4);
+  for(let i=0;i<side*side;i++){
+    const x=i%side,z=Math.floor(i/side);
+    const dab=hash2D(x>>1,z,seed);
+    const fleck=hash2D(x,z,seed+7);
+    const hue=0.6*dab+0.4*fleck;
+    pixels[i*4]=Math.min(255,178+72*hue+24*dab);
+    pixels[i*4+1]=Math.min(255,181+86*hue);
+    pixels[i*4+2]=Math.min(255,170+96*hue);
+    pixels[i*4+3]=255;
+  }
+  const grain=new THREE.DataTexture(pixels,side,side);
+  grain.wrapS=grain.wrapT=THREE.RepeatWrapping;
+  grain.repeat.set(mw/9,mh/9);
+  grain.generateMipmaps=true;
+  grain.minFilter=THREE.LinearMipmapLinearFilter;
+  grain.magFilter=THREE.LinearFilter;
+  grain.needsUpdate=true;
   const terrainMat = new THREE.MeshStandardMaterial({
+    map:grain,
     vertexColors: true,
     roughness: 0.94,
     metalness: 0.0,
@@ -588,7 +610,7 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
   const waterMat = new THREE.MeshStandardMaterial({
     map: waterTexture,
     vertexColors: true,
-    roughness: 0.22,
+    roughness: 0.32,
     metalness: 0.14,
     transparent: true,
     opacity: 0.88,

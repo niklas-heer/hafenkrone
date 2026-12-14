@@ -444,11 +444,15 @@ describe("ThreeIslandRenderer picking, overlays, harborStage beacon, smoothing, 
     renderer.render(stateA, cam, emptyOverlay, 1060); // 60ms elapsed
     renderer.render(stateA, cam, emptyOverlay, 1125); // 125ms elapsed -> halfway through 250ms tick!
 
-    const carrierGroup = (renderer as unknown as { carrierGroup: THREE.Group }).carrierGroup;
-    const cartMesh = carrierGroup.children[0]!;
-    // Should be smoothly between y-1 and y-2, NOT snapped immediately to y-2
-    expect(cartMesh.position.z).toBeLessThan(kontorA.y - 1.1);
-    expect(cartMesh.position.z).toBeGreaterThan(kontorA.y - 1.9);
+    const fleet = (renderer as unknown as { fleet: {group:THREE.Group} }).fleet;
+    const bed = fleet.group.children[0] as THREE.InstancedMesh;
+    const transform = new THREE.Matrix4();
+    bed.getMatrixAt(0, transform);
+    const z=new THREE.Vector3().setFromMatrixPosition(transform).z;
+    expect(bed.count).toBe(1);
+    // Allow for the cart bed offset as it turns halfway through a tick.
+    expect(z).toBeLessThan(kontorA.y - 1.1);
+    expect(z).toBeGreaterThan(kontorA.y - 1.9);
 
     // Switch to a brand-new island with a different seed where Kontor id=1 sits elsewhere
     let stateB = createInitialState(7777);
