@@ -505,7 +505,7 @@ export const DE = {
 
   menu: {
     title: "Menü",
-    newIslandQuestion: "Wirklich eine neue Insel beginnen? Der aktuelle Spielstand wird ersetzt.",
+    newIslandQuestion: "Eine freie Insel beginnen? Sie ersetzt nur die bisherige freie Insel. Die fünf Inseln im Atlas bleiben erhalten.",
     newIslandConfirm: "Ja, neue Insel",
     controls: "Steuerung",
     guide: [

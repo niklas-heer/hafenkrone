@@ -4,6 +4,10 @@
  * HUD, updates wait, so a button is never replaced between press and release.
  * Scroll positions and keyboard focus survive every patch.
  */
+import type { AccountView } from "../account/profile.ts";
+import { ISLANDS, type Progress } from "../engine/voyages.ts";
+import { renderAccount, renderCompass, type AccountAction, type Confirmation } from "./account.ts";
+import { renderAtlas } from "./atlas.ts";
 import { computeEconomySummary } from "../engine/simulation.ts";
 import type { GameState, GoodType, GridPos, TaxLevel } from "../engine/types.ts";
 import { TRADE_STEP } from "./advice.ts";
@@ -50,10 +54,15 @@ export interface HudCallbacks {
   onExportSave: () => void;
   onImportSave: (json: string) => void;
   onNewIsland: () => void;
+  onSail: (seed: number) => void;
+  onAccount: (command: AccountAction, name: string) => void;
 }
 
 export interface HudViewState {
   state: GameState;
+  progress: Progress;
+  visited: number[];
+  account: AccountView;
   selectedTool: Tool | null;
   previewPos: GridPos | null;
   selectedBuildingId: number | null;
@@ -63,15 +72,16 @@ export interface HudViewState {
   justBuilt: boolean;
   soundEnabled: boolean;
   activeModal: ModalKind;
-  toast: { text: string; tone: ToastTone } | null;
+  toast: { text: string; tone: ToastTone; medal?: string } | null;
 }
 
-type RegionKey = "top" | "toast" | "goal" | "notices" | "camera" | "place" | "inspector" | "dock" | "modal";
+type RegionKey = "compass" | "top" | "toast" | "goal" | "notices" | "camera" | "place" | "inspector" | "dock" | "modal";
 
 const REGION_LAYOUT = `
   <header class="hud-top" data-region="top"></header>
   <div class="hud-toast" data-region="toast"></div>
   <aside class="hud-left">
+    <div data-region="compass"></div>
     <div data-region="goal"></div>
     <div data-region="notices"></div>
   </aside>
@@ -104,8 +114,11 @@ export class HudController {
   private pendingView: HudViewState | null = null;
   private lastView: HudViewState | null = null;
 
-  private goalCollapsed = readFlag(GOAL_COLLAPSED_KEY) ?? window.matchMedia("(max-width: 580px), (max-height: 580px)").matches;
+  private goalCollapsed =
+    readFlag(GOAL_COLLAPSED_KEY) ?? window.matchMedia("(max-width: 580px), (max-height: 580px)").matches;
   private expandedDuringPlacement = false;
+  private atlasTab: "maps" | "medals" = "maps";
+  private confirmation: Confirmation | null = null;
   private bookTab: BookTab = "goals";
   private confirmNewIsland = false;
   private confirmDemolishId: number | null = null;
@@ -122,7 +135,9 @@ export class HudController {
 
     root.addEventListener("keydown", (ev) => {
       if (ev.key !== "Tab" || !this.lastModal) return;
-      const buttons = root.querySelectorAll<HTMLButtonElement>(".modal button:enabled");
+      const buttons = root.querySelectorAll<HTMLButtonElement>(
+        ".modal button:enabled, .modal input:enabled, .modal a[href]",
+      );
       const first = buttons[0];
       const last = buttons[buttons.length - 1];
       if (!first || !last || document.activeElement !== (ev.shiftKey ? first : last)) return;
@@ -160,6 +175,12 @@ export class HudController {
 
   /** Clears local confirmation prompts. Returns true if one was open (Escape handling). */
   public cancelLocalPrompt(): boolean {
+    if (this.lastView?.account.busy) return true;
+    if (this.confirmation) {
+      this.confirmation = null;
+      this.repaint();
+      return true;
+    }
     if (this.confirmDemolishId !== null || this.confirmNewIsland) {
       this.confirmDemolishId = null;
       this.confirmNewIsland = false;
@@ -181,6 +202,7 @@ export class HudController {
 
     const dialogChanged = view.activeModal !== this.lastModal;
     if (dialogChanged) {
+      this.confirmation = null;
       for (const [region, el] of this.regions) {
         if (region !== "modal") el.inert = view.activeModal !== null;
       }
@@ -193,13 +215,19 @@ export class HudController {
     }
 
     const selected =
-      view.selectedBuildingId !== null
-        ? state.buildings.find((b) => b.id === view.selectedBuildingId)
-        : undefined;
-    const ui: ModalUiState = { bookTab: this.bookTab, confirmNewIsland: this.confirmNewIsland };
+      view.selectedBuildingId !== null ? state.buildings.find((b) => b.id === view.selectedBuildingId) : undefined;
+    const ui: ModalUiState = {
+      bookTab: this.bookTab,
+      confirmNewIsland: this.confirmNewIsland,
+      freeSeed: view.visited.find((seed) => seed !== state.seed && !ISLANDS.some((i) => i.seed === seed)),
+    };
 
+    this.patch("compass", view.selectedTool || selected ? "" : renderCompass(state.seed, view.progress, view.account));
     this.patch("top", renderTopBar(state, econ, view.soundEnabled));
-    const showToast = view.activeModal !== "celebration" || view.toast?.tone === "error";
+    const showToast =
+      !view.activeModal ||
+      view.toast?.tone === "error" ||
+      (view.activeModal !== "celebration" && !view.toast?.medal && view.activeModal !== "atlas");
     this.patch("toast", showToast ? renderToast(view.toast) : "");
     if (!view.selectedTool) this.expandedDuringPlacement = false;
     this.patch("goal", renderGoalCard(state, view.selectedTool ? !this.expandedDuringPlacement : this.goalCollapsed));
@@ -215,7 +243,11 @@ export class HudController {
     );
     this.patch("dock", renderBuildDock(state, view.selectedTool));
 
-    this.patch("modal", view.activeModal ? renderModal(state, econ, view.activeModal, ui) : "");
+    let modal = "";
+    if (view.activeModal === "atlas") modal = renderAtlas(state, view.progress, this.atlasTab, view.visited);
+    else if (view.activeModal === "account") modal = renderAccount(view.account, view.progress, this.confirmation);
+    else if (view.activeModal) modal = renderModal(state, econ, view.activeModal, ui);
+    this.patch("modal", modal);
     if (dialogChanged && view.activeModal) {
       this.regions.get("modal")?.querySelector<HTMLElement>(".modal [data-action]")?.focus({ preventScroll: true });
     }
@@ -261,6 +293,7 @@ export class HudController {
     this.holdUntil = 0;
     if (!el || el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true") return;
 
+    if (this.lastView?.account.busy) return;
     const d = el.dataset;
     switch (d.action) {
       case "close-modal-bg":
@@ -281,11 +314,38 @@ export class HudController {
       case "toggle-sound":
         this.cb.onToggleSound();
         return;
+      case "atlas-tab":
+        this.atlasTab = d.tab === "medals" ? "medals" : "maps";
+        this.repaint();
+        return;
+      case "sail":
+        this.cb.onSail(Number(d.seed));
+        return;
+      case "account": {
+        const cmd = d.command;
+        if (!cmd || cmd === "cancel") {
+          this.confirmation = null;
+          this.repaint();
+        } else if ((cmd === "delete" || cmd === "device" || cmd === "cloud") && this.confirmation !== cmd) {
+          this.confirmation = cmd;
+          this.repaint();
+        } else {
+          this.confirmation = null;
+          this.cb.onAccount(
+            cmd as AccountAction,
+            this.root.querySelector<HTMLInputElement>("#captain-name")?.value.trim() ?? "",
+          );
+        }
+        return;
+      }
       case "open-modal": {
         const m = d.modal;
+        if (m === "atlas") this.atlasTab = d.tab === "medals" ? "medals" : "maps";
         if (d.tab === "goals" || d.tab === "treasury" || d.tab === "chronicle") this.bookTab = d.tab;
         else if (m === "harbor") this.bookTab = "goals";
-        this.cb.onOpenModal(m === "trader" || m === "menu" || m === "harbor" ? m : null);
+        this.cb.onOpenModal(
+          m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account" ? m : null,
+        );
         return;
       }
       case "book-tab":

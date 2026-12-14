@@ -1,4 +1,5 @@
 /** Modal dialogs: trade, Hafenbuch, menu and the lighthouse celebration. */
+import { ACCOUNT } from "../i18n/account.ts";
 import { TICK_MS } from "../engine/buildings.ts";
 import { HARBOR_STAGE_COUNT, getHarborStage, harborGoals, harborOrder, traderCountdown } from "../engine/harbor.ts";
 import type { GameState, TaxLevel } from "../engine/types.ts";
@@ -8,10 +9,11 @@ import { coinIcon, escapeHtml, goodIcon, meter, noticeIconName, rewardChips } fr
 import { icon, type IconName } from "./icons.ts";
 import type { Economy } from "./panels.ts";
 
-export type ModalKind = "trader" | "menu" | "harbor" | "celebration" | null;
+export type ModalKind = "trader" | "menu" | "harbor" | "celebration" | "atlas" | "account" | null;
 export type BookTab = "goals" | "treasury" | "chronicle";
 
 export interface ModalUiState {
+  freeSeed?: number;
   bookTab: BookTab;
   confirmNewIsland: boolean;
 }
@@ -230,6 +232,9 @@ function renderMenu(ui: ModalUiState): string {
     .join("");
   const body = `
     <div class="menu-list">
+      <button class="btn" data-action="open-modal" data-modal="atlas" data-tab="maps">${icon("compass")}<span>${ACCOUNT.maps}</span></button>
+      ${ui.freeSeed === undefined ? "" : `<button class="btn" data-action="sail" data-seed="${ui.freeSeed}">${icon("ship")}<span>${ACCOUNT.resumeExtra}</span></button>`}
+      <button class="btn" data-action="open-modal" data-modal="account">${icon("people")}<span>${ACCOUNT.title}</span></button>
       <button class="btn btn-teal" data-action="save-now">${icon("save")}<span>${DE.ui.saveNow}</span></button>
       <button class="btn" data-action="export-save">${icon("download")}<span>${DE.ui.exportSave}</span></button>
       <button class="btn" data-action="import-save">${icon("upload")}<span>${DE.ui.importSave}</span></button>
@@ -257,13 +262,14 @@ function renderCelebration(state: GameState, econ: Economy): string {
           <h3 class="section-title">${DE.celebration.statsTitle}</h3>
           ${statGrid(state, econ)}
           <p class="muted small">${DE.celebration.sandboxNote}</p>
+          <button class="btn" data-action="open-modal" data-modal="atlas" data-tab="maps">${icon("compass")}${ACCOUNT.maps}</button>
           <button class="btn btn-teal btn-lg" data-action="open-modal" data-modal="">${icon("house")}<span>${DE.celebration.continue}</span></button>
         </div>
       </div>
     </div>`;
 }
 
-export function renderModal(state: GameState, econ: Economy, modal: Exclude<ModalKind, null>, ui: ModalUiState): string {
+export function renderModal(state: GameState, econ: Economy, modal: Exclude<ModalKind, null | "atlas" | "account">, ui: ModalUiState): string {
   switch (modal) {
     case "trader":
       return renderTrader(state);

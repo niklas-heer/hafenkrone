@@ -19,7 +19,12 @@
   <body>
     <div id="app">
       <canvas id="game-canvas" aria-label="Hafenkrone Inselkarte"></canvas>
-      <div id="hud-root"></div>
+      <div id="hud-root">
+        <div class="voyage-loading" role="status">
+          <img src="/sprites/kontor.webp" alt="" width="162" height="162" />
+          <span>Hafenkrone</span>
+        </div>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
     <script type="module" src="/src/pwa/register.ts"></script>

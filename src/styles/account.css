@@ -1,0 +1,196 @@
+.hud-left > :empty {
+  display: none;
+}
+.hud-left > [data-region="compass"] {
+  max-width: 100%;
+}
+.voyage-bar {
+  width: max-content;
+  min-width: min(330px, 100%);
+  max-width: 100%;
+  padding: 3px;
+  gap: 1px;
+  border-radius: 14px;
+}
+.voyage-bar button {
+  display: flex;
+  gap: 5px;
+  justify-content: center;
+  align-items: center;
+  background: transparent;
+  color: var(--parchment-100);
+  border: none;
+  padding: 4px 8px;
+  min-height: var(--tap);
+  min-width: var(--tap);
+  font-size: 13px;
+  font-weight: 650;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.voyage-bar button:hover,
+.voyage-bar button:focus-visible {
+  background: #ffffff19;
+}
+.voyage-bar .icon {
+  color: var(--brass-300);
+  flex: none;
+}
+.voyage-bar .voyage-map {
+  text-align: left;
+  justify-content: start;
+  flex: 1 1 auto;
+}
+.voyage-bar .voyage-map .icon {
+  width: 30px;
+  height: 30px;
+}
+.voyage-map small {
+  display: block;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 1.4px;
+  color: var(--teal-100);
+}
+.voyage-map strong {
+  font-family: var(--font-display);
+  font-size: 16px;
+  padding-right: 2px;
+}
+.voyage-bar .voyage-user {
+  max-width: 90px;
+  background: #ffffff0f;
+}
+.voyage-bar button span,
+.voyage-map strong {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.voyage-user.is-warning .icon {
+  color: #ffab91;
+}
+.account-modal {
+  width: min(470px, 100%);
+}
+.account-modal .modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  font-size: 15px;
+}
+.account-modal .modal-body > * {
+  flex: none;
+  margin: 0;
+}
+.account-modal label {
+  font-weight: 650;
+}
+#captain-name {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  min-height: 48px;
+  padding: 8px 12px;
+  background: var(--parchment-50);
+  border: 1px solid var(--brass-600);
+  border-radius: 9px;
+  font: inherit;
+  font-size: 17px;
+  color: var(--ink);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.account-id {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.account-id .icon {
+  width: 48px;
+  height: 48px;
+  color: var(--teal-600);
+}
+.account-id h3 {
+  margin: 0;
+  font: bold 22px var(--font-display);
+}
+.account-status {
+  border-radius: 10px;
+  padding: 12px;
+  background: #204d4a0f;
+  color: var(--teal-700);
+  font-weight: 650;
+}
+.account-note {
+  border-top: 1px solid var(--brass-300);
+  padding-top: 10px;
+}
+@media (max-width: 590px), (max-height: 610px) {
+  .voyage-bar .voyage-user span,
+  .voyage-map small {
+    display: none;
+  }
+  .voyage-bar button {
+    padding: 0 5px;
+  }
+  .voyage-map strong {
+    font-size: 14px;
+  }
+}
+@media (max-height: 510px) {
+  .hud-left > [data-region="compass"] {
+    display: none;
+  }
+}
+
+.voyage-loading {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  color: var(--parchment-100);
+  font: bold clamp(32px, 5vw, 56px) var(--font-display);
+  background: radial-gradient(ellipse at center, var(--teal-600), var(--teal-900) 78%);
+}
+.voyage-loading img {
+  object-fit: contain;
+  filter: drop-shadow(0 10px 12px #071d2566);
+}
+.voyage-loading::after {
+  content: "";
+  background: linear-gradient(90deg, transparent, var(--brass-300), transparent);
+  width: 90%;
+  height: 2px;
+}
+.voyage-award {
+  padding: 6px 20px 6px 6px;
+  white-space: pre-line;
+  line-height: 1.5;
+  border: 1px solid var(--brass-400);
+}
+.voyage-award .atlas-medal-svg {
+  width: 52px;
+  height: 52px;
+  flex: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .voyage-award .atlas-medal-svg {
+    animation: medal-arrive 650ms ease-out;
+  }
+  @keyframes medal-arrive {
+    from {
+      transform: perspective(160px) rotateY(-100deg) scale(0.6);
+    }
+    65% {
+      transform: perspective(160px) rotateY(10deg) scale(1.15);
+    }
+    to {
+      transform: perspective(160px) rotateY(0deg) scale(1);
+    }
+  }
+}

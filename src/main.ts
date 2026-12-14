@@ -1,14 +1,17 @@
+import { parseName } from "./account/rules.ts";
 import "./styles/main.css";
+import "./styles/atlas.css";
+import "./styles/account.css";
+import { activeTown, canVisit, decodeArchive, encodeArchive, selectTown } from "./account/archive.ts";
+import { ApiError, authenticate, guestArchive, Profile, resumeUser } from "./account/profile.ts";
+import { ISLANDS, rankFor, updateProgress, xpFor } from "./engine/voyages.ts";
+import { ACCOUNT } from "./i18n/account.ts";
+import { achievementName, islandName, rankName } from "./i18n/atlas.ts";
+import type { AccountAction } from "./ui/account.ts";
 import { SoundEngine } from "./audio/sound.ts";
 import { BUILDING_DEFS, TICK_MS } from "./engine/buildings.ts";
 import { advanceHarborCharter, fulfillHarborOrder } from "./engine/harbor.ts";
-import {
-  clearBrowserStorage,
-  deserializeGameState,
-  loadFromBrowserStorage,
-  saveToBrowserStorage,
-  serializeGameState,
-} from "./engine/save.ts";
+import { deserializeGameState } from "./engine/save.ts";
 import {
   createInitialState,
   demolishBuilding,
@@ -36,7 +39,10 @@ if (!canvas || !hudRoot) {
 const sound = new SoundEngine();
 const renderer = new ThreeIslandRenderer(canvas);
 
-let state: GameState = loadFromBrowserStorage() ?? createInitialState(1492);
+const { user, offline } = await resumeUser();
+let profile = user ? await Profile.open(user, offline) : new Profile(null, guestArchive());
+let state = activeTown(profile.archive);
+let accountBusy = false;
 
 // --- Interaction state ------------------------------------------------------------
 
@@ -47,7 +53,7 @@ let demolishTargetId: number | null = null;
 let justBuilt = false;
 let selectedBuildingId: number | null = null;
 let activeModal: ModalKind = null;
-let toast: { text: string; tone: ToastTone } | null = null;
+let toast: { text: string; tone: ToastTone; medal?: string } | null = null;
 let toastTimer: number | null = null;
 let lastSeenNoticeId = state.notices[0]?.id ?? 0;
 let resumeSpeed: 1 | 2 | 3 = state.speed === 0 ? 1 : state.speed;
@@ -97,8 +103,8 @@ function centerOnKontor(smooth = false): void {
 
 // --- Feedback & persistence ---------------------------------------------------------
 
-function showToast(text: string, tone: ToastTone = "info", durationMs = 2800): void {
-  toast = { text, tone };
+function showToast(text: string, tone: ToastTone = "info", durationMs = 2800, medal?: string): void {
+  toast = { text, tone, medal };
   if (toastTimer !== null) window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
     toast = null;
@@ -110,11 +116,31 @@ function showToast(text: string, tone: ToastTone = "info", durationMs = 2800): v
 
 /** Saves to browser storage. Reports the first failure (and every explicit one) to the player. */
 function persist(explicit = false): boolean {
-  const ok = saveToBrowserStorage(state);
+  const ok = profile.save();
+  if (explicit) void profile.sync();
   if (!ok && (explicit || !saveFailed)) showToast(DE.toasts.saveFailed, "error", 6000);
   else if (ok && explicit) showToast(DE.toasts.saved, "success");
   saveFailed = !ok;
   return ok;
+}
+
+function checkAwards(): void {
+  const prev = profile.archive.progress;
+  const next = updateProgress(prev, state);
+  const earned = next.earned.filter((id) => !prev.earned.includes(id));
+  if (!earned.length && prev.lit.length === next.lit.length) return;
+  profile.archive.progress = next;
+  persist();
+  if (!earned.length) return;
+  const oldXp = xpFor(prev);
+  const xp = xpFor(next);
+  const lines = [ACCOUNT.earned(earned.map(achievementName).join(", "), xp - oldXp)];
+  if (rankFor(next) > rankFor(prev)) lines.push(ACCOUNT.promoted(rankName(rankFor(next))));
+  for (const island of ISLANDS) {
+    if (oldXp < island.unlockAt && xp >= island.unlockAt) lines.push(ACCOUNT.unlocked(islandName(island.seed)));
+  }
+  sound.playUpgrade();
+  showToast(lines.join("\n"), "success", 5200, earned.at(-1));
 }
 
 function findBuilding(id: number | null): Building | undefined {
@@ -194,19 +220,78 @@ function handleEscape(): void {
 }
 
 function startNewState(next: GameState, message: string): void {
+  if (next !== activeTown(profile.archive)) profile.archive = selectTown(profile.archive, next);
   state = next;
   lastSeenNoticeId = state.notices[0]?.id ?? 0;
   resumeSpeed = state.speed === 0 ? 1 : state.speed;
   selectTool(null);
   activeModal = null;
-  persist();
   centerOnKontor(false);
-  showToast(message, "success");
+  if (persist()) showToast(message, "success");
+  refreshHud(true);
+}
+
+async function handleAccount(command: AccountAction, name: string) {
+  if (accountBusy) return;
+  if (command === "register" && !parseName(name)) {
+    showToast(ACCOUNT.nameRequired, "error");
+    return;
+  }
+  accountBusy = true;
+  refreshHud(true);
+  try {
+    if (command === "login" || command === "register") {
+      persist();
+      const signedIn = await authenticate(command === "register" ? name : undefined);
+      const account = await Profile.open(signedIn);
+      if (command === "register") account.archive = profile.archive;
+      profile = account;
+      startNewState(activeTown(profile.archive), ACCOUNT.welcome(signedIn.name));
+      await profile.sync();
+    } else if (command === "logout" || command === "delete") {
+      if (command === "logout") persist();
+      await profile.signOut(command === "delete");
+      profile = new Profile(null, guestArchive());
+      startNewState(activeTown(profile.archive), command === "delete" ? ACCOUNT.removed : ACCOUNT.out);
+      return;
+    } else if (command === "cloud" || command === "device") {
+      if (command === "device") profile.save();
+      await profile.resolve(command === "cloud");
+      if (profile.status === "ready") startNewState(activeTown(profile.archive), ACCOUNT.saved);
+    } else {
+      profile.save();
+      await profile.sync();
+      if (profile.status === "ready") showToast(ACCOUNT.saved, "success");
+    }
+    if (profile.status === "conflict") openModal("account");
+    else if (profile.status !== "ready") showToast(ACCOUNT.status[profile.status], "error", 5000);
+  } catch (error) {
+    const message =
+      error instanceof ApiError && error.status === 429
+        ? ACCOUNT.slow
+        : error instanceof ApiError && error.status === 409
+          ? ACCOUNT.status[profile.status]
+          : error instanceof Error && ["NotAllowedError", "AbortError"].includes(error.name)
+            ? ACCOUNT.cancelled
+            : ACCOUNT.failed;
+    showToast(message, "error", 5000);
+  } finally {
+    accountBusy = false;
+    refreshHud(true);
+  }
 }
 
 // --- HUD ------------------------------------------------------------------------------
 
 const hud = new HudController(hudRoot, {
+  onAccount: handleAccount,
+  onSail(seed) {
+    if (!canVisit(profile.archive, seed) || state.seed === seed) return;
+    const town = profile.archive.towns.find((s) => s.seed === seed) ?? createInitialState(seed);
+    sound.playUpgrade();
+    startNewState(town, ACCOUNT.sail(ISLANDS.some((i) => i.seed === seed) ? islandName(seed) : ACCOUNT.extra));
+    void profile.sync();
+  },
   onSelectTool(tool, toggle) {
     sound.playTap();
     activeModal = null;
@@ -310,6 +395,7 @@ const hud = new HudController(hudRoot, {
     const res = tradeWithMerchant(state, dir, good, amount);
     if (res.ok) {
       sound.playCoin();
+      checkAwards();
       persist();
     } else if (res.reason) {
       showToast(DE.toasts.tradeFailed[res.reason] ?? DE.toasts.orderFailed, "error");
@@ -320,6 +406,7 @@ const hud = new HudController(hudRoot, {
     if (fulfillHarborOrder(state)) {
       // Credit a completed harbor goal now, even though time rests while the dialog is open.
       advanceHarborCharter(state);
+      checkAwards();
       sound.playCoin();
       persist();
     } else {
@@ -333,26 +420,30 @@ const hud = new HudController(hudRoot, {
     refreshHud(true);
   },
   onExportSave() {
-    const blob = new Blob([serializeGameState(state)], { type: "application/json" });
+    const blob = new Blob([encodeArchive(profile.archive)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `hafenkrone-insel-${state.seed}.json`;
+    a.download = "hafenkrone-inselatlas.json";
     a.click();
     URL.revokeObjectURL(url);
     showToast(DE.toasts.exported, "success");
   },
   onImportSave(json) {
-    const loaded = deserializeGameState(json);
+    const archive = decodeArchive(json);
+    const loaded = archive ? activeTown(archive) : deserializeGameState(json);
     if (!loaded) {
       showToast(DE.toasts.importInvalid, "error");
       return;
     }
+    if (!window.confirm(archive ? ACCOUNT.importQuestion : ACCOUNT.importSingle)) return;
+    if (archive) profile.archive = archive;
     startNewState(loaded, DE.toasts.imported);
   },
   onNewIsland() {
-    clearBrowserStorage();
-    startNewState(createInitialState(Math.floor(Date.now() % 100000)), DE.toasts.newIsland);
+    let seed = Date.now() % 100000;
+    while (ISLANDS.some((i) => i.seed === seed) || profile.archive.towns.some((s) => s.seed === seed)) seed++;
+    startNewState(createInitialState(seed), DE.toasts.newIsland);
   },
 });
 
@@ -360,6 +451,9 @@ function refreshHud(force = false): void {
   hud.render(
     {
       state,
+      progress: profile.archive.progress,
+      visited: profile.archive.towns.map((s) => s.seed),
+      account: { user: profile.user, status: profile.status, busy: accountBusy, updatedAt: profile.updatedAt },
       selectedTool,
       previewPos,
       selectedBuildingId,
@@ -400,10 +494,7 @@ function pickBuilding(p: CanvasPoint): Building | undefined {
 }
 
 function traderNear(grid: GridPos): boolean {
-  return (
-    state.trader.phase === "docked" &&
-    Math.hypot(grid.x - state.trader.x, grid.y - state.trader.y) <= 2.8
-  );
+  return state.trader.phase === "docked" && Math.hypot(grid.x - state.trader.x, grid.y - state.trader.y) <= 2.8;
 }
 
 function handleMapTap(clientX: number, clientY: number): void {
@@ -470,8 +561,15 @@ let pressStart: { x: number; y: number } | null = null;
 let lastPointer: { x: number; y: number } | null = null;
 let dragging = false;
 let tapCandidate = false;
-let pinch: { dist: number; angle: number; zoom: number; yaw: number; midX: number; midY: number; twisting: boolean } | null =
-  null;
+let pinch: {
+  dist: number;
+  angle: number;
+  zoom: number;
+  yaw: number;
+  midX: number;
+  midY: number;
+  twisting: boolean;
+} | null = null;
 
 function pointerPair(): [TrackedPointer, TrackedPointer] | null {
   const pts = [...activePointers.values()];
@@ -628,7 +726,10 @@ const keysHeld = new Set<string>();
 function isTextInput(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
-    (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")
+    (target.isContentEditable ||
+      target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.tagName === "SELECT")
   );
 }
 
@@ -681,6 +782,7 @@ document.addEventListener("visibilitychange", () => {
     keysHeld.clear();
     resetGesture();
     persist();
+    void profile.sync();
   }
 });
 
@@ -777,11 +879,12 @@ function loop(nowMs: number): void {
   camera.pitchOffset += (goalCam.pitchOffset - camera.pitchOffset) * lerp;
 
   // Time rests while a dialog is open, without changing the chosen speed.
-  if (state.speed > 0 && activeModal === null) {
+  if (state.speed > 0 && activeModal === null && !accountBusy) {
     simAccumulator += dt * state.speed;
     let steps = 0;
     while (simAccumulator >= TICK_MS && steps < 6) {
       stepSimulation(state);
+      checkAwards();
       simAccumulator -= TICK_MS;
       steps += 1;
       autosaveCounter += 1;

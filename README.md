@@ -1,5 +1,7 @@
 # Hafenkrone
 
+[Hafenkrone spielen](https://hafenkrone.heer.family/)
+
 Baue aus einem kleinen Kontor am Meer eine Hafenstadt. Folge den Karren durch die Gassen, schau den Schafen auf der Weide zu und erfülle Aufträge für den freien Händler. Du bestimmst das Tempo.
 
 ## Deine erste Insel
@@ -8,6 +10,12 @@ Baue aus einem kleinen Kontor am Meer eine Hafenstadt. Folge den Karren durch di
 2. Setze eine Fischerhütte ans Ufer und baue zwei Wohnhäuser nahe dem Kontor. Feldwege verkürzen die Fahrt der Karren.
 3. Tippe auf ein Haus, um zu sehen, was den Bewohnern zum Aufstieg fehlt. Die Schaffarm liefert Wolle für die Weberei. Für den Aufstieg zu Bürgern brauchen die Siedler auch eine Kapelle in der Nähe.
 4. Öffne das Hafenbuch. Es zeigt dir, wie weit du auf dem Weg zum Leuchtturm bist. Du kannst jederzeit frei weiterbauen.
+
+## Auf zu neuen Inseln
+
+Im **Seeatlas** kannst du von Anfang an zwischen der Heimatküste und der Silberbucht wechseln. Jede Stadt bleibt erhalten und wartet auf dich. Für den ersten Holzeinschlag, den ersten Fischfang und zehn weitere Erfolge bekommst du Ehrenzeichen. Mit jedem wächst dein Ruhm. So steigst du im Rang auf und schaltest drei weitere Inseln frei.
+
+Im Menü kannst du außerdem eine freie Insel beginnen. Eine neue freie Insel ersetzt die bisherige freie Insel. Die fünf Städte im Atlas bleiben erhalten.
 
 ## Steuerung
 
@@ -20,7 +28,13 @@ Baue aus einem kleinen Kontor am Meer eine Hafenstadt. Folge den Karren durch di
 
 ## Spielstand
 
-Hafenkrone speichert deine Insel automatisch in diesem Browser. Wenn du das Gerät wechselst oder Browserdaten löschst, exportiere den Spielstand vorher im Menü als JSON-Datei. Auf dem anderen Gerät kannst du ihn dort wieder laden.
+Als Gast spielst du sofort los. Der Browser speichert deine Inseln auf diesem Gerät. Über das Menü kannst du alle Inseln und Ehrenzeichen in einer Datei sichern und später wieder laden.
+
+Tippe auf **Gast**, gib einen Kapitänsnamen ein und wähle **Passkey erstellen**. Dein Konto übernimmt eine Kopie deiner Gastinseln. Bewahre den Passkey gut auf. Es gibt keine Wiederherstellung per E-Mail.
+
+Wähle vor einem Gerätewechsel im Kapitänskonto **Jetzt abgleichen**. Warte, bis dort „In der Cloud gespeichert“ steht. Öffne auf dem anderen Gerät [Hafenkrone](https://hafenkrone.heer.family/) und wähle **Gast** und **Mit Passkey anmelden**. Du brauchst Zugriff auf denselben Passkey.
+
+Wenn du auf zwei Geräten unabhängig weitergespielt hast, kannst du im Kapitänskonto eine der beiden Fassungen wählen. Sichere vorher deine lokalen Inseln über **Spielstand exportieren**. Die Auswahl gilt für alle Inseln zusammen.
 
 Die veröffentlichte Version lässt sich nach dem ersten vollständigen Laden auch offline öffnen. Dafür muss der Browser die Spieldaten auf dem Gerät behalten.
 
@@ -33,7 +47,9 @@ mise run setup
 mise run dev
 ```
 
-`mise run check` prüft die TypeScript-Typen, führt die Tests aus und erstellt die Produktionsversion in `dist/`.
+`mise run dev` startet das Gastspiel. Für Konten und Passkeys startet `mise run accounts` die gebaute Version mit einem lokalen Worker und einer lokalen D1-Datenbank. Öffne dafür `http://localhost:8787`.
+
+`mise run check` prüft die TypeScript-Typen, führt die Tests aus und erstellt die Produktionsversion in `dist/`. Mit einer angemeldeten Wrangler-CLI führt `mise run deploy` die Prüfungen aus, wendet die D1-Migrationen an und veröffentlicht den Worker samt Spiel auf der oben verlinkten Domain.
 
 - [Simulation](src/engine/) berechnet Insel, Produktion, Handel und Bevölkerungsentwicklung mit einem reproduzierbaren Zufallsgenerator.
 - [3D-Ansicht](src/render/threeRenderer.ts) stellt die Insel mit Three.js und WebGL dar.

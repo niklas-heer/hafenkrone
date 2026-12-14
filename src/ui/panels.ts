@@ -1,3 +1,4 @@
+import { renderMedalBadge } from "./atlasBadges.ts";
 /** Always-visible HUD regions: top bar, goal card, notices, camera controls, build dock, placement bar. */
 import { ALL_GOODS, BUILD_MENU_ORDER, TICK_MS } from "../engine/buildings.ts";
 import { traderCountdown } from "../engine/harbor.ts";
@@ -320,8 +321,11 @@ export function renderPlacementBar(
     </div>`;
 }
 
-export function renderToast(toast: { text: string; tone: "info" | "error" | "success" } | null): string {
+export function renderToast(toast: { medal?: string; text: string; tone: "info" | "error" | "success" } | null): string {
   if (!toast) return "";
+  if (toast.medal) {
+    return `<div class="toast voyage-award" role="status">${renderMedalBadge(toast.medal, true)}<span>${escapeHtml(toast.text)}</span></div>`;
+  }
   const iconName = toast.tone === "error" ? "warning" : toast.tone === "success" ? "check" : "info";
   return `<div class="toast toast-${toast.tone}" role="status">${icon(iconName)}<span>${escapeHtml(toast.text)}</span></div>`;
 }
