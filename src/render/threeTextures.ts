@@ -28,13 +28,23 @@ export interface PaintedMaterialBank {
   bark: THREE.MeshStandardMaterial;
   woolWhite: THREE.MeshStandardMaterial;
   skinTone: THREE.MeshStandardMaterial;
+  copperPatina: THREE.MeshStandardMaterial;
+  lighthouseBand: THREE.MeshStandardMaterial;
+  ropeHemp: THREE.MeshStandardMaterial;
+  pennantRed: THREE.MeshStandardMaterial;
+  pennantOchre: THREE.MeshStandardMaterial;
+  pennantBlue: THREE.MeshStandardMaterial;
+  pennantCream: THREE.MeshStandardMaterial;
 }
 
 function makeCanvasTexture(
   size: number,
   draw: (ctx: CanvasRenderingContext2D, s: number) => void,
   repeat = 1,
-): THREE.CanvasTexture {
+): THREE.CanvasTexture | null {
+  if (typeof document === "undefined") {
+    return null;
+  }
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
@@ -53,7 +63,7 @@ function makeCanvasTexture(
   return tex;
 }
 
-function makeRoofTexture(base: string, light: string, dark: string): THREE.CanvasTexture {
+function makeRoofTexture(base: string, light: string, dark: string): THREE.CanvasTexture | null {
   return makeCanvasTexture(128, (ctx, s) => {
     ctx.fillStyle = base;
     ctx.fillRect(0, 0, s, s);
@@ -80,7 +90,7 @@ function makeRoofTexture(base: string, light: string, dark: string): THREE.Canva
   });
 }
 
-function makeFachwerkTexture(): THREE.CanvasTexture {
+function makeFachwerkTexture(): THREE.CanvasTexture | null {
   return makeCanvasTexture(128, (ctx, s) => {
     // Warm sunlit cream plaster
     ctx.fillStyle = "#f2e7cc";
@@ -130,7 +140,7 @@ function makeFachwerkTexture(): THREE.CanvasTexture {
   });
 }
 
-function makeStoneTexture(): THREE.CanvasTexture {
+function makeStoneTexture(): THREE.CanvasTexture | null {
   return makeCanvasTexture(128, (ctx, s) => {
     ctx.fillStyle = "#aba18d";
     ctx.fillRect(0, 0, s, s);
@@ -149,7 +159,7 @@ function makeStoneTexture(): THREE.CanvasTexture {
   });
 }
 
-function makeCobbleTexture(): THREE.CanvasTexture {
+function makeCobbleTexture(): THREE.CanvasTexture | null {
   return makeCanvasTexture(128, (ctx, s) => {
     ctx.fillStyle = "#9b8f77";
     ctx.fillRect(0, 0, s, s);
@@ -166,7 +176,7 @@ function makeCobbleTexture(): THREE.CanvasTexture {
   });
 }
 
-function makeLogTexture(): THREE.CanvasTexture {
+function makeLogTexture(): THREE.CanvasTexture | null {
   return makeCanvasTexture(128, (ctx, s) => {
     for (let y = 0; y < s; y += 16) {
       const g = ctx.createLinearGradient(0, y, 0, y + 16);
@@ -179,7 +189,7 @@ function makeLogTexture(): THREE.CanvasTexture {
   });
 }
 
-function makeStripeTexture(stripeColor: string): THREE.CanvasTexture {
+function makeStripeTexture(stripeColor: string): THREE.CanvasTexture | null {
   return makeCanvasTexture(64, (ctx, s) => {
     ctx.fillStyle = "#faf3e0";
     ctx.fillRect(0, 0, s, s);
@@ -190,7 +200,7 @@ function makeStripeTexture(stripeColor: string): THREE.CanvasTexture {
   });
 }
 
-function makeSailTexture(): THREE.CanvasTexture {
+function makeSailTexture(): THREE.CanvasTexture | null {
   return makeCanvasTexture(128, (ctx, s) => {
     ctx.fillStyle = "#faf2de";
     ctx.fillRect(0, 0, s, s);
@@ -215,6 +225,198 @@ function makeSailTexture(): THREE.CanvasTexture {
       ctx.stroke();
     }
   });
+}
+
+function makeLighthouseBandTexture(): THREE.CanvasTexture | null {
+  return makeCanvasTexture(256, (ctx, s) => {
+    // Warm sunlit coastal limewash plaster
+    ctx.fillStyle = "#f7f0df";
+    ctx.fillRect(0, 0, s, s);
+
+    // Subtle hand-troweled limewash texture
+    for (let i = 0; i < 240; i++) {
+      ctx.fillStyle = i % 2 === 0 ? "rgba(186, 168, 134, 0.14)" : "rgba(255, 253, 246, 0.22)";
+      ctx.fillRect((i * 41) % s, (i * 67) % s, 10, 5);
+    }
+
+    // Classic maritime spiral band (seamless horizontally when wrapped around a cylinder)
+    ctx.fillStyle = "#c43f2d";
+    const bandWidth = s * 0.2;
+    for (let rep = -1; rep <= 1; rep++) {
+      ctx.beginPath();
+      ctx.moveTo(rep * s, s * 0.14);
+      ctx.lineTo((rep + 1) * s, s * 0.64);
+      ctx.lineTo((rep + 1) * s, s * 0.64 + bandWidth);
+      ctx.lineTo(rep * s, s * 0.14 + bandWidth);
+      ctx.closePath();
+      ctx.fill();
+
+      // Subtle darker lower edge for painterly depth
+      ctx.fillStyle = "rgba(110, 26, 18, 0.28)";
+      ctx.beginPath();
+      ctx.moveTo(rep * s, s * 0.14 + bandWidth - 4);
+      ctx.lineTo((rep + 1) * s, s * 0.64 + bandWidth - 4);
+      ctx.lineTo((rep + 1) * s, s * 0.64 + bandWidth);
+      ctx.lineTo(rep * s, s * 0.14 + bandWidth);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#c43f2d";
+    }
+
+    // Fine stone course lines
+    ctx.strokeStyle = "rgba(128, 114, 92, 0.16)";
+    ctx.lineWidth = 1.5;
+    for (let y = 24; y < s; y += 32) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(s, y);
+      ctx.stroke();
+    }
+  });
+}
+
+function makeCopperPatinaTexture(): THREE.CanvasTexture | null {
+  return makeCanvasTexture(128, (ctx, s) => {
+    const grad = ctx.createLinearGradient(0, 0, 0, s);
+    grad.addColorStop(0, "#4c9a87");
+    grad.addColorStop(0.55, "#3f8474");
+    grad.addColorStop(1, "#5c7a62");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, s, s);
+
+    // Standing copper seam ribs
+    ctx.strokeStyle = "rgba(28, 62, 54, 0.38)";
+    ctx.lineWidth = 2;
+    for (let x = 0; x < s; x += 16) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, s);
+      ctx.stroke();
+    }
+
+    // Soft sunlit verdigris highlights
+    for (let i = 0; i < 90; i++) {
+      ctx.fillStyle = i % 3 === 0 ? "rgba(148, 212, 192, 0.18)" : "rgba(196, 134, 86, 0.1)";
+      ctx.fillRect((i * 29) % s, (i * 47) % s, 8, 6);
+    }
+  });
+}
+
+/** Seamless sunlit ocean surface texture with painterly ripples and dappled variation. */
+export function createWaterDetailTexture(): THREE.CanvasTexture | null {
+  return makeCanvasTexture(
+    256,
+    (ctx, s) => {
+      ctx.fillStyle = "#e6f5fa";
+      ctx.fillRect(0, 0, s, s);
+
+      // Soft undulating painterly wave bands (tileable in both axes)
+      for (let i = 0; i < 48; i++) {
+        const y = (i / 48) * s;
+        const amp = 4 + (i % 4) * 1.8;
+        ctx.strokeStyle =
+          i % 3 === 0
+            ? "rgba(255, 255, 255, 0.22)"
+            : i % 3 === 1
+              ? "rgba(165, 222, 238, 0.24)"
+              : "rgba(92, 162, 194, 0.16)";
+        ctx.lineWidth = 2 + (i % 3);
+        ctx.beginPath();
+        for (let x = 0; x <= s; x += 8) {
+          const wy = y + Math.sin((x / s) * Math.PI * 4 + i * 1.1) * amp;
+          if (x === 0) ctx.moveTo(x, wy);
+          else ctx.lineTo(x, wy);
+        }
+        ctx.stroke();
+      }
+
+      // Soft sunlit caustic ovals
+      for (let i = 0; i < 64; i++) {
+        const cx = ((i * 53 + 17) % s);
+        const cy = ((i * 89 + 31) % s);
+        const rx = 10 + (i % 5) * 4;
+        const ry = 4 + (i % 3) * 2;
+        ctx.fillStyle = i % 2 === 0 ? "rgba(255, 252, 236, 0.14)" : "rgba(110, 190, 215, 0.12)";
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0.15, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    },
+    18,
+  );
+}
+
+/** Feathered lacy shoreline seafoam texture for coastal lapping waves. */
+export function createSeafoamTexture(): THREE.CanvasTexture | null {
+  if (typeof document === "undefined") {
+    return null;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.clearRect(0, 0, 256, 64);
+
+    // Two soft undulating foam crests fading smoothly toward shore and deep water
+    for (let x = 0; x < 256; x += 2) {
+      const t = (x / 256) * Math.PI * 2;
+      const wave1 = Math.sin(t * 3) * 5 + Math.cos(t * 7) * 2.5;
+      const wave2 = Math.sin(t * 5 + 1.4) * 4 + Math.cos(t * 9) * 2;
+
+      const grad1 = ctx.createRadialGradient(x, 22 + wave1, 1, x, 22 + wave1, 13);
+      grad1.addColorStop(0, "rgba(252, 254, 255, 0.65)");
+      grad1.addColorStop(0.55, "rgba(232, 248, 252, 0.28)");
+      grad1.addColorStop(1, "rgba(232, 248, 252, 0)");
+      ctx.fillStyle = grad1;
+      ctx.fillRect(x - 6, 4, 12, 36);
+
+      const grad2 = ctx.createRadialGradient(x, 42 + wave2, 1, x, 42 + wave2, 10);
+      grad2.addColorStop(0, "rgba(245, 252, 255, 0.38)");
+      grad2.addColorStop(0.6, "rgba(220, 244, 250, 0.15)");
+      grad2.addColorStop(1, "rgba(220, 244, 250, 0)");
+      ctx.fillStyle = grad2;
+      ctx.fillRect(x - 5, 26, 10, 32);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+/** Soft warm sunlight glint texture for twinkling harbor water sparkles. */
+export function createSparkleTexture(): THREE.CanvasTexture | null {
+  if (typeof document === "undefined") {
+    return null;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.clearRect(0, 0, 64, 64);
+    const rad = ctx.createRadialGradient(32, 32, 1, 32, 32, 28);
+    rad.addColorStop(0, "rgba(255, 252, 232, 1.0)");
+    rad.addColorStop(0.3, "rgba(255, 246, 205, 0.65)");
+    rad.addColorStop(0.7, "rgba(225, 246, 255, 0.16)");
+    rad.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = rad;
+    ctx.fillRect(0, 0, 64, 64);
+
+    // Subtle 4-point sun-star glint
+    ctx.fillStyle = "rgba(255, 253, 242, 0.85)";
+    ctx.beginPath();
+    ctx.ellipse(32, 32, 22, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(32, 32, 3.2, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 export function createPaintedMaterialBank(): PaintedMaterialBank {
@@ -302,5 +504,58 @@ export function createPaintedMaterialBank(): PaintedMaterialBank {
     bark: new THREE.MeshStandardMaterial({ color: 0x694528, roughness: 0.95 }),
     woolWhite: new THREE.MeshStandardMaterial({ color: 0xfaf5e8, roughness: 0.95 }),
     skinTone: new THREE.MeshStandardMaterial({ color: 0xf2cca4, roughness: 0.85 }),
+    copperPatina: (() => {
+      const map = makeCopperPatinaTexture();
+      return new THREE.MeshStandardMaterial({
+        map,
+        color: map ? 0xffffff : 0x4c9a87,
+        metalness: 0.32,
+        roughness: 0.46,
+      });
+    })(),
+    lighthouseBand: (() => {
+      const map = makeLighthouseBandTexture();
+      return new THREE.MeshStandardMaterial({
+        map,
+        color: map ? 0xffffff : 0xf4ecdc,
+        roughness: 0.86,
+      });
+    })(),
+    ropeHemp: new THREE.MeshStandardMaterial({ color: 0xc2a26b, roughness: 0.96 }),
+    pennantRed: new THREE.MeshStandardMaterial({
+      color: 0xc93f2e,
+      side: THREE.DoubleSide,
+      roughness: 0.78,
+    }),
+    pennantOchre: new THREE.MeshStandardMaterial({
+      color: 0xe8ad38,
+      side: THREE.DoubleSide,
+      roughness: 0.78,
+    }),
+    pennantBlue: new THREE.MeshStandardMaterial({
+      color: 0x386e9e,
+      side: THREE.DoubleSide,
+      roughness: 0.78,
+    }),
+    pennantCream: new THREE.MeshStandardMaterial({
+      color: 0xf7eed8,
+      side: THREE.DoubleSide,
+      roughness: 0.82,
+    }),
   };
+}
+
+export function collectBankMaterials(bank: PaintedMaterialBank): Set<THREE.Material> {
+  return new Set(Object.values(bank) as THREE.Material[]);
+}
+
+export function disposePaintedMaterialBank(bank: PaintedMaterialBank): void {
+  const seenTextures = new Set<THREE.Texture>();
+  for (const mat of Object.values(bank) as THREE.MeshStandardMaterial[]) {
+    if (mat.map && !seenTextures.has(mat.map)) {
+      seenTextures.add(mat.map);
+      mat.map.dispose();
+    }
+    mat.dispose();
+  }
 }

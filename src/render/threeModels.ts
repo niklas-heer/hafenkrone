@@ -203,49 +203,131 @@ export function buildBuilding3D(
 function buildKontor3D(mats: PaintedMaterialBank): AnimatedModel {
   const g = new THREE.Group();
 
-  // Dressed-stone harbor quay (3x3 footprint)
-  const quay = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.55, 2.85), mats.stoneMasonry);
-  quay.position.set(0, 0.12, 0);
+  // Dressed-stone harbor quay (3x3 footprint) with deep foundation & coping trim
+  const quay = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.68, 2.85), mats.stoneMasonry);
+  quay.position.set(0, 0.06, 0);
   quay.castShadow = true;
   quay.receiveShadow = true;
   g.add(quay);
 
+  const coping = new THREE.Mesh(new THREE.BoxGeometry(2.94, 0.07, 2.94), mats.stoneDark);
+  coping.position.set(0, 0.405, 0);
+  coping.receiveShadow = true;
+  g.add(coping);
+
+  // Seaward timber fender pilings dipping into harbor water
+  const fenderGeo = new THREE.CylinderGeometry(0.065, 0.075, 0.96, 7);
+  for (const fx of [-1.25, -0.58, 0.58, 1.25]) {
+    const f = new THREE.Mesh(fenderGeo, mats.woodDark);
+    f.position.set(fx, 0.05, 1.46);
+    f.castShadow = true;
+    g.add(f);
+  }
+  for (const fz of [-0.9, 0.15, 1.15]) {
+    const fL = new THREE.Mesh(fenderGeo, mats.woodDark);
+    fL.position.set(-1.46, 0.05, fz);
+    g.add(fL);
+  }
+
+  // Mooring bollards with coiled hemp ropes along the seaward apron
+  const bollardGeo = new THREE.CylinderGeometry(0.06, 0.075, 0.22, 8);
+  const coilGeo = new THREE.TorusGeometry(0.095, 0.024, 6, 12);
+  coilGeo.rotateX(Math.PI / 2);
+  for (const [bx, bz] of [
+    [-1.2, 1.24],
+    [-0.08, 1.26],
+    [1.22, 1.22],
+  ] as const) {
+    const bol = new THREE.Mesh(bollardGeo, mats.stoneDark);
+    bol.position.set(bx, 0.53, bz);
+    bol.castShadow = true;
+    g.add(bol);
+    const coil = new THREE.Mesh(coilGeo, mats.ropeHemp);
+    coil.position.set(bx, 0.455, bz);
+    g.add(coil);
+  }
+
   // Two-story timbered warehouse on back-left of quay
   const baseWall = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.65, 1.35), mats.stoneMasonry);
-  baseWall.position.set(-0.2, 0.72, -0.35);
+  baseWall.position.set(-0.2, 0.75, -0.35);
   baseWall.castShadow = true;
   baseWall.receiveShadow = true;
   g.add(baseWall);
 
   const upperWall = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.72, 1.48), mats.plasterFachwerk);
-  upperWall.position.set(-0.2, 1.38, -0.35);
+  upperWall.position.set(-0.2, 1.41, -0.35);
   upperWall.castShadow = true;
   upperWall.receiveShadow = true;
   g.add(upperWall);
 
   const roof = createGableRoof(1.9, 1.54, 0.95, mats.roofShingle, mats.woodPlank);
-  roof.position.set(-0.2, 1.74, -0.35);
+  roof.position.set(-0.2, 1.77, -0.35);
   g.add(roof);
 
-  // Stacked cargo crates & barrels on the stone quay
+  // Colorful striped canvas harbor awning over the quay loading bay
+  const awning = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.05, 0.56), mats.stripeOchre);
+  awning.position.set(-0.2, 1.06, 0.54);
+  awning.rotation.x = 0.34;
+  awning.castShadow = true;
+  g.add(awning);
+  for (const ax of [-0.72, 0.32]) {
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.64, 0.05), mats.woodDark);
+    strut.position.set(ax, 0.74, 0.74);
+    g.add(strut);
+  }
+
+  // Warm harbor lantern post at seaward-west quay corner
+  const lanternPost = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.042, 1.22, 6), mats.woodDark);
+  lanternPost.position.set(-1.24, 1.02, 1.08);
+  lanternPost.castShadow = true;
+  g.add(lanternPost);
+  const lanternArm = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.035, 0.035), mats.woodDark);
+  lanternArm.position.set(-1.14, 1.58, 1.08);
+  g.add(lanternArm);
+  const lanternGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.06, 0.16, 6), mats.windowGlow);
+  lanternGlass.position.set(-1.04, 1.48, 1.08);
+  g.add(lanternGlass);
+  const lanternCap = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.08, 6), mats.copperPatina);
+  lanternCap.position.set(-1.04, 1.59, 1.08);
+  g.add(lanternCap);
+
+  // Stacked cargo crates, banded barrels & colorful trade cloth rolls
   const crate1 = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.34, 0.38), mats.woodPlank);
-  crate1.position.set(-0.9, 0.56, 0.75);
+  crate1.position.set(-0.92, 0.61, 0.72);
   crate1.castShadow = true;
   g.add(crate1);
+  const crate2 = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 0.26), mats.timberLog);
+  crate2.position.set(-0.9, 0.89, 0.7);
+  crate2.rotation.y = 0.28;
+  crate2.castShadow = true;
+  g.add(crate2);
 
-  const barrelGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.3, 8);
+  const barrelGeo = new THREE.CylinderGeometry(0.135, 0.14, 0.3, 8);
   const b1 = new THREE.Mesh(barrelGeo, mats.woodDark);
-  b1.position.set(-0.4, 0.54, 0.9);
+  b1.position.set(-0.46, 0.59, 0.92);
   b1.castShadow = true;
   g.add(b1);
   const b2 = new THREE.Mesh(barrelGeo, mats.woodPlank);
-  b2.position.set(-0.1, 0.54, 0.95);
+  b2.position.set(-0.18, 0.59, 0.96);
   b2.castShadow = true;
   g.add(b2);
 
-  // Animated wooden harbor crane
+  // Rolled crimson & marine-blue trade cloth bolts resting beside the awning
+  const rollGeo = new THREE.CylinderGeometry(0.075, 0.075, 0.34, 8);
+  rollGeo.rotateZ(Math.PI / 2);
+  const rollRed = new THREE.Mesh(rollGeo, mats.pennantRed);
+  rollRed.position.set(-1.02, 0.515, 0.28);
+  rollRed.rotation.y = 0.18;
+  rollRed.castShadow = true;
+  const rollBlue = new THREE.Mesh(rollGeo, mats.pennantBlue);
+  rollBlue.position.set(-1.02, 0.515, 0.09);
+  rollBlue.rotation.y = -0.1;
+  rollBlue.castShadow = true;
+  g.add(rollRed, rollBlue);
+
+  // Animated wooden harbor crane with suspended cargo crate
   const cranePivot = new THREE.Group();
-  cranePivot.position.set(0.95, 0.4, 0.55);
+  cranePivot.position.set(0.95, 0.44, 0.55);
   const mast = new THREE.Mesh(new THREE.BoxGeometry(0.15, 1.4, 0.15), mats.woodDark);
   mast.position.y = 0.7;
   mast.castShadow = true;
@@ -254,34 +336,373 @@ function buildKontor3D(mats: PaintedMaterialBank): AnimatedModel {
   boom.position.set(0, 1.3, 0.42);
   boom.rotation.x = -0.25;
   cranePivot.add(boom);
-  const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.65, 5), mats.woolWhite);
-  rope.position.set(0, 1.08, 0.88);
+  const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.62, 5), mats.ropeHemp);
+  rope.position.set(0, 1.1, 0.88);
   cranePivot.add(rope);
+  const slungCrate = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, 0.24), mats.woodPlank);
+  slungCrate.position.set(0, 0.72, 0.88);
+  slungCrate.castShadow = true;
+  cranePivot.add(slungCrate);
   g.add(cranePivot);
 
+  // Festive maritime pennant bunting line strung across the sunlit quay
+  const pennantMeshes: THREE.Mesh[] = [];
+  const pennantMats = [mats.pennantRed, mats.pennantOchre, mats.pennantCream, mats.pennantBlue];
+  const pennantGeo = new THREE.ConeGeometry(0.09, 0.21, 3);
+  pennantGeo.rotateX(Math.PI);
+
+  const addBunting = (start: THREE.Vector3, end: THREE.Vector3, count: number): void => {
+    const dir = new THREE.Vector3().subVectors(end, start);
+    const len = dir.length();
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, len, 4), mats.ropeHemp);
+    cord.position.copy(start).addScaledVector(dir, 0.5);
+    cord.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+    g.add(cord);
+
+    for (let i = 1; i <= count; i++) {
+      const t = i / (count + 1);
+      const sag = Math.sin(t * Math.PI) * 0.11;
+      const p = new THREE.Mesh(pennantGeo, pennantMats[(i + count) % pennantMats.length]!);
+      p.position.set(
+        start.x + dir.x * t,
+        start.y + dir.y * t - sag - 0.09,
+        start.z + dir.z * t,
+      );
+      g.add(p);
+      pennantMeshes.push(p);
+    }
+  };
+  addBunting(new THREE.Vector3(-0.2, 2.52, 0.35), new THREE.Vector3(-1.24, 1.62, 1.08), 4);
+  addBunting(new THREE.Vector3(-0.2, 2.52, 0.35), new THREE.Vector3(0.95, 1.82, 0.55), 4);
+
   // Waving golden crown banner on roof ridge
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.85, 6), mats.woodDark);
-  pole.position.set(-0.2, 3.0, -0.35);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.88, 6), mats.woodDark);
+  pole.position.set(-0.2, 3.04, -0.35);
   g.add(pole);
-  const flag = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.24, 0.03), mats.gold);
-  flag.position.set(0.05, 3.25, -0.35);
+  const flag = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.24, 0.03), mats.gold);
+  flag.position.set(0.06, 3.3, -0.35);
   g.add(flag);
+
+  // Moored wooden harbor skiff (Beiboot) bobbing gently beside the seaward quay
+  const skiff = new THREE.Group();
+  skiff.position.set(0.24, -0.34, 1.84);
+  skiff.rotation.y = 0.08;
+
+  const skiffHull = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.2, 0.44), mats.woodDark);
+  skiffHull.castShadow = true;
+  skiff.add(skiffHull);
+  const skiffBow = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.32, 4), mats.woodDark);
+  skiffBow.rotation.z = -Math.PI / 2;
+  skiffBow.rotation.x = Math.PI / 4;
+  skiffBow.scale.set(0.62, 1, 1.15);
+  skiffBow.position.set(0.56, 0.01, 0);
+  skiff.add(skiffBow);
+  const skiffGunwale = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.055, 0.48), mats.pennantBlue);
+  skiffGunwale.position.y = 0.1;
+  skiff.add(skiffGunwale);
+  const skiffTrim = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.04, 0.36), mats.woodPlank);
+  skiffTrim.position.y = 0.06;
+  skiff.add(skiffTrim);
+  const skiffBench = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.42), mats.woodPlank);
+  skiffBench.position.set(-0.08, 0.12, 0);
+  skiff.add(skiffBench);
+  const oar = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.78, 5), mats.woodPlank);
+  oar.rotation.z = Math.PI / 2;
+  oar.rotation.y = 0.24;
+  oar.position.set(0.05, 0.15, 0.06);
+  skiff.add(oar);
+  g.add(skiff);
+
+  // Taut mooring rope linking the skiff bow to the central seaward bollard
+  const moorStart = new THREE.Vector3(-0.08, 0.56, 1.26);
+  const moorEnd = new THREE.Vector3(0.7, -0.22, 1.84);
+  const moorDir = new THREE.Vector3().subVectors(moorEnd, moorStart);
+  const moorRope = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.012, 0.012, moorDir.length(), 4),
+    mats.ropeHemp,
+  );
+  moorRope.position.copy(moorStart).addScaledVector(moorDir, 0.5);
+  moorRope.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), moorDir.clone().normalize());
+  g.add(moorRope);
 
   // Harbor master checking cargo on the quay
   const master = createVillager3D(mats, 0x3b6796, 0x452c16);
-  master.group.position.set(0.25, 0.4, 0.75);
+  master.group.position.set(0.25, 0.44, 0.75);
   g.add(master.group);
 
   return {
     group: g,
     animate(timeSec: number) {
       cranePivot.rotation.y = Math.sin(timeSec * 0.45) * 0.42;
+      slungCrate.rotation.y = timeSec * 0.5;
       flag.rotation.y = Math.sin(timeSec * 3.8) * 0.25;
+      for (let i = 0; i < pennantMeshes.length; i++) {
+        pennantMeshes[i]!.rotation.z = Math.sin(timeSec * 4.4 + i * 0.75) * 0.24;
+      }
+      skiff.position.y = -0.34 + Math.sin(timeSec * 1.9) * 0.038;
+      skiff.rotation.z = Math.cos(timeSec * 1.45) * 0.045;
+      skiff.rotation.x = Math.sin(timeSec * 1.25) * 0.035;
       master.group.position.x = 0.25 + Math.sin(timeSec * 0.6) * 0.42;
       master.group.rotation.y = Math.cos(timeSec * 0.6) >= 0 ? Math.PI / 2 : -Math.PI / 2;
       animateWalk(master, timeSec * 4.5);
     },
   };
+}
+
+/**
+ * Original sunlit coastal lighthouse crowning achievement ("Leuchtturm der Hafenkrone"):
+ * dressed-stone coastal foundation, spiral-banded limewash tower, corbelled gallery with
+ * iron railing, warm glowing lantern room, patinated copper dome cap, and rotating light beam.
+ */
+export function buildBeacon3D(mats: PaintedMaterialBank): AnimatedModel {
+  const g = new THREE.Group();
+  g.name = "coastal-beacon";
+
+  // Stepped octagonal dressed-stone coastal foundation anchored into the sea
+  const subPier = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 1.1, 0.96, 8), mats.stoneDark);
+  subPier.position.y = -0.36;
+  subPier.castShadow = true;
+  subPier.receiveShadow = true;
+  g.add(subPier);
+
+  const upperPlinth = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.9, 0.42, 8), mats.stoneMasonry);
+  upperPlinth.position.y = 0.33;
+  upperPlinth.castShadow = true;
+  upperPlinth.receiveShadow = true;
+  g.add(upperPlinth);
+
+  const plinthCap = new THREE.Mesh(new THREE.CylinderGeometry(0.86, 0.84, 0.08, 8), mats.stoneDark);
+  plinthCap.position.y = 0.56;
+  plinthCap.receiveShadow = true;
+  g.add(plinthCap);
+
+  // Lower stone tower skirt & cozy arched timber doorway
+  const baseSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.63, 0.48, 16), mats.stoneMasonry);
+  baseSkirt.position.y = 0.84;
+  baseSkirt.castShadow = true;
+  baseSkirt.receiveShadow = true;
+  g.add(baseSkirt);
+
+  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.42, 0.14), mats.stoneDark);
+  doorFrame.position.set(-0.46, 0.82, -0.32);
+  doorFrame.rotation.y = Math.PI * 0.32;
+  g.add(doorFrame);
+  const door = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.36, 0.16), mats.woodDark);
+  door.position.set(-0.47, 0.8, -0.33);
+  door.rotation.y = Math.PI * 0.32;
+  g.add(door);
+
+  // Main gracefully tapered tower with painted maritime crimson spiral band
+  const shaft = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.36, 0.54, 2.32, 20),
+    mats.lighthouseBand,
+  );
+  shaft.position.y = 2.24;
+  shaft.castShadow = true;
+  shaft.receiveShadow = true;
+  g.add(shaft);
+
+  // Subtle physical stone stringcourse rings & glowing coastal slit windows
+  const trimRingBottom = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.565, 0.565, 0.07, 16),
+    mats.stoneDark,
+  );
+  trimRingBottom.position.y = 1.09;
+  g.add(trimRingBottom);
+
+  const trimRingTop = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.4, 0.38, 0.08, 16),
+    mats.stoneDark,
+  );
+  trimRingTop.position.y = 3.38;
+  g.add(trimRingTop);
+
+  for (const [wy, ang] of [
+    [1.68, 0.45],
+    [2.32, 2.55],
+    [2.88, -0.85],
+  ] as const) {
+    const r = 0.52 - ((wy - 1.08) / 2.32) * 0.16;
+    const win = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.22, 0.08), mats.windowGlow);
+    win.position.set(Math.sin(ang) * r, wy, Math.cos(ang) * r);
+    win.rotation.y = ang;
+    g.add(win);
+  }
+
+  // Corbelled stone gallery deck & dark wrought-iron balustrade
+  const galleryDeck = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.58, 0.42, 0.18, 16),
+    mats.stoneMasonry,
+  );
+  galleryDeck.position.y = 3.5;
+  galleryDeck.castShadow = true;
+  galleryDeck.receiveShadow = true;
+  g.add(galleryDeck);
+
+  const ironMat = new THREE.MeshStandardMaterial({
+    color: 0x323940,
+    metalness: 0.55,
+    roughness: 0.45,
+  });
+  const railRing = new THREE.Mesh(new THREE.TorusGeometry(0.53, 0.02, 6, 20), ironMat);
+  railRing.rotation.x = Math.PI / 2;
+  railRing.position.y = 3.82;
+  g.add(railRing);
+
+  const postGeo = new THREE.CylinderGeometry(0.016, 0.016, 0.25, 5);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const post = new THREE.Mesh(postGeo, ironMat);
+    post.position.set(Math.cos(a) * 0.53, 3.7, Math.sin(a) * 0.53);
+    g.add(post);
+  }
+
+  // Warm glazed lantern room with iron mullions
+  const lanternBase = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.39, 0.18, 8), mats.stoneDark);
+  lanternBase.position.y = 3.68;
+  g.add(lanternBase);
+
+  const lanternGlassMat = new THREE.MeshStandardMaterial({
+    color: 0xfff0b8,
+    emissive: 0xffbc3b,
+    emissiveIntensity: 1.45,
+    roughness: 0.22,
+    metalness: 0.05,
+    transparent: true,
+    opacity: 0.92,
+  });
+  const lanternDrum = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.3, 0.3, 0.52, 8),
+    lanternGlassMat,
+  );
+  lanternDrum.position.y = 4.03;
+  g.add(lanternDrum);
+
+  const mullionGeo = new THREE.BoxGeometry(0.032, 0.54, 0.032);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const m = new THREE.Mesh(mullionGeo, ironMat);
+    m.position.set(Math.cos(a) * 0.31, 4.03, Math.sin(a) * 0.31);
+    g.add(m);
+  }
+
+  // Soft warm ambient lantern halo
+  const haloMat = new THREE.MeshBasicMaterial({
+    color: 0xffe48c,
+    transparent: true,
+    opacity: 0.34,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const lanternHalo = new THREE.Mesh(new THREE.SphereGeometry(0.46, 12, 10), haloMat);
+  lanternHalo.position.y = 4.03;
+  lanternHalo.userData.ignorePick = true;
+  g.add(lanternHalo);
+
+  // Patinated copper dome cap & golden weathervane finial
+  const capEave = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.43, 0.08, 12), mats.copperPatina);
+  capEave.position.y = 4.32;
+  capEave.castShadow = true;
+  g.add(capEave);
+
+  const copperDome = new THREE.Mesh(
+    new THREE.SphereGeometry(0.35, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    mats.copperPatina,
+  );
+  copperDome.position.y = 4.34;
+  copperDome.castShadow = true;
+  g.add(copperDome);
+
+  const finialBall = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 7), mats.gold);
+  finialBall.position.y = 4.74;
+  g.add(finialBall);
+
+  const finialSpire = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.025, 0.28, 6), mats.gold);
+  finialSpire.position.y = 4.9;
+  g.add(finialSpire);
+
+  const vane = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.015), mats.gold);
+  vane.position.set(0.04, 4.94, 0);
+  g.add(vane);
+
+  // Rotating twin volumetric warm light beams sweeping across the harbor
+  const beamPivot = new THREE.Group();
+  beamPivot.name = "beacon-light-pivot";
+  beamPivot.position.y = 4.03;
+
+  const outerBeamMat = new THREE.MeshBasicMaterial({
+    color: 0xffe494,
+    transparent: true,
+    opacity: 0.19,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const innerBeamMat = new THREE.MeshBasicMaterial({
+    color: 0xfff5cb,
+    transparent: true,
+    opacity: 0.26,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  const makeBeamArm = (dirSign: 1 | -1): THREE.Group => {
+    const arm = new THREE.Group();
+    const outerConeGeo = new THREE.ConeGeometry(0.95, 5.2, 14, 1, true);
+    // Tip at origin, flaring outward along +Z (or -Z)
+    outerConeGeo.translate(0, -2.6, 0);
+    outerConeGeo.rotateX(dirSign * -Math.PI * 0.47);
+    const outerCone = new THREE.Mesh(outerConeGeo, outerBeamMat);
+    outerCone.userData.ignorePick = true;
+    arm.add(outerCone);
+
+    const innerConeGeo = new THREE.ConeGeometry(0.42, 3.1, 10, 1, true);
+    innerConeGeo.translate(0, -1.55, 0);
+    innerConeGeo.rotateX(dirSign * -Math.PI * 0.47);
+    const innerCone = new THREE.Mesh(innerConeGeo, innerBeamMat);
+    innerCone.userData.ignorePick = true;
+    arm.add(innerCone);
+    return arm;
+  };
+
+  beamPivot.add(makeBeamArm(1), makeBeamArm(-1));
+  g.add(beamPivot);
+
+  return {
+    group: g,
+    animate(timeSec: number) {
+      beamPivot.rotation.y = timeSec * 0.85;
+      const pulse = 0.5 + 0.5 * Math.sin(timeSec * 2.4);
+      haloMat.opacity = 0.26 + pulse * 0.14;
+      lanternHalo.scale.setScalar(0.96 + pulse * 0.1);
+      vane.rotation.y = Math.sin(timeSec * 1.6) * 0.35;
+    },
+  };
+}
+
+/**
+ * Short dressed-stone harbor causeway connecting the Kontor quay to the seaward lighthouse bastion.
+ */
+export function buildKontorBeaconCauseway(mats: PaintedMaterialBank): THREE.Group {
+  const g = new THREE.Group();
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.58, 0.72), mats.stoneMasonry);
+  deck.position.set(0, 0.05, 0);
+  deck.castShadow = true;
+  deck.receiveShadow = true;
+  g.add(deck);
+
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.07, 0.78), mats.stoneDark);
+  cap.position.set(0, 0.36, 0);
+  cap.receiveShadow = true;
+  g.add(cap);
+
+  for (const side of [-0.33, 0.33]) {
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.14, 0.08), mats.stoneDark);
+    curb.position.set(0, 0.45, side);
+    g.add(curb);
+  }
+  return g;
 }
 
 function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: number): AnimatedModel {

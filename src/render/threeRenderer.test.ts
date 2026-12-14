@@ -1,0 +1,475 @@
+import * as THREE from "three";
+import { describe, expect, it, vi } from "vitest";
+import { BUILDING_DEFS } from "../engine/buildings.ts";
+import { buildingCenter } from "../engine/pathfinding.ts";
+import {
+  canPlaceBuilding,
+  createInitialState,
+  getKontor,
+  placeBuilding,
+} from "../engine/simulation.ts";
+import type { GameState } from "../engine/types.ts";
+import { buildBeacon3D } from "./threeModels.ts";
+import { buildGroundDetails, buildInstancedForest } from "./threeNature.ts";
+import {
+  animateWater,
+  buildThreeTerrain,
+  disposeTerrainRig,
+  LAND_ELEVATION,
+  OCEAN_OUTER_RADIUS,
+} from "./threeTerrain.ts";
+import { createPaintedMaterialBank } from "./threeTextures.ts";
+
+// Mock only WebGLRenderer so ThreeIslandRenderer runs its real Three.js scene graph & raycaster in Node.
+const { capturedRendererConfig } = vi.hoisted(() => ({
+  capturedRendererConfig: {
+    shadowMapType: -1 as number,
+    disposed: false,
+    renderCalls: 0,
+  },
+}));
+
+vi.mock("three", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("three")>();
+  class MockWebGLRenderer {
+    public shadowMap = {
+      enabled: false,
+      get type() {
+        return capturedRendererConfig.shadowMapType;
+      },
+      set type(v: number) {
+        capturedRendererConfig.shadowMapType = v;
+      },
+    };
+    public toneMapping = 0;
+    public toneMappingExposure = 1;
+    public setPixelRatio(): void {}
+    public setSize(): void {}
+    public render(): void {
+      capturedRendererConfig.renderCalls += 1;
+    }
+    public dispose(): void {
+      capturedRendererConfig.disposed = true;
+    }
+  }
+  return {
+    ...actual,
+    WebGLRenderer: MockWebGLRenderer,
+  };
+});
+
+import {
+  type Camera3D,
+  KONTOR_BEACON_LOCAL_OFFSET,
+  ThreeIslandRenderer,
+} from "./threeRenderer.ts";
+
+function makeTestCamera(targetX: number, targetZ: number, distance = 18): Camera3D {
+  return {
+    targetX,
+    targetZ,
+    distance,
+    yaw: Math.PI * 0.25,
+    pitchOffset: 0,
+  };
+}
+
+/** Projects a 3D world point to viewport pixel coordinates using the renderer's exact camera. */
+function projectWorldToScreen(
+  renderer: ThreeIslandRenderer,
+  worldPoint: THREE.Vector3,
+  viewportW: number,
+  viewportH: number,
+  cam: Camera3D,
+): { x: number; y: number } {
+  renderer.resize(viewportW, viewportH);
+  renderer.syncCamera(cam);
+  const internalCam = (renderer as unknown as { camera: THREE.PerspectiveCamera }).camera;
+  const projected = worldPoint.clone().project(internalCam);
+  return {
+    x: ((projected.x + 1) / 2) * viewportW,
+    y: ((1 - projected.y) / 2) * viewportH,
+  };
+}
+
+describe("Three.js terrain, seamless ocean, foam, and sparkles", () => {
+  it("builds a seamless circular horizon ocean with shore foam, sparkles, and clean disposal", () => {
+    const state = createInitialState(1492);
+    const rig = buildThreeTerrain(state);
+
+    const centerX = state.mapWidth / 2 - 0.5;
+    const centerZ = state.mapHeight / 2 - 0.5;
+    const wPos = rig.waterMesh.geometry.attributes.position as THREE.BufferAttribute;
+
+    // Verify outer ring vertices form a circle at OCEAN_OUTER_RADIUS (no small square seam)
+    const outerRadii: number[] = [];
+    for (let i = 0; i < wPos.count; i++) {
+      const r = Math.hypot(wPos.getX(i) - centerX, wPos.getZ(i) - centerZ);
+      if (r > OCEAN_OUTER_RADIUS * 0.92) {
+        outerRadii.push(r);
+      }
+    }
+    expect(outerRadii.length).toBeGreaterThan(200);
+    const minOuter = Math.min(...outerRadii);
+    const maxOuter = Math.max(...outerRadii);
+    expect(minOuter).toBeGreaterThan(OCEAN_OUTER_RADIUS - 2);
+    expect(maxOuter).toBeLessThan(OCEAN_OUTER_RADIUS + 2);
+
+    // Shore foam and water sparkles should be generated
+    expect(rig.foamMesh).toBeDefined();
+    expect(rig.sparkleMesh).toBeDefined();
+    expect(rig.sparkleMesh!.count).toBeGreaterThan(40);
+
+    // animateWater updates waves and sparkles cleanly
+    const beforeY = wPos.getY(rig.waterAnimatedIndices[0]!);
+    animateWater(rig, 1.37);
+    const afterY = wPos.getY(rig.waterAnimatedIndices[0]!);
+    expect(afterY).not.toBe(beforeY);
+
+    const geoDisposeSpy = vi.spyOn(rig.waterMesh.geometry, "dispose");
+    disposeTerrainRig(rig);
+    expect(geoDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Instanced forest and natural ground details", () => {
+  it("places clustered rocks, grass, wildflowers, and shrubs while keeping all building footprints clear", () => {
+    const state = createInitialState(1492);
+    const kontor = getKontor(state)!;
+    // Place a house near the Kontor to verify exclusion around player-built structures
+    let placedHouse = false;
+    for (let dy = -6; dy <= -2 && !placedHouse; dy++) {
+      for (let dx = -3; dx <= 4 && !placedHouse; dx++) {
+        const res = placeBuilding(state, "house", kontor.x + dx, kontor.y + dy);
+        if (res.ok) placedHouse = true;
+      }
+    }
+    expect(placedHouse).toBe(true);
+
+    const rig = buildThreeTerrain(state);
+    const mats = createPaintedMaterialBank();
+    const forest = buildInstancedForest(state, mats, rig.sampleHeight);
+    const details = buildGroundDetails(state, rig.sampleHeight);
+
+    expect(forest.treeCount).toBeGreaterThan(20);
+    // Entire forest should use at most 8 InstancedMeshes (4 pine + 4 oak parts)
+    let forestDrawCalls = 0;
+    forest.group.traverse((obj) => {
+      if ((obj as THREE.InstancedMesh).isInstancedMesh) forestDrawCalls++;
+    });
+    expect(forestDrawCalls).toBeGreaterThan(0);
+    expect(forestDrawCalls).toBeLessThanOrEqual(8);
+
+    // Natural details should include rocks, grass, and wildflowers in <= 5 draw calls
+    expect(details.rockCount).toBeGreaterThan(10);
+    expect(details.grassCount).toBeGreaterThan(40);
+    expect(details.flowerCount).toBeGreaterThan(15);
+
+    let detailDrawCalls = 0;
+    details.group.traverse((obj) => {
+      if ((obj as THREE.InstancedMesh).isInstancedMesh) detailDrawCalls++;
+    });
+    expect(detailDrawCalls).toBeLessThanOrEqual(5);
+
+    // Strictly zero ground details inside any building or road footprint
+    for (const pt of details.detailPositions) {
+      for (const b of state.buildings) {
+        const fp = BUILDING_DEFS[b.type].footprint;
+        const insideX = pt.x >= b.x - 0.5 && pt.x <= b.x + fp - 0.5;
+        const insideZ = pt.z >= b.y - 0.5 && pt.z <= b.y + fp - 0.5;
+        expect(insideX && insideZ).toBe(false);
+      }
+    }
+
+    disposeTerrainRig(rig);
+  });
+});
+
+describe("Coastal lighthouse (buildBeacon3D)", () => {
+  it("builds an original animated lighthouse with rotating light beam and non-pickable beam cones", () => {
+    const mats = createPaintedMaterialBank();
+    const beacon = buildBeacon3D(mats);
+
+    const pivot = beacon.group.getObjectByName("beacon-light-pivot");
+    expect(pivot).toBeDefined();
+    expect(pivot!.rotation.y).toBe(0);
+
+    beacon.animate(2.0);
+    expect(pivot!.rotation.y).toBeGreaterThan(1.0);
+
+    // Volumetric light cones must be marked ignorePick so sweeping beams don't intercept clicks
+    let beamConeCount = 0;
+    pivot!.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        beamConeCount++;
+        expect(obj.userData.ignorePick).toBe(true);
+      }
+    });
+    expect(beamConeCount).toBeGreaterThanOrEqual(2);
+  });
+
+  it("places Kontor beacon seaward-east without obscuring or colliding with the docked trader", () => {
+    // Trader docks at (kc.x - 1.5, kc.y + 3.6); beacon sits at (kc.x + 2.05, kc.y + 1.85)
+    const dist = Math.hypot(
+      KONTOR_BEACON_LOCAL_OFFSET.x - -1.5,
+      KONTOR_BEACON_LOCAL_OFFSET.z - 3.6,
+    );
+    expect(KONTOR_BEACON_LOCAL_OFFSET.z).toBeGreaterThan(1.4); // seaward side of 3x3 Kontor
+    expect(dist).toBeGreaterThan(3.5);
+  });
+});
+
+describe("ThreeIslandRenderer picking, overlays, harborStage beacon, smoothing, and disposal", () => {
+  const dummyCanvas = {} as HTMLCanvasElement;
+
+  it("uses PCFShadowMap (not removed PCFSoftShadowMap) and supports reliable 3D building & trader picking", () => {
+    const renderer = new ThreeIslandRenderer(dummyCanvas);
+    expect(capturedRendererConfig.shadowMapType).toBe(THREE.PCFShadowMap);
+
+    const state = createInitialState(1492);
+    const kontor = getKontor(state)!;
+    const kc = buildingCenter(kontor);
+
+    // Dock the trader at its normal harbor berth
+    state.trader.phase = "docked";
+    state.trader.x = kc.x - 1.5;
+    state.trader.y = kc.y + 3.6;
+
+    const cam = makeTestCamera(kc.x, kc.y + 1.5, 16);
+    const vw = 1280;
+    const vh = 720;
+    renderer.resize(vw, vh);
+    renderer.render(
+      state,
+      cam,
+      { selectedTool: null, previewPos: null, selectedBuildingId: null },
+      1000,
+    );
+
+    // Pick Kontor by aiming at its elevated roof (above ground plane!)
+    const kontorRoofScreen = projectWorldToScreen(
+      renderer,
+      new THREE.Vector3(kc.x - 0.2, LAND_ELEVATION + 1.7, kc.y - 0.35),
+      vw,
+      vh,
+      cam,
+    );
+    expect(renderer.screenToBuildingId(kontorRoofScreen.x, kontorRoofScreen.y, vw, vh, cam)).toBe(
+      kontor.id,
+    );
+
+    // Pick docked trader by aiming at its tall billowing sail
+    const traderSailScreen = projectWorldToScreen(
+      renderer,
+      new THREE.Vector3(state.trader.x + 0.2, 1.9, state.trader.y),
+      vw,
+      vh,
+      cam,
+    );
+    expect(renderer.screenHitsTrader(traderSailScreen.x, traderSailScreen.y, vw, vh, cam)).toBe(
+      true,
+    );
+
+    // Clicking open ocean away from buildings/trader returns null / false
+    const openSeaScreen = projectWorldToScreen(
+      renderer,
+      new THREE.Vector3(kc.x - 7, 0.2, kc.y + 8),
+      vw,
+      vh,
+      cam,
+    );
+    expect(renderer.screenToBuildingId(openSeaScreen.x, openSeaScreen.y, vw, vh, cam)).toBeNull();
+    expect(renderer.screenHitsTrader(openSeaScreen.x, openSeaScreen.y, vw, vh, cam)).toBe(false);
+
+    // When trader is away, screenHitsTrader is always false
+    state.trader.phase = "away";
+    renderer.render(
+      state,
+      cam,
+      { selectedTool: null, previewPos: null, selectedBuildingId: null },
+      1016,
+    );
+    expect(renderer.screenHitsTrader(traderSailScreen.x, traderSailScreen.y, vw, vh, cam)).toBe(
+      false,
+    );
+
+    renderer.dispose();
+    expect(capturedRendererConfig.disposed).toBe(true);
+  });
+
+  it("shows Kontor coastal beacon extension when harborStage >= 5 and hides/disposes it below 5", () => {
+    const renderer = new ThreeIslandRenderer(dummyCanvas);
+    const state = createInitialState(1492) as GameState & {
+      stats: GameState["stats"] & { harborStage?: number };
+    };
+    const kontor = getKontor(state)!;
+    const kc = buildingCenter(kontor);
+    const cam = makeTestCamera(kc.x, kc.y, 18);
+    const emptyOverlay = { selectedTool: null, previewPos: null, selectedBuildingId: null };
+
+    // Missing harborStage defaults to 0 -> no beacon
+    renderer.render(state, cam, emptyOverlay, 100);
+    const scene = (renderer as unknown as { scene: THREE.Scene }).scene;
+    expect(scene.getObjectByName("kontor-beacon-extension")).toBeUndefined();
+
+    // Stage 4 -> still no beacon
+    state.stats.harborStage = 4;
+    renderer.render(state, cam, emptyOverlay, 200);
+    expect(scene.getObjectByName("kontor-beacon-extension")).toBeUndefined();
+
+    // Stage 5 -> coastal beacon appears as Kontor extension and is pickable as Kontor
+    state.stats.harborStage = 5;
+    renderer.render(state, cam, emptyOverlay, 300);
+    const ext = scene.getObjectByName("kontor-beacon-extension");
+    expect(ext).toBeDefined();
+
+    const towerScreen = projectWorldToScreen(
+      renderer,
+      new THREE.Vector3(
+        kc.x + KONTOR_BEACON_LOCAL_OFFSET.x,
+        LAND_ELEVATION + 2.2,
+        kc.y + KONTOR_BEACON_LOCAL_OFFSET.z,
+      ),
+      1280,
+      720,
+      cam,
+    );
+    expect(renderer.screenToBuildingId(towerScreen.x, towerScreen.y, 1280, 720, cam)).toBe(
+      kontor.id,
+    );
+
+    // Drop back below 5 -> beacon removed cleanly
+    state.stats.harborStage = 2;
+    renderer.render(state, cam, emptyOverlay, 400);
+    expect(scene.getObjectByName("kontor-beacon-extension")).toBeUndefined();
+
+    renderer.dispose();
+  });
+
+  it("refreshes translucent placement ghost and fishery anchor hints accurately when resources change", () => {
+    const renderer = new ThreeIslandRenderer(dummyCanvas);
+    const state = createInitialState(1492);
+    const kontor = getKontor(state)!;
+    const kc = buildingCenter(kontor);
+    const cam = makeTestCamera(kc.x, kc.y, 18);
+    const scene = (renderer as unknown as { scene: THREE.Scene }).scene;
+
+    // Find a valid house spot
+    let houseSpot = { x: kontor.x, y: kontor.y - 4 };
+    for (let dy = -6; dy <= -2; dy++) {
+      for (let dx = -3; dx <= 4; dx++) {
+        if (canPlaceBuilding(state, "house", kontor.x + dx, kontor.y + dy).ok) {
+          houseSpot = { x: kontor.x + dx, y: kontor.y + dy };
+          break;
+        }
+      }
+    }
+
+    // Drain gold so house placement is currently invalid
+    state.gold = 0;
+    const overlay = {
+      selectedTool: "house" as const,
+      previewPos: houseSpot,
+      selectedBuildingId: null,
+    };
+    renderer.render(state, cam, overlay, 100);
+
+    const invalidGhost = scene.getObjectByName("placement-ghost-invalid");
+    expect(invalidGhost).toBeDefined();
+    invalidGhost!.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (m.isMesh) {
+        expect(m.castShadow).toBe(false);
+        const mat = m.material as THREE.MeshStandardMaterial;
+        expect(mat.transparent).toBe(true);
+        expect(mat.opacity).toBeLessThan(0.8);
+      }
+    });
+
+    // Restore gold WITHOUT changing overlay object -> overlay MUST refresh to valid!
+    state.gold = 500;
+    renderer.render(state, cam, overlay, 200);
+    expect(scene.getObjectByName("placement-ghost-invalid")).toBeUndefined();
+    expect(scene.getObjectByName("placement-ghost-valid")).toBeDefined();
+
+    // Selecting fishery displays fishery anchor hints
+    renderer.render(
+      state,
+      cam,
+      { selectedTool: "fishery", previewPos: null, selectedBuildingId: null },
+      300,
+    );
+    const fisheryHints = scene.getObjectByName("fishery-anchor-hints") as
+      | THREE.InstancedMesh
+      | undefined;
+    expect(fisheryHints).toBeDefined();
+    expect(fisheryHints!.count).toBeGreaterThan(0);
+
+    renderer.dispose();
+  });
+
+  it("updates reused building positions on new island and smoothly interpolates carts between ticks", () => {
+    const renderer = new ThreeIslandRenderer(dummyCanvas);
+    const stateA = createInitialState(1492);
+    const kontorA = getKontor(stateA)!;
+    const kcA = buildingCenter(kontorA);
+    const cam = makeTestCamera(kcA.x, kcA.y, 18);
+    const emptyOverlay = { selectedTool: null, previewPos: null, selectedBuildingId: null };
+
+    // Add a carrier cart to verify smooth inter-tick motion
+    stateA.carts.push({
+      id: 1,
+      role: "collect",
+      homeBuildingId: kontorA.id,
+      targetBuildingId: kontorA.id,
+      good: "wood",
+      amount: 2,
+      state: "to_home",
+      path: [
+        { x: kontorA.x + 1, y: kontorA.y - 1 },
+        { x: kontorA.x + 1, y: kontorA.y - 2 },
+      ],
+      pathIndex: 0,
+      stepProgress: 0,
+      x: kontorA.x + 1,
+      y: kontorA.y - 1,
+    });
+
+    renderer.render(stateA, cam, emptyOverlay, 1000);
+
+    // Advance cart simulation position by 1 tile and render half a tick later (125ms at 1x speed)
+    stateA.carts[0]!.y = kontorA.y - 2;
+    renderer.render(stateA, cam, emptyOverlay, 1060); // 60ms elapsed
+    renderer.render(stateA, cam, emptyOverlay, 1125); // 125ms elapsed -> halfway through 250ms tick!
+
+    const carrierGroup = (renderer as unknown as { carrierGroup: THREE.Group }).carrierGroup;
+    const cartMesh = carrierGroup.children[0]!;
+    // Should be smoothly between y-1 and y-2, NOT snapped immediately to y-2
+    expect(cartMesh.position.z).toBeLessThan(kontorA.y - 1.1);
+    expect(cartMesh.position.z).toBeGreaterThan(kontorA.y - 1.9);
+
+    // Switch to a brand-new island with a different seed where Kontor id=1 sits elsewhere
+    let stateB = createInitialState(7777);
+    for (let s = 2000; s < 2100; s++) {
+      const candidate = createInitialState(s);
+      const kb = getKontor(candidate)!;
+      if (kb.x !== kontorA.x || kb.y !== kontorA.y) {
+        stateB = candidate;
+        break;
+      }
+    }
+    const kontorB = getKontor(stateB)!;
+    const kcB = buildingCenter(kontorB);
+    expect(kontorB.id).toBe(kontorA.id); // Same ID (1) reused!
+
+    renderer.render(stateB, makeTestCamera(kcB.x, kcB.y, 18), emptyOverlay, 1200);
+
+    const buildingGroup = (renderer as unknown as { buildingGroup: THREE.Group }).buildingGroup;
+    const kontorObj = buildingGroup.children.find((c) => c.userData.buildingId === kontorB.id);
+    expect(kontorObj).toBeDefined();
+    expect(kontorObj!.position.x).toBeCloseTo(kcB.x, 4);
+    expect(kontorObj!.position.z).toBeCloseTo(kcB.y, 4);
+
+    renderer.dispose();
+  });
+});
