@@ -60,7 +60,7 @@ function centerOnGrid(pos: GridPos, smooth = false): void {
 function centerOnKontor(smooth = false): void {
   const kontor = getKontor(state);
   if (kontor) {
-    centerOnGrid({ x: kontor.x, y: kontor.y - 2 }, smooth);
+    centerOnGrid({ x: kontor.x + 1, y: kontor.y - 3 }, smooth);
   }
 }
 

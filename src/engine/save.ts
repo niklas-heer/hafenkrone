@@ -1,6 +1,6 @@
 import type { GameState } from "./types.ts";
 
-export const SAVE_STORAGE_KEY = "hafenkrone.save.v2";
+export const SAVE_STORAGE_KEY = "hafenkrone.save.v3";
 
 export function serializeGameState(state: GameState): string {
   return JSON.stringify(state);
@@ -11,7 +11,7 @@ export function deserializeGameState(raw: string): GameState | null {
     const parsed = JSON.parse(raw) as Partial<GameState>;
     if (
       !parsed ||
-      parsed.version !== 2 ||
+      parsed.version !== 3 ||
       typeof parsed.mapWidth !== "number" ||
       typeof parsed.mapHeight !== "number" ||
       !Array.isArray(parsed.tiles) ||

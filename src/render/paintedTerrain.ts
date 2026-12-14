@@ -1,5 +1,8 @@
-import { HEX_H, HEX_ROW_STEP, HEX_W, worldToFractionalOffset } from "../engine/hex.ts";
 import type { GameState } from "../engine/types.ts";
+
+/** Fine classic-Anno isometric square tile dimensions (1x1 road, 2x2 house, 3x3 market/kontor). */
+export const FINE_TILE_W = 48;
+export const FINE_TILE_H = 24;
 
 export interface PaintedTerrainData {
   width: number;
@@ -55,8 +58,8 @@ function fbm(x: number, y: number, seed: number): number {
 }
 
 /**
- * Bakes a continuous, organic hand-painted hex-island terrain image
- * directly from the hex tile grid (smooth coves, beaches, rocky bluffs, sunlit meadows).
+ * Bakes a continuous, organic hand-painted isometric island terrain image
+ * directly from the 48x48 fine-square tile grid.
  */
 export function bakePaintedTerrain(
   state: GameState,
@@ -93,33 +96,36 @@ export function bakePaintedTerrain(
     return top + (bot - top) * sy;
   };
 
-  const padX = HEX_W * 3;
-  const padY = HEX_H * 3;
-  const minWorldX = -padX;
-  const maxWorldX = (mw + 1) * HEX_W + padX;
+  const padX = FINE_TILE_W * 4;
+  const padY = FINE_TILE_H * 4;
+  const minWorldX = -mh * (FINE_TILE_W / 2) - padX;
+  const maxWorldX = mw * (FINE_TILE_W / 2) + padX;
   const minWorldY = -padY;
-  const maxWorldY = mh * HEX_ROW_STEP + padY;
+  const maxWorldY = (mw + mh) * (FINE_TILE_H / 2) + padY;
 
   const width = Math.ceil((maxWorldX - minWorldX) * scale);
   const height = Math.ceil((maxWorldY - minWorldY) * scale);
   const rgba = new Uint8ClampedArray(width * height * 4);
+  const halfW = FINE_TILE_W / 2;
+  const halfH = FINE_TILE_H / 2;
   const seed = state.seed;
 
   for (let py = 0; py < height; py++) {
     const wy = minWorldY + py / scale;
     for (let px = 0; px < width; px++) {
       const wx = minWorldX + px / scale;
-      const { gx, gy } = worldToFractionalOffset(wx, wy);
+      const gx = (wx / halfW + wy / halfH) / 2;
+      const gy = (wy / halfH - wx / halfW) / 2;
 
       const baseH = sampleGrid(elevGrid, gx, gy);
       const forestMix = sampleGrid(forestGrid, gx, gy);
 
-      const coastNoise = (fbm(gx * 0.85, gy * 0.85, seed + 3) - 0.5) * 0.16;
-      const brush = fbm(gx * 2.3, gy * 2.3, seed + 99);
-      const fine = smoothNoise(gx * 6.2, gy * 6.2, seed + 211);
+      const coastNoise = (fbm(gx * 0.52, gy * 0.52, seed + 3) - 0.5) * 0.16;
+      const brush = fbm(gx * 1.45, gy * 1.45, seed + 99);
+      const fine = smoothNoise(gx * 4.0, gy * 4.0, seed + 211);
       const h = baseH + coastNoise;
 
-      const hSouth = sampleGrid(elevGrid, gx, gy + 0.42) + coastNoise;
+      const hSouth = sampleGrid(elevGrid, gx + 0.55, gy + 0.55) + coastNoise;
       const slope = h - hSouth;
 
       let r = 30;

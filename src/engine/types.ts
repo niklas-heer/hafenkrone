@@ -39,7 +39,7 @@ export interface Tile {
   x: number;
   y: number;
   terrain: TerrainType;
-  elevation: number; // 0 for water, 1 for beach, 2 for meadow/forest
+  elevation: number; // 0 water, 1 beach, 2 meadow/forest
   variant: number; // deterministic visual variation 0..3
   buildingId: number | null;
 }
@@ -53,14 +53,16 @@ export interface BuildingCost {
 export interface BuildingDef {
   type: BuildingType;
   category: "infrastructure" | "production" | "settlement" | "services";
+  /** Square footprint side length in fine tiles (1 = 1x1 road, 2 = 2x2 house, 3 = 3x3 market/kontor). */
+  footprint: 1 | 2 | 3;
   cost: BuildingCost;
-  upkeep: number; // gold per tax cycle
-  influenceRadius?: number; // extends buildable territory in hex rings
-  serviceRadius?: number; // service or collection radius in hex rings
-  workRadius?: number; // tree/resource harvesting radius in hex rings
+  upkeep: number;
+  influenceRadius?: number;
+  serviceRadius?: number;
+  workRadius?: number;
   produces?: GoodType;
   consumes?: GoodType;
-  productionTicks?: number; // ticks per unit produced
+  productionTicks?: number;
   maxOutputBuffer?: number;
   storageBonus?: number;
   maxCarts?: number;
@@ -72,6 +74,7 @@ export interface BuildingDef {
 export interface Building {
   id: number;
   type: BuildingType;
+  /** Top-north anchor tile of the footprint (occupies [x..x+footprint-1, y..y+footprint-1]). */
   x: number;
   y: number;
   /** 0..100 construction progress (100 = operational, <100 = active Baustelle). */
@@ -82,21 +85,17 @@ export interface Building {
   outputBuffer: number;
   /** Progress towards next production unit (in ticks). */
   productionProgress: number;
-  /** 0..1 current working efficiency (trees nearby, road/input, drought). */
+  /** 0..1 current working efficiency. */
   efficiency: number;
   /** House-specific fields */
   tier: CitizenTier;
   residents: number;
-  /** 0..100 house satisfaction score */
   satisfaction: number;
-  /** Ticks with full satisfaction toward next tier upgrade */
   upgradeProgress: number;
-  /** Active internal incidents */
   onFire: boolean;
   fireTicks: number;
   sick: boolean;
   sickTicks: number;
-  /** Pause toggle for production buildings */
   paused: boolean;
 }
 
@@ -112,7 +111,6 @@ export interface Cart {
   state: "to_target" | "to_home";
   path: GridPos[];
   pathIndex: number;
-  /** Progress 0..1 between current path hex and next path hex */
   stepProgress: number;
   x: number;
   y: number;
@@ -122,12 +120,9 @@ export type TraderPhase = "approaching" | "docked" | "departing" | "away";
 
 export interface TraderShip {
   phase: TraderPhase;
-  /** Visual world coordinates in hex offset-space */
   x: number;
   y: number;
-  /** Progress ticks within current phase */
   phaseTicks: number;
-  /** Available stock the trader brings when docked */
   stock: Record<GoodType, number>;
 }
 
@@ -152,7 +147,7 @@ export interface EconomySummary {
 }
 
 export interface GameState {
-  version: 2;
+  version: 3;
   seed: number;
   rngState: number;
   tick: number;
@@ -171,7 +166,6 @@ export interface GameState {
   droughtTicksRemaining: number;
   nextNoticeId: number;
   notices: AdvisorNotice[];
-  /** Ticks since last incident to guarantee calm pacing */
   lastIncidentTick: number;
   stats: {
     peakPopulation: number;

@@ -6,9 +6,7 @@ export interface LoadedImageSprite {
   displayWidth: number;
   /** Anchor offset vertically as a fraction of rendered height (0 = top, 1 = bottom). */
   anchorYRatio: number;
-  /** Horizontal flip for natural tree variation. */
   flipX?: boolean;
-  /** Soft contact shadow radius (world-space) beneath this sprite. */
   shadowRx: number;
   shadowRy: number;
 }
@@ -21,39 +19,45 @@ interface SpriteSpec {
   shadowRy: number;
 }
 
+/**
+ * Calibrated to fine multi-tile Anno squares (TILE_W=48, TILE_H=24):
+ * - 1x1 road = 48x24
+ * - 2x2 plot = 96x48 (houses & workshops)
+ * - 3x3 plot = 144x72 (Kontor, Marktplatz, Kapelle, Schaffarm)
+ */
 const BUILDING_SPECS: Record<string, SpriteSpec> = {
-  kontor: { file: "/sprites/kontor.webp", displayWidth: 118, anchorYRatio: 0.77, shadowRx: 42, shadowRy: 20 },
-  house_1: { file: "/sprites/house_1.webp", displayWidth: 82, anchorYRatio: 0.78, shadowRx: 28, shadowRy: 14 },
-  house_2: { file: "/sprites/house_2.webp", displayWidth: 92, anchorYRatio: 0.8, shadowRx: 31, shadowRy: 15 },
-  house_3: { file: "/sprites/house_3.webp", displayWidth: 98, anchorYRatio: 0.82, shadowRx: 33, shadowRy: 16 },
-  woodcutter: { file: "/sprites/woodcutter.webp", displayWidth: 90, anchorYRatio: 0.78, shadowRx: 30, shadowRy: 14 },
-  fishery: { file: "/sprites/fishery.webp", displayWidth: 102, anchorYRatio: 0.76, shadowRx: 32, shadowRy: 15 },
-  sheep_farm: { file: "/sprites/sheep_farm.webp", displayWidth: 102, anchorYRatio: 0.74, shadowRx: 34, shadowRy: 16 },
-  weaver: { file: "/sprites/weaver.webp", displayWidth: 94, anchorYRatio: 0.79, shadowRx: 31, shadowRy: 15 },
-  market: { file: "/sprites/market.webp", displayWidth: 106, anchorYRatio: 0.72, shadowRx: 38, shadowRy: 18 },
-  chapel: { file: "/sprites/chapel.webp", displayWidth: 98, anchorYRatio: 0.82, shadowRx: 32, shadowRy: 15 },
-  fire_station: { file: "/sprites/fire_station.webp", displayWidth: 94, anchorYRatio: 0.81, shadowRx: 31, shadowRy: 15 },
-  healer: { file: "/sprites/healer.webp", displayWidth: 92, anchorYRatio: 0.8, shadowRx: 31, shadowRy: 15 },
+  kontor: { file: "/sprites/kontor.webp", displayWidth: 146, anchorYRatio: 0.76, shadowRx: 58, shadowRy: 28 },
+  market: { file: "/sprites/market.webp", displayWidth: 144, anchorYRatio: 0.69, shadowRx: 58, shadowRy: 28 },
+  sheep_farm: { file: "/sprites/sheep_farm.webp", displayWidth: 142, anchorYRatio: 0.73, shadowRx: 56, shadowRy: 27 },
+  chapel: { file: "/sprites/chapel.webp", displayWidth: 136, anchorYRatio: 0.80, shadowRx: 52, shadowRy: 25 },
+  house_1: { file: "/sprites/house_1.webp", displayWidth: 94, anchorYRatio: 0.78, shadowRx: 36, shadowRy: 18 },
+  house_2: { file: "/sprites/house_2.webp", displayWidth: 100, anchorYRatio: 0.80, shadowRx: 38, shadowRy: 19 },
+  house_3: { file: "/sprites/house_3.webp", displayWidth: 106, anchorYRatio: 0.82, shadowRx: 40, shadowRy: 20 },
+  woodcutter: { file: "/sprites/woodcutter.webp", displayWidth: 98, anchorYRatio: 0.78, shadowRx: 37, shadowRy: 18 },
+  fishery: { file: "/sprites/fishery.webp", displayWidth: 108, anchorYRatio: 0.76, shadowRx: 38, shadowRy: 18 },
+  weaver: { file: "/sprites/weaver.webp", displayWidth: 102, anchorYRatio: 0.79, shadowRx: 38, shadowRy: 19 },
+  fire_station: { file: "/sprites/fire_station.webp", displayWidth: 100, anchorYRatio: 0.81, shadowRx: 38, shadowRy: 19 },
+  healer: { file: "/sprites/healer.webp", displayWidth: 98, anchorYRatio: 0.80, shadowRx: 37, shadowRy: 18 },
 };
 
 const TREE_SPECS: SpriteSpec[] = [
-  { file: "/sprites/tree_0.webp", displayWidth: 86, anchorYRatio: 0.83, shadowRx: 28, shadowRy: 13 },
-  { file: "/sprites/tree_1.webp", displayWidth: 88, anchorYRatio: 0.83, shadowRx: 29, shadowRy: 13 },
+  { file: "/sprites/tree_0.webp", displayWidth: 82, anchorYRatio: 0.84, shadowRx: 27, shadowRy: 13 },
+  { file: "/sprites/tree_1.webp", displayWidth: 84, anchorYRatio: 0.84, shadowRx: 28, shadowRy: 13 },
 ];
 
 const TRADER_SPEC: SpriteSpec = {
   file: "/sprites/trader_ship.webp",
-  displayWidth: 108,
+  displayWidth: 118,
   anchorYRatio: 0.8,
-  shadowRx: 34,
-  shadowRy: 12,
+  shadowRx: 38,
+  shadowRy: 13,
 };
 
 const CART_SPEC: SpriteSpec = {
   file: "/sprites/cart.webp",
-  displayWidth: 38,
-  anchorYRatio: 0.82,
-  shadowRx: 11,
+  displayWidth: 36,
+  anchorYRatio: 0.84,
+  shadowRx: 10,
   shadowRy: 5,
 };
 
@@ -77,7 +81,6 @@ export class ExternalSpriteBank {
     TREE_SPECS.forEach((spec, idx) => {
       this.load(spec, (loaded) => {
         this.trees[idx] = loaded;
-        // Mirrored variation for lush organic forest variety
         this.trees[idx + 2] = { ...loaded, flipX: true };
       });
     });

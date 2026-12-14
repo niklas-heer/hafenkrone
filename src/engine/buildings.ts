@@ -7,16 +7,23 @@ export const EMERGENCY_EXTINGUISH_COST = 40;
 
 export const ALL_GOODS: readonly GoodType[] = ["wood", "tools", "fish", "wool", "cloth"] as const;
 
+/**
+ * Fine classic-Anno multi-tile footprints:
+ * - 1x1 narrow cobblestone/dirt lanes (Feldweg)
+ * - 2x2 houses & workshops (Wohnhaus, Holzfäller, Fischerhütte, Weberei, Feuerwache, Medicus)
+ * - 3x3 town anchors & pastures (Kontor, Marktplatz, Kapelle, Schaffarm)
+ */
 export const BUILDING_DEFS: Record<BuildingType, BuildingDef> = {
   kontor: {
     type: "kontor",
     category: "infrastructure",
+    footprint: 3,
     cost: { gold: 0, wood: 0, tools: 0 },
     upkeep: 0,
-    influenceRadius: 11,
-    serviceRadius: 11,
+    influenceRadius: 19,
+    serviceRadius: 19,
     storageBonus: 60,
-    maxCarts: 2,
+    maxCarts: 3,
     requiresCoast: true,
     flammable: false,
     buildable: false,
@@ -24,7 +31,8 @@ export const BUILDING_DEFS: Record<BuildingType, BuildingDef> = {
   road: {
     type: "road",
     category: "infrastructure",
-    cost: { gold: 5, wood: 0, tools: 0 },
+    footprint: 1,
+    cost: { gold: 4, wood: 0, tools: 0 },
     upkeep: 0,
     flammable: false,
     buildable: true,
@@ -32,18 +40,20 @@ export const BUILDING_DEFS: Record<BuildingType, BuildingDef> = {
   market: {
     type: "market",
     category: "infrastructure",
+    footprint: 3,
     cost: { gold: 180, wood: 8, tools: 3 },
     upkeep: 4,
-    influenceRadius: 9,
-    serviceRadius: 9,
+    influenceRadius: 16,
+    serviceRadius: 16,
     storageBonus: 35,
-    maxCarts: 2,
+    maxCarts: 3,
     flammable: true,
     buildable: true,
   },
   house: {
     type: "house",
     category: "settlement",
+    footprint: 2,
     cost: { gold: 25, wood: 3, tools: 0 },
     upkeep: 0,
     flammable: true,
@@ -52,9 +62,10 @@ export const BUILDING_DEFS: Record<BuildingType, BuildingDef> = {
   woodcutter: {
     type: "woodcutter",
     category: "production",
+    footprint: 2,
     cost: { gold: 60, wood: 2, tools: 1 },
     upkeep: 2,
-    workRadius: 3,
+    workRadius: 6,
     produces: "wood",
     productionTicks: 22,
     maxOutputBuffer: 4,
@@ -64,6 +75,7 @@ export const BUILDING_DEFS: Record<BuildingType, BuildingDef> = {
   fishery: {
     type: "fishery",
     category: "production",
+    footprint: 2,
     cost: { gold: 80, wood: 4, tools: 1 },
     upkeep: 2,
     produces: "fish",
@@ -76,6 +88,7 @@ export const BUILDING_DEFS: Record<BuildingType, BuildingDef> = {
   sheep_farm: {
     type: "sheep_farm",
     category: "production",
+    footprint: 3,
     cost: { gold: 110, wood: 4, tools: 2 },
     upkeep: 3,
     produces: "wool",
@@ -87,6 +100,7 @@ export const BUILDING_DEFS: Record<BuildingType, BuildingDef> = {
   weaver: {
     type: "weaver",
     category: "production",
+    footprint: 2,
     cost: { gold: 150, wood: 5, tools: 3 },
     upkeep: 4,
     consumes: "wool",
@@ -99,27 +113,30 @@ export const BUILDING_DEFS: Record<BuildingType, BuildingDef> = {
   chapel: {
     type: "chapel",
     category: "services",
+    footprint: 3,
     cost: { gold: 240, wood: 10, tools: 4 },
     upkeep: 5,
-    serviceRadius: 10,
+    serviceRadius: 17,
     flammable: true,
     buildable: true,
   },
   fire_station: {
     type: "fire_station",
     category: "services",
+    footprint: 2,
     cost: { gold: 160, wood: 6, tools: 2 },
     upkeep: 4,
-    serviceRadius: 8,
+    serviceRadius: 14,
     flammable: false,
     buildable: true,
   },
   healer: {
     type: "healer",
     category: "services",
+    footprint: 2,
     cost: { gold: 220, wood: 8, tools: 4 },
     upkeep: 6,
-    serviceRadius: 8,
+    serviceRadius: 14,
     flammable: false,
     buildable: true,
   },
