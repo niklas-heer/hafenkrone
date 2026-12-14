@@ -142,6 +142,7 @@ export class HudController {
   private industry = false;
   private learning = false;
   private clockFace = "";
+  private traderPulse: HTMLElement | null = null;
   private fixedDaylight = readFlag(DAYLIGHT_KEY) ?? false;
 
   public get daylightOnly(): boolean {
@@ -324,6 +325,12 @@ export class HudController {
     );
   }
 
+  // The top bar is replaced when stock changes. Sample the pulse from the
+  // same absolute clock as the ship so a redraw never restarts it.
+  public syncTraderPulse(islandMs: number): void {
+    if (this.traderPulse) this.traderPulse.style.animationDelay = `-${islandMs % 2400}ms`;
+  }
+
   private paintClock(tick: number): void {
     // At 3× the clock advances twelve minutes a second. Keep the button and focus stable.
     const { year, day, phase, hour } = islandTime(tick);
@@ -352,6 +359,7 @@ export class HudController {
     const focusSelector = active instanceof HTMLElement && el.contains(active) ? selectorFor(active) : null;
 
     el.innerHTML = html;
+    if (key === "top") this.traderPulse = el.querySelector(".ctl-trader.is-docked");
 
     for (const s of el.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
       const saved = scrolls.get(s.dataset.scrollKey ?? "");

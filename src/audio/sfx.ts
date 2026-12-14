@@ -62,7 +62,21 @@ export type SfxName =
   | "danger"
   | "ship"
   | "sail"
-  | SelectSfx;
+  | SelectSfx
+  | SpeedSfx;
+
+/** Game speed as the player sets it: 0 is paused, 1–3 run the island faster. */
+export type GameSpeed = 0 | 1 | 2 | 3;
+type SpeedPair = Exclude<`${GameSpeed}${GameSpeed}`, "00" | "11" | "22" | "33">;
+export type SpeedSfx = `speed_${SpeedPair}`;
+
+const SPEEDS: readonly GameSpeed[] = [0, 1, 2, 3];
+
+/** The cue for a deliberate speed change; null when nothing changes or a speed is unknown. */
+export function speedSfxFor(from: GameSpeed, to: GameSpeed): SpeedSfx | null {
+  if (from === to || !SPEEDS.includes(from) || !SPEEDS.includes(to)) return null;
+  return `speed_${from}${to}` as SpeedSfx;
+}
 
 /** Contextual select sound per building type; unknown types fall back to the soft tap. */
 const SELECT_BY_TYPE: Record<string, SelectSfx> = {
@@ -331,6 +345,108 @@ function lute(midi: number, sr: number): Float32Array {
 
 function strum(out: Float32Array, sr: number, at: number, notes: number[], gain: number, spacing = 0.035, maxSec = 1.6): void {
   notes.forEach((midi, i) => mix(out, sr, lute(midi, sr), at + i * spacing, gain * (1 - i * 0.05), maxSec, 0.3));
+}
+
+// ----- Game speed cues ----------------------------------------------------------
+
+/** One note of a speed cue. Accented notes are the destination's strikes: lute plus a small glass bell. */
+export interface CueNote {
+  at: number;
+  midi: number;
+  accent: boolean;
+}
+
+/**
+ * Each speed has its own note of a D major chord, rising with the pace (D5, F♯5, A5).
+ * Paused rests on the low D4 an octave and more below.
+ */
+export const SPEED_MIDI: Record<GameSpeed, number> = { 0: 62, 1: 74, 2: 78, 3: 81 };
+const PAUSE_PASSING = 69;
+/** Higher speeds strike their bell more often and more briskly, like a ship's bell counting the glasses. */
+const STRIKE_GAP: Record<GameSpeed, number> = { 0: 0, 1: 0, 2: 0.13, 3: 0.1 };
+const RUN_GAP = 0.085;
+
+/**
+ * The score of a speed cue. Pause falls from the old speed's note to low D, slowing as
+ * it settles. Resume mirrors it, climbing from low D and quickening. Between running
+ * speeds a short run steps through every speed on the way. A cue always ends on the
+ * destination's note, struck once per speed level, so 1, 2 and 3 are told apart by
+ * pitch, count and pace.
+ */
+export function speedCuePlan(from: GameSpeed, to: GameSpeed): CueNote[] {
+  if (speedSfxFor(from, to) === null) return [];
+  if (to === 0) {
+    return [
+      { at: 0, midi: SPEED_MIDI[from], accent: false },
+      { at: 0.1, midi: PAUSE_PASSING, accent: false },
+      { at: 0.24, midi: SPEED_MIDI[0], accent: false },
+    ];
+  }
+  const run: CueNote[] = [];
+  if (from === 0) {
+    run.push({ at: 0, midi: SPEED_MIDI[0], accent: false }, { at: 0.13, midi: PAUSE_PASSING, accent: false });
+  } else {
+    const step = to > from ? 1 : -1;
+    for (let s: number = from; s !== to; s += step) run.push({ at: run.length * RUN_GAP, midi: SPEED_MIDI[s as GameSpeed], accent: false });
+  }
+  const first = run.length === 0 ? 0 : run[run.length - 1]!.at + (from === 0 ? 0.11 : RUN_GAP + 0.01);
+  const strikes = Array.from({ length: to }, (_, k) => ({ at: first + k * STRIKE_GAP[to], midi: SPEED_MIDI[to], accent: true }));
+  return [...run, ...strikes];
+}
+
+/** A small, sweet ship's-glass chime: a clear fundamental with a soft octave above it. */
+function glass(out: Float32Array, sr: number, at: number, midi: number, gain: number): void {
+  const f = midiToHz(midi);
+  addModes(
+    out,
+    sr,
+    at,
+    [
+      { freq: f, amp: 1, t60: 0.7 },
+      { freq: f * 2.005, amp: 0.3, t60: 0.4 },
+      { freq: f * 3.98, amp: 0.08, t60: 0.2 },
+    ],
+    gain,
+    0.001,
+  );
+}
+
+function speedRecipe(from: GameSpeed, to: GameSpeed): Recipe {
+  const plan = speedCuePlan(from, to);
+  const end = plan[plan.length - 1]!.at;
+  return {
+    seconds: end + (to === 0 ? 0.75 : 0.6),
+    level: to === 0 || from === 0 ? 0.4 : 0.34,
+    build(out, sr, rng) {
+      plan.forEach((n, i) => {
+        const last = i === plan.length - 1;
+        // Run notes are damped so they never smear under the destination's strikes.
+        const [gain, hold] = n.accent ? [0.75 - (last && i > 0 ? 0.1 : 0), 0.45] : last ? [0.7, 0.6] : [0.5, 0.11];
+        mix(out, sr, lute(n.midi, sr), n.at, gain, hold, n.accent || last ? 0.2 : 0.05);
+        if (n.accent) glass(out, sr, n.at + 0.004, n.midi, 0.22);
+      });
+      if (to === 0) {
+        // Dropping anchor: the canvas eases down and the hull settles against the quay.
+        whoosh(out, sr, rng, 0, 0.45, 1500, 420, 0, 0.1);
+        woodKnock(out, sr, rng, end, 0.55, 0.32);
+      } else if (from === 0) {
+        // Weighing anchor: the mirror image, a knock off the quay and the canvas filling.
+        woodKnock(out, sr, rng, 0, 0.55, 0.28);
+        whoosh(out, sr, rng, 0.05, 0.4, 420, 1500, 0, 0.08);
+      }
+    },
+  };
+}
+
+function speedRecipes(): Record<SpeedSfx, Recipe> {
+  const recipes: Partial<Record<SpeedSfx, Recipe>> = {};
+  for (const from of SPEEDS) {
+    for (const to of SPEEDS) {
+      const name = speedSfxFor(from, to);
+      if (name) recipes[name] = speedRecipe(from, to);
+    }
+  }
+  return recipes as Record<SpeedSfx, Recipe>;
 }
 
 // ----- Recipes ------------------------------------------------------------------
@@ -665,6 +781,7 @@ const RECIPES: Record<SfxName, Recipe> = {
       stoneClack(out, sr, rng, 0.45, 1.9, 0.18);
     },
   },
+  ...speedRecipes(),
 };
 
 export const SFX_NAMES = Object.keys(RECIPES) as SfxName[];

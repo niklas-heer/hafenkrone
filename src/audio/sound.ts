@@ -9,7 +9,7 @@
 import { Rng } from "./dsp.ts";
 import { INSTRUMENTS, INSTRUMENT_MIX, renderReverbImpulse, sampleFor, type InstrumentName, type RenderedSample } from "./instruments.ts";
 import { composePiece, nextTheme, type NoteEvent, type Piece, type ThemeId } from "./music.ts";
-import { SFX_NAMES, SFX_SAMPLE_RATE, renderSfx, selectSfxFor, type SfxName } from "./sfx.ts";
+import { SFX_NAMES, SFX_SAMPLE_RATE, renderSfx, selectSfxFor, speedSfxFor, type GameSpeed, type SfxName } from "./sfx.ts";
 
 export const SOUND_STORAGE_KEY = "hafenkrone.sound.enabled.v1";
 export const MUSIC_STORAGE_KEY = "hafenkrone.music.enabled.v1";
@@ -32,6 +32,8 @@ function sfxVariants(name: SfxName): number {
   if (name === "tap" || name === "build" || name === "road" || name === "coin" || name === "demolish") return 3;
   return name.startsWith("select_") ? 2 : 1;
 }
+/** How quickly a speed cue that is still ringing gives way to the next one. */
+const SPEED_CUE_CHOKE_S = 0.04;
 /** Pause between background renders, so preparing sounds never stalls a frame for long. */
 const WARM_STEP_MS = 120;
 /** Everyday effects render first; the music's instruments follow in the order the score needs them. */
@@ -148,6 +150,7 @@ export class SoundEngine {
   private lastTheme: ThemeId | null = null;
   private readonly musicRng = new Rng(Math.floor(Math.random() * 2 ** 31));
   private nextRoadAt = 0;
+  private speedCue: { voice: Voice; gain: GainNode } | null = null;
   private warmQueue: string[] | null = null;
   private warmTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -274,6 +277,24 @@ export class SoundEngine {
   public playSelect(type: string): void {
     this.unlockFromGesture();
     this.sfx(selectSfxFor(type));
+  }
+
+  /**
+   * A short musical cue for a deliberate speed change by the player: a falling motif
+   * for pause, its rising mirror for resume, and stepped strikes between 1×, 2× and 3×
+   * that end on the destination's own note. Identical speeds play nothing. A new cue
+   * quickly fades out one still ringing, so rapid taps never pile up. Sound itself
+   * always runs in real time: music and waves ignore the game speed.
+   */
+  public playSpeedChange(from: GameSpeed, to: GameSpeed): void {
+    const name = speedSfxFor(from, to);
+    if (!name) return;
+    this.unlockFromGesture();
+    const ctx = this.canPlay() ? this.context() : null;
+    if (!ctx) return;
+    this.chokeSpeedCue(ctx.currentTime);
+    // Exact tuning: the cue's pitch tells the speed, and it sits in key with the music.
+    this.speedCue = this.sfx(name, { rate: 1 });
   }
 
   // Upgrade and alert sounds come from simulation notices, never from a gesture,
@@ -448,7 +469,7 @@ export class SoundEngine {
     this.timers.delete(id);
   }
 
-  private play(sources: AudioScheduledSourceNode[], nodes: AudioNode[], startAt: number, stopAt: number, music = false): void {
+  private play(sources: AudioScheduledSourceNode[], nodes: AudioNode[], startAt: number, stopAt: number, music = false): Voice {
     const voice: Voice = { sources, nodes, music };
     this.voices.add(voice);
     for (const source of sources) {
@@ -456,10 +477,12 @@ export class SoundEngine {
       source.stop(stopAt);
     }
     sources[0]!.onended = () => this.release(voice);
+    return voice;
   }
 
   private release(voice: Voice): void {
     if (!this.voices.delete(voice)) return;
+    if (this.speedCue?.voice === voice) this.speedCue = null;
     for (const source of voice.sources) {
       try {
         source.stop();
@@ -521,13 +544,13 @@ export class SoundEngine {
     this.warmTimer = this.later(WARM_STEP_MS, step);
   }
 
-  private sfx(name: SfxName, opts: { at?: number; gain?: number } = {}): void {
+  private sfx(name: SfxName, opts: { at?: number; gain?: number; rate?: number } = {}): { voice: Voice; gain: GainNode } | null {
     const ctx = this.canPlay() ? this.context() : null;
-    if (!ctx || !this.sfxBus) return;
+    if (!ctx || !this.sfxBus) return null;
     const buffer = this.sfxBuffer(ctx, name);
     const start = Math.max(ctx.currentTime, opts.at ?? 0);
     // A slight random tuning keeps repeated effects from sounding mechanical.
-    const rate = 1 + (Math.random() * 2 - 1) * 0.025;
+    const rate = opts.rate ?? 1 + (Math.random() * 2 - 1) * 0.025;
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.playbackRate.value = rate;
@@ -535,7 +558,25 @@ export class SoundEngine {
     gain.gain.value = opts.gain ?? 1;
     source.connect(gain);
     gain.connect(this.sfxBus);
-    this.play([source], [source, gain], start, start + buffer.duration / rate + 0.05);
+    return { voice: this.play([source], [source, gain], start, start + buffer.duration / rate + 0.05), gain };
+  }
+
+  /** Fades out a speed cue that is still ringing, without a click. */
+  private chokeSpeedCue(now: number): void {
+    const cue = this.speedCue;
+    this.speedCue = null;
+    if (!cue || !this.voices.has(cue.voice)) return;
+    const g = cue.gain.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.linearRampToValueAtTime(0, now + SPEED_CUE_CHOKE_S);
+    for (const source of cue.voice.sources) {
+      try {
+        source.stop(now + SPEED_CUE_CHOKE_S + 0.01);
+      } catch {
+        this.release(cue.voice);
+      }
+    }
   }
 
   /** Lowers the music briefly so a celebration sound can be heard clearly. */

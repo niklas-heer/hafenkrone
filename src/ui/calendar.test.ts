@@ -1,9 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { TICKS_PER_DAY, islandTime } from "../engine/calendar.ts";
 import { activeTown, decodeArchive, encodeArchive, selectTown, startArchive } from "../account/archive.ts";
-import { createInitialState, stepSimulation } from "../engine/simulation.ts";
+import { renderTopBar } from "./panels.ts";
+import { computeEconomySummary, createInitialState, stepSimulation } from "../engine/simulation.ts";
 import { CAL, formatIslandClock, islandDateTimeLabel } from "../i18n/calendar.ts";
 import { renderCalendar, renderTimeBadge } from "./calendar.ts";
+
+it("marks the current speed and advertises the pause and number shortcuts", () => {
+  const town = createInitialState();
+  for (const speed of [0, 1, 2, 3] as const) {
+    town.speed = speed;
+    const bar = renderTopBar(town, computeEconomySummary(town), true);
+    const buttons = bar.match(/<button [^>]*data-speed="\d"[^>]*>/g)!;
+    expect(buttons).toHaveLength(4);
+    expect(buttons.filter((b) => b.includes('aria-pressed="true"'))).toEqual([buttons[speed]]);
+    expect(buttons[speed]).toContain(`aria-keyshortcuts="${speed === 0 ? "0 Space" : speed}"`);
+  }
+});
 
 describe("calendar labels", () => {
   it("displays all 1440 consecutive minutes without repeating any at the hour boundary", () => {

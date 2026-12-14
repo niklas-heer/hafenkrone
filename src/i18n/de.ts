@@ -330,10 +330,11 @@ export const DE = {
     storageFull: "Lager voll",
     speedLabels: {
       0: "Pause",
-      1: "Normale Geschwindigkeit",
-      2: "Schnell",
-      3: "Sehr schnell",
+      1: "Normales Tempo",
+      2: "Doppeltes Tempo",
+      3: "Dreifaches Tempo",
     } as Record<0 | 1 | 2 | 3, string>,
+    speedShortcut: (speed: number) => speed === 0 ? "0 oder Leertaste" : String(speed),
     speedGroup: "Spielgeschwindigkeit",
     paused: "Pausiert",
     traderTitle: (phase: string) => `Freier Händler: ${phase}`,
@@ -646,7 +647,7 @@ export const DE = {
       ["Aufstieg", "Volle Häuser mit Fisch und Markt werden zu Siedlern. Mit Stoff und Kapelle werden daraus Bürger."],
       ["Schutz", "Feuerwache und Medicus schützen deine Viertel vor Bränden und Krankheit."],
       ["Wohlstand", "Nach dem Leuchtturm: Brot und Most backen und pressen, dann bringen Taverne und Gildehaus Bonustaler."],
-      ["Tasten", "Leertaste pausiert, Esc bricht ab, Enter bestätigt."],
+      ["Tasten", "Leertaste hält die Insel an und lässt sie weiterlaufen. 0 pausiert, 1 bis 3 wählen das Tempo. Esc bricht ab, Enter bestätigt."],
     ] as Array<[string, string]>,
   },
 

@@ -15,7 +15,9 @@ Baue aus einem kleinen Kontor am Meer eine Hafenstadt. Folge den Karren durch di
 
 Tippe auf die Uhr oder öffne den **Inselkalender** im Menü. Jede Insel beginnt am Knospentag um 9 Uhr im Jahr 1. Bei einfachem Tempo dauert ein voller Tag sechs Minuten. Nach zwölf Tagen beginnt ein neues Jahr. In der Chronik steht bei jeder Meldung, wann sie auf deiner Insel eintraf.
 
-Wenn du nachts lieber bei Tageslicht baust, wähle im Kalender **Immer hell**. Die Uhr am Kontor läuft weiter. Eine Pause hält auch die Inselzeit an. Ernte und Handel bleiben in allen vier Jahreszeiten gleich.
+Wenn du nachts lieber bei Tageslicht baust, wähle im Kalender **Immer hell**. Die Uhr am Kontor läuft weiter. Ernte und Handel bleiben in allen vier Jahreszeiten gleich.
+
+Mit der **Leertaste** hältst du die Insel an und spielst danach im selben Tempo weiter. Auch Wellen, Windmühlen und Karren stehen still. Du kannst in Ruhe die Kamera bewegen und weiterbauen. Mit den Tasten **1**, **2** und **3** wählst du das Tempo für die ganze Insel. **0** pausiert das Spiel. Ein kurzer Klang begleitet jeden Tempowechsel. Musik und Meeresrauschen behalten ihr eigenes Tempo.
 
 ## Wege und Werkstätten
 

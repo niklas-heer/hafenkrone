@@ -59,7 +59,7 @@ export function renderTopBar(state: GameState, econ: Economy, soundEnabled: bool
     .map((s) => {
       const label = s === 0 ? icon("pause") : `${s}×`;
       const active = state.speed === s;
-      return `<button class="seg ${active ? "is-active" : ""}" data-action="speed" data-speed="${s}" aria-pressed="${active}" title="${DE.hud.speedLabels[s]}" aria-label="${DE.hud.speedLabels[s]}">${label}</button>`;
+      return `<button class="seg ${active ? "is-active" : ""}" data-action="speed" data-speed="${s}" aria-keyshortcuts="${s === 0 ? "0 Space" : s}" aria-pressed="${active}" title="${DE.hud.speedLabels[s]} (${DE.hud.speedShortcut(s)})" aria-label="${DE.hud.speedLabels[s]}">${label}</button>`;
     })
     .join("");
 

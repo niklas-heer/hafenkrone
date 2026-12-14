@@ -1,7 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { TICKS_PER_DAY, islandTime, phaseForHour, yearProgress } from "./calendar.ts";
+import { advanceIslandClock, TICKS_PER_DAY, islandTime, phaseForHour, yearProgress } from "./calendar.ts";
 
 const at = (day: number, hour: number) => (day - 1) * TICKS_PER_DAY + (hour - 9) * 60;
+
+describe("advanceIslandClock", () => {
+  it("holds the exact frame during a mid-tick pause and resumes without catch-up", () => {
+    const running = advanceIslandClock(100, 220, 30, 2);
+    expect(running).toEqual({ steps: 1, remainderMs: 30, islandMs: 25_280 });
+    const paused = advanceIslandClock(101, running.remainderMs, 60_000, 0);
+    expect(paused).toEqual({ ...running, steps: 0 });
+    const resumed = advanceIslandClock(101, paused.remainderMs, 75, 3);
+    expect(resumed).toEqual({ steps: 1, remainderMs: 5, islandMs: 25_505 });
+  });
+
+  it("reaches the same animation time at every speed, including two ticks in one frame", () => {
+    const normal = advanceIslandClock(19, 210, 300, 1);
+    expect(normal).toEqual({ steps: 2, remainderMs: 10, islandMs: 5260 });
+    expect(advanceIslandClock(19, 210, 150, 2)).toEqual(normal);
+    expect(advanceIslandClock(19, 210, 100, 3)).toEqual(normal);
+  });
+});
 
 describe("islandTime", () => {
   it("starts at Year 1, Day 1, 09:00 in spring daylight", () => {

@@ -1,3 +1,6 @@
+import { TICK_MS } from "./buildings.ts";
+import type { GameState } from "./types.ts";
+
 /**
  * Island calendar: a pure, deterministic mapping from simulation ticks to island time.
  * One tick is one island minute. The calendar is derived from `tick` alone and adds no save fields.
@@ -10,6 +13,20 @@ export const SEASONS_PER_YEAR = 4;
 export const DAYS_PER_YEAR = DAYS_PER_SEASON * SEASONS_PER_YEAR;
 /** Year 1, Day 1 begins at 09:00. */
 export const START_HOUR = 9;
+
+/**
+ * The simulation consumes whole ticks. The renderer and sun also see the
+ * fraction left over, even on a frame where the island is paused.
+ */
+export function advanceIslandClock(tick: number, remainderMs: number, elapsedMs: number, speed: GameState["speed"]) {
+  const availableMs = remainderMs + elapsedMs * speed;
+  const steps = Math.floor(availableMs / TICK_MS);
+  return {
+    steps,
+    remainderMs: availableMs - steps * TICK_MS,
+    islandMs: tick * TICK_MS + availableMs,
+  };
+}
 
 export type DayPhase = "dawn" | "day" | "dusk" | "night";
 

@@ -424,6 +424,7 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
       sound.playShip();
       sound.playSail();
       sound.playSelect("smithy");
+      sound.playSpeedChange(1, 0);
       sound.toggleMusic();
       sound.setMusicIntensity(0.8);
       sound.toggle();
@@ -588,6 +589,65 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     expect(added.length).toBe(5);
     // Each context has its own recording: different lengths of rendered sound.
     expect(new Set(added.map((s) => s.buffer!.length)).size).toBe(5);
+    sound.dispose();
+  });
+
+  it("plays speed cues only for real changes, in exact tune, once unlocked and audible", async () => {
+    const early = new SoundEngine();
+    early.playSpeedChange(1, 0);
+    expect(FakeAudioContext.instances.length).toBe(0);
+    early.dispose();
+
+    const { sound, ctx } = await unlocked();
+    sound.playSpeedChange(2, 2);
+    expect(rendered(ctx)).toHaveLength(0);
+
+    sound.playSpeedChange(1, 0);
+    sound.playSpeedChange(0, 1);
+    sound.playSpeedChange(1, 3);
+    sound.playSpeedChange(3, 1);
+    const cues = rendered(ctx);
+    expect(cues).toHaveLength(4);
+    expect(new Set(cues.map((c) => c.buffer!.length)).size).toBe(4);
+    expect(cues.every((c) => c.playbackRate.value === 1)).toBe(true);
+
+    sound.enabled = false;
+    sound.playSpeedChange(1, 2);
+    sound.enabled = true;
+    emitVisibility(true);
+    sound.playSpeedChange(2, 3);
+    emitVisibility(false);
+    expect(rendered(ctx)).toHaveLength(4);
+    sound.dispose();
+  });
+
+  it("lets a new speed cue fade out one still ringing, so rapid taps never pile up", async () => {
+    const { sound, ctx } = await unlocked();
+    const speeds = [1, 2, 3, 2, 1, 0] as const;
+    for (let i = 1; i < speeds.length; i++) sound.playSpeedChange(speeds[i - 1]!, speeds[i]!);
+    const cues = rendered(ctx);
+    expect(cues).toHaveLength(5);
+    // Every cue but the last is stopped within a few hundredths of a second, after a gain fade.
+    const lastStop = (cue: FakeBufferSourceNode) => (cue.stop.mock.calls.at(-1) as unknown[] | undefined)?.[0] as number | undefined;
+    for (const cue of cues.slice(0, -1)) {
+      const stopAt = lastStop(cue);
+      expect(stopAt).toBeDefined();
+      expect(stopAt! - ctx.currentTime).toBeLessThan(0.06);
+      const fade = ctx.gains.find((g) => cue.connect.mock.calls.some((c) => (c as unknown[])[0] === g))!;
+      expect(fade.gain.linearRampToValueAtTime).toHaveBeenCalledWith(0, expect.any(Number));
+    }
+    expect(lastStop(cues.at(-1)!)).toBeGreaterThan(ctx.currentTime + 0.5);
+    sound.dispose();
+  });
+
+  it("keeps waves and music playing in real time through a pause", async () => {
+    const { sound, ctx } = await unlocked();
+    play(ctx, FIRST_MUSIC_DELAY_MS + 2_000);
+    const notesBefore = rendered(ctx).length;
+    sound.playSpeedChange(1, 0);
+    play(ctx, 4_000);
+    expect(ctx.bufferSources.filter((s) => s.loop && s.buffer?.sampleRate === ctx.sampleRate && !s.stopped)).toHaveLength(2);
+    expect(rendered(ctx).length).toBeGreaterThan(notesBefore + 1);
     sound.dispose();
   });
 

@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { BUILDING_DEFS } from "../engine/buildings.ts";
-import { peak, rms } from "./dsp.ts";
-import { SFX_NAMES, SFX_SAMPLE_RATE, renderSfx, selectSfxFor, type SfxName } from "./sfx.ts";
-import { energyAbove, isFinite32 } from "./testing/signal.ts";
+import { midiToHz, peak, rms } from "./dsp.ts";
+import {
+  SFX_NAMES,
+  SFX_SAMPLE_RATE,
+  SPEED_MIDI,
+  renderSfx,
+  selectSfxFor,
+  speedCuePlan,
+  speedSfxFor,
+  type GameSpeed,
+  type SfxName,
+} from "./sfx.ts";
+import { energyAbove, estimatePitch, isFinite32 } from "./testing/signal.ts";
 
 const SR = SFX_SAMPLE_RATE;
 
@@ -82,6 +92,80 @@ describe("sound effects are tactile, round and click-free", () => {
     for (const name of ["build", "coin", "road", "select_water"] as const) {
       expect(renderSfx(name, SR, 2)).toEqual(renderSfx(name, SR, 2));
       expect(renderSfx(name, SR, 2)).not.toEqual(renderSfx(name, SR, 3));
+    }
+  });
+});
+
+describe("game speed cues are short, gentle and tell the speed apart", () => {
+  const speeds: GameSpeed[] = [0, 1, 2, 3];
+  const pairs = speeds.flatMap((from) => speeds.filter((to) => to !== from).map((to) => [from, to] as const));
+  const cue = (from: GameSpeed, to: GameSpeed) => sfx(speedSfxFor(from, to)!);
+  const semitones = (hz: number, midi: number) => 12 * Math.log2(hz / midiToHz(midi));
+
+  it("has a cue for every change and none for an unchanged or unknown speed", () => {
+    expect(pairs).toHaveLength(12);
+    for (const [from, to] of pairs) expect(SFX_NAMES).toContain(speedSfxFor(from, to));
+    for (const s of speeds) expect(speedSfxFor(s, s)).toBeNull();
+    expect(speedSfxFor(1, 4 as GameSpeed)).toBeNull();
+    expect(speedCuePlan(2, 2)).toEqual([]);
+  });
+
+  it("keeps every cue to about a second or less and quieter than celebrations", () => {
+    for (const [from, to] of pairs) {
+      const data = cue(from, to);
+      expect(data.length / SR).toBeLessThan(1.05);
+      expect(peak(data)).toBeLessThan(peak(sfx("upgrade")));
+    }
+  });
+
+  it("falls into pause and mirrors it rising on resume", () => {
+    for (const s of [1, 2, 3] as const) {
+      const pause = speedCuePlan(s, 0).map((n) => n.midi);
+      const resume = speedCuePlan(0, s).map((n) => n.midi);
+      expect(pause).toEqual([...pause].sort((a, b) => b - a));
+      expect(resume).toEqual([...resume].sort((a, b) => a - b));
+      expect(pause.at(-1)).toBe(SPEED_MIDI[0]);
+      expect(resume[0]).toBe(SPEED_MIDI[0]);
+      expect(pause[0]).toBe(SPEED_MIDI[s]);
+      expect(resume.at(-1)).toBe(SPEED_MIDI[s]);
+    }
+    // Pause slows as it settles; resume quickens as it gets under way.
+    const [a, b, c] = speedCuePlan(1, 0).map((n) => n.at);
+    expect(c! - b!).toBeGreaterThan(b! - a!);
+    const [d, e, f] = speedCuePlan(0, 1).map((n) => n.at);
+    expect(f! - e!).toBeLessThan(e! - d!);
+  });
+
+  it("steps through each speed on the way and strikes the destination once per level", () => {
+    for (const [from, to] of pairs.filter(([f, t]) => f > 0 && t > 0)) {
+      const plan = speedCuePlan(from, to);
+      const run = plan.filter((n) => !n.accent).map((n) => n.midi);
+      const strikes = plan.filter((n) => n.accent);
+      const step = to > from ? 1 : -1;
+      expect(run).toEqual(Array.from({ length: Math.abs(to - from) }, (_, k) => SPEED_MIDI[(from + k * step) as GameSpeed]));
+      expect(strikes).toHaveLength(to);
+      expect(strikes.every((n) => n.midi === SPEED_MIDI[to])).toBe(true);
+      expect(plan.every((n, i) => i === 0 || n.at > plan[i - 1]!.at)).toBe(true);
+    }
+    // Faster speeds strike more briskly.
+    const gap = (to: GameSpeed) => {
+      const s = speedCuePlan(1, to).filter((n) => n.accent);
+      return s[1]!.at - s[0]!.at;
+    };
+    expect(gap(3)).toBeLessThan(gap(2));
+    expect(SPEED_MIDI[1]).toBeLessThan(SPEED_MIDI[2]);
+    expect(SPEED_MIDI[2]).toBeLessThan(SPEED_MIDI[3]);
+  });
+
+  it("sounds the planned notes: starts on the origin, lands in tune on the destination", () => {
+    for (const [from, to] of pairs) {
+      const data = cue(from, to);
+      const plan = speedCuePlan(from, to);
+      const last = plan.at(-1)!;
+      const opening = estimatePitch(data, SR, 0.012, 0.06, 200, 1200);
+      const landing = estimatePitch(data, SR, last.at + 0.03, 0.2, 200, 1200);
+      expect(Math.abs(semitones(opening, plan[0]!.midi)), `${from}->${to} opening`).toBeLessThan(0.5);
+      expect(Math.abs(semitones(landing, last.midi)), `${from}->${to} landing`).toBeLessThan(0.5);
     }
   });
 });

@@ -14,6 +14,8 @@ related_to = []
 
 Each island keeps its own calendar, called Hafenzeit. Derive it from the simulation tick stored in the save. An island starts at 09:00 on the first spring day of Year 1. One tick advances the clock by a minute. A year has twelve named days, three per season. Midnight starts the next day.
 
+Use the same clock for all island animations. Add the unspent fraction of the current tick to the elapsed simulation time. Apply the speed multiplier only when accumulating time. Keep that fraction during pauses and while a dialog is open, so a cart stops exactly where it is. Camera controls, menu transitions and audio playback use real time. A short sound marks each speed change the player makes.
+
 ## Context
 
 A player can pause, speed up the game, revisit another island, or open a saved town on a different device. Using the device clock would change the light and date during a break. Saving a second clock would require migrating existing towns and keeping the two counters in sync.

@@ -94,6 +94,14 @@ export const KONTOR_BEACON_LOCAL_OFFSET = KONTOR_BEACON_CANDIDATES[0]!;
 const PIER_GROUND_Y = LAND_ELEVATION - 0.14;
 /** Terrain drop under a footprint below which no foundation skirt is needed. */
 const SKIRT_MIN_DROP = 0.08;
+/** Max per-frame simulation delta (100ms real frame clamp × 3x speed). */
+const MAX_RENDER_DT_SEC = 0.3;
+
+// Only the part of this frame after a tick boundary belongs to the new
+// segment. Counting the whole frame makes fast carts arrive too early.
+function segmentDelta(timeSec: number, tick: number, dtSec: number): number {
+  return Math.min(dtSec, Math.max(0, timeSec - tick * TICK_MS * 0.001));
+}
 
 /** Adds a modest stone foundation below a building so it never floats above sloping sand. */
 function addGroundSkirt(group: THREE.Object3D, footprint: number, depth: number, mat: THREE.Material): void {
@@ -118,7 +126,6 @@ interface BuildingEntry {
 }
 
 interface CarrierEntry {
-  phase: number;
   simX: number;
   simZ: number;
   fromX: number;
@@ -580,11 +587,6 @@ export class ThreeIslandRenderer {
     lightHour = 10,
     islandHour = lightHour,
   ): void {
-    const timeSec = timeMs * 0.001;
-    const dtSec =
-      this.lastRenderTimeMs === null ? 0 : Math.min(0.1, Math.max(0, (timeMs - this.lastRenderTimeMs) * 0.001));
-    this.lastRenderTimeMs = timeMs;
-
     const worldReset =
       this.terrainTiles !== state.tiles ||
       this.terrainSeed !== state.seed ||
@@ -596,6 +598,13 @@ export class ThreeIslandRenderer {
     if (worldReset) {
       this.resetDynamicWorldState();
     }
+
+    const timeSec = timeMs * 0.001;
+    const dtSec =
+      this.lastRenderTimeMs === null
+        ? 0
+        : Math.min(MAX_RENDER_DT_SEC, Math.max(0, (timeMs - this.lastRenderTimeMs) * 0.001));
+    this.lastRenderTimeMs = timeMs;
 
     this.ensureTerrain(state);
     this.applyDaylight(lightHour);
@@ -654,6 +663,7 @@ export class ThreeIslandRenderer {
     disposeObject3D(this.fleet.group, this.sharedMaterials);
     disposeObject3D(this.festival.mesh, this.sharedMaterials);
     this.carrierEntries.clear();
+    this.lastRenderTimeMs = null;
     this.clearAndDisposeGroup(this.buildGridGroup);
     this.clearAndDisposeGroup(this.siteGroup);
     this.clearAndDisposeGroup(this.overlayGroup);
@@ -824,6 +834,7 @@ export class ThreeIslandRenderer {
     }
 
     this.carrierEntries.clear();
+    this.lastRenderTimeMs = null;
 
     this.traderMotion.initialized = false;
     this.traderMotion.wasVisible = false;
@@ -1118,7 +1129,8 @@ export class ThreeIslandRenderer {
 
   private syncCarriers(state: GameState, timeSec: number, dtSec: number, worldReset: boolean): void {
     const activeIds = new Set<number>();
-    const segDuration = (TICK_MS * 0.001) / Math.max(1, state.speed || 1);
+    // timeMs / dtSec already advance in island simulation time, so one tick is always TICK_MS.
+    const segDuration = TICK_MS * 0.001;
 
     this.fleet.begin(state.carts.length);
     for (const cart of state.carts) {
@@ -1126,7 +1138,6 @@ export class ThreeIslandRenderer {
       let entry = this.carrierEntries.get(cart.id);
       if (!entry) {
         entry = {
-          phase: cart.id,
           simX: cart.x,
           simZ: cart.y,
           fromX: cart.x,
@@ -1144,19 +1155,20 @@ export class ThreeIslandRenderer {
 
       const simChanged = Math.abs(cart.x - entry.simX) > 1e-4 || Math.abs(cart.y - entry.simZ) > 1e-4;
       const jumpDist = Math.hypot(cart.x - entry.displayX, cart.y - entry.displayZ);
+      const snapped = worldReset || jumpDist > 3.5;
 
-      if (worldReset || jumpDist > 3.5) {
+      if (snapped) {
         entry.fromX = entry.toX = entry.simX = entry.displayX = cart.x;
         entry.fromZ = entry.toZ = entry.simZ = entry.displayZ = cart.y;
         entry.moveElapsed = segDuration;
       } else if (simChanged) {
-        const dx = cart.x - entry.displayX;
-        const dz = cart.y - entry.displayZ;
+        const dx = cart.x - entry.simX;
+        const dz = cart.y - entry.simZ;
         if (Math.hypot(dx, dz) > 0.002) {
           entry.targetYaw = Math.atan2(dx, dz);
         }
-        entry.fromX = entry.displayX;
-        entry.fromZ = entry.displayZ;
+        entry.fromX = entry.simX;
+        entry.fromZ = entry.simZ;
         entry.toX = cart.x;
         entry.toZ = cart.y;
         entry.simX = cart.x;
@@ -1164,8 +1176,8 @@ export class ThreeIslandRenderer {
         entry.moveElapsed = 0;
       }
 
-      if (state.speed > 0 && dtSec > 0) {
-        entry.moveElapsed += dtSec;
+      if (dtSec > 0) {
+        entry.moveElapsed += simChanged ? segmentDelta(timeSec, state.tick, dtSec) : dtSec;
         const t = Math.min(1, entry.moveElapsed / segDuration);
         entry.displayX = entry.fromX + (entry.toX - entry.fromX) * t;
         entry.displayZ = entry.fromZ + (entry.toZ - entry.fromZ) * t;
@@ -1175,23 +1187,23 @@ export class ThreeIslandRenderer {
           Math.cos(entry.targetYaw - entry.displayYaw),
         );
         entry.displayYaw += yawDiff * (1 - Math.exp(-dtSec * 14));
-      } else if (dtSec === 0 && simChanged) {
+      } else if (!snapped && simChanged) {
         entry.displayX = cart.x;
         entry.displayZ = cart.y;
         entry.displayYaw = entry.targetYaw;
+        entry.moveElapsed = segDuration;
       }
 
       const carrying =
         (cart.role === "collect" && cart.state === "to_home" && cart.amount > 0) ||
         (cart.role !== "collect" && cart.state === "to_target" && cart.amount > 0);
-      if (state.speed > 0) entry.phase = timeSec + cart.id;
       this.fleet.add(
         entry.displayX,
         this.sampleOverlayY(entry.displayX, entry.displayZ, 0.05),
         entry.displayZ,
         entry.displayYaw,
         carrying ? cart.good : null,
-        entry.phase,
+        timeSec + cart.id,
       );
     }
     this.fleet.end();
@@ -1205,18 +1217,20 @@ export class ThreeIslandRenderer {
     this.traderShip.group.visible = visible;
 
     if (visible) {
-      const segDuration = (TICK_MS * 0.001) / Math.max(1, state.speed || 1);
+      const segDuration = TICK_MS * 0.001;
       const tm = this.traderMotion;
+      const simChanged = Math.abs(state.trader.x - tm.simX) > 1e-4 || Math.abs(state.trader.y - tm.simZ) > 1e-4;
       const jumpDist = Math.hypot(state.trader.x - tm.displayX, state.trader.y - tm.displayZ);
+      const snapped = !tm.initialized || !tm.wasVisible || worldReset || jumpDist > 5.0;
 
-      if (!tm.initialized || !tm.wasVisible || worldReset || jumpDist > 5.0) {
+      if (snapped) {
         tm.fromX = tm.toX = tm.simX = tm.displayX = state.trader.x;
         tm.fromZ = tm.toZ = tm.simZ = tm.displayZ = state.trader.y;
         tm.moveElapsed = segDuration;
         tm.initialized = true;
-      } else if (Math.abs(state.trader.x - tm.simX) > 1e-4 || Math.abs(state.trader.y - tm.simZ) > 1e-4) {
-        tm.fromX = tm.displayX;
-        tm.fromZ = tm.displayZ;
+      } else if (simChanged) {
+        tm.fromX = tm.simX;
+        tm.fromZ = tm.simZ;
         tm.toX = state.trader.x;
         tm.toZ = state.trader.y;
         tm.simX = state.trader.x;
@@ -1224,14 +1238,15 @@ export class ThreeIslandRenderer {
         tm.moveElapsed = 0;
       }
 
-      if (state.speed > 0 && dtSec > 0) {
-        tm.moveElapsed += dtSec;
+      if (dtSec > 0) {
+        tm.moveElapsed += simChanged ? segmentDelta(timeSec, state.tick, dtSec) : dtSec;
         const t = Math.min(1, tm.moveElapsed / segDuration);
         tm.displayX = tm.fromX + (tm.toX - tm.fromX) * t;
         tm.displayZ = tm.fromZ + (tm.toZ - tm.fromZ) * t;
-      } else if (dtSec === 0) {
+      } else if (!snapped && simChanged) {
         tm.displayX = state.trader.x;
         tm.displayZ = state.trader.y;
+        tm.moveElapsed = segDuration;
       }
 
       this.traderShip.group.position.x = tm.displayX;
@@ -1241,8 +1256,10 @@ export class ThreeIslandRenderer {
       const heading = state.trader.phase === "docked" ? 0 : Math.atan2(tm.fromZ - tm.toZ, tm.toX - tm.fromX);
       const turn = heading - rotation.y;
       if (worldReset || !tm.wasVisible) rotation.y = heading;
-      else if (state.speed > 0) {
+      else if (dtSec > 0) {
         rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-dtSec * 9));
+      } else if (!snapped && simChanged) {
+        rotation.y = heading;
       }
       this.traderShip.animate(timeSec);
     }

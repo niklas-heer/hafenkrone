@@ -10,7 +10,7 @@ import "./styles/account.css";
 import "./styles/frontier.css";
 import "./styles/discoveries.css";
 import "./styles/calendar.css";
-import { islandTime } from "./engine/calendar.ts";
+import { advanceIslandClock, islandTime } from "./engine/calendar.ts";
 import { houseFacing, moveHouse, rotateHouse } from "./engine/housing.ts";
 import { research } from "./engine/discoveries.ts";
 import type { RoadKind, Facing } from "./engine/types.ts";
@@ -193,13 +193,10 @@ function openModal(modal: ModalKind): void {
 }
 
 function setSpeed(speed: 0 | 1 | 2 | 3): void {
+  if (accountBusy || speed === state.speed) return;
+  sound.playSpeedChange(state.speed, speed);
   if (speed !== 0) resumeSpeed = speed;
   state.speed = speed;
-}
-
-function togglePause(): void {
-  setSpeed(state.speed === 0 ? resumeSpeed : 0);
-  sound.playTap();
   refreshHud(true);
 }
 
@@ -412,11 +409,7 @@ const hud = new HudController(hudRoot, {
     else selectTool(null);
     refreshHud(true);
   },
-  onSetSpeed(speed) {
-    sound.playTap();
-    setSpeed(speed);
-    refreshHud(true);
-  },
+  onSetSpeed: setSpeed,
   onToggleSound() {
     sound.toggle();
     refreshHud(true);
@@ -868,12 +861,6 @@ window.addEventListener("keydown", (ev) => {
     handleEscape();
     return;
   }
-  if (key === " ") {
-    // Keep Space from also pressing the focused HUD button.
-    ev.preventDefault();
-    if (!ev.repeat && !activeModal) togglePause();
-    return;
-  }
   // Modifier chords (Cmd+W, Ctrl+S…) must not start camera movement: macOS drops their keyup.
   if (ev.metaKey || ev.ctrlKey || ev.altKey) {
     keysHeld.clear();
@@ -884,7 +871,18 @@ window.addEventListener("keydown", (ev) => {
     confirmPlacement();
     return;
   }
-  if (activeModal) return;
+  if (activeModal || accountBusy) return;
+  if (key === " ") {
+    // Space belongs to a focused dialog control when a dialog is open.
+    ev.preventDefault();
+    if (!ev.repeat) setSpeed(state.speed === 0 ? resumeSpeed : 0);
+    return;
+  }
+  if (key === "0" || key === "1" || key === "2" || key === "3") {
+    ev.preventDefault();
+    if (!ev.repeat) setSpeed(Number(key) as GameState["speed"]);
+    return;
+  }
   if (key === "r" && !ev.repeat) {
     houseCommand("turn");
     return;
@@ -897,7 +895,9 @@ window.addEventListener("keydown", (ev) => {
 
 window.addEventListener("keyup", (ev) => {
   const key = ev.key.toLowerCase();
-  if (key === " " && !isTextInput(ev.target)) ev.preventDefault();
+  if (key === " " && !activeModal && !accountBusy && !ev.metaKey && !ev.ctrlKey && !ev.altKey && !isTextInput(ev.target)) {
+    ev.preventDefault();
+  }
   if (key === "meta" || key === "control" || key === "alt") keysHeld.clear();
   keysHeld.delete(key);
 });
@@ -908,6 +908,8 @@ window.addEventListener("blur", () => {
   resetGesture();
 });
 document.addEventListener("visibilitychange", () => {
+  // A background tab has no reliable frame cadence. Discard its elapsed wall time.
+  lastFrameMs = performance.now();
   if (document.hidden) {
     keysHeld.clear();
     resetGesture();
@@ -999,7 +1001,7 @@ refreshHud(true);
 let lastFrameMs = performance.now();
 
 function loop(nowMs: number): void {
-  const dt = Math.min(100, nowMs - lastFrameMs);
+  const dt = Math.min(100, Math.max(0, nowMs - lastFrameMs));
   lastFrameMs = nowMs;
 
   applyKeyboardCamera(dt / 1000);
@@ -1012,22 +1014,19 @@ function loop(nowMs: number): void {
   camera.yaw += (goalCam.yaw - camera.yaw) * lerp;
   camera.pitchOffset += (goalCam.pitchOffset - camera.pitchOffset) * lerp;
 
-  // Time rests while a dialog is open, without changing the chosen speed.
-  if (state.speed > 0 && activeModal === null && !accountBusy) {
-    simAccumulator += dt * state.speed;
-    let steps = 0;
-    while (simAccumulator >= TICK_MS && steps < 6) {
-      const year = islandTime(state.tick).year;
-      stepSimulation(state);
-      checkAwards();
-      if ((!toast || toast.tone === "info") && islandTime(state.tick).year > year) {
-        showToast(DE.toasts.newYear(year + 1), "success", 4200);
-        sound.playUpgrade();
-      }
-      simAccumulator -= TICK_MS;
-      steps += 1;
-      autosaveCounter += 1;
+  // A dialog stops the island without changing the player's chosen speed.
+  const speed = activeModal || accountBusy || document.hidden ? 0 : state.speed;
+  const { steps, remainderMs, islandMs } = advanceIslandClock(state.tick, simAccumulator, dt, speed);
+  simAccumulator = remainderMs;
+  for (let i = 0; i < steps; i++) {
+    const year = islandTime(state.tick).year;
+    stepSimulation(state);
+    checkAwards();
+    if ((!toast || toast.tone === "info") && islandTime(state.tick).year > year) {
+      showToast(DE.toasts.newYear(year + 1), "success", 4200);
+      sound.playUpgrade();
     }
+    autosaveCounter += 1;
   }
 
   processNewNotices();
@@ -1037,16 +1036,16 @@ function loop(nowMs: number): void {
     persist();
   }
 
-  // Interpolate within the current minute. A pause keeps the exact same sun angle.
-  const { hour, phase } = islandTime(state.tick + simAccumulator / TICK_MS);
+  const { hour, phase } = islandTime(islandMs / TICK_MS);
   sound.setNight(phase === "night");
   renderer.render(
     state, camera,
     { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites, roadKind, movingHouseId, facing },
-    nowMs, hud.daylightOnly ? 11 : hour, hour,
+    islandMs, hud.daylightOnly ? 11 : hour, hour,
   );
 
   refreshHud();
+  hud.syncTraderPulse(islandMs);
   requestAnimationFrame(loop);
 }
 
