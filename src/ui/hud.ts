@@ -26,6 +26,8 @@ export interface HudCallbacks {
   onOpenModal: (modal: ModalKind) => void;
   onFocusPos: (pos: GridPos) => void;
   onZoomDelta: (factor: number) => void;
+  onRotateDelta: (radians: number) => void;
+  onToggleCloseup: () => void;
   onCenterKontor: () => void;
   onCloseInspector: () => void;
   onTogglePauseBuilding: (buildingId: number) => void;
@@ -175,8 +177,11 @@ export class HudController {
       <div class="mid-layer">
         ${advisorHtml}
         <div class="zoom-stack">
-          <button class="btn" data-action="zoom" data-factor="1.2" title="Vergrößern">＋</button>
-          <button class="btn" data-action="zoom" data-factor="0.83" title="Verkleinern">－</button>
+          <button class="btn" data-action="zoom" data-factor="0.78" title="Heranzoomen">＋</button>
+          <button class="btn" data-action="zoom" data-factor="1.28" title="Herauszoomen">－</button>
+          <button class="btn" data-action="rotate" data-delta="-0.7854" title="Kamera links drehen">↺</button>
+          <button class="btn" data-action="rotate" data-delta="0.7854" title="Kamera rechts drehen">↻</button>
+          <button class="btn" data-action="closeup" title="Nahaufnahme (Dorf & Bewohner)">👁️</button>
           <button class="btn" data-action="center-kontor" title="Zum Kontor">⚓</button>
         </div>
         ${inspectorHtml}
@@ -508,6 +513,12 @@ export class HudController {
       }
       case "zoom":
         this.cb.onZoomDelta(Number(el.dataset.factor) || 1);
+        break;
+      case "rotate":
+        this.cb.onRotateDelta(Number(el.dataset.delta) || 0);
+        break;
+      case "closeup":
+        this.cb.onToggleCloseup();
         break;
       case "center-kontor":
         this.cb.onCenterKontor();

@@ -3,10 +3,10 @@ schema_version = 1
 id = "01M9V4CEPFN8Y015WF55X9CJYP"
 title = "Adopt Style A warm hand-painted isometric sprites and organic terrain"
 date = "2026-12-14"
-status = "accepted"
+status = "superseded"
 tags = ["art", "rendering"]
 supersedes = ["01M9V312MV0BVZAHZA9YDA3294"]
-superseded_by = []
+superseded_by = ["01M9V6GGKXBP83P7S1VKHADNS7"]
 depends_on = []
 related_to = []
 +++

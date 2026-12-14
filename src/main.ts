@@ -22,7 +22,7 @@ import {
 } from "./engine/simulation.ts";
 import type { BuildingType, GameState, GridPos } from "./engine/types.ts";
 import { DE } from "./i18n/de.ts";
-import { type Camera, gridToWorld, IsoRenderer, screenToGrid } from "./render/isoRenderer.ts";
+import { type Camera3D, ThreeIslandRenderer } from "./render/threeRenderer.ts";
 import { HudController, type ModalKind } from "./ui/hud.ts";
 
 const canvas = document.getElementById("game-canvas") as HTMLCanvasElement | null;
@@ -32,7 +32,7 @@ if (!canvas || !hudRoot) {
 }
 
 const sound = new SoundEngine();
-const renderer = new IsoRenderer(canvas);
+const renderer = new ThreeIslandRenderer(canvas);
 
 let state: GameState = loadFromBrowserStorage() ?? createInitialState(1492);
 let selectedTool: BuildingType | "demolish" | null = null;
@@ -43,17 +43,34 @@ let transientMessage: string | null = null;
 let transientTimer: number | null = null;
 let lastSeenNoticeId = state.notices[0]?.id ?? 0;
 
-const camera: Camera = { x: 0, y: 0, zoom: 1.05 };
-let cameraTarget: { x: number; y: number } | null = null;
+const camera: Camera3D = {
+  targetX: 24,
+  targetZ: 28,
+  distance: 20,
+  yaw: Math.PI * 0.25,
+  pitchOffset: 0,
+};
+
+const goalCam: Camera3D = { ...camera };
+
+function clampDistance(d: number): number {
+  return Math.max(6.2, Math.min(40, d));
+}
+
+function clampTarget(x: number, z: number): { x: number; z: number } {
+  return {
+    x: Math.max(2, Math.min(state.mapWidth - 3, x)),
+    z: Math.max(2, Math.min(state.mapHeight - 3, z)),
+  };
+}
 
 function centerOnGrid(pos: GridPos, smooth = false): void {
-  const world = gridToWorld(pos.x, pos.y);
-  if (smooth) {
-    cameraTarget = { x: world.x, y: world.y };
-  } else {
-    camera.x = world.x;
-    camera.y = world.y;
-    cameraTarget = null;
+  const c = clampTarget(pos.x, pos.y);
+  goalCam.targetX = c.x;
+  goalCam.targetZ = c.z;
+  if (!smooth) {
+    camera.targetX = c.x;
+    camera.targetZ = c.z;
   }
 }
 
@@ -95,7 +112,6 @@ const hud = new HudController(hudRoot, {
       const res = placeBuilding(state, selectedTool, previewPos.x, previewPos.y);
       if (res.ok) {
         sound.playBuild();
-        // Keep tool active for convenient multi-placement, clear preview square
         previewPos = null;
         saveToBrowserStorage(state);
       } else {
@@ -132,7 +148,21 @@ const hud = new HudController(hudRoot, {
     centerOnGrid(pos, true);
   },
   onZoomDelta(factor) {
-    camera.zoom = clampZoom(camera.zoom * factor);
+    goalCam.distance = clampDistance(goalCam.distance * factor);
+  },
+  onRotateDelta(radians) {
+    sound.playTap();
+    goalCam.yaw += radians;
+  },
+  onToggleCloseup() {
+    sound.playTap();
+    if (goalCam.distance > 11) {
+      goalCam.distance = 8.2;
+      goalCam.pitchOffset = -0.05;
+    } else {
+      goalCam.distance = 20.5;
+      goalCam.pitchOffset = 0;
+    }
   },
   onCenterKontor() {
     sound.playTap();
@@ -244,34 +274,37 @@ function refreshHud(): void {
   });
 }
 
-function clampZoom(z: number): number {
-  return Math.max(0.55, Math.min(2.15, z));
-}
-
-// --- Pointer & Multi-Touch Camera + Tap Controls ---
+// --- Smooth 3D Orbit, Pan, Pinch-Zoom, Twist-Rotate & Keyboard Controls ---
 
 const activePointers = new Map<number, { x: number; y: number }>();
-let dragStartScreen: { x: number; y: number } | null = null;
-let dragStartCamera: { x: number; y: number } | null = null;
+let dragMode: "pan" | "orbit" | null = null;
+let lastPointer: { x: number; y: number } | null = null;
 let pointerMoved = false;
 let pinchStartDist = 0;
-let pinchStartZoom = 1;
+let pinchStartAngle = 0;
+let pinchStartZoom = 20;
+let pinchStartYaw = 0;
+
+canvas.addEventListener("contextmenu", (ev) => ev.preventDefault());
 
 canvas.addEventListener("pointerdown", (ev) => {
   sound.unlock();
   canvas.setPointerCapture(ev.pointerId);
   activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-  cameraTarget = null;
 
   if (activePointers.size === 1) {
-    dragStartScreen = { x: ev.clientX, y: ev.clientY };
-    dragStartCamera = { x: camera.x, y: camera.y };
+    // Right-click or Shift+drag orbits 360°; left-drag / 1-finger drag pans
+    dragMode = ev.button === 2 || ev.shiftKey ? "orbit" : "pan";
+    lastPointer = { x: ev.clientX, y: ev.clientY };
     pointerMoved = false;
   } else if (activePointers.size === 2) {
     const pts = [...activePointers.values()];
     pinchStartDist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
-    pinchStartZoom = camera.zoom;
+    pinchStartAngle = Math.atan2(pts[1]!.y - pts[0]!.y, pts[1]!.x - pts[0]!.x);
+    pinchStartZoom = goalCam.distance;
+    pinchStartYaw = goalCam.yaw;
     pointerMoved = true;
+    dragMode = null;
   }
 });
 
@@ -282,33 +315,47 @@ canvas.addEventListener("pointermove", (ev) => {
   if (activePointers.size === 2) {
     const pts = [...activePointers.values()];
     const dist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
-    if (pinchStartDist > 10) {
-      camera.zoom = clampZoom(pinchStartZoom * (dist / pinchStartDist));
+    const angle = Math.atan2(pts[1]!.y - pts[0]!.y, pts[1]!.x - pts[0]!.x);
+    if (pinchStartDist > 12) {
+      goalCam.distance = clampDistance(pinchStartZoom * (pinchStartDist / dist));
+      const dAngle = angle - pinchStartAngle;
+      goalCam.yaw = pinchStartYaw - dAngle;
     }
     return;
   }
 
-  if (activePointers.size === 1 && dragStartScreen && dragStartCamera) {
-    const dx = ev.clientX - dragStartScreen.x;
-    const dy = ev.clientY - dragStartScreen.y;
-    if (Math.hypot(dx, dy) > 9) {
+  if (activePointers.size === 1 && lastPointer && dragMode) {
+    const dx = ev.clientX - lastPointer.x;
+    const dy = ev.clientY - lastPointer.y;
+    if (Math.hypot(dx, dy) > 4) {
       pointerMoved = true;
     }
-    if (pointerMoved) {
-      camera.x = dragStartCamera.x - dx / camera.zoom;
-      camera.y = dragStartCamera.y - dy / camera.zoom;
+    lastPointer = { x: ev.clientX, y: ev.clientY };
+
+    if (dragMode === "orbit") {
+      goalCam.yaw -= dx * 0.0075;
+      goalCam.pitchOffset = Math.max(-0.24, Math.min(0.28, goalCam.pitchOffset + dy * 0.0045));
+    } else if (pointerMoved) {
+      // Pan cleanly aligned with current 3D camera yaw
+      const panSpeed = goalCam.distance * 0.0018;
+      const cosY = Math.cos(camera.yaw);
+      const sinY = Math.sin(camera.yaw);
+      const worldDx = (-dx * cosY - dy * sinY) * panSpeed;
+      const worldDz = (dx * sinY - dy * cosY) * panSpeed;
+      const next = clampTarget(goalCam.targetX + worldDx, goalCam.targetZ + worldDz);
+      goalCam.targetX = next.x;
+      goalCam.targetZ = next.z;
     }
   }
 });
 
 canvas.addEventListener("pointerup", (ev) => {
-  const wasSingleTap = activePointers.size === 1 && !pointerMoved;
+  const wasSingleTap = activePointers.size === 1 && !pointerMoved && ev.button === 0;
   activePointers.delete(ev.pointerId);
   if (activePointers.size === 0) {
-    dragStartScreen = null;
-    dragStartCamera = null;
+    lastPointer = null;
+    dragMode = null;
   }
-
   if (wasSingleTap) {
     handleMapTap(ev.clientX, ev.clientY);
   }
@@ -322,15 +369,57 @@ canvas.addEventListener(
   "wheel",
   (ev) => {
     ev.preventDefault();
-    const factor = ev.deltaY < 0 ? 1.1 : 0.91;
-    camera.zoom = clampZoom(camera.zoom * factor);
+    const factor = ev.deltaY > 0 ? 1.1 : 0.9;
+    goalCam.distance = clampDistance(goalCam.distance * factor);
   },
   { passive: false },
 );
 
+// Smooth keyboard camera controls for desktop
+const keysHeld = new Set<string>();
+window.addEventListener("keydown", (ev) => {
+  if (activeModal) return;
+  keysHeld.add(ev.key.toLowerCase());
+});
+window.addEventListener("keyup", (ev) => {
+  keysHeld.delete(ev.key.toLowerCase());
+});
+
+function applyKeyboardCamera(dtSec: number): void {
+  if (keysHeld.size === 0) return;
+  const move = goalCam.distance * 0.65 * dtSec;
+  const cosY = Math.cos(camera.yaw);
+  const sinY = Math.sin(camera.yaw);
+  let fx = 0;
+  let fz = 0;
+  if (keysHeld.has("w") || keysHeld.has("arrowup")) {
+    fx -= sinY * move;
+    fz -= cosY * move;
+  }
+  if (keysHeld.has("s") || keysHeld.has("arrowdown")) {
+    fx += sinY * move;
+    fz += cosY * move;
+  }
+  if (keysHeld.has("a") || keysHeld.has("arrowleft")) {
+    fx -= cosY * move;
+    fz += sinY * move;
+  }
+  if (keysHeld.has("d") || keysHeld.has("arrowright")) {
+    fx += cosY * move;
+    fz -= sinY * move;
+  }
+  if (fx !== 0 || fz !== 0) {
+    const next = clampTarget(goalCam.targetX + fx, goalCam.targetZ + fz);
+    goalCam.targetX = next.x;
+    goalCam.targetZ = next.z;
+  }
+  if (keysHeld.has("q")) goalCam.yaw -= 1.6 * dtSec;
+  if (keysHeld.has("e")) goalCam.yaw += 1.6 * dtSec;
+}
+
 function handleMapTap(clientX: number, clientY: number): void {
   const rect = canvas!.getBoundingClientRect();
-  const grid = screenToGrid(
+  const grid = renderer.screenToGrid(
     clientX - rect.left,
     clientY - rect.top,
     rect.width,
@@ -338,11 +427,11 @@ function handleMapTap(clientX: number, clientY: number): void {
     camera,
   );
 
-  // Check if player tapped the docked trader ship
+  // Tapping the docked trader ship opens the trade dialog
   if (
     !selectedTool &&
     state.trader.phase === "docked" &&
-    Math.hypot(grid.x - state.trader.x, grid.y - state.trader.y) <= 2.2
+    Math.hypot(grid.x - state.trader.x, grid.y - state.trader.y) <= 2.8
   ) {
     sound.playTap();
     activeModal = "trader";
@@ -351,7 +440,6 @@ function handleMapTap(clientX: number, clientY: number): void {
   }
 
   if (selectedTool === "road") {
-    // Roads place smoothly on a single tap for comfortable street building
     const res = placeBuilding(state, "road", grid.x, grid.y);
     if (res.ok) {
       sound.playBuild();
@@ -366,7 +454,6 @@ function handleMapTap(clientX: number, clientY: number): void {
   }
 
   if (selectedTool) {
-    // Tap once to preview, tap the exact same tile again to confirm immediately
     if (previewPos && previewPos.x === grid.x && previewPos.y === grid.y) {
       if (selectedTool === "demolish") {
         const res = demolishBuilding(state, grid.x, grid.y);
@@ -393,7 +480,6 @@ function handleMapTap(clientX: number, clientY: number): void {
     return;
   }
 
-  // Inspection mode
   const b = getBuildingAt(state, grid.x, grid.y);
   if (b) {
     sound.playTap();
@@ -404,7 +490,7 @@ function handleMapTap(clientX: number, clientY: number): void {
   refreshHud();
 }
 
-// --- Main Resize, Autosave & Game Loop ---
+// --- Resize, Autosave & Main Loop ---
 
 function handleResize(): void {
   renderer.resize(window.innerWidth, window.innerHeight);
@@ -419,6 +505,14 @@ handleResize();
 centerOnKontor(false);
 refreshHud();
 
+// Expose clean camera hook for automated visual verification & debugging
+(window as unknown as { __setCamera?: (patch: Partial<Camera3D>) => void }).__setCamera = (
+  patch,
+) => {
+  Object.assign(goalCam, patch);
+  Object.assign(camera, patch);
+};
+
 let lastFrameMs = performance.now();
 let simAccumulator = 0;
 let autosaveCounter = 0;
@@ -426,6 +520,16 @@ let autosaveCounter = 0;
 function loop(nowMs: number): void {
   const dt = Math.min(100, nowMs - lastFrameMs);
   lastFrameMs = nowMs;
+
+  applyKeyboardCamera(dt / 1000);
+
+  // Smooth spring interpolation for silky 3D camera feel
+  const lerp = 1 - Math.exp(-dt * 0.012);
+  camera.targetX += (goalCam.targetX - camera.targetX) * lerp;
+  camera.targetZ += (goalCam.targetZ - camera.targetZ) * lerp;
+  camera.distance += (goalCam.distance - camera.distance) * lerp;
+  camera.yaw += (goalCam.yaw - camera.yaw) * lerp;
+  camera.pitchOffset += (goalCam.pitchOffset - camera.pitchOffset) * lerp;
 
   if (state.speed > 0) {
     simAccumulator += dt * state.speed;
@@ -438,7 +542,6 @@ function loop(nowMs: number): void {
     }
   }
 
-  // Trigger audio cues for newly arrived notices
   const latest = state.notices[0];
   if (latest && latest.id > lastSeenNoticeId) {
     lastSeenNoticeId = latest.id;
@@ -451,19 +554,9 @@ function loop(nowMs: number): void {
     }
   }
 
-  // Periodic background autosave (~every 15 seconds of simulated time)
   if (autosaveCounter >= 60) {
     autosaveCounter = 0;
     saveToBrowserStorage(state);
-  }
-
-  // Smooth camera focus interpolation
-  if (cameraTarget) {
-    camera.x += (cameraTarget.x - camera.x) * 0.14;
-    camera.y += (cameraTarget.y - camera.y) * 0.14;
-    if (Math.hypot(cameraTarget.x - camera.x, cameraTarget.y - camera.y) < 1.5) {
-      cameraTarget = null;
-    }
   }
 
   renderer.render(
