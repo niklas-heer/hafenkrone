@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createInitialState, stepSimulation } from "../engine/simulation.ts";
+import { encodeFrontierSeed } from "../engine/frontiers.ts";
 import { ISLANDS } from "../engine/voyages.ts";
 import { activeTown, canVisit, decodeArchive, encodeArchive, selectTown, startArchive } from "./archive.ts";
 import { MAX_ARCHIVE_BYTES } from "./rules.ts";
@@ -13,7 +14,8 @@ describe("island archive", () => {
       town.stats.harborStage = 5;
       a = selectTown(a, town);
     }
-    a = selectTown(a, createInitialState(18));
+    const seed = encodeFrontierSeed({ size: 96, shape: "delta", number: 1492 });
+    a = selectTown(a, createInitialState(seed));
     expect(a.towns).toHaveLength(6);
     expect(a.progress.earned).toContain("crown");
     expect(canVisit(a, 17)).toBe(false);
@@ -21,7 +23,8 @@ describe("island archive", () => {
     expect(new TextEncoder().encode(raw).length).toBeLessThan(MAX_ARCHIVE_BYTES / 10);
     const copy = decodeArchive(raw)!;
     expect(copy).toEqual(a);
-    expect(activeTown(copy).seed).toBe(18);
+    expect(activeTown(copy).seed).toBe(seed);
+    expect(activeTown(copy).tiles).toHaveLength(96 * 96);
   });
 
   it("preserves previously played towns even when switching from an old save", () => {

@@ -21,13 +21,26 @@ interface Pt {
   readonly y: number;
 }
 
+export interface IslandChartMetrics {
+  readonly width: number;
+  readonly height: number;
+  readonly landTiles: number;
+  readonly meadowTiles: number;
+  readonly forestTiles: number;
+  readonly sandTiles: number;
+  readonly coastTiles: number;
+  readonly forestPct: number;
+}
+
 interface CachedChart {
   readonly baseLayers: string;
   readonly kontorX: number;
   readonly kontorY: number;
   readonly clipId: string;
+  readonly metrics: IslandChartMetrics;
 }
 
+const MAX_CHART_CACHE = 64;
 const chartCache = new Map<number, CachedChart>();
 
 /** Marching-squares directed edge table (clockwise around filled region, 1..14). */
@@ -67,10 +80,6 @@ function edgePoint(x: number, y: number, edge: number): Pt {
   }
 }
 
-function ptKey(p: Pt): string {
-  return `${Math.round(p.x * 2)},${Math.round(p.y * 2)}`;
-}
-
 /** Traces smooth closed SVG contour loops around tiles matching `pred`. */
 function traceContours(
   width: number,
@@ -81,9 +90,18 @@ function traceContours(
   const sample = (x: number, y: number): boolean =>
     x >= 0 && y >= 0 && x < width && y < height && pred(x, y);
 
-  const adj = new Map<string, Pt[]>();
+  // Half-integer coordinates in [-0.5 .. width + 0.5] pack cleanly into non-negative integers.
+  const stride = width * 2 + 16;
+  const pack = (p: Pt): number => (Math.round(p.y * 2) + 4) * stride + (Math.round(p.x * 2) + 4);
+  const unpack = (key: number): Pt => {
+    const yi = Math.floor(key / stride) - 4;
+    const xi = (key % stride) - 4;
+    return { x: xi / 2, y: yi / 2 };
+  };
+
+  const adj = new Map<number, Pt[]>();
   const addSeg = (a: Pt, b: Pt): void => {
-    const key = ptKey(a);
+    const key = pack(a);
     const list = adj.get(key);
     if (list) list.push(b);
     else adj.set(key, [b]);
@@ -104,18 +122,18 @@ function traceContours(
     }
   }
 
+  const maxSteps = Math.max(4096, width * height);
   const loops: Pt[][] = [];
   for (const [startKey, nexts] of adj) {
     while (nexts.length > 0) {
       const first = nexts.pop()!;
-      const [sx, sy] = startKey.split(",").map(Number);
-      const startPt: Pt = { x: (sx ?? 0) / 2, y: (sy ?? 0) / 2 };
+      const startPt = unpack(startKey);
       const loop: Pt[] = [startPt, first];
       let cur = first;
       let guard = 0;
-      while (ptKey(cur) !== startKey && guard < 2048) {
+      while (pack(cur) !== startKey && guard < maxSteps) {
         guard++;
-        const branch = adj.get(ptKey(cur));
+        const branch = adj.get(pack(cur));
         if (!branch || branch.length === 0) break;
         const next = branch.pop()!;
         loop.push(next);
@@ -172,8 +190,16 @@ function smoothLoopPath(pts: Pt[]): string {
   return parts.join("");
 }
 
-function isTerrainIn(terrain: TerrainType | undefined, set: readonly TerrainType[]): boolean {
-  return terrain !== undefined && set.includes(terrain);
+function isLandTerrain(terrain: TerrainType | undefined): boolean {
+  return terrain === "sand" || terrain === "grass" || terrain === "forest";
+}
+
+function isMeadowTerrain(terrain: TerrainType | undefined): boolean {
+  return terrain === "grass" || terrain === "forest";
+}
+
+function isWaterTerrain(terrain: TerrainType | undefined): boolean {
+  return terrain === "deep_water" || terrain === "shallow_water";
 }
 
 function buildChart(seed: number): CachedChart {
@@ -182,11 +208,16 @@ function buildChart(seed: number): CachedChart {
   const terrainAt = (x: number, y: number): TerrainType | undefined =>
     x >= 0 && y >= 0 && x < width && y < height ? tiles[y * width + x]?.terrain : undefined;
 
-  // Frame the actual island + shoals cleanly within the chart viewport.
+  // Frame the actual island + shoals cleanly within the chart viewport and tally survey metrics in one pass.
   let minX = width;
   let maxX = 0;
   let minY = height;
   let maxY = 0;
+  let landTiles = 0;
+  let meadowTiles = 0;
+  let forestTiles = 0;
+  let sandTiles = 0;
+  let coastTiles = 0;
   for (const t of tiles) {
     if (t.terrain !== "deep_water") {
       if (t.x < minX) minX = t.x;
@@ -194,7 +225,38 @@ function buildChart(seed: number): CachedChart {
       if (t.y < minY) minY = t.y;
       if (t.y > maxY) maxY = t.y;
     }
+    if (t.terrain === "sand" || t.terrain === "grass" || t.terrain === "forest") {
+      landTiles++;
+      if (t.terrain === "grass") meadowTiles++;
+      else if (t.terrain === "forest") forestTiles++;
+      else sandTiles++;
+      if (
+        isWaterTerrain(terrainAt(t.x - 1, t.y)) ||
+        isWaterTerrain(terrainAt(t.x + 1, t.y)) ||
+        isWaterTerrain(terrainAt(t.x, t.y - 1)) ||
+        isWaterTerrain(terrainAt(t.x, t.y + 1))
+      ) {
+        coastTiles++;
+      }
+    }
   }
+  if (minX > maxX) {
+    minX = 0;
+    maxX = width - 1;
+    minY = 0;
+    maxY = height - 1;
+  }
+  const metrics: IslandChartMetrics = {
+    width,
+    height,
+    landTiles,
+    meadowTiles,
+    forestTiles,
+    sandTiles,
+    coastTiles,
+    forestPct: landTiles > 0 ? Math.round((forestTiles / landTiles) * 100) : 0,
+  };
+
   const spanX = Math.max(12, maxX - minX + 1);
   const spanY = Math.max(12, maxY - minY + 1);
   const scale = Math.min(168 / spanX, 122 / spanY);
@@ -217,13 +279,13 @@ function buildChart(seed: number): CachedChart {
   const landPath = traceContours(
     width,
     height,
-    (x, y) => isTerrainIn(terrainAt(x, y), ["sand", "grass", "forest"]),
+    (x, y) => isLandTerrain(terrainAt(x, y)),
     toSvg,
   );
   const meadowPath = traceContours(
     width,
     height,
-    (x, y) => isTerrainIn(terrainAt(x, y), ["grass", "forest"]),
+    (x, y) => isMeadowTerrain(terrainAt(x, y)),
     toSvg,
   );
   const forestPath = traceContours(
@@ -294,12 +356,17 @@ function buildChart(seed: number): CachedChart {
     );
   }
 
-  // Exact Kontor harbor anchor point and approaching trade lane from the southern sea.
+  // Exact Kontor harbor anchor point and approaching trade lane from the nearer open sea edge.
   const kontorSvg = toSvg(kontorPos.x + 1.5, kontorPos.y + 1.6);
   const routeStartX = Math.max(66, Math.min(VIEW_W - 36, kontorSvg.x + (kontorSvg.x < 140 ? 22 : -22)));
-  const routePath = `M${r1(routeStartX)} ${FRAME_Y + FRAME_H} Q${r1((routeStartX + kontorSvg.x) / 2)} ${r1(
-    kontorSvg.y + 22,
-  )} ${r1(kontorSvg.x)} ${r1(kontorSvg.y + 4.5)}`;
+  const approachFromNorth = kontorSvg.y < centerSvgY - 12;
+  const routePath = approachFromNorth
+    ? `M${r1(routeStartX)} ${FRAME_Y} Q${r1((routeStartX + kontorSvg.x) / 2)} ${r1(
+        kontorSvg.y - 22,
+      )} ${r1(kontorSvg.x)} ${r1(kontorSvg.y - 4.5)}`
+    : `M${r1(routeStartX)} ${FRAME_Y + FRAME_H} Q${r1((routeStartX + kontorSvg.x) / 2)} ${r1(
+        kontorSvg.y + 22,
+      )} ${r1(kontorSvg.x)} ${r1(kontorSvg.y + 4.5)}`;
 
   // Faint portolan rhumb lines radiating from the compass rose.
   const rhumbAngles = [-75, -52, -30, -10, 12];
@@ -352,14 +419,14 @@ function buildChart(seed: number): CachedChart {
       ${trees.join("")}
       <path d="${routePath}" fill="none" stroke="#5a3f1d" stroke-width="1.15" stroke-dasharray="2.6 2.8" stroke-linecap="round" stroke-opacity="0.72"/>
       ${renderCompassRose()}
-      ${renderScaleBar()}
+      ${renderScaleBar(width)}
     </g>
     <rect x="${FRAME_X}" y="${FRAME_Y}" width="${FRAME_W}" height="${FRAME_H}" rx="5" fill="none" stroke="#6c5230" stroke-width="1.2"/>
     <rect x="${FRAME_X + 2.5}" y="${FRAME_Y + 2.5}" width="${FRAME_W - 5}" height="${FRAME_H - 5}" rx="3.5" fill="none" stroke="#a87b32" stroke-width="0.65" stroke-opacity="0.7"/>
     ${ticks.join("")}
   `;
 
-  return { baseLayers, kontorX: kontorSvg.x, kontorY: kontorSvg.y, clipId };
+  return { baseLayers, kontorX: kontorSvg.x, kontorY: kontorSvg.y, clipId, metrics };
 }
 
 function renderCompassRose(): string {
@@ -381,13 +448,14 @@ function renderCompassRose(): string {
     </g>`;
 }
 
-function renderScaleBar(): string {
+function renderScaleBar(mapWidth: number): string {
+  const label = mapWidth <= 52 ? "1 sm" : mapWidth <= 80 ? "1,5 sm" : "2 sm";
   return `
     <g transform="translate(200 144)" opacity="0.78">
       <rect x="0" y="0" width="12" height="3.2" fill="#4e381f"/>
       <rect x="12" y="0" width="12" height="3.2" fill="#f8efdc" stroke="#4e381f" stroke-width="0.55"/>
       <rect x="24" y="0" width="12" height="3.2" fill="#4e381f"/>
-      <text x="18" y="-2.2" text-anchor="middle" font-family="Georgia, serif" font-size="5.6" fill="#4e381f">1 sm</text>
+      <text x="18" y="-2.2" text-anchor="middle" font-family="Georgia, serif" font-size="5.6" fill="#4e381f">${label}</text>
     </g>`;
 }
 
@@ -425,9 +493,17 @@ function renderHarborMarker(x: number, y: number, lit: boolean, current: boolean
 
 function getCachedChart(seed: number): CachedChart {
   let cached = chartCache.get(seed);
-  if (!cached) {
-    cached = buildChart(seed);
+  if (cached) {
+    // Refresh recency for LRU eviction so repeatedly previewed seeds stay warm.
+    chartCache.delete(seed);
     chartCache.set(seed, cached);
+    return cached;
+  }
+  cached = buildChart(seed);
+  chartCache.set(seed, cached);
+  if (chartCache.size > MAX_CHART_CACHE) {
+    const oldest = chartCache.keys().next().value;
+    if (oldest !== undefined) chartCache.delete(oldest);
   }
   return cached;
 }
@@ -437,6 +513,12 @@ export interface IslandChartOptions {
   readonly locked: boolean;
   readonly current: boolean;
   readonly alt: string;
+  readonly className?: string;
+}
+
+/** Returns cached terrain survey metrics derived from `generateIsland(seed)` without regenerating. */
+export function getIslandChartMetrics(seed: number): IslandChartMetrics {
+  return getCachedChart(seed).metrics;
 }
 
 /** Renders a cached hand-drawn SVG nautical chart for the given island seed. */
@@ -446,7 +528,8 @@ export function renderIslandChart(seed: number, opts: IslandChartOptions): strin
   const veil = opts.locked
     ? `<rect x="${FRAME_X + 2}" y="${FRAME_Y + 2}" width="${FRAME_W - 4}" height="${FRAME_H - 4}" rx="4" fill="#d7ceb9" fill-opacity="0.46"/>`
     : "";
-  return `<svg class="atlas-chart-svg" viewBox="0 0 ${VIEW_W} ${VIEW_H}" role="img" aria-label="${escapeHtml(
+  const cls = opts.className ? `atlas-chart-svg ${opts.className}` : "atlas-chart-svg";
+  return `<svg class="${escapeHtml(cls)}" viewBox="0 0 ${VIEW_W} ${VIEW_H}" role="img" aria-label="${escapeHtml(
     opts.alt,
   )}" focusable="false">${chart.baseLayers}${marker}${veil}</svg>`;
 }

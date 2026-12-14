@@ -1,3 +1,4 @@
+import { frontierSettings, generateFrontierIsland } from "./frontiers.ts";
 import { nextRandom } from "./rng.ts";
 import type { GridPos, TerrainType, Tile } from "./types.ts";
 
@@ -12,7 +13,10 @@ export interface GeneratedIsland {
   rngState: number;
 }
 
-/** Seeds of the hand-shaped voyage islands; every other seed uses the classic shape. */
+/**
+ * Seeds of the hand-shaped voyage islands. Frontier seeds (see `frontiers.ts`) use the
+ * reserved range 1_000_000_000..1_999_999_999; every other seed uses the classic shape.
+ */
 export const VOYAGE_SEEDS = { bucht: 104729, wald: 271828, riff: 314159, krone: 161803 } as const;
 
 /** A soft round bump (h > 0) or dip (h < 0) in island-radius units around the map centre. */
@@ -154,6 +158,9 @@ function oceanMask(tiles: Tile[], size: number): Uint8Array {
  * sandy beaches, open building meadows for dense town blocks, and lush forest groves.
  */
 export function generateIsland(seed: number, size = DEFAULT_MAP_SIZE): GeneratedIsland {
+  // Frontier seeds carry their own map size and style.
+  const frontier = frontierSettings(seed);
+  if (frontier) return generateFrontierIsland(seed, frontier);
   const voyage = VOYAGE_PROFILES.get(seed);
   const profile = voyage ?? CLASSIC;
   let rng = seed | 0;
