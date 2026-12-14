@@ -19,6 +19,7 @@ import {
   ensureHarborOrder,
   openHarborVisit,
 } from "./harbor.ts";
+import { merchantPosition } from "./merchantRoute.ts";
 import { DEFAULT_MAP_SIZE, generateIsland } from "./mapgen.ts";
 import { buildingCenter, findBuildingPath, getTile, isLandTile, isWaterTile } from "./pathfinding.ts";
 import { nextRandom, randomInt } from "./rng.ts";
@@ -1004,21 +1005,13 @@ function updateTraderShip(state: GameState): void {
   const kontor = getKontor(state);
   if (!kontor) return;
 
-  const kc = buildingCenter(kontor);
-  const dockX = kc.x - 1.5;
-  const dockY = kc.y + 3.6;
-  const startX = Math.max(1, kc.x - 16);
-  const endX = Math.min(state.mapWidth - 2, kc.x + 16);
-  const laneY = Math.min(state.mapHeight - 2, kc.y + 7.5);
-
   state.trader.phaseTicks += 1;
 
   switch (state.trader.phase) {
     case "away": {
-      state.trader.x = startX;
-      state.trader.y = laneY;
       if (state.trader.phaseTicks >= TRADER_AWAY_TICKS) {
         state.trader.phase = "approaching";
+        Object.assign(state.trader, merchantPosition(state, "approaching", 0));
         state.trader.phaseTicks = 0;
         for (const good of ALL_GOODS) {
           state.trader.stock[good] = good === "tools" ? 14 : 20;
@@ -1028,21 +1021,17 @@ function updateTraderShip(state: GameState): void {
     }
     case "approaching": {
       const t = Math.min(1, state.trader.phaseTicks / TRADER_APPROACH_TICKS);
-      state.trader.x = startX + (dockX - startX) * t;
-      state.trader.y = laneY + (dockY - laneY) * t;
+      Object.assign(state.trader, merchantPosition(state, "approaching", t));
       if (state.trader.phaseTicks >= TRADER_APPROACH_TICKS) {
         state.trader.phase = "docked";
         state.trader.phaseTicks = 0;
-        state.trader.x = dockX;
-        state.trader.y = dockY;
         openHarborVisit(state);
         pushNotice(state, "info", "trader_arrived", undefined, { x: kontor.x + 1, y: kontor.y + 1 });
       }
       break;
     }
     case "docked": {
-      state.trader.x = dockX;
-      state.trader.y = dockY;
+      Object.assign(state.trader, merchantPosition(state, "approaching", 1));
       ensureHarborOrder(state);
       if (state.trader.phaseTicks >= TRADER_DOCK_TICKS) {
         state.trader.phase = "departing";
@@ -1054,8 +1043,7 @@ function updateTraderShip(state: GameState): void {
     }
     case "departing": {
       const t = Math.min(1, state.trader.phaseTicks / TRADER_DEPART_TICKS);
-      state.trader.x = dockX + (endX - dockX) * t;
-      state.trader.y = dockY + (laneY - dockY) * t;
+      Object.assign(state.trader, merchantPosition(state, "departing", t));
       if (state.trader.phaseTicks >= TRADER_DEPART_TICKS) {
         state.trader.phase = "away";
         state.trader.phaseTicks = 0;
