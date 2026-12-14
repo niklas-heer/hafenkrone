@@ -3,6 +3,8 @@ dist/
 .wrangler/
 coverage/
 *.local
+*.blend[0-9]*
+__pycache__/
 .DS_Store
 .latchrun/local.json
 .cloudflare/

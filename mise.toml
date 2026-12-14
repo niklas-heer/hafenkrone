@@ -5,6 +5,10 @@ node = "24"
 description = "Install JavaScript dependencies"
 run = "pnpm install"
 
+[tasks.models]
+description = "Rebuild the harbor meshes with Blender 4.5 in an isolated Python environment"
+run = "uv run --no-project --python 3.11 --with bpy==4.5.3 python -B tools/blender/export.py"
+
 [tasks.dev]
 description = "Start the local Vite dev server"
 run = "pnpm run dev"

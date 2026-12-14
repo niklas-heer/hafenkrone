@@ -315,6 +315,11 @@ export class ThreeIslandRenderer {
     const hemi = new THREE.HemisphereLight(0xeef7ff, 0x7c914f, 0.96);
     this.scene.add(hemi);
 
+    // Low light reflected off the bay keeps shadowed wharf fronts legible.
+    const reflected = new THREE.DirectionalLight(0xfff6df, 0.63);
+    reflected.position.set(6, 2, 10);
+    this.scene.add(reflected);
+
     this.sun = new THREE.DirectionalLight(0xfff0d2, 2.05);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);

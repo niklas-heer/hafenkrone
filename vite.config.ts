@@ -72,6 +72,7 @@ export default defineConfig({
       output: {
         // Keep the stable geometry and WebGL modules separate from game updates.
         manualChunks(id) {
+          if (id.includes("/render/art/") || id.endsWith("/loaders/OBJLoader.js")) return "harbor";
           if (/\/src\/render\/three(Industries|IndustryGeo|Discoveries)\.ts$/.test(id)) return "civic-models";
           if (id.endsWith("/three/build/three.core.js")) return "three-core";
           if (id.endsWith("/three/build/three.module.js")) return "three-webgl";

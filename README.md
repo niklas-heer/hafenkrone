@@ -87,4 +87,10 @@ mise run dev
 - [Ton](src/audio/) erzeugt Musik, Hafengeräusche und Baueffekte mit Web Audio.
 - [Entscheidungen](decisions/) dokumentieren die technischen und gestalterischen Grundlagen im [vrdx](https://github.com/niklas-heer/vrdx)-Format.
 
+## Hafenmodelle
+
+Öffne [Hafenkrone.blend](art/Hafenkrone.blend) in Blender 4.5, um das Kontor und die Kogge von allen Seiten anzusehen. Die Datei enthält beide Modelle in einer festen Pose mit vereinfachten Farben. Diese Momentaufnahme lässt sich unabhängig bearbeiten. Änderungen an der Szene erscheinen nur in Blender.
+
+Die Spielmodelle entstehen aus [den Blender-Skripten](tools/blender/). Ändere dort die Formen und führe `mise run models` mit [uv](https://docs.astral.sh/uv/) aus. Der Befehl erzeugt die beiden OBJ-Dateien in `src/render/art/`. Das Spiel ergänzt die bemalten Oberflächen und bewegt unter anderem die Uhrzeiger, den Kran und das Segel. Zum Bauen und Spielen reichen die mitgelieferten Modelle.
+
 Hafenkrone steht unter der [MIT-Lizenz](LICENSE).

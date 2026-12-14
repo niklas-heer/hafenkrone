@@ -1,3 +1,4 @@
+import { harborModel } from "./threeHarbor.ts";
 import * as THREE from "three";
 import type { BuildingType, CitizenTier, Facing, GoodType } from "../engine/types.ts";
 import { buildDiscovery3D } from "./threeDiscoveries.ts";
@@ -289,7 +290,7 @@ function buildKontor3D(mats: PaintedMaterialBank): AnimatedModel {
     new THREE.Vector2(0.001, 0.24),
   ];
   const bollardGeo = new THREE.LatheGeometry(bollardPts, 8);
-  const coilGeo = new THREE.TorusGeometry(0.095, 0.022, 6, 12);
+  const coilGeo = new THREE.TorusGeometry(0.095, 0.022, 5, 10);
   coilGeo.rotateX(Math.PI / 2);
   for (const [bx, bz] of [
     [-1.2, 1.24],
@@ -304,89 +305,22 @@ function buildKontor3D(mats: PaintedMaterialBank): AnimatedModel {
     g.add(coil);
   }
 
-  // Grand Two-Story Hanseatic Warehouse (Speicherhaus) centered at (-0.2, y, -0.35)
   const wx = -0.2;
   const wz = -0.35;
-
-  const baseWall = makeMesh(new THREE.BoxGeometry(1.72, 0.68, 1.36), mats.stoneMasonry, true, true);
-  baseWall.position.set(wx, 0.78, wz);
-  g.add(baseWall);
-
-  // Twin recessed stone loading archways on the seaward warehouse facade
-  const archL = createArchedPortal(0.46, 0.56, mats.stoneDark, mats.woodDark, mats.stoneDark);
-  archL.position.set(wx - 0.36, 0.44, wz + 0.67);
-  const archR = createArchedPortal(0.46, 0.56, mats.stoneDark, mats.woodDark, mats.stoneDark);
-  archR.position.set(wx + 0.34, 0.44, wz + 0.67);
-  g.add(archL, archR);
-
-  // Jettied half-timbered upper warehouse story with 3D framing & corbel brackets
-  const upperWall = makeMesh(new THREE.BoxGeometry(1.88, 0.74, 1.5), mats.plasterFachwerk, true, true);
-  upperWall.position.set(wx, 1.47, wz);
-  g.add(upperWall);
-
-  const upperTrim = createTimberFrameTrim(1.88, 0.74, 1.5, mats.woodDark, { jettyBrackets: true });
-  upperTrim.position.set(wx, 1.1, wz);
-  g.add(upperTrim);
-
-  // Deep sunlit windows with shutters along the upper story
-  for (const ox of [-0.52, 0.0, 0.52]) {
-    const winF = createFramedWindow(0.24, 0.3, mats.woodDark, mats.windowGlow, {
-      shutterMat: mats.woodPlank,
-    });
-    winF.position.set(wx + ox, 1.48, wz + 0.755);
-    g.add(winF);
-
-    const winB = createFramedWindow(0.24, 0.28, mats.woodDark, mats.windowGlow);
-    winB.position.set(wx + ox, 1.48, wz - 0.755);
-    winB.rotation.y = Math.PI;
-    g.add(winB);
-  }
-  // Side windows
-  for (const sx of [-1, 1]) {
-    const winS = createFramedWindow(0.26, 0.3, mats.woodDark, mats.windowGlow, {
-      shutterMat: mats.woodPlank,
-    });
-    winS.position.set(wx + sx * 0.945, 1.48, wz);
-    winS.rotation.y = sx * (Math.PI / 2);
-    g.add(winS);
-  }
-
-  // Sweeping bell-cast shingle gable roof with rafter tails, dormer & hoist beam
-  const roof = createCurvedGableRoof(1.9, 1.54, 0.98, mats.roofShingle, mats.plasterFachwerk, mats.woodDark, {
-    eaveOut: 0.16,
-    gableOut: 0.16,
-    rafterTails: true,
-    finials: true,
-  });
-  roof.position.set(wx, 1.84, wz);
-  g.add(roof);
-
-  // Central harbor attic hoist dormer (Speichergaube) with protruding pulley beam
-  const hoistDormer = createDormer(
-    0.52,
-    0.44,
-    0.5,
-    mats.plasterFachwerk,
-    mats.roofShingle,
-    mats.woodDark,
-    mats.windowGlow,
-  );
-  hoistDormer.position.set(wx, 2.02, wz + 0.52);
-  g.add(hoistDormer);
-
-  const hoistBeam = makeMesh(new THREE.BoxGeometry(0.075, 0.075, 0.42), mats.woodDark, true, false);
-  hoistBeam.position.set(wx, 2.66, wz + 0.88);
-  g.add(hoistBeam);
-  const pulley = makeMesh(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 8), mats.gold, false, false);
-  pulley.rotation.z = Math.PI / 2;
-  pulley.position.set(wx, 2.58, wz + 1.02);
-  g.add(pulley);
-  const hoistRope = makeMesh(new THREE.CylinderGeometry(0.01, 0.01, 0.8, 4), mats.ropeHemp, false, false);
-  hoistRope.position.set(wx, 2.18, wz + 1.02);
-  g.add(hoistRope);
-
-  // Stepped chimney + cozy hearth smoke
-  g.add(createSteppedChimney(mats.stoneMasonry, mats.stoneDark, mats.roofTerracotta, wx - 0.62, 2.16, wz - 0.34, 0.56, 2));
+  g.add(harborModel("kontor", mats));
+  const hand = (length: number, width: number, depth: number) => {
+    const geometry = new THREE.BoxGeometry(width, length, 0.015);
+    geometry.translate(0, length / 2, 0);
+    const needle = makeMesh(geometry, mats.pennantCream, false, false);
+    needle.position.set(wx, 2.218, wz + depth);
+    needle.userData.animated = true;
+    g.add(needle);
+    return needle;
+  };
+  const hourHand = hand(0.126, 0.031, 0.944);
+  const minuteHand = hand(0.18, 0.02, 0.962);
+  hourHand.name = "clock-hour";
+  minuteHand.name = "clock-minute";
   const smoke = createSmokeEmitter(wx - 0.62, 2.86, wz - 0.34);
   g.add(smoke.group);
 
@@ -483,20 +417,19 @@ function buildKontor3D(mats: PaintedMaterialBank): AnimatedModel {
     const dir = new THREE.Vector3().subVectors(end, start);
     for (let i = 1; i <= count; i++) {
       const t = i / (count + 1);
-      const sag = Math.sin(t * Math.PI) * 0.12;
       const p = makeMesh(pennantGeo, pennantMats[(i + count) % pennantMats.length]!, false, false);
       p.userData.animated = true;
       p.position.set(
         start.x + dir.x * t,
-        start.y + dir.y * t - sag - 0.085,
+        start.y + dir.y * t - 0.085,
         start.z + dir.z * t,
       );
       g.add(p);
       pennantMeshes.push(p);
     }
   };
-  addBunting(new THREE.Vector3(-0.2, 2.58, 0.42), new THREE.Vector3(-1.24, 1.66, 1.08), 4);
-  addBunting(new THREE.Vector3(-0.2, 2.58, 0.42), new THREE.Vector3(0.95, 1.88, 0.55), 4);
+  addBunting(new THREE.Vector3(-0.56, 2.36, 0.51), new THREE.Vector3(-1.24, 1.66, 1.08), 4);
+  addBunting(new THREE.Vector3(0.16, 2.36, 0.51), new THREE.Vector3(0.95, 1.88, 0.55), 4);
 
   // Waving golden crown swallowtail banner on roof ridge
   const pole = makeMesh(new THREE.CylinderGeometry(0.026, 0.032, 0.92, 6), mats.woodDark, true, false);
@@ -557,6 +490,9 @@ function buildKontor3D(mats: PaintedMaterialBank): AnimatedModel {
     group: g,
     animate(timeSec: number) {
       smoke.animate(timeSec);
+      // A minute on the quay passes in one second of animation.
+      minuteHand.rotation.z = -(timeSec + 8) * Math.PI / 30;
+      hourHand.rotation.z = Math.PI / 3 + minuteHand.rotation.z / 12;
       cranePivot.rotation.y = Math.sin(timeSec * 0.45) * 0.42;
       slungCrate.rotation.y = timeSec * 0.5;
       flag.rotation.y = Math.sin(timeSec * 3.8) * 0.24;
@@ -2908,6 +2844,38 @@ export function buildCarrier3D(mats: PaintedMaterialBank): Carrier3D {
   };
 }
 
+function buildJib(head: THREE.Vector3, tack: THREE.Vector3, clew: THREE.Vector3, cloth: THREE.Material) {
+  const vertices: number[] = [];
+  const uv: number[] = [];
+  const indices: number[] = [];
+  const steps = 9;
+  for (let row = 0; row <= steps; row++) {
+    const start = vertices.length / 3;
+    for (let col = 0; col <= row; col++) {
+      const t = col / steps;
+      const c = (row - col) / steps;
+      const h = 1 - row / steps;
+      const point = head.clone().multiplyScalar(h).addScaledVector(tack, t).addScaledVector(clew, c);
+      point.z += 0.8 * c * (1 - c) * (1 - 0.6 * t);
+      point.y += 0.32 * c * t;
+      vertices.push(point.x, point.y, point.z);
+      // Reuse the stitched linen above the mainsail's coat of arms.
+      uv.push(0.03 + t * 0.94, 0.79 + h * 0.2);
+      if (row === steps) continue;
+      const i = start + col;
+      const next = i + row + 1;
+      indices.push(i, next, next + 1);
+      if (col < row) indices.push(i, next + 1, i + 1);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return makeMesh(geo, cloth, true, false);
+}
+
 /**
  * High-craft original Hanseatic Merchant Cog ("Kogge"):
  * sculpted curved clinker hull with sheer sweep, painted crimson sheer band,
@@ -2918,24 +2886,7 @@ export function buildCarrier3D(mats: PaintedMaterialBank): Carrier3D {
 export function buildTraderShip3D(mats: PaintedMaterialBank): AnimatedModel {
   const g = new THREE.Group();
 
-  // Sculpted curved clinker cog hull (bow along +X, stern along -X)
-  const hull = createCurvedBoatHull({
-    length: 3.35,
-    beam: 1.24,
-    depth: 0.72,
-    style: "cog",
-    hullMat: mats.woodDark,
-    deckMat: mats.woodPlank,
-    trimMat: mats.woodDark,
-    stripeMat: mats.pennantRed,
-  });
-  hull.position.y = 0.24;
-  g.add(hull);
-
-  // Carved stern rudder hanging below the sternpost (-X)
-  const rudder = makeMesh(new THREE.BoxGeometry(0.24, 0.56, 0.065), mats.woodDark, true, false);
-  rudder.position.set(-1.74, 0.2, 0);
-  g.add(rudder);
+  g.add(harborModel("cog", mats));
 
   // Angled bowsprit extending proudly past the bow (+X)
   const bowsprit = makeMesh(new THREE.CylinderGeometry(0.032, 0.052, 1.12, 7), mats.woodDark, true, false);
@@ -2943,44 +2894,6 @@ export function buildTraderShip3D(mats: PaintedMaterialBank): AnimatedModel {
   bowsprit.position.set(1.94, 0.92, 0);
   g.add(bowsprit);
 
-  // Raised forecastle platform at bow (+X)
-  const forecastle = makeMesh(new THREE.BoxGeometry(0.68, 0.28, 0.76), mats.woodPlank, true, true);
-  forecastle.position.set(1.06, 0.78, 0);
-  g.add(forecastle);
-  const foreRail = makeMesh(new THREE.BoxGeometry(0.72, 0.14, 0.8), mats.woodDark, true, false);
-  foreRail.position.set(1.06, 0.96, 0);
-  g.add(foreRail);
-
-  // Ornate two-tier Hanseatic sterncastle with warm sunlit cabin windows & golden stern lantern
-  const sternBase = makeMesh(new THREE.BoxGeometry(0.92, 0.54, 1.06), mats.woodPlank, true, true);
-  sternBase.position.set(-1.05, 0.88, 0);
-  g.add(sternBase);
-
-  const sternTrim = createTimberFrameTrim(0.92, 0.54, 1.06, mats.woodDark);
-  sternTrim.position.set(-1.05, 0.61, 0);
-  g.add(sternTrim);
-
-  // Stern poop-deck crenellated railing & heraldic gold shield trim
-  const sternDeck = makeMesh(new THREE.BoxGeometry(0.98, 0.07, 1.12), mats.woodDark, true, true);
-  sternDeck.position.set(-1.05, 1.16, 0);
-  g.add(sternDeck);
-
-  for (const sz of [-0.52, 0.52]) {
-    const rail = makeMesh(new THREE.BoxGeometry(0.94, 0.14, 0.05), mats.pennantRed, true, false);
-    rail.position.set(-1.05, 1.26, sz);
-    g.add(rail);
-  }
-  const aftRail = makeMesh(new THREE.BoxGeometry(0.06, 0.16, 1.08), mats.woodDark, true, false);
-  aftRail.position.set(-1.51, 1.27, 0);
-  g.add(aftRail);
-
-  // Glowing stern captain's cabin windows
-  for (const wz of [-0.22, 0.22]) {
-    const win = createFramedWindow(0.18, 0.2, mats.woodDark, mats.windowGlow);
-    win.position.set(-1.515, 0.94, wz);
-    win.rotation.y = -Math.PI / 2;
-    g.add(win);
-  }
   // Golden stern lantern crowning the aft castle
   const sternLanternPost = makeMesh(new THREE.CylinderGeometry(0.022, 0.025, 0.34, 6), mats.gold, false, false);
   sternLanternPost.position.set(-1.55, 1.46, 0);
@@ -3034,23 +2947,13 @@ export function buildTraderShip3D(mats: PaintedMaterialBank): AnimatedModel {
   sail.position.set(mastX + 0.08, 1.9, 0);
   g.add(sail);
 
-  // Sculpted triangular foresail / jib billowing gently along the forestay
-  const jibShape = new THREE.Shape();
-  jibShape.moveTo(0, 0);
-  jibShape.lineTo(1.22, -0.52);
-  jibShape.lineTo(0.24, 1.06);
-  jibShape.closePath();
-  const jibGeo = new THREE.ShapeGeometry(jibShape, 4);
-  const jPos = jibGeo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < jPos.count; i++) {
-    const jx = jPos.getX(i);
-    const jy = jPos.getY(i);
-    jPos.setZ(i, Math.sin((jx / 1.22) * Math.PI) * 0.12 + Math.max(0, jy) * 0.04);
-  }
-  jibGeo.computeVertexNormals();
-  const jib = makeMesh(jibGeo, mats.pennantCream, true, false);
-  jib.position.set(1.06, 1.52, 0);
-  g.add(jib);
+  // The head and tack lie on the forestay. The clew pulls away from the
+  // centreline, keeping the filled canvas clear of the main and deck cargo.
+  const head = new THREE.Vector3(mastX, 2.92, 0).lerp(new THREE.Vector3(2.36, 1.14, 0), 0.21);
+  const tack = new THREE.Vector3(2.36, 1.14, 0);
+  const clew = new THREE.Vector3(0.85, 1.16, 0.31);
+  const jib = buildJib(head, tack, clew, mats.sailCloth);
+  g.add(jib, createRopeLine(clew, new THREE.Vector3(0.49, 0.71, 0.53), 0.009, mats.ropeHemp));
 
   // Long streaming crimson swallowtail masthead pennant
   const pennant = createSwallowtailFlag(0.92, 0.22, mats.pennantRed);
@@ -3064,7 +2967,7 @@ export function buildTraderShip3D(mats: PaintedMaterialBank): AnimatedModel {
       g.position.y = Math.sin(timeSec * 2.1) * 0.07;
       g.rotation.z = Math.sin(timeSec * 1.5) * 0.04;
       g.rotation.x = Math.cos(timeSec * 1.3) * 0.045;
-      pennant.rotation.y = Math.sin(timeSec * 5.2) * 0.28;
+      pennant.rotation.y = Math.PI + Math.sin(timeSec * 5.2) * 0.28;
       // Gentle living wind-fill breathing on the billowed mainsail
       sail.scale.z = 1 + Math.sin(timeSec * 2.4) * 0.055;
     },
