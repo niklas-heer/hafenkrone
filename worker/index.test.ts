@@ -246,6 +246,11 @@ describe("accounts worker", () => {
     expect((await save(2, 1)).status).toBe(409);
     expect((await browser.call("GET", "/api/archive")).body).toMatchObject({revision:2, archive:'{"version":2}'});
     expect((await save(2, 2)).status).toBe(200);
+    expect((await save(3, 3)).status).toBe(200);
+    expect((await save(4, 2)).status).toBe(409);
+    expect((await save(4, 1)).status).toBe(409);
+    expect((await save(4, 999)).status).toBe(400);
+    expect((await save(4, 3)).status).toBe(200);
   });
 
   it("stores the archive with optimistic concurrency", async () => {

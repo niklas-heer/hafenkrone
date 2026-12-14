@@ -45,7 +45,7 @@ describe("device and cloud saves", () => {
     expect(request.mock.calls.at(-1)?.[1]?.method).toBe("GET");
   });
 
-  it("moves v1 guests and offline accounts to separate workshop slots", async () => {
+  it("moves legacy guests and offline accounts into discovery slots", async () => {
     const snapshot = (seed: number) => {
       const data = JSON.parse(encodeArchive(startArchive(createInitialState(seed))));
       data.version = 1;
@@ -59,14 +59,22 @@ describe("device and cloud saves", () => {
     expect(guest.save()).toBe(true);
     localStorage.setItem("hafenkrone.voyage.v1.guest",snapshot(9));
     expect(guestArchive().active).toBe(7);
-    const latest = JSON.parse(localStorage.getItem("hafenkrone.voyage.v2.guest")!);
-    expect(JSON.parse(latest.archive).version).toBe(2);
+    const latest = JSON.parse(localStorage.getItem("hafenkrone.voyage.v3.guest")!);
+    expect(JSON.parse(latest.archive).version).toBe(3);
 
     localStorage.setItem("hafenkrone.voyage.v1."+user.id,snapshot(8));
     const account = await Profile.open(user, true);
     expect(account.archive.active).toBe(8);
     expect(account.save()).toBe(true);
-    expect(JSON.parse(localStorage.getItem("hafenkrone.voyage.v2."+user.id)!).revision).toBe(3);
+    expect(JSON.parse(localStorage.getItem("hafenkrone.voyage.v3."+user.id)!).revision).toBe(3);
+  });
+
+  it("prefers an existing workshop town over an older guest snapshot", () => {
+    const data = JSON.parse(encodeArchive(startArchive(createInitialState(42))));
+    data.version = 2;
+    localStorage.setItem("hafenkrone.voyage.v2.guest",JSON.stringify({revision:2, archive:JSON.stringify(data)}));
+    localStorage.setItem(SAVE_STORAGE_KEY, serializeGameState(createInitialState(17)));
+    expect(guestArchive().active).toBe(42);
   });
 
   it("never overwrites a newer remote revision without an explicit decision", async () => {

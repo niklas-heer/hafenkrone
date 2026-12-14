@@ -2,9 +2,9 @@ import { deserializeGameState } from "../engine/save.ts";
 import type { GameState, TerrainType, Tile } from "../engine/types.ts";
 import { ISLANDS, emptyProgress, normalizeProgress, updateProgress, xpFor, type Progress } from "../engine/voyages.ts";
 
-// An older client drops unknown workshops while loading a v1 archive. Give
-// workshop-capable clients their own envelope, keeping each island at v3.
-export const ARCHIVE_VERSION = 2;
+// Older clients drop unknown buildings. Isolate discovery-era archives from
+// those clients while retaining the existing v3 island format.
+export const ARCHIVE_VERSION = 3;
 
 export interface Archive {
   active: number;
@@ -62,7 +62,7 @@ function unpackTile(c: string): Pick<Tile, "terrain" | "variant" | "elevation"> 
 export function decodeArchive(raw: string): Archive | null {
   try {
     const data = JSON.parse(raw);
-    if ((data.version !== 1 && data.version !== ARCHIVE_VERSION) || !Array.isArray(data.towns) || data.towns.length > ISLANDS.length + 1) return null;
+    if ((data.version !== 1 && data.version !== 2 && data.version !== ARCHIVE_VERSION) || !Array.isArray(data.towns) || data.towns.length > ISLANDS.length + 1) return null;
     const towns: GameState[] = [];
     let progress = normalizeProgress(data.progress);
     for (const packed of data.towns) {

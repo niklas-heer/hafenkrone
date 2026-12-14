@@ -522,7 +522,10 @@ async function putArchive(request: Request, env: Env, cfg: Config): Promise<Resp
   let format = 1;
   try {
     const data: unknown = JSON.parse(archive);
-    if (isRecord(data) && data.version === 2) format = 2;
+    if (isRecord(data) && data.version !== undefined) {
+      if (data.version !== 1 && data.version !== 2 && data.version !== 3) throw new HttpError(400, "invalid_archive");
+      format = data.version;
+    }
   } catch {
     throw new HttpError(400, "invalid_archive");
   }
@@ -538,7 +541,8 @@ async function putArchive(request: Request, env: Env, cfg: Config): Promise<Resp
       : env.DB.prepare(
           `UPDATE archives SET revision = revision + 1, archive = ?, updated_at = ?
          WHERE user_id = ? AND revision = ?
-           AND (? = 2 OR json_extract(archive, '$.version') IS NOT 2)
+           AND ? >= CASE WHEN json_type(archive, '$.version') = 'integer'
+                         THEN json_extract(archive, '$.version') ELSE 1 END
          RETURNING revision, updated_at AS updatedAt`,
         ).bind(archive, now, userId, revision, format)
   ).first<{ revision: number; updatedAt: number }>();

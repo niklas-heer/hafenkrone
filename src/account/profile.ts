@@ -57,7 +57,11 @@ export async function authenticate(name?: string): Promise<User> {
 const storageKey = (user: User | null, version = ARCHIVE_VERSION) => `hafenkrone.voyage.v${version}.${user?.id ?? "guest"}`;
 
 function localSnapshot(user: User | null): LocalSnapshot | null {
-  return read<LocalSnapshot>(storageKey(user)) ?? read<LocalSnapshot>(storageKey(user, 1));
+  for (let v = ARCHIVE_VERSION; v >= 1; v--) {
+    const snapshot = read<LocalSnapshot>(storageKey(user, v));
+    if (snapshot) return snapshot;
+  }
+  return null;
 }
 const lastPlayer = "hafenkrone.player.v1";
 
@@ -254,8 +258,7 @@ export class Profile {
       await request(remove ? "delete" : "logout", "POST", {}, this.user);
     }
     if (remove || !this.dirty) {
-      store(storageKey(this.user), null);
-      store(storageKey(this.user, 1), null);
+      for (let v = ARCHIVE_VERSION; v >= 1; v--) store(storageKey(this.user,v), null);
     }
     store(lastPlayer, null);
   }
