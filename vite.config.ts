@@ -68,6 +68,15 @@ export default defineConfig({
   build: {
     target: "es2022",
     sourcemap: true,
+    rollupOptions: {
+      output: {
+        // Keep the stable geometry and WebGL modules separate from game updates.
+        manualChunks(id) {
+          if (id.endsWith("/three/build/three.core.js")) return "three-core";
+          if (id.endsWith("/three/build/three.module.js")) return "three-webgl";
+        },
+      },
+    },
   },
   test: {
     environment: "node",
