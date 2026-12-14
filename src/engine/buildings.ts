@@ -291,6 +291,39 @@ export const BUILDING_DEFS: Record<BuildingType, BuildingDef> = {
     flammable: true,
     buildable: true,
   },
+  /** Unlocked by the "tutors" discovery; built from the discoveries screen, not the dock. */
+  school: {
+    type: "school",
+    category: "services",
+    footprint: 2,
+    cost: { gold: 280, wood: 10, tools: 4 },
+    upkeep: 5,
+    serviceRadius: 12,
+    flammable: true,
+    buildable: true,
+  },
+  /** Unlocked by the "archives" discovery. */
+  library: {
+    type: "library",
+    category: "services",
+    footprint: 3,
+    cost: { gold: 420, wood: 14, tools: 6 },
+    upkeep: 7,
+    storageBonus: 25,
+    flammable: true,
+    buildable: true,
+  },
+  /** Unlocked by the "stars" discovery. Widens territory like a market, but sends no carts. */
+  observatory: {
+    type: "observatory",
+    category: "infrastructure",
+    footprint: 3,
+    cost: { gold: 640, wood: 16, tools: 10 },
+    upkeep: 9,
+    influenceRadius: 20,
+    flammable: false,
+    buildable: true,
+  },
 };
 
 export interface TierConfig {

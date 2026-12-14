@@ -1241,6 +1241,17 @@ button {
   pointer-events: auto;
 }
 
+@media (min-width: 760px) {
+  .inspector:has(.house-controls) {
+    max-height: min(72vh, 620px, calc(100dvh - 255px));
+  }
+}
+@media (min-width: 760px) and (max-width: 970px) {
+  .inspector:has(.house-controls) {
+    max-height: min(620px, calc(100dvh - 306px));
+  }
+}
+
 .inspector.is-burning {
   border-color: var(--bad);
 }

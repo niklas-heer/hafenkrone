@@ -13,7 +13,11 @@ Baue aus einem kleinen Kontor am Meer eine Hafenstadt. Folge den Karren durch di
 
 ## Wege und Werkstätten
 
-Wähle **Weg**. Tippe auf den Start und dann auf das Ziel. Das können zwei Gebäude sein. Prüfe den Verlauf und den Preis. Tippe auf ein anderes Ziel, um den Weg zu ändern. Mit **Weg bauen** legst du die ganze Strecke an. Du zahlst nur für neue Felder.
+Wähle **Weg**. Tippe auf den Start und dann auf das Ziel. Das können zwei Gebäude sein. Prüfe den Verlauf und den Preis. Tippe auf ein anderes Ziel, um den Weg zu ändern. Mit **Weg bauen** legst du die ganze Strecke an. Ein Feldweg kostet 4 Taler pro Feld, eine Pflasterstraße 12. Für den Ausbau eines Feldwegs zahlst du nur die 8 Taler Unterschied. Bereits gepflasterte Abschnitte nutzt du kostenlos.
+
+**Wohnhäuser** richten sich von selbst zur Straße aus. Tippe auf ein Haus, um den Eingang mit **Drehen** oder der Taste **R** zu versetzen. Mit **Automatisch** folgt der Eingang wieder dem Straßenverlauf. Über **Versetzen** ziehst du mit allen Bewohnern kostenlos um. Tippe auf den neuen Platz und bestätige ihn.
+
+Ein durchgehender Weg zu einem aktiven Markt oder zum Kontor erhöht die Zufriedenheit im Haus um 5 Punkte. Sind alle Felder bis dorthin gepflastert, steigt der Bonus auf 10 Punkte. Karren fahren auf Pflaster am schnellsten.
 
 Unter **Gewerbe** findest du die neuen Werkstätten. Tippe oben auf das Lager neben dem Stoff. In **Lager & Wirtschaft** siehst du die Vorräte und erfährst, wo eine Lieferung fehlt.
 
@@ -23,11 +27,21 @@ Unter **Gewerbe** findest du die neuen Werkstätten. Tippe oben auf das Lager ne
 
 Baue die Taverne und das Gildehaus zwischen Wohnhäusern. Die Bewohner zahlen mehr, wenn Brot oder Most im Lager liegt. Erreichst du mindestens vier Häuser und bleiben je drei Einheiten Brot und Most übrig, feiert die Stadt beim nächsten Festtermin. Die Gäste bringen Taler mit.
 
+## Entdeckungen
+
+Tippe neben dem Seeatlas auf **Wissen**. Die erste Erkenntnis bekommst du mit dem ersten Hafenziel. Weitere verdienst du zum Beispiel mit 20 Einwohnern oder dem ersten Händlerauftrag. Jede Entdeckung kostet eine Erkenntnis und Taler. Du kannst auf jeder Insel einen anderen Weg einschlagen und später alle neun Entdeckungen erforschen.
+
+- **Gelehrte** schalten die Schule, die Bibliothek und die Sternwarte frei. Baue sie über ihre Karte oder im Baumenü unter **Wissen**. Für den nächsten Schritt muss das vorherige Gebäude in Betrieb sein.
+- **Hafenwege** bringen mehr Platz im Lager, schnellere Karren und ein größeres Baugebiet.
+- **Gewerbe** steigert den Holzertrag, das Tempo der Werkstätten und die Steuereinnahmen.
+
 ## Auf zu neuen Inseln
 
 Im **Seeatlas** kannst du von Anfang an zwischen der Heimatküste und der Silberbucht wechseln. Jede Stadt bleibt erhalten und wartet auf dich. Für den ersten Holzeinschlag, den ersten Fischfang und vierzehn weitere Erfolge bekommst du Ehrenzeichen. Mit jedem wächst dein Ruhm. So steigst du im Rang auf und schaltest drei weitere Inseln frei.
 
-Im Menü kannst du außerdem eine freie Insel beginnen. Eine neue freie Insel ersetzt die bisherige freie Insel. Die fünf Städte im Atlas bleiben erhalten.
+Unter **Freie Insel gestalten** im Seeatlas wählst du Küstenform, Größe und Kartennummer. Die Vorschau zeigt die tatsächliche Insel und den Platz für dein Kontor. Teile alle drei Angaben, damit jemand dieselbe Küste besiedeln kann. Eine Karte mit 96 × 96 Feldern bietet viermal die Fläche der Atlasinseln.
+
+Erst mit **Insel besiedeln** ersetzt du die bisherige freie Insel. Die fünf Städte im Atlas bleiben erhalten. Exportiere deinen Spielstand vorher, wenn du die bisherige freie Insel behalten möchtest.
 
 ## Steuerung
 
@@ -50,7 +64,7 @@ Wähle vor einem Gerätewechsel im Kapitänskonto **Jetzt abgleichen**. Warte, b
 
 Wenn du auf zwei Geräten unabhängig weitergespielt hast, kannst du im Kapitänskonto eine der beiden Fassungen wählen. Sichere vorher deine lokalen Inseln über **Spielstand exportieren**. Die Auswahl gilt für alle Inseln zusammen.
 
-Wenn du auf mehreren Geräten spielst, öffne das Spiel auf jedem Gerät einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Sobald du unten **Gewerbe** siehst, kannst du die neuen Werkstätten auf diesem Gerät laden. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.
+Wenn du auf mehreren Geräten spielst, öffne das Spiel auf jedem Gerät einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Im Menü erkennst du die aktuelle Fassung am Eintrag **Entdeckungen**. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.
 
 Die veröffentlichte Version lässt sich nach dem ersten vollständigen Laden auch offline öffnen. Dafür muss der Browser die Spieldaten auf dem Gerät behalten.
 

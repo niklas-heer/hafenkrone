@@ -10,13 +10,18 @@ import {
 } from "../engine/simulation.ts";
 import type { BuildingType, GridPos } from "../engine/types.ts";
 import { surveySites } from "../engine/sites.ts";
+import { encodeFrontierSeed } from "../engine/frontiers.ts";
 import { ISLANDS } from "../engine/voyages.ts";
 import { formatNotice } from "../i18n/de.ts";
 import { currentGoal } from "./advice.ts";
 import { formatAdvice } from "./format.ts";
 
 describe("Hafenbuch guidance", () => {
-  it.each(ISLANDS)("keeps delivery lanes open all the way to a festival on $id", ({ seed }) => {
+  const frontiers = (["fjord", "delta", "lagoon", "lake"] as const).map((shape, i) => ({
+    id: shape,
+    seed: encodeFrontierSeed({ shape, size: i % 2 ? 96 : 72, number: 1492 }),
+  }));
+  it.each([...ISLANDS, ...frontiers])("keeps delivery lanes open all the way to a festival on $id", ({ seed }) => {
     const state = createInitialState(seed);
     // Always use 'Platz zeigen'. Don't build duplicate suppliers while a cart is on its way.
     while (state.tick < 5000 && !state.stats.festivals) {
@@ -40,7 +45,8 @@ describe("Hafenbuch guidance", () => {
     expect(state.stats.ciderProduced).toBeGreaterThan(0);
     expect(state.stats.festivals, formatAdvice(currentGoal(state).advice)).toBe(1);
     const notice = state.notices.find((n) => n.code === "festival")!;
-    expect(formatNotice(notice.code, notice.params)).toContain("50 Taler");
+    expect(Number(notice.params?.gold)).toBeGreaterThanOrEqual(50);
+    expect(formatNotice(notice.code, notice.params)).toContain(`${notice.params?.gold} Taler`);
   });
 
   it.each([1492, 0, 15, 38, 40, 42])("guides a new player to the lighthouse on island %i", (seed) => {

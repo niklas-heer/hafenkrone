@@ -2,6 +2,9 @@
  * Maritime Atlas & Medals modal: hand-drawn SVG nautical charts for all named islands,
  * captain's rank progression, and illustrated cloisonné achievement medals.
  */
+import { frontierSettings } from "../engine/frontiers.ts";
+import { FRONTIER_SHAPES, FRONTIER_DE } from "../i18n/frontier.ts";
+import { ACCOUNT } from "../i18n/account.ts";
 import type { GameState } from "../engine/types.ts";
 import {
   ACHIEVEMENTS,
@@ -228,6 +231,13 @@ export function renderAtlas(
       </button>
     </div>`;
 
+  const free = visited.find(seed => !ISLANDS.some(i => i.seed === seed));
+  const map = free === undefined ? null : frontierSettings(free);
+  const title = map ? `${FRONTIER_SHAPES[map.shape].name} · ${FRONTIER_DE.survey.dimensionsValue(map.size,map.size)} · ${FRONTIER_DE.numberBadge(map.number)}` : ACCOUNT.extra;
+  const freeIsland = tab !== "maps" || free === undefined ? "" : `<div class="atlas-free">
+    <strong>${icon("island")}${title}</strong>
+    ${free === state.seed ? `<span>${ATLAS_DE.actionCurrent}</span>` : `<button class="btn" data-action="sail" data-seed="${free}">${icon("ship")}${ACCOUNT.resumeExtra}</button>`}
+  </div>`;
   const panelHtml =
     tab === "maps"
       ? renderMapsTab(state, litSet, visited, xp)
@@ -247,12 +257,14 @@ export function renderAtlas(
         <div class="modal-body atlas-body" data-scroll-key="modal-atlas-${tab}">
           ${renderRankBanner(xp, rank, litCount, earnedCount)}
           ${tabsHtml}
+          ${freeIsland}
           <div class="atlas-panel" role="tabpanel">
             ${panelHtml}
           </div>
         </div>
         <footer class="modal-foot atlas-foot">
           <span class="atlas-foot-summary">${icon("lighthouse")}<span>${escapeHtml(ATLAS_DE.footerNote(litCount, ISLANDS.length))}</span></span>
+          ${tab === "maps" ? `<button class="btn btn-teal" data-action="open-modal" data-modal="frontier">${icon("island")}${DE.ui.newIsland}</button>` : ""}
           <span class="modal-paused">${icon("pause")}${DE.trade.pausedNote}</span>
         </footer>
       </div>

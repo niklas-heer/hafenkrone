@@ -1,3 +1,4 @@
+import { DISCOVERY_EFFECTS, hasOperating } from "./discoveries.ts";
 import {
   PROSPERITY_GOODS,
   TICK_MS,
@@ -176,7 +177,8 @@ function computeOrder(state: GameState, visit: number): HarborOrder {
   const price = TRADER_PRICES[good];
   const premium = (PROSPERITY_GOODS as readonly GoodType[]).includes(good) ? PROSPERITY_ORDER_PREMIUM : 1;
   const unit = ((price.buy + price.sell) / 2) * premium;
-  const gold = Math.round(amount * unit + 10 + 4 * stage);
+  const stars = hasOperating(state, "observatory");
+  const gold = Math.round(Math.round(amount * unit + 10 + 4 * stage) * (stars ? DISCOVERY_EFFECTS.observatoryContractGold : 1));
   return { good, amount, gold, fulfilled: false };
 }
 

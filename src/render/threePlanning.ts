@@ -70,7 +70,8 @@ export function previewRoad(group: THREE.Group, plan: RoadPlan, affordable: bool
   for (const [i, p] of points.entries()) {
     const y = height(p.x, p.y, 0.127);
     const existing = plan.path.length && !fresh.has(p.x + "," + p.y);
-    ribbon.setColorAt(i, new THREE.Color(existing ? 0x80eaff : color));
+    const tint = affordable && existing ? 0x80eaff : color;
+    ribbon.setColorAt(i, new THREE.Color(tint));
     ribbon.setMatrixAt(i, new THREE.Matrix4().makeTranslation(p.x, y, p.y));
     if (i === 0 || i === points.length - 1) {
       const marker = new THREE.Mesh(

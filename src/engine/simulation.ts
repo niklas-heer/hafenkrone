@@ -29,9 +29,11 @@ import {
   ensureHarborOrder,
   openHarborVisit,
 } from "./harbor.ts";
+import { streetBonus, streetNetwork } from "./streetNetwork.ts";
+import { DISCOVERY_EFFECTS, hasDiscovery, hasOperating, unlockedBuilding } from "./discoveries.ts";
 import { merchantPosition } from "./merchantRoute.ts";
 import { DEFAULT_MAP_SIZE, generateIsland } from "./mapgen.ts";
-import { buildingCenter, findBuildingPath, getTile, isLandTile, isWaterTile } from "./pathfinding.ts";
+import { buildingCenter, findBuildingPath, getTile, isLandTile, isWaterTile, pathRevision } from "./pathfinding.ts";
 import { nextRandom, randomInt } from "./rng.ts";
 import { canStartIncident, checkSupplies, updateFire } from "./townCare.ts";
 import type {
@@ -49,7 +51,8 @@ import type {
 
 export { getStorageCapacity, pushNotice } from "./common.ts";
 
-const CART_STEP_ON_ROAD = 0.68; // fast crisp movement along 1x1 Anno streets
+const CART_STEP_ON_ROAD = 0.68;
+const CART_STEP_PAVED = 0.8;
 const CART_STEP_OFF_ROAD = 0.32;
 export const INPUT_BUFFER_CAPACITY = 4;
 /** Workshops ask for more input while holding fewer units than this. */
@@ -213,6 +216,12 @@ export function hasAdjacentWater(state: GameState, x: number, y: number, footpri
   return false;
 }
 
+export function territoryRadius(state: GameState, type: BuildingType): number {
+  const extra = (type === "market" || type === "kontor") && hasDiscovery(state, "survey")
+    ? DISCOVERY_EFFECTS.surveyTerritoryRadius : 0;
+  return (BUILDING_DEFS[type].influenceRadius ?? 0) + extra;
+}
+
 export function isWithinTerritory(state: GameState, x: number, y: number, footprint = 1): boolean {
   const cx = x + (footprint - 1) / 2;
   const cy = y + (footprint - 1) / 2;
@@ -221,7 +230,7 @@ export function isWithinTerritory(state: GameState, x: number, y: number, footpr
     const def = BUILDING_DEFS[b.type];
     if (def.influenceRadius !== undefined) {
       const bc = buildingCenter(b);
-      if (Math.hypot(bc.x - cx, bc.y - cy) <= def.influenceRadius) return true;
+      if (Math.hypot(bc.x - cx, bc.y - cy) <= territoryRadius(state,b.type)) return true;
     }
   }
   return false;
@@ -295,6 +304,7 @@ export function canPlaceBuilding(
   const def = BUILDING_DEFS[type];
   if (!def.buildable) return { ok: false, reason: "cannot_build_type" };
 
+  if (!unlockedBuilding(state, type)) return { ok:false, reason:"research_required" };
   const fp = def.footprint;
   for (let dy = 0; dy < fp; dy++) {
     for (let dx = 0; dx < fp; dx++) {
@@ -453,7 +463,7 @@ export function computeEconomySummary(state: GameState): EconomySummary {
   }
 
   const totalPopulation = populationByTier[1] + populationByTier[2] + populationByTier[3];
-  const taxRounded = Math.round(taxIncome);
+  const taxRounded = Math.round(taxIncome * (hasDiscovery(state, "markets") ? DISCOVERY_EFFECTS.marketsTaxRevenue : 1));
   const prosperity = prosperitySummary(state).bonus;
 
   return {
@@ -629,6 +639,8 @@ function updateProduction(state: GameState): void {
       }
     }
 
+    if (b.type === "woodcutter" && hasDiscovery(state, "forestry")) efficiency *= DISCOVERY_EFFECTS.forestryWoodProduction;
+    if (def.consumes && hasDiscovery(state, "craft")) efficiency *= DISCOVERY_EFFECTS.craftWorkshopProduction;
     b.efficiency = efficiency;
     b.productionProgress += efficiency;
 
@@ -650,9 +662,9 @@ function updateProduction(state: GameState): void {
 
 type PathCache = Map<string, GridPos[] | null>;
 
-// Only placement and demolition change walkability. Cache failures too, so a
-// blocked workshop costs one search per layout, even in a long-running town.
-const routes = new WeakMap<GameState, PathCache>();
+// Moves and paving preserve building IDs. Reuse paths only while the layout
+// and street surfaces match, including cached failures for blocked workshops.
+const routes = new WeakMap<GameState, {revision:number; paths:PathCache}>();
 
 function distanceBetween(a: Building, b: Building): number {
   const ac = buildingCenter(a);
@@ -725,11 +737,11 @@ function dispatchCarriers(state: GameState): void {
   );
   const cap = getStorageCapacity(state);
   const targetedByRole = new Set(state.carts.map((c) => `${c.role}:${c.targetBuildingId}`));
-  let cache = routes.get(state);
-  if (!cache) {
-    cache = new Map();
-    routes.set(state, cache);
-  }
+  const revision = pathRevision(state);
+  const previous = routes.get(state);
+  const cache: PathCache = previous?.revision === revision ? previous.paths : new Map();
+  if (previous?.paths !== cache) routes.set(state, {revision, paths:cache});
+  const library = hasOperating(state, "library");
 
   // 1. Direct producer -> workshop deliveries (Schaffarm -> Weberei, Kornfeld -> Mühle,
   //    Mühle -> Bäckerei, ...), nearest reachable producer of the needed good first.
@@ -785,7 +797,7 @@ function dispatchCarriers(state: GameState): void {
   }
 
   for (const hub of hubs) {
-    const maxCarts = BUILDING_DEFS[hub.type].maxCarts ?? 3;
+    const maxCarts = (BUILDING_DEFS[hub.type].maxCarts ?? 3) + (hub.type === "kontor" && library ? DISCOVERY_EFFECTS.libraryKontorCarts : 0);
     const activeFromHub = state.carts.filter((c) => c.homeBuildingId === hub.id).length;
     if (activeFromHub >= maxCarts) continue;
 
@@ -920,7 +932,8 @@ function updateCarts(state: GameState): void {
         : undefined;
     const onRoad = nextBuilding?.type === "road";
 
-    cart.stepProgress += onRoad ? CART_STEP_ON_ROAD : CART_STEP_OFF_ROAD;
+    const speed = !onRoad ? CART_STEP_OFF_ROAD : nextBuilding.roadKind === "stone" ? CART_STEP_PAVED : CART_STEP_ON_ROAD;
+    cart.stepProgress += speed * (hasDiscovery(state, "axles") ? DISCOVERY_EFFECTS.axlesCarrierSpeed : 1);
 
     if (cart.stepProgress >= 1) {
       cart.stepProgress -= 1;
@@ -1024,6 +1037,7 @@ function updateHousesAndConsumption(state: GameState): void {
   const hasFish = state.goods.fish > 0;
   const hasCloth = state.goods.cloth > 0;
   const taxMod = TAX_HAPPINESS_MODIFIER[state.taxLevel];
+  const access = streetNetwork(state);
 
   for (const house of houses) {
     if (house.onFire) {
@@ -1036,7 +1050,8 @@ function updateHousesAndConsumption(state: GameState): void {
     const hasMarket = isCoveredByMarketOrKontor(state, hc.x, hc.y);
     const hasChapel = isCoveredBy(state, hc.x, hc.y, "chapel");
 
-    let score = 35 + taxMod;
+    let score = 35 + taxMod + streetBonus(access(house));
+    if (isCoveredBy(state, hc.x, hc.y, "school")) score += DISCOVERY_EFFECTS.schoolSatisfaction;
     if (hasMarket) score += 25;
     if (hasFish) score += 25;
     else score -= 22;

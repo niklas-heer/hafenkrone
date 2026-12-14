@@ -1,0 +1,669 @@
+/* "Entdeckungen": a parchment sea chart. A compass rose forks into three dashed routes,
+   each a column of brass medallion cards, above the milestone ledger. */
+
+.modal-discoveries {
+  width: min(1060px, 100%);
+}
+
+.disc {
+  --disc-route: var(--teal-600);
+  --disc-route-done: var(--brass-500);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.disc h3,
+.disc h4 {
+  margin: 0;
+  font-family: var(--font-display);
+}
+
+/* --- Ledger: free points and the rule in one sentence ------------------------------------- */
+
+.disc-ledger {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.disc-seal {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 104px;
+  height: 104px;
+  border-radius: 50%;
+  text-align: center;
+  color: var(--parchment-50);
+  background:
+    radial-gradient(circle at 35% 30%, #ffffff22 0 18%, transparent 19%),
+    radial-gradient(circle, var(--teal-700) 0 62%, var(--teal-900) 63% 100%);
+  border: 3px double var(--brass-400);
+  box-shadow: 0 4px 12px rgba(8, 27, 32, 0.28);
+}
+
+.disc-seal.has-points {
+  color: var(--ink);
+  background:
+    radial-gradient(circle at 35% 30%, #fff6 0 18%, transparent 19%),
+    radial-gradient(circle, var(--brass-300) 0 62%, var(--brass-500) 63% 100%);
+  border-color: var(--brass-800);
+  animation: disc-glow 2.6s ease-in-out infinite;
+}
+
+@keyframes disc-glow {
+  50% {
+    box-shadow: 0 0 0 6px rgba(232, 199, 125, 0.35), 0 4px 12px rgba(8, 27, 32, 0.28);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .disc-seal.has-points {
+    animation: none;
+  }
+}
+
+.disc-seal-num {
+  font: 700 36px/1 var(--font-display);
+}
+
+.disc-seal-label {
+  max-width: 84px;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.15;
+}
+
+.disc-ledger-text p {
+  margin: 0 0 6px;
+}
+
+.disc-tally {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.disc-tally .disc-jump {
+  min-height: 44px;
+  padding: 4px 10px;
+  font-size: inherit;
+}
+
+.disc-tally > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.disc-tally .icon,
+.disc-hint .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.disc-hint {
+  color: var(--warn);
+  font-size: 13px;
+}
+
+/* --- Chart: the parchment sea with rhumb lines ------------------------------------------- */
+
+.disc-chart {
+  position: relative;
+  padding: 14px 12px 12px;
+  border-radius: var(--radius);
+  border: 1px solid rgba(168, 123, 50, 0.45);
+  background:
+    repeating-linear-gradient(90deg, transparent 0 47px, rgba(36, 95, 105, 0.07) 47px 48px),
+    repeating-linear-gradient(0deg, transparent 0 47px, rgba(36, 95, 105, 0.07) 47px 48px),
+    radial-gradient(120% 90% at 50% 0%, rgba(143, 184, 181, 0.32), transparent 70%),
+    var(--parchment-50);
+  box-shadow: inset 0 0 0 4px rgba(253, 248, 236, 0.7), inset 0 0 28px rgba(168, 123, 50, 0.18);
+}
+
+.disc-root {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.disc-root strong,
+.disc-root small {
+  display: block;
+}
+
+.disc-root strong {
+  font: 700 18px/1.1 var(--font-display);
+}
+
+.disc-root small {
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.disc-rose {
+  width: 58px;
+  height: 58px;
+  filter: drop-shadow(0 2px 3px rgba(8, 27, 32, 0.25));
+}
+
+.disc-rose .rose-ring {
+  fill: var(--parchment-100);
+  stroke: var(--brass-600);
+  stroke-width: 1.5;
+}
+
+.disc-rose .rose-ring-in {
+  fill: none;
+  stroke-dasharray: 2 3;
+}
+
+.disc-rose .rose-minor {
+  fill: var(--teal-300);
+  stroke: var(--teal-800);
+  stroke-width: 0.8;
+}
+
+.disc-rose .rose-major {
+  fill: var(--teal-700);
+  stroke: var(--teal-950);
+  stroke-width: 0.8;
+}
+
+.disc-rose .rose-major-x {
+  fill: var(--brass-500);
+  stroke: var(--brass-800);
+}
+
+.disc-rose .rose-hub {
+  fill: var(--brass-300);
+  stroke: var(--brass-800);
+}
+
+.disc-fork {
+  display: block;
+  width: 100%;
+  height: 34px;
+  margin-top: 2px;
+}
+
+.disc-fork path {
+  fill: none;
+  stroke: var(--disc-route);
+  stroke-width: 2.4;
+  stroke-dasharray: 6 5;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.disc-branches {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+/* --- Branch columns ------------------------------------------------------------------------ */
+
+.disc-branch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.disc-branch-head {
+  position: relative;
+  padding: 8px 52px 8px 12px;
+  border-radius: var(--radius-sm);
+  color: var(--parchment-50);
+  background: linear-gradient(180deg, var(--teal-700), var(--teal-900));
+  border-bottom: 2px solid var(--brass-500);
+}
+
+.disc-branch--logistics .disc-branch-head {
+  background: linear-gradient(180deg, #2b5a4a, #163a30);
+}
+
+.disc-branch--commerce .disc-branch-head {
+  background: linear-gradient(180deg, #6a4a25, #3f2b14);
+}
+
+.disc-branch-head h3 {
+  font-size: 18px;
+}
+
+.disc-branch-head p {
+  margin: 1px 0 0;
+  font-size: 12.5px;
+  opacity: 0.85;
+}
+
+.disc-branch-count {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+  background: var(--brass-300);
+}
+
+.disc-route {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* --- Node cards ---------------------------------------------------------------------------- */
+
+.disc-node {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-radius: var(--radius);
+  background: rgba(253, 248, 236, 0.92);
+  border: 1px solid rgba(168, 123, 50, 0.45);
+  box-shadow: 0 2px 6px rgba(42, 33, 22, 0.1);
+}
+
+/* Dashed leg of the route between two cards; brass once the earlier node is researched. */
+.disc-node + .disc-node::before {
+  content: "";
+  position: absolute;
+  left: 39px;
+  top: -19px;
+  height: 18px;
+  border-left: 3px dashed var(--disc-route);
+  opacity: 0.7;
+}
+
+.disc-node.is-owned + .disc-node::before {
+  border-left-style: solid;
+  border-color: var(--disc-route-done);
+  opacity: 1;
+}
+
+.disc-node.is-ready {
+  border-color: var(--teal-600);
+  box-shadow: 0 0 0 2px rgba(36, 95, 105, 0.3), 0 4px 12px rgba(36, 95, 105, 0.22);
+}
+
+.disc-node.is-owned {
+  background: linear-gradient(180deg, #fff8e2, var(--brass-100));
+  border-color: var(--brass-500);
+}
+
+.disc-node.is-locked {
+  background: rgba(246, 236, 213, 0.6);
+}
+
+.disc-node.is-locked .disc-medal {
+  filter: grayscale(0.85) opacity(0.7);
+}
+
+.disc-node-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.disc-medal {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, var(--parchment-50), var(--parchment-200));
+  border: 2px solid var(--brass-500);
+  box-shadow: inset 0 0 0 2px var(--parchment-50), 0 2px 4px rgba(42, 33, 22, 0.2);
+}
+
+.disc-node.is-owned .disc-medal {
+  border-color: var(--brass-800);
+  background: radial-gradient(circle at 40% 35%, var(--brass-100), var(--brass-400));
+}
+
+.disc-art {
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
+}
+
+.disc-art--icon {
+  display: grid;
+  place-items: center;
+  color: var(--teal-800);
+}
+
+.disc-art--icon .icon {
+  width: 28px;
+  height: 28px;
+}
+
+.disc-tier {
+  position: absolute;
+  right: -6px;
+  bottom: -4px;
+  min-width: 24px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font: 700 11px/16px var(--font-display);
+  text-align: center;
+  color: var(--parchment-50);
+  background: var(--teal-800);
+  border: 1px solid var(--brass-400);
+}
+
+.disc-node-title {
+  min-width: 0;
+}
+
+.disc-node-title h4 {
+  font-size: 17px;
+  line-height: 1.15;
+}
+
+.disc-flag {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--brass-800);
+}
+
+.disc-effect {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.disc-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.disc-reqs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  font-size: 12.5px;
+}
+
+.disc-reqs li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.disc-reqs .icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  stroke-width: 2.6;
+}
+
+.disc-reqs .is-met {
+  color: var(--good);
+}
+
+.disc-reqs .is-missing {
+  color: var(--ink-soft);
+}
+
+.disc-reqs .is-missing .icon {
+  color: var(--bad);
+}
+
+.disc-buy,
+.disc-build {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: auto;
+}
+
+.disc-cost,
+.disc-build-cost {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.disc-point-chip .icon {
+  color: var(--brass-600);
+}
+
+.disc-btn {
+  flex: 1 1 140px;
+  min-height: var(--tap);
+  padding-inline: 10px;
+  font-size: 14px;
+  line-height: 1.15;
+  text-align: left;
+}
+
+.disc-btn .icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.disc-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap);
+  padding: 0 12px;
+  border: 2px solid var(--brass-600);
+  border-radius: 8px;
+  font: 700 14px/1 var(--font-display);
+  color: var(--brass-800);
+  transform: rotate(-2deg);
+}
+
+.disc-stamp .icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* --- Milestones ---------------------------------------------------------------------------- */
+
+.disc-milestones .section-title {
+  margin-top: 4px;
+}
+
+.disc-milestones > p {
+  margin: 0 0 8px;
+}
+
+.disc-ms-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.disc-ms-group h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 15px;
+}
+
+.disc-ms-group h4 .icon {
+  width: 18px;
+  height: 18px;
+  color: var(--teal-700);
+}
+
+.disc-ms-group ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.disc-milestone {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--tap);
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(253, 248, 236, 0.75);
+  border: 1px solid rgba(168, 123, 50, 0.25);
+}
+
+.disc-milestone.is-reached {
+  background: rgba(47, 122, 75, 0.1);
+  border-color: rgba(47, 122, 75, 0.35);
+}
+
+.disc-ms-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  color: var(--ink-soft);
+  background: var(--parchment-200);
+}
+
+.disc-milestone.is-reached .disc-ms-mark {
+  color: #fff;
+  background: var(--good);
+}
+
+.disc-ms-mark .icon {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2.4;
+}
+
+.disc-ms-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  font-size: 13px;
+}
+
+.disc-ms-name {
+  flex-basis: 100%;
+  font-weight: 650;
+}
+
+.disc-ms-state {
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.disc-ms-text .meter {
+  min-width: 50px;
+}
+
+.disc-ms-reward {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--brass-800);
+}
+
+.disc-ms-reward .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.disc-milestone.is-reached .disc-ms-reward {
+  opacity: 0.55;
+}
+
+/* --- Narrow screens: routes stack, the fork disappears ------------------------------------ */
+
+@media (max-width: 860px) {
+  .disc-ms-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .disc-fork {
+    display: none;
+  }
+  .disc-root {
+    margin-bottom: 10px;
+  }
+  .disc-branches {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .disc-ledger {
+    gap: 12px;
+  }
+  .disc-seal {
+    width: 84px;
+    height: 84px;
+  }
+  .disc-seal-num {
+    font-size: 28px;
+  }
+  .disc-seal-label {
+    font-size: 10.5px;
+  }
+}
+
+@media (max-width: 480px) {
+  .disc-ledger {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .disc-ledger-text > p:first-child {
+    font-size: 13.5px;
+  }
+  .disc-chart {
+    padding: 10px 8px;
+  }
+  .disc-medal {
+    width: 48px;
+    height: 48px;
+  }
+  .disc-art {
+    width: 40px;
+    height: 40px;
+  }
+  .disc-node + .disc-node::before {
+    left: 35px;
+  }
+}

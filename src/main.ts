@@ -7,6 +7,11 @@ import { surveySites } from "./engine/sites.ts";
 import { PLAN } from "./i18n/planning.ts";
 import "./styles/atlas.css";
 import "./styles/account.css";
+import "./styles/frontier.css";
+import "./styles/discoveries.css";
+import { houseFacing, moveHouse, rotateHouse } from "./engine/housing.ts";
+import { research } from "./engine/discoveries.ts";
+import type { RoadKind, Facing } from "./engine/types.ts";
 import { activeTown, canVisit, decodeArchive, encodeArchive, selectTown } from "./account/archive.ts";
 import { ApiError, authenticate, guestArchive, Profile, resumeUser } from "./account/profile.ts";
 import { ISLANDS, rankFor, updateProgress, xpFor } from "./engine/voyages.ts";
@@ -57,6 +62,9 @@ let previewPos: GridPos | null = null;
 let demolishTargetId: number | null = null;
 let justBuilt = false;
 let roadPlan: RoadPlan | null = null;
+let roadKind: RoadKind = "dirt";
+let movingHouseId: number | null = null;
+let facing: Facing | undefined;
 let showSites = true;
 let selectedBuildingId: number | null = null;
 let activeModal: ModalKind = null;
@@ -78,7 +86,9 @@ const camera: Camera3D = {
 const goalCam: Camera3D = { ...camera };
 
 function clampDistance(d: number): number {
-  return Math.max(6.2, Math.min(40, d));
+  const aspect = Math.max(0.65, Math.min(1, innerWidth / innerHeight));
+  const limit = state.mapWidth <= 48 ? 40 : Math.min(210, state.mapWidth * 1.65 / aspect);
+  return Math.max(6.2, Math.min(limit, d));
 }
 
 function clampTarget(x: number, z: number): { x: number; z: number } {
@@ -165,6 +175,9 @@ function clearPlacement(): void {
 
 function selectTool(tool: Tool | null): void {
   selectedTool = tool;
+  if (tool !== "road") roadKind = "dirt";
+  movingHouseId = null;
+  facing = undefined;
   clearPlacement();
   selectedBuildingId = null;
 }
@@ -186,16 +199,43 @@ function togglePause(): void {
   refreshHud(true);
 }
 
+function houseCommand(action:"move"|"turn"|"auto"): void {
+  const house = findBuilding(selectedBuildingId);
+  if (action === "move") {
+    if (!house || house.type !== "house" || house.buildProgress < 100 || house.onFire) return;
+    selectTool("house");
+    movingHouseId = house.id;
+    facing = house.facing;
+  } else if (selectedTool === "house" && previewPos) {
+    facing = action === "auto" ? undefined : ((houseFacing(state,{...previewPos, facing}) + 1) % 4) as Facing;
+  } else if (house?.type === "house") {
+    const next = action === "auto" ? undefined : ((houseFacing(state,house) + 1) % 4) as Facing;
+    if (rotateHouse(state,house.id,next)) persist();
+  } else return;
+  sound.playTap();
+  refreshHud(true);
+}
+
 function confirmPlacement(): void {
   if (!selectedTool || !previewPos) return;
-  if (selectedTool === "road") {
+  if (selectedTool === "house" && movingHouseId !== null) {
+    const id = movingHouseId;
+    if (!moveHouse(state, id, previewPos.x, previewPos.y, facing)) {
+      showToast(DE.ui.moveFailed, "error");
+      return;
+    }
+    sound.playBuild();
+    selectTool(null);
+    selectedBuildingId = id;
+    persist();
+  } else if (selectedTool === "road") {
     if (!roadPlan) return;
     if (!buildRoad(state, roadPlan)) {
       showToast(state.gold < roadPlan.gold ? PLAN.funds : PLAN.blocked, "error");
       return;
     }
     // A longer lane gets a short cascade of cobbles, capped at four impacts.
-    const impacts = Math.min(4, Math.ceil(roadPlan.fresh.length / 3));
+    const impacts = Math.min(4, Math.ceil((roadPlan.fresh.length + roadPlan.upgrades.length) / 3));
     for (let i = 0; i < impacts; i++) sound.playRoad();
     clearPlacement();
     justBuilt = true;
@@ -213,6 +253,7 @@ function confirmPlacement(): void {
   } else {
     const res = placeBuilding(state, selectedTool, previewPos.x, previewPos.y);
     if (res.ok) {
+      if (res.building.type === "house" && facing !== undefined) res.building.facing = facing;
       sound.playBuild();
       clearPlacement();
       justBuilt = true;
@@ -229,6 +270,10 @@ function handleEscape(): void {
   if (hud.cancelLocalPrompt()) return;
   if (activeModal) {
     activeModal = null;
+  } else if (movingHouseId !== null) {
+    const id = movingHouseId;
+    selectTool(null);
+    selectedBuildingId = id;
   } else if (previewPos) {
     clearPlacement();
   } else if (selectedTool) {
@@ -322,7 +367,7 @@ const hud = new HudController(hudRoot, {
   },
   onSuggest() {
     if (!selectedTool || selectedTool === "demolish" || selectedTool === "road") return;
-    const site = surveySites(state, selectedTool).best;
+    const site = surveySites(state, selectedTool, movingHouseId).best;
     if (!site) return;
     previewPos = { x: site.x, y: site.y };
     const off = (BUILDING_DEFS[selectedTool].footprint - 1) / 2;
@@ -336,10 +381,28 @@ const hud = new HudController(hudRoot, {
     selectTool(toggle && selectedTool === tool ? null : tool);
     refreshHud(true);
   },
+  onHouse: houseCommand,
+  onRoadKind(kind) {
+    roadKind = kind;
+    if (roadPlan) roadPlan = planRoad(state, roadPlan.from, roadPlan.to, kind);
+    sound.playTap();
+    refreshHud(true);
+  },
+  onResearch(id) {
+    if (research(state,id)) {
+      sound.playUpgrade();
+      persist();
+    } else showToast(DE.ui.researchFailed, "error");
+    refreshHud(true);
+  },
   onConfirmPlacement: confirmPlacement,
   onCancelPlacement() {
     sound.playTap();
-    if (previewPos) clearPlacement();
+    if (movingHouseId !== null) {
+      const id = movingHouseId;
+      selectTool(null);
+      selectedBuildingId = id;
+    } else if (previewPos) clearPlacement();
     else selectTool(null);
     refreshHud(true);
   },
@@ -478,10 +541,10 @@ const hud = new HudController(hudRoot, {
     if (archive) profile.archive = archive;
     startNewState(loaded, DE.toasts.imported);
   },
-  onNewIsland() {
-    let seed = Date.now() % 100000;
-    while (ISLANDS.some((i) => i.seed === seed) || profile.archive.towns.some((s) => s.seed === seed)) seed++;
+  onNewIsland(seed) {
+    sound.playSail();
     startNewState(createInitialState(seed), DE.toasts.newIsland);
+    void profile.sync();
   },
 });
 
@@ -501,7 +564,7 @@ function refreshHud(force = false): void {
       soundEnabled: sound.enabled,
       musicEnabled: sound.musicEnabled,
       showSites,
-      roadPlan,
+      roadPlan, roadKind, movingHouseId, facing,
       activeModal,
       toast,
     },
@@ -559,7 +622,7 @@ function handleMapTap(clientX: number, clientY: number): void {
       showToast(PLAN.badStart, "error");
       return;
     }
-    roadPlan = roadPlan ? planRoad(state, roadPlan.from, point) : planRoad(state, point, null);
+    roadPlan = roadPlan ? planRoad(state, roadPlan.from, point, roadKind) : planRoad(state, point, null, roadKind);
     previewPos = point;
     justBuilt = false;
     sound.playTap();
@@ -816,6 +879,10 @@ window.addEventListener("keydown", (ev) => {
     return;
   }
   if (activeModal) return;
+  if (key === "r" && !ev.repeat) {
+    houseCommand("turn");
+    return;
+  }
   if (CAMERA_KEYS.has(key)) {
     if (key.startsWith("arrow")) ev.preventDefault();
     keysHeld.add(key);
@@ -963,7 +1030,7 @@ function loop(nowMs: number): void {
     persist();
   }
 
-  renderer.render(state, camera, { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites }, nowMs);
+  renderer.render(state, camera, { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites, roadKind, movingHouseId, facing }, nowMs);
 
   refreshHud();
   requestAnimationFrame(loop);

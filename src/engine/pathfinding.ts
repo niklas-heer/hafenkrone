@@ -1,5 +1,5 @@
 import { BUILDING_DEFS } from "./buildings.ts";
-import type { Building, GameState, GridPos, Tile } from "./types.ts";
+import type { Building, GameState, GridPos, RoadKind, Tile } from "./types.ts";
 
 const DIRS: readonly GridPos[] = [
   { x: 0, y: -1 },
@@ -7,6 +7,14 @@ const DIRS: readonly GridPos[] = [
   { x: 0, y: 1 },
   { x: -1, y: 0 },
 ];
+
+/** Cart step costs on the fine grid: paved streets are cheapest, open ground dearest. */
+export const PATH_COST = { stone: 1, dirt: 2, ground: 6 } as const;
+/**
+ * `maxCost` arguments keep their classic units (Feldweg 1, open ground 3), so the
+ * reach of every existing route search stays the same on towns without stone streets.
+ */
+const CLASSIC_UNIT = PATH_COST.dirt;
 
 export function getTile(state: GameState, x: number, y: number): Tile | undefined {
   if (x < 0 || y < 0 || x >= state.mapWidth || y >= state.mapHeight) {
@@ -37,13 +45,45 @@ export function buildingCenter(b: Building): { x: number; y: number } {
   };
 }
 
+/** Missing or unknown kinds are the classic Feldweg. */
+export function roadKindOf(b: Building): RoadKind {
+  return b.roadKind === "stone" ? "stone" : "dirt";
+}
+
+// Id lookups are cached per buildings array. Ids are never reused within a town, so a
+// hit stays valid; a miss (new building) or a replaced array rebuilds the map.
+const lookups = new WeakMap<Building[], Map<number, Building>>();
+
+export function buildingById(state: GameState, id: number): Building | undefined {
+  let map = lookups.get(state.buildings);
+  let found = map?.get(id);
+  if (found?.id === id) return found;
+  map = new Map(state.buildings.map((b) => [b.id, b]));
+  lookups.set(state.buildings, map);
+  found = map.get(id);
+  return found;
+}
+
+const revisions = new WeakMap<GameState, number>();
+
+/**
+ * Bumped whenever routes change without a building being placed or demolished
+ * (street upgrades, moved houses), so cached cart routes can be dropped.
+ */
+export function pathRevision(state: GameState): number {
+  return revisions.get(state) ?? 0;
+}
+
+export function markPathsChanged(state: GameState): void {
+  revisions.set(state, pathRevision(state) + 1);
+}
+
 /**
  * Returns walkable perimeter tiles immediately bordering a multi-tile building,
- * prioritizing adjacent 1x1 Feldweg roads so carriers step right onto the street.
+ * prioritizing adjacent 1x1 roads so carriers step right onto the street.
  */
 export function getBuildingAccessTiles(state: GameState, b: Building): GridPos[] {
   const fp = BUILDING_DEFS[b.type].footprint;
-  const buildingById = new Map(state.buildings.map((item) => [item.id, item]));
   const roads: GridPos[] = [];
   const open: GridPos[] = [];
 
@@ -60,7 +100,7 @@ export function getBuildingAccessTiles(state: GameState, b: Building): GridPos[]
       if (tile.buildingId === null) {
         open.push({ x: tx, y: ty });
       } else {
-        const nb = buildingById.get(tile.buildingId);
+        const nb = buildingById(state, tile.buildingId);
         if (nb?.type === "road" || nb?.type === "market" || nb?.type === "kontor") {
           roads.push({ x: tx, y: ty });
         }
@@ -71,9 +111,103 @@ export function getBuildingAccessTiles(state: GameState, b: Building): GridPos[]
   return roads.length > 0 ? [...roads, ...open] : open;
 }
 
+// Reused search buffers: a generation stamp replaces clearing them on every query.
+let size = 0;
+let dist = new Int32Array(0);
+let prev = new Int32Array(0);
+let seen = new Uint32Array(0);
+let goalMark = new Uint32Array(0);
+let generation = 0;
+
+function beginSearch(tiles: number): number {
+  if (tiles > size) {
+    size = tiles;
+    dist = new Int32Array(tiles);
+    prev = new Int32Array(tiles);
+    seen = new Uint32Array(tiles);
+    goalMark = new Uint32Array(tiles);
+    generation = 0;
+  }
+  if (++generation >= 0xffffffff) {
+    seen.fill(0);
+    goalMark.fill(0);
+    generation = 1;
+  }
+  return generation;
+}
+
 /**
- * Finds the shortest 4-way street path on the fine square grid between two multi-tile buildings.
- * Strongly prefers 1x1 Feldweg roads (cost 1) over open grass (cost 3).
+ * Cheapest 4-way walk from any start tile to any goal tile. Streets and open land
+ * are walkable; other buildings only as a goal. Costs are in classic units
+ * (Feldweg 1, ground 3, stone street ½); equal-cost ties keep discovery order.
+ */
+export function findTilePath(
+  state: GameState,
+  starts: readonly GridPos[],
+  goals: readonly GridPos[],
+  maxCost = 72,
+): GridPos[] | null {
+  const width = state.mapWidth;
+  const height = state.mapHeight;
+  if (starts.length === 0 || goals.length === 0) return null;
+  const gen = beginSearch(width * height);
+  const limit = maxCost * CLASSIC_UNIT;
+  const inside = (p: GridPos) => p.x >= 0 && p.y >= 0 && p.x < width && p.y < height;
+
+  for (const g of goals) if (inside(g)) goalMark[g.y * width + g.x] = gen;
+  const buckets: number[][] = [];
+  for (const s of starts) {
+    if (!inside(s)) continue;
+    const k = s.y * width + s.x;
+    if (seen[k] === gen && dist[k] === 0) continue;
+    seen[k] = gen;
+    dist[k] = 0;
+    prev[k] = -1;
+    (buckets[0] ??= []).push(k);
+  }
+
+  for (let d = 0; d < buckets.length; d++) {
+    const bucket = buckets[d];
+    if (!bucket) continue;
+    for (const k of bucket) {
+      if (dist[k] !== d) continue;
+      if (goalMark[k] === gen) {
+        const path: GridPos[] = [];
+        for (let c = k; c >= 0; c = prev[c]!) path.push({ x: c % width, y: Math.floor(c / width) });
+        return path.reverse();
+      }
+      if (d >= limit) continue;
+      const x = k % width;
+      const y = (k - x) / width;
+      for (const dir of DIRS) {
+        const nx = x + dir.x;
+        const ny = y + dir.y;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const n = ny * width + nx;
+        const tile = state.tiles[n];
+        if (!isLandTile(tile) || !tile) continue;
+        let step: number = PATH_COST.ground;
+        if (tile.buildingId !== null) {
+          const b = buildingById(state, tile.buildingId);
+          if (b?.type === "road") step = PATH_COST[roadKindOf(b)];
+          else if (goalMark[n] === gen) step = PATH_COST.dirt;
+          else continue;
+        }
+        const next = d + step;
+        if (next > limit || (seen[n] === gen && next >= dist[n]!)) continue;
+        seen[n] = gen;
+        dist[n] = next;
+        prev[n] = k;
+        (buckets[next] ??= []).push(n);
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Finds the cheapest 4-way street path on the fine square grid between two buildings.
+ * Prefers stone streets, then Feldweg, over open grass (1 : 2 : 6).
  */
 export function findBuildingPath(
   state: GameState,
@@ -81,81 +215,16 @@ export function findBuildingPath(
   to: Building,
   maxCost = 72,
 ): GridPos[] | null {
-  const width = state.mapWidth;
-  const key = (x: number, y: number): number => y * width + x;
-
-  const buildingById = new Map(state.buildings.map((b) => [b.id, b]));
-  const starts = getBuildingAccessTiles(state, from);
-  const goals = new Set(getBuildingAccessTiles(state, to).map((p) => key(p.x, p.y)));
-  if (starts.length === 0 || goals.size === 0) return null;
-
-  const dist = new Map<number, number>();
-  const prev = new Map<number, number>();
-  const queue: Array<{ x: number; y: number; cost: number }> = [];
-
-  for (const s of starts) {
-    const k = key(s.x, s.y);
-    dist.set(k, 0);
-    queue.push({ x: s.x, y: s.y, cost: 0 });
+  const path = findTilePath(
+    state,
+    getBuildingAccessTiles(state, from),
+    getBuildingAccessTiles(state, to),
+    maxCost,
+  );
+  if (path?.length === 1) {
+    // Adjacent buildings share an access tile: add target center so carrier visibly walks across
+    const tc = buildingCenter(to);
+    path.push({ x: Math.round(tc.x), y: Math.round(tc.y) });
   }
-
-  while (queue.length > 0) {
-    let bestIdx = 0;
-    for (let i = 1; i < queue.length; i++) {
-      if ((queue[i]?.cost ?? Infinity) < (queue[bestIdx]?.cost ?? Infinity)) {
-        bestIdx = i;
-      }
-    }
-    const current = queue.splice(bestIdx, 1)[0];
-    if (!current) break;
-
-    const currentKey = key(current.x, current.y);
-    if (goals.has(currentKey)) {
-      const path: GridPos[] = [];
-      let cursor: number | undefined = currentKey;
-      while (cursor !== undefined) {
-        path.push({ x: cursor % width, y: Math.floor(cursor / width) });
-        cursor = prev.get(cursor);
-      }
-      path.reverse();
-      if (path.length === 1) {
-        // Adjacent buildings share an access tile: add target center so carrier visibly walks across
-        const tc = buildingCenter(to);
-        path.push({ x: Math.round(tc.x), y: Math.round(tc.y) });
-      }
-      return path;
-    }
-
-    if (current.cost > (dist.get(currentKey) ?? Infinity)) continue;
-    if (current.cost >= maxCost) continue;
-
-    for (const dir of DIRS) {
-      const nx = current.x + dir.x;
-      const ny = current.y + dir.y;
-      const tile = getTile(state, nx, ny);
-      if (!isLandTile(tile) || !tile) continue;
-
-      const nKey = key(nx, ny);
-      let stepCost = 3;
-      if (tile.buildingId !== null) {
-        const b = buildingById.get(tile.buildingId);
-        if (b?.type === "road") {
-          stepCost = 1;
-        } else if (goals.has(nKey)) {
-          stepCost = 1;
-        } else {
-          continue;
-        }
-      }
-
-      const nextCost = current.cost + stepCost;
-      if (nextCost < (dist.get(nKey) ?? Infinity) && nextCost <= maxCost) {
-        dist.set(nKey, nextCost);
-        prev.set(nKey, currentKey);
-        queue.push({ x: nx, y: ny, cost: nextCost });
-      }
-    }
-  }
-
-  return null;
+  return path;
 }

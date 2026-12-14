@@ -692,6 +692,7 @@ export function buildPreview(state: GameState, type: BuildingType, pos: GridPos)
     case "fire_station":
     case "healer":
     case "tavern":
+    case "school":
     case "guildhall": {
       const radius = def.serviceRadius ?? 0;
       const cov = houseCoverage(state, center, radius, type);

@@ -33,6 +33,9 @@ export type BuildingType =
   | "healer"
   | "tavern"
   | "guildhall"
+  | "school"
+  | "library"
+  | "observatory"
   | "house";
 
 export type CitizenTier = 1 | 2 | 3;
@@ -48,6 +51,7 @@ export type PlacementError =
   | "not_enough_gold"
   | "not_enough_wood"
   | "not_enough_tools"
+  | "research_required"
   | "cannot_build_type";
 
 export interface GridPos {
@@ -93,7 +97,12 @@ export interface BuildingDef {
   buildable: boolean;
 }
 
+export type RoadKind = "dirt" | "stone";
+export type Facing = 0 | 1 | 2 | 3;
+
 export interface Building {
+  roadKind?: RoadKind;
+  facing?: Facing;
   id: number;
   type: BuildingType;
   /** Top-north anchor tile of the footprint (occupies [x..x+footprint-1, y..y+footprint-1]). */
@@ -184,6 +193,7 @@ export interface EconomySummary {
 }
 
 export interface GameState {
+  discoveries?: string[];
   version: 3;
   seed: number;
   rngState: number;

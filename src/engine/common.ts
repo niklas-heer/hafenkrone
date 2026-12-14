@@ -1,3 +1,4 @@
+import { DISCOVERY_EFFECTS, hasDiscovery } from "./discoveries.ts";
 import { BASE_STORAGE_CAPACITY, BUILDING_DEFS } from "./buildings.ts";
 import type { AdvisorNotice, GameState, GridPos, NoticeSeverity } from "./types.ts";
 
@@ -26,7 +27,7 @@ export function pushNotice(
 }
 
 export function getStorageCapacity(state: GameState): number {
-  let cap = BASE_STORAGE_CAPACITY;
+  let cap = BASE_STORAGE_CAPACITY + (hasDiscovery(state,"depots") ? DISCOVERY_EFFECTS.depotsStorage : 0);
   for (const b of state.buildings) {
     if (b.buildProgress < 100) continue;
     const bonus = BUILDING_DEFS[b.type].storageBonus ?? 0;

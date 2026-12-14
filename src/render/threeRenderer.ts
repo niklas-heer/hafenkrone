@@ -1,7 +1,12 @@
 import { FestivalStreamers } from "./threeFestival.ts";
 import { CarrierFleet } from "./threeFleet.ts";
 import { batchArchitecture, TownBlocks } from "./threeBatch.ts";
-import { roadSurface } from "./threeRoads.ts";
+import {
+  buildRoadNetwork,
+  createRoadMaterials,
+  disposeRoadMaterials,
+  type RoadMaterialSet,
+} from "./threeRoads.ts";
 import { surveySites } from "../engine/sites.ts";
 import type { RoadPlan } from "../engine/roads.ts";
 import { siteMarkers, previewRoad } from "./threePlanning.ts";
@@ -9,9 +14,10 @@ import { buildIndustry3D } from "./threeIndustries.ts";
 import * as THREE from "three";
 import { BUILDING_DEFS, TICK_MS } from "../engine/buildings.ts";
 import { getHarborStage, HARBOR_STAGE_COUNT } from "../engine/harbor.ts";
+import { houseFacing, previewHouseMove } from "../engine/housing.ts";
 import { buildingCenter, getTile, isLandTile } from "../engine/pathfinding.ts";
-import { canPlaceBuilding, isWithinTerritory } from "../engine/simulation.ts";
-import type { Building, BuildingType, GameState, GridPos } from "../engine/types.ts";
+import { canPlaceBuilding, territoryRadius } from "../engine/simulation.ts";
+import type { Building, BuildingType, Facing, GameState, GridPos, RoadKind } from "../engine/types.ts";
 import { fisheryWaterLayout, KONTOR_BEACON_CANDIDATES, QUAY_BEACON, kontorBeaconOffset } from "./coastLayout.ts";
 import {
   type AnimatedModel,
@@ -21,6 +27,7 @@ import {
   buildKontorBeaconCauseway,
   buildSeagull3D,
   buildTraderShip3D,
+  facingToYaw,
 } from "./threeModels.ts";
 import {
   buildGroundDetails,
@@ -59,6 +66,9 @@ export interface Camera3D {
 }
 
 export interface RenderOverlayState {
+  movingHouseId?: number | null;
+  facing?: Facing;
+  roadKind?: RoadKind;
   roadPlan?: RoadPlan | null;
   showSites?: boolean;
   selectedTool: BuildingType | "demolish" | null;
@@ -93,6 +103,9 @@ interface BuildingEntry {
   isSite: boolean;
   groundY: number;
   model: AnimatedModel;
+  facing?: Facing;
+  rawFacing?: Facing;
+  roadTopologyVersion?: number;
   setProgress?: (pct: number) => void;
   fireMesh?: THREE.Mesh;
 }
@@ -164,7 +177,7 @@ export function disposeObject3D(root: THREE.Object3D, sharedMaterials: ReadonlyS
 }
 
 function computeTerritoryHash(state: GameState): number {
-  let h = (2166136261 ^ state.seed) >>> 0;
+  let h = (2166136261 ^ state.seed ^ territoryRadius(state,"kontor")) >>> 0;
   for (let i = 0; i < state.buildings.length; i++) {
     const b = state.buildings[i]!;
     if (b.buildProgress >= 100 && BUILDING_DEFS[b.type].influenceRadius !== undefined) {
@@ -174,14 +187,19 @@ function computeTerritoryHash(state: GameState): number {
   return h;
 }
 
-function computePreviewTileMask(state: GameState, tool: BuildingType, pos: GridPos): number {
+function computePreviewTileMask(
+  state: GameState,
+  tool: BuildingType,
+  pos: GridPos,
+  ignoreBuildingId: number | null = null,
+): number {
   const fp = BUILDING_DEFS[tool].footprint;
   let mask = 0;
   let bit = 1;
   for (let dy = 0; dy < fp; dy++) {
     for (let dx = 0; dx < fp; dx++) {
       const tile = getTile(state, pos.x + dx, pos.y + dy);
-      if (tile && isLandTile(tile) && tile.buildingId === null) {
+      if (tile && isLandTile(tile) && (tile.buildingId === null || tile.buildingId === ignoreBuildingId)) {
         mask |= bit;
       }
       bit <<= 1;
@@ -211,7 +229,7 @@ export class ThreeIslandRenderer {
 
   private ghostValidMat: THREE.MeshStandardMaterial;
   private ghostInvalidMat: THREE.MeshStandardMaterial;
-  private streetMat: THREE.MeshStandardMaterial;
+  private roadMats: RoadMaterialSet;
   private gridLineMat: THREE.LineBasicMaterial;
   private fireMat: THREE.MeshBasicMaterial;
 
@@ -232,6 +250,7 @@ export class ThreeIslandRenderer {
   private natureLayer: NatureLayer | null = null;
 
   private roadHash = "";
+  private roadTopologyVersion = 0;
   private roadGroup = new THREE.Group();
 
   private buildingEntries = new Map<number, BuildingEntry>();
@@ -289,7 +308,8 @@ export class ThreeIslandRenderer {
     this.scene.background = new THREE.Color(HORIZON_FOG_COLOR);
     this.scene.fog = new THREE.FogExp2(HORIZON_FOG_COLOR, 0.0064);
 
-    this.camera = new THREE.PerspectiveCamera(42, 1, 0.3, 360);
+    // Far plane cleanly encloses the 328-radius sky dome even from zoomed-out corners on 96x96 islands
+    this.camera = new THREE.PerspectiveCamera(42, 1, 0.35, 680);
 
     // Warm golden afternoon European coastal sunlight
     const hemi = new THREE.HemisphereLight(0xeef7ff, 0x7c914f, 0.96);
@@ -342,9 +362,11 @@ export class ThreeIslandRenderer {
     this.sharedMaterials.add(this.ghostValidMat);
     this.sharedMaterials.add(this.ghostInvalidMat);
     this.sharedMaterials.add(this.gridLineMat);
-    this.streetMat = this.mats.roadDirt.clone();
-    this.streetMat.vertexColors = true;
-    this.sharedMaterials.add(this.streetMat);
+    this.roadMats = createRoadMaterials();
+    this.sharedMaterials.add(this.roadMats.dirtSurface);
+    this.sharedMaterials.add(this.roadMats.dirtRuts);
+    this.sharedMaterials.add(this.roadMats.stoneSurface);
+    this.sharedMaterials.add(this.roadMats.stoneCurb);
     this.sharedMaterials.add(this.fireMat);
 
     this.scene.add(this.forestGroup);
@@ -384,7 +406,8 @@ export class ThreeIslandRenderer {
   public syncCamera(cam: Camera3D): void {
     // Dynamic pitch: high tactical overview when zoomed out, cozy street angle when zoomed in
     const zoomFrac = Math.max(0, Math.min(1, (cam.distance - 6.5) / 28));
-    const basePitch = 0.34 + zoomFrac * 0.5;
+    const overview = THREE.MathUtils.smoothstep(cam.distance, 42, 110);
+    const basePitch = 0.34 + zoomFrac * 0.5 + overview * 0.32;
     const pitch = Math.max(0.22, Math.min(1.22, basePitch + cam.pitchOffset));
 
     const horiz = Math.cos(pitch) * cam.distance;
@@ -398,9 +421,25 @@ export class ThreeIslandRenderer {
     this.camera.lookAt(cam.targetX, LAND_ELEVATION + 0.35, cam.targetZ);
     this.camera.updateMatrixWorld();
 
-    // Keep shadow frustum centered around the player's current view target for sharp shadows
+    // Scale shadow frustum with zoom so zoomed-out views on 72x72 and 96x96 islands never clip shadows
+    const shadowHalf = Math.max(26, Math.min(68, cam.distance * 0.92));
+    const sunScale = shadowHalf / 26;
     this.sun.target.position.set(cam.targetX, LAND_ELEVATION, cam.targetZ);
-    this.sun.position.set(cam.targetX - 18, 28, cam.targetZ - 14);
+    this.sun.position.set(
+      cam.targetX - 18 * sunScale,
+      LAND_ELEVATION + 27.5 * sunScale,
+      cam.targetZ - 14 * sunScale,
+    );
+    const sc = this.sun.shadow.camera;
+    if (Math.abs(sc.right - shadowHalf) > 0.5) {
+      sc.left = -shadowHalf;
+      sc.right = shadowHalf;
+      sc.top = shadowHalf;
+      sc.bottom = -shadowHalf;
+      sc.near = 2;
+      sc.far = 110 * sunScale + 20;
+      sc.updateProjectionMatrix();
+    }
   }
 
   public screenToGrid(clientX: number, clientY: number, viewportW: number, viewportH: number, cam: Camera3D): GridPos {
@@ -550,7 +589,7 @@ export class ThreeIslandRenderer {
     this.ghostValidMat.dispose();
     this.ghostInvalidMat.dispose();
     this.gridLineMat.dispose();
-    this.streetMat.dispose();
+    disposeRoadMaterials(this.roadMats);
     this.fireMat.dispose();
     this.renderer.dispose();
   }
@@ -600,7 +639,7 @@ export class ThreeIslandRenderer {
     return { groundY: top, skirtDepth: drop > SKIRT_MIN_DROP ? drop + 0.05 : 0 };
   }
 
-  /** Builds a finished building model; fisheries turn their jetty and boat toward real water. */
+  /** Builds a finished building model; fisheries turn toward real water and houses orient to their street. */
   private buildPlacedModel(
     state: GameState,
     type: BuildingType,
@@ -609,9 +648,15 @@ export class ThreeIslandRenderer {
     x: number,
     y: number,
     groundY: number,
+    facing?: Facing,
   ): AnimatedModel {
     const industry = buildIndustry3D(type, this.mats, seedId);
     if (industry) return industry;
+    if (type === "house") {
+      const model = buildBuilding3D(type, tier, this.mats, seedId);
+      model.group.rotation.y = facingToYaw(facing ?? 0);
+      return model;
+    }
     if (type !== "fishery") return buildBuilding3D(type, tier, this.mats, seedId);
     const layout = fisheryWaterLayout(state, x, y);
     const model = buildBuilding3D(type, tier, this.mats, seedId, {
@@ -656,6 +701,7 @@ export class ThreeIslandRenderer {
     this.forestHash = -1;
     this.natureHash = -1;
     this.roadHash = "";
+    this.roadTopologyVersion += 1;
     this.lastBuildGridSig = "";
     this.lastSurvey = "";
     this.lastOverlaySig = "";
@@ -682,9 +728,17 @@ export class ThreeIslandRenderer {
     this.terrainSeed = state.seed;
     this.terrainMapW = state.mapWidth;
     this.terrainMapH = state.mapHeight;
+
+    // Ease horizon fog density smoothly on wider 72x72 and 96x96 islands so far coasts stay crisp
+    const mapSpan = Math.max(48, state.mapWidth, state.mapHeight);
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.density = Math.min(0.0064, 0.31 / mapSpan);
+    }
+
     this.forestHash = -1;
     this.natureHash = -1;
     this.roadHash = "";
+    this.roadTopologyVersion += 1;
     this.lastBuildGridSig = "";
     this.lastSurvey = "";
     this.lastOverlaySig = "";
@@ -713,18 +767,38 @@ export class ThreeIslandRenderer {
   }
 
   private ensureRoads(state: GameState): void {
-    const roads = state.buildings.filter((b) => b.type === "road");
-    const hash = `${state.seed}:${roads.map((r) => `${r.x},${r.y}`).join("|")}:${state.buildings.length}`;
+    // Fast allocation-free hash incorporating road coordinates, roadKind, and adjacent building occupancy
+    let h1 = (2166136261 ^ state.seed) >>> 0;
+    let h2 = (0x811c9dc5 ^ state.mapWidth ^ (state.mapHeight << 16)) >>> 0;
+    let roadCount = 0;
+
+    for (let i = 0; i < state.buildings.length; i++) {
+      const b = state.buildings[i]!;
+      if (b.type === "road") {
+        roadCount++;
+        const k = b.roadKind === "stone" ? 2 : 1;
+        const v = ((b.x & 0x3ff) << 12) | ((b.y & 0x3ff) << 2) | k;
+        h1 = Math.imul(h1 ^ v, 16777619) >>> 0;
+        h2 = Math.imul(h2 ^ (v + roadCount * 31), 2246822519) >>> 0;
+      } else {
+        const fp = BUILDING_DEFS[b.type].footprint;
+        const bv = ((b.x & 0x3ff) << 12) | ((b.y & 0x3ff) << 2) | fp;
+        h1 = Math.imul(h1 ^ bv, 16777619) >>> 0;
+        h2 = Math.imul(h2 ^ (bv ^ (b.id * 7)), 2246822519) >>> 0;
+      }
+    }
+
+    const hash = `${roadCount}:${h1}:${h2}`;
     if (hash === this.roadHash) return;
     this.roadHash = hash;
+    this.roadTopologyVersion += 1;
 
     this.clearAndDisposeGroup(this.roadGroup);
-    if (roads.length === 0) return;
+    if (roadCount === 0) return;
 
-    const mesh = new THREE.Mesh(roadSurface(state, roads, this.sampleOverlayY.bind(this)), this.streetMat);
-    mesh.receiveShadow = true;
-    mesh.name = "cobbled-streets";
-    this.roadGroup.add(mesh);
+    const roads = state.buildings.filter((b) => b.type === "road");
+    const network = buildRoadNetwork(state, roads, this.sampleOverlayY.bind(this), this.roadMats);
+    this.roadGroup.add(network.group);
   }
 
   private syncBuildings(state: GameState, timeSec: number): void {
@@ -763,18 +837,42 @@ export class ThreeIslandRenderer {
             setProgress: site.setProgress,
           };
         } else {
-          const model = this.buildPlacedModel(state, b.type, b.tier, b.id, b.x, b.y, groundY);
+          const resolvedFacing = b.type === "house" ? houseFacing(state, b) : undefined;
+          const model = this.buildPlacedModel(state, b.type, b.tier, b.id, b.x, b.y, groundY, resolvedFacing);
           if (skirtDepth > 0) addGroundSkirt(model.group, fp, skirtDepth, this.mats.stoneMasonry);
           batchArchitecture(model);
           model.group.position.set(bc.x, groundY, bc.y);
           model.group.userData.buildingId = b.id;
           this.buildingGroup.add(model.group);
           this.blocks.change(model.group, true);
-          entry = { signature: sig, isSite: false, groundY, model };
+          entry = {
+            signature: sig,
+            isSite: false,
+            groundY,
+            model,
+            facing: resolvedFacing,
+            rawFacing: b.facing,
+            roadTopologyVersion: this.roadTopologyVersion,
+          };
         }
         this.buildingEntries.set(b.id, entry);
       } else {
         entry.model.group.position.set(bc.x, entry.groundY, bc.y);
+        // Instant house re-facing when manual rotation or nearby roads change
+        if (
+          b.type === "house" &&
+          !entry.isSite &&
+          (entry.rawFacing !== b.facing || entry.roadTopologyVersion !== this.roadTopologyVersion)
+        ) {
+          entry.rawFacing = b.facing;
+          entry.roadTopologyVersion = this.roadTopologyVersion;
+          const nextFacing = houseFacing(state, b);
+          if (nextFacing !== entry.facing) {
+            entry.facing = nextFacing;
+            entry.model.group.rotation.y = facingToYaw(nextFacing);
+            this.blocks.change(entry.model.group, true);
+          }
+        }
       }
 
       if (entry.isSite && entry.setProgress) {
@@ -1027,9 +1125,10 @@ export class ThreeIslandRenderer {
    * per-building suitability at the grid square the player would tap.
    */
   private syncBuildHelpers(state: GameState, overlay: RenderOverlayState): void {
-    const buildingActive = overlay.selectedTool !== null;
+    const movingActive = overlay.movingHouseId != null;
+    const buildingActive = overlay.selectedTool !== null || movingActive;
     const territoryHash = computeTerritoryHash(state);
-    const gridSig = buildingActive ? `${state.seed}:${territoryHash}` : "";
+    const gridSig = buildingActive ? `${state.seed}:${state.mapWidth}x${state.mapHeight}:${territoryHash}` : "";
 
     if (gridSig !== this.lastBuildGridSig) {
       this.lastBuildGridSig = gridSig;
@@ -1040,30 +1139,67 @@ export class ThreeIslandRenderer {
         const mw = state.mapWidth;
         const mh = state.mapHeight;
 
-        const tileInGrid = (tx: number, ty: number): boolean => {
-          const t = getTile(state, tx, ty);
-          return Boolean(t && isLandTile(t) && isWithinTerritory(state, tx, ty, 1));
+        // Precompute territory land mask from influence sources (fast on 72x72 and 96x96 maps)
+        const inGrid = new Uint8Array(mw * mh);
+        for (let i = 0; i < state.buildings.length; i++) {
+          const b = state.buildings[i]!;
+          const radius = territoryRadius(state,b.type);
+          if (!radius || b.buildProgress < 100) continue;
+          const bc = buildingCenter(b);
+          const minX = Math.max(0, Math.floor(bc.x - radius));
+          const maxX = Math.min(mw - 1, Math.ceil(bc.x + radius));
+          const minY = Math.max(0, Math.floor(bc.y - radius));
+          const maxY = Math.min(mh - 1, Math.ceil(bc.y + radius));
+          const rSq = radius * radius;
+          for (let ty = minY; ty <= maxY; ty++) {
+            const dy = ty - bc.y;
+            const dySq = dy * dy;
+            const rowOff = ty * mw;
+            for (let tx = minX; tx <= maxX; tx++) {
+              const idx = rowOff + tx;
+              if (inGrid[idx]) continue;
+              const dx = tx - bc.x;
+              if (dx * dx + dySq <= rSq && isLandTile(state.tiles[idx])) {
+                inGrid[idx] = 1;
+              }
+            }
+          }
+        }
+
+        // Sample each shared grid corner height at most once
+        const cornerStride = mw + 1;
+        const cornerY = new Float32Array((mw + 1) * (mh + 1));
+        cornerY.fill(Number.NaN);
+        const getCornerY = (cx: number, cz: number): number => {
+          const ci = cz * cornerStride + cx;
+          let y = cornerY[ci]!;
+          if (Number.isNaN(y)) {
+            y = this.sampleOverlayY(cx - 0.5, cz - 0.5, 0.036);
+            cornerY[ci] = y;
+          }
+          return y;
         };
 
         for (let ty = 0; ty < mh; ty++) {
+          const rowOff = ty * mw;
           for (let tx = 0; tx < mw; tx++) {
-            if (!tileInGrid(tx, ty)) continue;
+            if (!inGrid[rowOff + tx]) continue;
             const x0 = tx - 0.5;
             const x1 = tx + 0.5;
             const z0 = ty - 0.5;
             const z1 = ty + 0.5;
-            const yNW = this.sampleOverlayY(x0, z0, 0.036);
-            const yNE = this.sampleOverlayY(x1, z0, 0.036);
-            const ySW = this.sampleOverlayY(x0, z1, 0.036);
-            const ySE = this.sampleOverlayY(x1, z1, 0.036);
+            const yNW = getCornerY(tx, ty);
+            const yNE = getCornerY(tx + 1, ty);
+            const ySW = getCornerY(tx, ty + 1);
+            const ySE = getCornerY(tx + 1, ty + 1);
 
             // Emit north & west edges for every grid cell, plus south/east boundary edges
             linePositions.push(x0, yNW, z0, x1, yNE, z0);
             linePositions.push(x0, yNW, z0, x0, ySW, z1);
-            if (!tileInGrid(tx + 1, ty)) {
+            if (tx + 1 >= mw || !inGrid[rowOff + tx + 1]) {
               linePositions.push(x1, yNE, z0, x1, ySE, z1);
             }
-            if (!tileInGrid(tx, ty + 1)) {
+            if (ty + 1 >= mh || !inGrid[rowOff + mw + tx]) {
               linePositions.push(x0, ySW, z1, x1, ySE, z1);
             }
           }
@@ -1079,9 +1215,9 @@ export class ThreeIslandRenderer {
       }
     }
 
-    const tool = overlay.selectedTool;
+    const tool = movingActive ? "house" : overlay.selectedTool;
     const show = tool && tool !== "demolish" && tool !== "road" && overlay.showSites !== false;
-    const survey = show ? surveySites(state, tool) : null;
+    const survey = show ? surveySites(state, tool, overlay.movingHouseId) : null;
     const sig = survey?.key ?? "";
     if (this.forestLayer) this.forestLayer.setPlanningMode(Boolean(show || tool === "road"));
     if (sig !== this.lastSurvey) {
@@ -1097,9 +1233,26 @@ export class ThreeIslandRenderer {
       overlay.selectedBuildingId !== null
         ? state.buildings.find((item) => item.id === overlay.selectedBuildingId)
         : undefined;
+    const movingHouse =
+      overlay.movingHouseId != null
+        ? state.buildings.find((item) => item.id === overlay.movingHouseId && item.type === "house")
+        : undefined;
 
     let previewSig = "";
-    if (overlay.previewPos && overlay.selectedTool) {
+    let resolvedMoveErr: ReturnType<typeof previewHouseMove> = null;
+    let resolvedGhostFacing: Facing | undefined;
+
+    if (movingHouse && overlay.previewPos) {
+      const pos = overlay.previewPos;
+      resolvedMoveErr = previewHouseMove(state, movingHouse.id, pos.x, pos.y);
+      resolvedGhostFacing = houseFacing(state, {
+        x: pos.x,
+        y: pos.y,
+        facing: overlay.facing,
+      });
+      const tileMask = computePreviewTileMask(state, "house", pos, movingHouse.id);
+      previewSig = `move:${movingHouse.id}:${movingHouse.tier}:${movingHouse.x},${movingHouse.y}:${pos.x},${pos.y}:${resolvedMoveErr ?? "ok"}:${resolvedGhostFacing}:${tileMask}`;
+    } else if (overlay.previewPos && overlay.selectedTool) {
       const pos = overlay.previewPos;
       if (overlay.selectedTool === "demolish") {
         const tile = getTile(state, pos.x, pos.y);
@@ -1108,14 +1261,24 @@ export class ThreeIslandRenderer {
       } else {
         const check = canPlaceBuilding(state, overlay.selectedTool, pos.x, pos.y);
         const tileMask = computePreviewTileMask(state, overlay.selectedTool, pos);
-        previewSig = `bld:${overlay.selectedTool}:${pos.x},${pos.y}:${check.ok ? "ok" : check.reason}:${tileMask}`;
+        if (overlay.selectedTool === "house") {
+          resolvedGhostFacing = houseFacing(state, { x: pos.x, y: pos.y, facing: overlay.facing });
+        }
+        const extra =
+          overlay.selectedTool === "house"
+            ? `:f${resolvedGhostFacing}:id${state.nextBuildingId}`
+            : overlay.selectedTool === "road"
+              ? `:rk${overlay.roadKind ?? "dirt"}`
+              : "";
+        previewSig = `bld:${overlay.selectedTool}:${pos.x},${pos.y}:${check.ok ? "ok" : check.reason}:${tileMask}${extra}`;
       }
     }
 
     if (overlay.roadPlan) {
       const p = overlay.roadPlan;
-      previewSig =
-        "way:" + p.from.x + "," + p.from.y + ":" + p.to?.x + "," + p.to?.y + ":" + Number(state.gold >= p.gold);
+      const upgrades = p.upgrades ?? [];
+      const kind = p.kind ?? overlay.roadKind ?? "dirt";
+      previewSig = `way:${kind}:${p.from.x},${p.from.y}:${p.to?.x},${p.to?.y}:${p.path.length}:${p.fresh.length}:${upgrades.length}:${p.gold}:${Number(state.gold >= p.gold)}`;
     }
     const selSig = selBuilding
       ? `sel:${selBuilding.id}:${selBuilding.type}:${selBuilding.x},${selBuilding.y}`
@@ -1182,15 +1345,115 @@ export class ThreeIslandRenderer {
       this.overlayGroup.add(frame);
     };
 
+    const renderBuildingGhost = (
+      type: BuildingType,
+      tier: Building["tier"],
+      seedId: number,
+      pos: GridPos,
+      valid: boolean,
+      facing?: Facing,
+      ignoreBuildingId: number | null = null,
+    ): void => {
+      const def = BUILDING_DEFS[type];
+      const off = (def.footprint - 1) / 2;
+      const cx = pos.x + off;
+      const cz = pos.y + off;
+
+      // Per-tile readable footprint pads showing exactly which cells are clear vs blocked
+      for (let dy = 0; dy < def.footprint; dy++) {
+        for (let dx = 0; dx < def.footprint; dx++) {
+          const tx = pos.x + dx;
+          const ty = pos.y + dy;
+          const tile = getTile(state, tx, ty);
+          const tileClear = Boolean(
+            tile && isLandTile(tile) && (tile.buildingId === null || tile.buildingId === ignoreBuildingId),
+          );
+
+          const cellColor = valid ? 0x4cd977 : tileClear ? 0xf28d57 : 0xe64234;
+          const cellOpacity = valid ? 0.36 : tileClear ? 0.34 : 0.56;
+          const cellPad = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.92, 0.92),
+            new THREE.MeshBasicMaterial({
+              color: cellColor,
+              transparent: true,
+              opacity: cellOpacity,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            }),
+          );
+          cellPad.rotation.x = -Math.PI / 2;
+          cellPad.position.set(tx, this.sampleOverlayY(tx, ty, 0.075), ty);
+          cellPad.renderOrder = 3;
+          this.overlayGroup.add(cellPad);
+        }
+      }
+
+      addBorderFrame(cx, cz, def.footprint, valid ? 0x6dff9c : 0xff6254);
+
+      const r = def.serviceRadius ?? def.workRadius ?? def.influenceRadius;
+      if (r) addRing(cx, cz, r, valid ? 0x88f2a2 : 0xff8070);
+
+      // Translucent valid/invalid 3D building ghost preview
+      if (type !== "road") {
+        const { groundY: ghostY, skirtDepth } = this.placementGround(type, pos.x, pos.y);
+        const ghost = this.buildPlacedModel(state, type, tier, seedId, pos.x, pos.y, ghostY, facing);
+        if (skirtDepth > 0) {
+          addGroundSkirt(ghost.group, def.footprint, skirtDepth, this.mats.stoneMasonry);
+        }
+        batchArchitecture(ghost);
+        ghost.group.name = valid ? "placement-ghost-valid" : "placement-ghost-invalid";
+        const ghostMat = valid ? this.ghostValidMat : this.ghostInvalidMat;
+
+        const obsoleteMats = new Set<THREE.Material>();
+        ghost.group.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const m of mats) {
+            if (!this.sharedMaterials.has(m)) {
+              obsoleteMats.add(m);
+            }
+          }
+          mesh.material = ghostMat;
+          mesh.castShadow = false;
+          mesh.receiveShadow = false;
+          mesh.renderOrder = 4;
+        });
+        for (const m of obsoleteMats) {
+          m.dispose();
+        }
+
+        ghost.group.position.set(cx, ghostY, cz);
+        this.overlayGroup.add(ghost.group);
+      }
+    };
+
     if (overlay.roadPlan) {
-      previewRoad(
-        this.overlayGroup,
-        overlay.roadPlan,
-        state.gold >= overlay.roadPlan.gold,
-        this.sampleOverlayY.bind(this),
-      );
+      const affordable = state.gold >= overlay.roadPlan.gold;
+      previewRoad(this.overlayGroup, overlay.roadPlan, affordable, this.sampleOverlayY.bind(this));
+      const upgrades = overlay.roadPlan.upgrades ?? [];
+      if (upgrades.length > 0) {
+        const capGeo = new THREE.BoxGeometry(0.66, 0.055, 0.66);
+        const capMat = new THREE.MeshBasicMaterial({
+          color: affordable ? 0xffdc75 : 0xff5d3e,
+          transparent: true,
+          opacity: 0.88,
+          depthWrite: false,
+        });
+        const upgradeCaps = new THREE.InstancedMesh(capGeo, capMat, upgrades.length);
+        upgradeCaps.name = "planned-road-upgrades";
+        upgradeCaps.renderOrder = 6;
+        const m = new THREE.Matrix4();
+        for (let i = 0; i < upgrades.length; i++) {
+          const p = upgrades[i]!;
+          m.makeTranslation(p.x, this.sampleOverlayY(p.x, p.y, 0.16), p.y);
+          upgradeCaps.setMatrixAt(i, m);
+        }
+        this.overlayGroup.add(upgradeCaps);
+      }
       return;
     }
+
     if (selBuilding) {
       const def = BUILDING_DEFS[selBuilding.type];
       const bc = buildingCenter(selBuilding);
@@ -1212,6 +1475,19 @@ export class ThreeIslandRenderer {
 
       const r = def.serviceRadius ?? def.workRadius ?? def.influenceRadius;
       if (r) addRing(bc.x, bc.y, r, 0xffe07a);
+    }
+
+    if (movingHouse && overlay.previewPos) {
+      renderBuildingGhost(
+        "house",
+        movingHouse.tier,
+        movingHouse.id,
+        overlay.previewPos,
+        resolvedMoveErr === null,
+        resolvedGhostFacing,
+        movingHouse.id,
+      );
+      return;
     }
 
     if (overlay.previewPos && overlay.selectedTool) {
@@ -1239,85 +1515,15 @@ export class ThreeIslandRenderer {
         this.overlayGroup.add(pad);
         addBorderFrame(c.x, c.y, fp, canDemolish ? 0xff7062 : 0xb5b5b5);
       } else {
-        const def = BUILDING_DEFS[overlay.selectedTool];
         const valid = canPlaceBuilding(state, overlay.selectedTool, pos.x, pos.y).ok;
-        const off = (def.footprint - 1) / 2;
-        const cx = pos.x + off;
-        const cz = pos.y + off;
-
-        // Per-tile readable footprint pads showing exactly which cells are clear vs blocked
-        for (let dy = 0; dy < def.footprint; dy++) {
-          for (let dx = 0; dx < def.footprint; dx++) {
-            const tx = pos.x + dx;
-            const ty = pos.y + dy;
-            const tile = getTile(state, tx, ty);
-            const tileClear = Boolean(tile && isLandTile(tile) && tile.buildingId === null);
-
-            const cellColor = valid ? 0x4cd977 : tileClear ? 0xf28d57 : 0xe64234;
-            const cellOpacity = valid ? 0.36 : tileClear ? 0.34 : 0.56;
-            const cellPad = new THREE.Mesh(
-              new THREE.PlaneGeometry(0.92, 0.92),
-              new THREE.MeshBasicMaterial({
-                color: cellColor,
-                transparent: true,
-                opacity: cellOpacity,
-                side: THREE.DoubleSide,
-                depthWrite: false,
-              }),
-            );
-            cellPad.rotation.x = -Math.PI / 2;
-            cellPad.position.set(tx, this.sampleOverlayY(tx, ty, 0.075), ty);
-            cellPad.renderOrder = 3;
-            this.overlayGroup.add(cellPad);
-          }
-        }
-
-        addBorderFrame(cx, cz, def.footprint, valid ? 0x6dff9c : 0xff6254);
-
-        const r = def.serviceRadius ?? def.workRadius ?? def.influenceRadius;
-        if (r) addRing(cx, cz, r, valid ? 0x88f2a2 : 0xff8070);
-
-        // Translucent valid/invalid 3D building ghost preview
-        if (overlay.selectedTool !== "road") {
-          const { groundY: ghostY, skirtDepth } = this.placementGround(overlay.selectedTool, pos.x, pos.y);
-          const ghost = this.buildPlacedModel(
-            state,
-            overlay.selectedTool,
-            1,
-            state.nextBuildingId,
-            pos.x,
-            pos.y,
-            ghostY,
-          );
-          if (skirtDepth > 0) {
-            addGroundSkirt(ghost.group, def.footprint, skirtDepth, this.mats.stoneMasonry);
-          }
-          batchArchitecture(ghost);
-          ghost.group.name = valid ? "placement-ghost-valid" : "placement-ghost-invalid";
-          const ghostMat = valid ? this.ghostValidMat : this.ghostInvalidMat;
-
-          const obsoleteMats = new Set<THREE.Material>();
-          ghost.group.traverse((obj) => {
-            const mesh = obj as THREE.Mesh;
-            if (!mesh.isMesh) return;
-            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-            for (const m of mats) {
-              if (!this.sharedMaterials.has(m)) {
-                obsoleteMats.add(m);
-              }
-            }
-            mesh.material = ghostMat;
-            mesh.castShadow = false;
-            mesh.receiveShadow = false;
-            mesh.renderOrder = 4;
-          });
-          for (const m of obsoleteMats) {
-            m.dispose();
-          }
-
-          ghost.group.position.set(cx, ghostY, cz);
-          this.overlayGroup.add(ghost.group);
-        }
+        renderBuildingGhost(
+          overlay.selectedTool,
+          1,
+          state.nextBuildingId,
+          pos,
+          valid,
+          resolvedGhostFacing,
+        );
       }
     }
   }

@@ -72,6 +72,7 @@ export default defineConfig({
       output: {
         // Keep the stable geometry and WebGL modules separate from game updates.
         manualChunks(id) {
+          if (/\/src\/render\/three(Industries|IndustryGeo|Discoveries)\.ts$/.test(id)) return "civic-models";
           if (id.endsWith("/three/build/three.core.js")) return "three-core";
           if (id.endsWith("/three/build/three.module.js")) return "three-webgl";
         },
@@ -83,6 +84,8 @@ export default defineConfig({
     // CPU-heavy terrain, geometry, audio and route tests share the machine with the build.
     minWorkers: 1,
     maxWorkers: 4,
+    // The full multi-island playthroughs can take over 5 s during a concurrent build.
+    testTimeout: 20_000,
     include: ["src/**/*.test.ts", "worker/**/*.test.ts"],
   },
 });

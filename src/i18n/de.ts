@@ -104,7 +104,7 @@ export const DE = {
     road: {
       name: "Feldweg",
       short: "Weg",
-      desc: "Verbindet Betriebe mit Marktplatz und Kontor. Karren fahren doppelt so schnell.",
+      desc: "Karren fahren hier doppelt so schnell wie auf der Wiese. Mit „Weg“ und „Pflaster“ kannst du diese Straße ausbauen.",
     },
     house: {
       name: "Wohnhaus",
@@ -191,6 +191,18 @@ export const DE = {
       short: "Taverne",
       desc: "Treffpunkt der Nachbarschaft. Mit Brot und Most im Lager zahlen Häuser in Reichweite einen Wohlstandsbonus.",
     },
+    school: {
+      name: "Schule", short: "Schule",
+      desc: "Der Unterricht bringt jedem Wohnhaus im Umkreis 8 Punkte Zufriedenheit."
+    },
+    library: {
+      name: "Bibliothek", short: "Bibliothek",
+      desc: "Jede Bibliothek schafft Platz für 25 Einheiten je Ware. Die erste aktive Bibliothek schickt einen zusätzlichen Karren zum Kontor."
+    },
+    observatory: {
+      name: "Sternwarte", short: "Sternwarte",
+      desc: "Erweitert dein Baugebiet um 20 Felder im Umkreis. Dank genauer Seekarten zahlen Händler für neue Aufträge 25 % mehr."
+    },
     guildhall: {
       name: "Gildehaus",
       short: "Gilde",
@@ -207,6 +219,7 @@ export const DE = {
     not_enough_gold: "Nicht genügend Taler in der Schatzkammer.",
     not_enough_wood: "Es fehlt an Holz im Lager.",
     not_enough_tools: "Es fehlt an Werkzeug! Kaufe beim freien Händler nach.",
+    research_required: "Schalte dieses Gebäude zuerst unter Entdeckungen frei.",
     cannot_build_type: "Dieses Gebäude kann nicht gebaut werden.",
   } satisfies Record<PlacementError, string>,
 
@@ -242,7 +255,7 @@ export const DE = {
     drought_ended: "Sanfter Regen fällt auf die Weiden. Die Trockenheit ist vorbei.",
     low_treasury:
       "Die Schatzkammer leert sich. Baue mehr Wohnhäuser oder passe die Steuern an.",
-    harbor_1: "Hafenziel erfüllt: Erste Werkstätten! Die Belohnung liegt im Kontor.",
+    harbor_1: "Erste Werkstätten errichtet! Tippe auf „Wissen“ neben dem Atlas und nutze deine erste Erkenntnis.",
     harbor_2: "Hafenziel erfüllt: Ein lebendiges Dorf! Die Belohnung liegt im Kontor.",
     harbor_3: "Hafenziel erfüllt: Wolle und Webstuhl! Die Belohnung liegt im Kontor.",
     harbor_4: "Hafenziel erfüllt: Die ersten Bürger! Die Belohnung liegt im Kontor.",
@@ -283,7 +296,24 @@ export const DE = {
     sell: "Verkaufen",
     saveNow: "Jetzt speichern",
     savedToast: "Spielstand gesichert.",
-    newIsland: "Neue Insel beginnen",
+    newIsland: "Freie Insel gestalten",
+    discoveries: "Entdeckungen",
+    knowledge: "Wissen",
+    discoveryHint: (points:number) => points === 1 ? "Entdeckungen · 1 Erkenntnis" : `Entdeckungen · ${points} Erkenntnisse`,
+    researchFailed: "Prüfe die Voraussetzungen und deine Stadtkasse.",
+    turn: "Drehen",
+    autoFace: "Automatisch",
+    moveHouse: "Versetzen",
+    moveHint: "Wähle einen neuen Platz. Alle Bewohner ziehen kostenlos mit.",
+    moveFailed: "Hier lässt sich das Haus gerade nicht versetzen.",
+    direction: ["Süd", "Ost", "Nord", "West"],
+    entrance: "Eingang",
+    street: "Anbindung",
+    disconnected: "Verbinde das Haus mit dem Kontor oder Markt.",
+    dirtBonus: "Feldweg · +5 Zufriedenheit",
+    stoneBonus: "Pflaster · +10 Zufriedenheit",
+    stone: "Pflasterstraße",
+    pavedDesc: "Hier fahren Karren am schnellsten. Pflastere den ganzen Weg zum Markt oder Kontor für den vollen Wohnbonus.",
     exportSave: "Spielstand exportieren",
     importSave: "Spielstand laden",
     guideTitle: "Kurzanleitung",
@@ -472,6 +502,7 @@ export const DE = {
       satisfaction: (c: number, t: number) => `Zufriedenheit ${c} % (nötig ${t} %)`,
     },
     coverage: "Versorgung",
+    territory: "Baugebiet",
     coverageItems: {
       market: "Markt",
       chapel: "Kapelle",
@@ -479,6 +510,7 @@ export const DE = {
       healer: "Medicus",
       tavern: "Taverne",
       guildhall: "Gildehaus",
+      school: "Schule",
     },
     sick: "Krank",
     healthy: "Gesund",
@@ -598,14 +630,17 @@ export const DE = {
 
   menu: {
     title: "Menü",
-    newIslandQuestion: "Eine freie Insel beginnen? Sie ersetzt nur die bisherige freie Insel. Die fünf Inseln im Atlas bleiben erhalten.",
-    newIslandConfirm: "Ja, neue Insel",
+    newIslandQuestion: "Diese Insel besiedeln? Der bisherige Spielstand auf der freien Insel wird ersetzt. Alle fünf Atlasinseln bleiben erhalten.",
+    newIslandConfirm: "Insel besiedeln",
     controls: "Steuerung",
     economy: "Lager & Wirtschaft",
     music: (on: boolean) => (on ? "Musik ausschalten" : "Musik einschalten"),
     guide: [
       ["Kamera", "Mit einem Finger verschieben, mit zwei Fingern zoomen und drehen. Am Rechner: WASD, Q/E, Mausrad."],
       ["Bauen", "Wähle ein Gebäude. Grüne Ringe zeigen gute Plätze. Mit „Platz zeigen“ bekommst du einen Vorschlag. Bestätige mit „Bauen“."],
+      ["Wohnhäuser", "Ein Eingang richtet sich zum nächsten Weg aus. Tippe auf das Haus, um es zu drehen oder kostenlos zu versetzen. Mit „Automatisch“ folgt es wieder der Straße."],
+      ["Entdeckungen", "Mit dem ersten Hafenziel verdienst du eine Erkenntnis. Tippe auf „Wissen“ beim Atlas und wähle, was die Stadt lernen soll."],
+      ["Pflaster", "Eine durchgehende Straße zum Kontor oder Markt bringt einem Haus 5 Punkte Zufriedenheit, ein durchgehend gepflasterter Weg 10."],
       ["Wege", "Wähle „Weg“. Tippe auf Start und Ziel, auch direkt auf Gebäude. Prüfe den Preis und tippe auf „Weg bauen“."],
       ["Gewerbe", "Wie wird aus Korn Brot? Tippe oben auf das Lager. Dort siehst du die Lieferwege und was den Betrieben fehlt."],
       ["Aufstieg", "Volle Häuser mit Fisch und Markt werden zu Siedlern. Mit Stoff und Kapelle werden daraus Bürger."],

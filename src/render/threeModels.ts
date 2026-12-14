@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import type { BuildingType, CitizenTier, GoodType } from "../engine/types.ts";
+import type { BuildingType, CitizenTier, Facing, GoodType } from "../engine/types.ts";
+import { buildDiscovery3D } from "./threeDiscoveries.ts";
 import {
   createArchedPortal,
   createBellSpire,
@@ -193,6 +194,14 @@ function buildPlaceholderBuilding3D(mats: PaintedMaterialBank): AnimatedModel {
   return { group: g, animate: () => {} };
 }
 
+/**
+ * Maps canonical engine Facing (0=south/+z, 1=east/+x, 2=north/-z, 3=west/-x)
+ * to Three.js Y-axis rotation so a model built facing local +Z faces that cardinal direction.
+ */
+export function facingToYaw(facing: Facing): number {
+  return (facing & 3) * (Math.PI / 2);
+}
+
 export function buildBuilding3D(
   type: BuildingType,
   tier: CitizenTier,
@@ -223,8 +232,11 @@ export function buildBuilding3D(
       return buildHealer3D(mats);
     case "road":
       return { group: new THREE.Group(), animate: () => {} };
-    default:
+    default: {
+      const discovery = buildDiscovery3D(type, mats, seedId);
+      if (discovery) return discovery;
       return buildPlaceholderBuilding3D(mats);
+    }
   }
 }
 
@@ -848,10 +860,11 @@ export function buildKontorBeaconCauseway(mats: PaintedMaterialBank): THREE.Grou
  */
 function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: number): AnimatedModel {
   const g = new THREE.Group();
-  const rotStep = (seedId % 4) * (Math.PI / 2);
+  // Preserve deterministic architectural variant (gable vs hipped/oriel) independent of facing.
+  // The front door and entrance walk always face local +Z (Facing 0 = south/+z); callers rotate
+  // `model.group.rotation.y = facingToYaw(facing)` to orient the house toward its street.
   const variant = Math.floor(seedId / 4) % 2;
   const houseBody = new THREE.Group();
-  houseBody.rotation.y = rotStep;
   g.add(houseBody);
 
   let smoke: AnimatedModel | null = null;
@@ -860,6 +873,7 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     // --- TIER 1: Cozy Pioneer Cottage ---
     const hx = variant === 0 ? 0.08 : -0.06;
     const hz = -0.1;
+    const doorX = hx - 0.26;
 
     const plinth = makeMesh(new THREE.BoxGeometry(1.38, 0.22, 1.22), mats.stoneMasonry, true, true);
     plinth.position.set(hx, 0.11, hz);
@@ -878,8 +892,24 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
       roofMat: mats.roofShingle,
       trimMat: mats.woodDark,
     });
-    door.position.set(hx - 0.26, 0.22, hz + 0.58);
+    door.name = "house-door";
+    door.position.set(doorX, 0.22, hz + 0.58);
     houseBody.add(door);
+
+    // Little pioneer stoop step & warm stepping-stone entrance walk toward the street (+Z)
+    const stoop = makeMesh(new THREE.BoxGeometry(0.42, 0.14, 0.2), mats.stoneMasonry, true, true);
+    stoop.position.set(doorX, 0.07, hz + 0.68);
+    houseBody.add(stoop);
+    for (const [sx, sz, sw, sd, rot] of [
+      [doorX - 0.02, 0.71, 0.3, 0.13, 0.06],
+      [doorX + 0.03, 0.84, 0.27, 0.12, -0.08],
+      [doorX - 0.01, 0.95, 0.32, 0.11, 0.04],
+    ] as const) {
+      const stone = makeMesh(new THREE.BoxGeometry(sw, 0.032, sd), mats.cobble, false, true);
+      stone.position.set(sx, 0.016, sz);
+      stone.rotation.y = rot;
+      houseBody.add(stone);
+    }
 
     // Sunlit shuttered windows
     const frontWin = createFramedWindow(0.26, 0.26, mats.woodDark, mats.windowGlow, {
@@ -934,20 +964,22 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
       }
     }
 
-    // Raised timber veggie garden patch + rain barrel + climbing vine
-    const patchFrame = makeMesh(new THREE.BoxGeometry(0.64, 0.08, 0.44), mats.woodDark, true, true);
-    patchFrame.position.set(-0.34, 0.04, 0.66);
-    const patchSoil = makeMesh(new THREE.BoxGeometry(0.56, 0.09, 0.36), mats.bark, false, true);
-    patchSoil.position.set(-0.34, 0.045, 0.66);
+    // Raised timber veggie garden patch beside the window (clear of doorway walk) + rain barrel + climbing vine
+    const patchX = hx + 0.3;
+    const patchZ = 0.73;
+    const patchFrame = makeMesh(new THREE.BoxGeometry(0.6, 0.08, 0.38), mats.woodDark, true, true);
+    patchFrame.position.set(patchX, 0.04, patchZ);
+    const patchSoil = makeMesh(new THREE.BoxGeometry(0.52, 0.09, 0.3), mats.bark, false, true);
+    patchSoil.position.set(patchX, 0.045, patchZ);
     houseBody.add(patchFrame, patchSoil);
-    const cabGeo = new THREE.DodecahedronGeometry(0.075, 0);
+    const cabGeo = new THREE.DodecahedronGeometry(0.072, 0);
     for (let i = 0; i < 3; i++) {
       const veg = makeMesh(cabGeo, i === 1 ? mats.foliageOakSun : mats.foliageOak, false, false);
-      veg.position.set(-0.5 + i * 0.16, 0.12, 0.66);
+      veg.position.set(patchX - 0.15 + i * 0.15, 0.12, patchZ);
       houseBody.add(veg);
     }
     const barrel = createStavedBarrel(mats.woodPlank, mats.woodDark, 0.09, 0.22);
-    barrel.position.set(hx + 0.56, 0.0, hz + 0.68);
+    barrel.position.set(hx - 0.64, 0.0, hz + 0.54);
     houseBody.add(barrel);
 
     const vine = createClimbingVine(mats, 0.64, 0.16, variant === 1);
@@ -962,8 +994,19 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
 
     // Recessed arched doorway with doorstep
     const door = createArchedPortal(0.32, 0.44, mats.stoneDark, mats.woodDark, mats.stoneDark);
+    door.name = "house-door";
     door.position.set(-0.32, 0.0, 0.63);
     houseBody.add(door);
+
+    // Neat Settler flagged entrance walk framed by low stone border curbs
+    const walkPad = makeMesh(new THREE.BoxGeometry(0.4, 0.036, 0.3), mats.cobble, false, true);
+    walkPad.position.set(-0.32, 0.018, 0.84);
+    houseBody.add(walkPad);
+    for (const sx of [-0.22, 0.22]) {
+      const edger = makeMesh(new THREE.BoxGeometry(0.055, 0.052, 0.28), mats.stoneDark, true, true);
+      edger.position.set(-0.32 + sx, 0.026, 0.84);
+      houseBody.add(edger);
+    }
 
     const groundWin = createFramedWindow(0.28, 0.24, mats.woodDark, mats.windowGlow, {
       shutterMat: mats.woodPlank,
@@ -1060,8 +1103,21 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
 
     // Grand arched entrance portal flanked by scrolled glowing wall lanterns
     const portal = createArchedPortal(0.4, 0.54, mats.stoneDark, mats.woodDark, mats.stoneDark);
+    portal.name = "house-door";
     portal.position.set(0, 0.0, 0.71);
     houseBody.add(portal);
+
+    // Stately dressed-stone entrance walk & flanking coping edging toward the street (+Z)
+    const stoopStep = makeMesh(new THREE.BoxGeometry(0.66, 0.06, 0.14), mats.stoneMasonry, true, true);
+    stoopStep.position.set(0, 0.03, 0.77);
+    const apronWalk = makeMesh(new THREE.BoxGeometry(0.56, 0.038, 0.24), mats.cobble, false, true);
+    apronWalk.position.set(0, 0.019, 0.88);
+    houseBody.add(stoopStep, apronWalk);
+    for (const sx of [-0.31, 0.31]) {
+      const coping = makeMesh(new THREE.BoxGeometry(0.065, 0.056, 0.24), mats.stoneDark, true, true);
+      coping.position.set(sx, 0.028, 0.88);
+      houseBody.add(coping);
+    }
 
     for (const lx of [-0.34, 0.34]) {
       const lan = createWallLantern(mats.woodDark, mats.windowGlow, mats.copperPatina, 0.95);

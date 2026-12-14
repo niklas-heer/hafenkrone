@@ -10,13 +10,17 @@ import { coinIcon, escapeHtml, goodIcon, meter, noticeIconName, rewardChips } fr
 import { icon, type IconName } from "./icons.ts";
 import type { Economy } from "./panels.ts";
 
-export type ModalKind = "trader" | "menu" | "harbor" | "economy" | "celebration" | "atlas" | "account" | null;
+import type { FrontierSettings } from "../engine/frontiers.ts";
+import { FRONTIER_DE } from "../i18n/frontier.ts";
+
+export type ModalKind = "frontier" | "discoveries" | "trader" | "menu" | "harbor" | "economy" | "celebration" | "atlas" | "account" | null;
 export type BookTab = "goals" | "treasury" | "chronicle";
 
 export interface ModalUiState {
   freeSeed?: number;
   bookTab: BookTab;
   confirmNewIsland: boolean;
+  frontier?: FrontierSettings;
   /** Background music state; the menu offers to toggle it when known. */
   musicEnabled?: boolean;
 }
@@ -234,21 +238,23 @@ function renderBook(state: GameState, econ: Economy, tab: BookTab): string {
 
 function renderMenu(ui: ModalUiState): string {
   const music = ui.musicEnabled === true;
-  const newIsland = ui.confirmNewIsland
-    ? `<div class="confirm-box">
+  const newIsland = `<button class="btn" data-action="open-modal" data-modal="frontier">${icon("island")}<span>${DE.ui.newIsland}</span></button>`;
+  if (ui.confirmNewIsland) return shell("new-island", "island", DE.ui.newIsland, `<div class="confirm-box">
+         ${ui.frontier ? `<strong>${FRONTIER_DE.destination(ui.frontier)}</strong>` : ""}
          <p>${DE.menu.newIslandQuestion}</p>
          <div class="row">
            <button class="btn btn-ghost" data-action="cancel-new-island">${DE.ui.cancel}</button>
            <button class="btn btn-danger" data-action="confirm-new-island">${icon("island")}<span>${DE.menu.newIslandConfirm}</span></button>
          </div>
-       </div>`
-    : `<button class="btn btn-ghost btn-danger-text" data-action="new-island">${icon("island")}<span>${DE.ui.newIsland}</span></button>`;
+       </div>`);
   const guide = DE.menu.guide
     .map(([k, v]) => `<li><strong>${escapeHtml(k)}</strong><span>${escapeHtml(v)}</span></li>`)
     .join("");
   const body = `
     <div class="menu-list">
       <button class="btn" data-action="open-modal" data-modal="atlas" data-tab="maps">${icon("compass")}<span>${ACCOUNT.maps}</span></button>
+      ${newIsland}
+      <button class="btn" data-action="open-modal" data-modal="discoveries">${icon("sparkle")}<span>${DE.ui.discoveries}</span></button>
       ${ui.freeSeed === undefined ? "" : `<button class="btn" data-action="sail" data-seed="${ui.freeSeed}">${icon("ship")}<span>${ACCOUNT.resumeExtra}</span></button>`}
       <button class="btn" data-action="open-modal" data-modal="economy">${icon("warehouse")}<span>${DE.menu.economy}</span></button>
       <button class="btn" data-action="open-modal" data-modal="account">${icon("people")}<span>${ACCOUNT.title}</span></button>
@@ -256,7 +262,6 @@ function renderMenu(ui: ModalUiState): string {
       <button class="btn btn-teal" data-action="save-now">${icon("save")}<span>${DE.ui.saveNow}</span></button>
       <button class="btn" data-action="export-save">${icon("download")}<span>${DE.ui.exportSave}</span></button>
       <button class="btn" data-action="import-save">${icon("upload")}<span>${DE.ui.importSave}</span></button>
-      ${newIsland}
     </div>
     <h3 class="section-title">${DE.ui.guideTitle}</h3>
     <ul class="guide">${guide}</ul>`;
@@ -287,7 +292,7 @@ function renderCelebration(state: GameState, econ: Economy): string {
     </div>`;
 }
 
-export function renderModal(state: GameState, econ: Economy, modal: Exclude<ModalKind, null | "atlas" | "account">, ui: ModalUiState): string {
+export function renderModal(state: GameState, econ: Economy, modal: Exclude<ModalKind, null | "atlas" | "account" | "frontier" | "discoveries">, ui: ModalUiState): string {
   switch (modal) {
     case "trader":
       return renderTrader(state);

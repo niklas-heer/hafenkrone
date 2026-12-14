@@ -45,6 +45,9 @@ export type SelectSfx =
   | "select_firebell"
   | "select_herbs"
   | "select_tavern"
+  | "select_school"
+  | "select_library"
+  | "select_observatory"
   | "select_guild"
   | "select_house";
 
@@ -81,6 +84,9 @@ const SELECT_BY_TYPE: Record<string, SelectSfx> = {
   fire_station: "select_firebell",
   healer: "select_herbs",
   tavern: "select_tavern",
+  school: "select_school",
+  library: "select_library",
+  observatory: "select_observatory",
   guildhall: "select_guild",
   house: "select_house",
 };
@@ -613,6 +619,33 @@ const RECIPES: Record<SfxName, Recipe> = {
         { freq: 3710, amp: 0.35, t60: 0.07 },
       ], 0.4);
       strum(out, sr, 0.12, [55, 62, 67, 71], 0.4, 0.03, 1.1);
+    },
+  },
+  select_school: {
+    seconds: 1.5,
+    level: 0.38,
+    build(out, sr, rng) {
+      bell(out, sr, rng, 0, midiToHz(76), 0.32, 0.85);
+      bell(out, sr, rng, 0.27, midiToHz(72), 0.38, 1.1);
+    },
+  },
+  select_library: {
+    seconds: 1,
+    level: 0.32,
+    build(out, sr, rng) {
+      // A leather cover opens, then two pages turn.
+      woodKnock(out, sr, rng, 0, 0.45, 0.35);
+      rustle(out, sr, rng, 0.07, 0.36, 2100, 0.31);
+      rustle(out, sr, rng, 0.4, 0.46, 1700, 0.28);
+    },
+  },
+  select_observatory: {
+    seconds: 2,
+    level: 0.4,
+    build(out, sr, rng) {
+      creak(out, sr, rng, 0, 0.35, 0.8, 0.18);
+      strum(out, sr, 0.08, [62, 69, 76, 78], 0.33, 0.1, 1.4);
+      bell(out, sr, rng, 0.48, midiToHz(81), 0.13, 1.25);
     },
   },
   select_guild: {

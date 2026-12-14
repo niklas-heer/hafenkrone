@@ -1,3 +1,5 @@
+import { frontierSettings } from "../engine/frontiers.ts";
+import { FRONTIER_SHAPES } from "../i18n/frontier.ts";
 import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import type { AccountView } from "../account/profile.ts";
 import { ISLANDS, rankFor, xpFor, type Progress } from "../engine/voyages.ts";
@@ -11,8 +13,9 @@ export type AccountAction = "login" | "register" | "sync" | "logout" | "delete" 
 export type Confirmation = "delete" | "cloud" | "device";
 export const home = "https://hafenkrone.heer.family";
 
-export function renderCompass(seed: number, progress: Progress, account: AccountView): string {
-  const title = ISLANDS.some((i) => i.seed === seed) ? islandName(seed) : T.extra;
+export function renderCompass(seed: number, progress: Progress, account: AccountView, points = 0): string {
+  const map = frontierSettings(seed);
+  const title = map ? FRONTIER_SHAPES[map.shape].name : ISLANDS.some((i) => i.seed === seed) ? islandName(seed) : T.extra;
   const name = account.user?.name ?? T.guest;
   const warn = ["conflict", "expired", "failed", "offline"].includes(account.status);
   return `<nav class="voyage-bar bar" aria-label="${T.maps}">
@@ -21,6 +24,9 @@ export function renderCompass(seed: number, progress: Progress, account: Account
     </button>
     <button data-action="open-modal" data-modal="atlas" data-tab="medals" aria-label="${T.medals}" title="${T.medals}">
       ${icon("star")}<span>${T.xp(xpFor(progress))}</span>
+    </button>
+    <button class="voyage-research ${points > 0 ? "can-discover" : ""}" data-action="open-modal" data-modal="discoveries" title="${DE.ui.discoveryHint(points)}" aria-label="${DE.ui.discoveryHint(points)}">
+      ${icon("sparkle")}<span><small>${DE.ui.knowledge}</small>${points}</span>
     </button>
     <button class="voyage-user ${warn ? "is-warning" : ""}" data-action="open-modal" data-modal="account" title="${T.title}" aria-label="${T.title}">
       ${icon(warn ? "warning" : "people")}<span>${escapeHtml(name)}</span>

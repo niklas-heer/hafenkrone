@@ -1,8 +1,11 @@
 import type { RoadPlan } from "../engine/roads.ts";
-import { roadPanel } from "./planning.ts";
+import type { RoadKind, Facing } from "../engine/types.ts";
+import { previewHouseMove } from "../engine/housing.ts";
+import { roadPanel, houseControls } from "./planning.ts";
 import { PLAN } from "../i18n/planning.ts";
 import { renderMedalBadge } from "./atlasBadges.ts";
 /** Always-visible HUD regions: top bar, goal card, notices, camera controls, build dock, placement bar. */
+import { DISCOVERY_BUILDINGS, unlockedBuilding } from "../engine/discoveries.ts";
 import { ALL_GOODS, BUILD_MENU_ORDER, TICK_MS } from "../engine/buildings.ts";
 import { traderCountdown } from "../engine/harbor.ts";
 import type { computeEconomySummary } from "../engine/simulation.ts";
@@ -205,21 +208,25 @@ export function industryTool(tool: Tool): boolean {
 }
 
 function renderBuildDock(state: GameState): string {
-  const items = BUILD_MENU_ORDER.map((type) => {
-    const info = DE.buildings[type];
-    return `
+  const catalog = [...BUILD_MENU_ORDER, ...(Object.keys(DISCOVERY_BUILDINGS) as BuildingType[])];
+  const items = catalog
+    .map((type) => {
+      const info = DE.buildings[type];
+      return `
       <button class="dock-item" data-action="select-tool" data-tool="${type}" title="${escapeHtml(`${info.name}: ${info.desc}`)}">
         <span class="dock-thumb">${buildingVisual(type, "dock-img")}</span>
         <span class="dock-name">${escapeHtml(info.short)}</span>
         <span class="dock-cost">${costChips(costLines(state, type))}</span>
       </button>`;
-  }).join("");
+    })
+    .join("");
 
   return `
     <nav class="bar dock" aria-label="${DE.hud.buildDock}">
       <div class="dock-tabs">
         <button data-action="dock-page" data-page="village">${icon("house")}${PLAN.village}</button>
         <button data-action="dock-page" data-page="craft">${icon("tools")}${PLAN.craft}</button>
+        <button data-action="dock-page" data-page="learning" hidden>${icon("book")}${DE.ui.knowledge}</button>
       </div>
       <div class="dock-scroll">
         ${items}
@@ -234,9 +241,17 @@ function renderBuildDock(state: GameState): string {
 }
 
 /** Keep both sets of decoded thumbnails mounted while the tab, prices and selection change. */
-export function updateBuildDock(root: HTMLElement, state: GameState, tool: Tool | null, industry: boolean) {
+export function updateBuildDock(
+  root: HTMLElement,
+  state: GameState,
+  tool: Tool | null,
+  industry: boolean,
+  learning = false,
+) {
   if (!root.firstElementChild) root.innerHTML = renderBuildDock(state);
-  const page = industry ? "craft" : "village";
+  const school = unlockedBuilding(state, "school");
+  root.querySelector<HTMLButtonElement>('[data-page="learning"]')!.hidden = !school;
+  const page = learning && school ? "learning" : industry ? "craft" : "village";
   if (root.dataset.page !== page) {
     root.dataset.page = page;
     for (const tab of root.querySelectorAll<HTMLElement>("[data-page]")) {
@@ -247,7 +262,11 @@ export function updateBuildDock(root: HTMLElement, state: GameState, tool: Tool 
   for (const button of root.querySelectorAll<HTMLElement>(".dock-item")) {
     const type = button.dataset.tool as Tool;
     const active = type === tool;
-    const hidden = type !== "road" && type !== "demolish" && industryTool(type) !== industry;
+    const hidden =
+      type !== "road" &&
+      type !== "demolish" &&
+      (!unlockedBuilding(state, type) ||
+        page !== (DISCOVERY_BUILDINGS[type] ? "learning" : industryTool(type) ? "craft" : "village"));
     if (button.hidden !== hidden) button.hidden = hidden;
     if (button.getAttribute("aria-pressed") !== String(active)) {
       button.classList.toggle("is-active", active);
@@ -275,11 +294,25 @@ export function renderPlacementBar(
   demolishTargetId: number | null,
   justBuilt: boolean,
   roadPlan: RoadPlan | null = null,
+  roadKind: RoadKind = "dirt",
+  movingHouseId: number | null = null,
+  facing?: Facing,
 ): string {
   if (!tool) return "";
   const cancel = `<button class="btn btn-ghost" data-action="cancel-placement">${icon("close")}<span>${DE.ui.cancel}</span></button>`;
 
-  if (tool === "road") return roadPanel(state, roadPlan, cancel, justBuilt);
+  if (tool === "road") return roadPanel(state, roadPlan, cancel, justBuilt, roadKind);
+  if (tool === "house" && movingHouseId !== null) {
+    const error = pos ? previewHouseMove(state, movingHouseId, pos.x, pos.y) : null;
+    return `<div class="panel place-bar house-sheet">
+      <div class="place-main"><div class="place-text">
+        <strong class="${error ? "tone-bad" : ""}">${error ? DE.placementErrors[error] : DE.ui.moveHouse}</strong>
+        <span class="muted">${DE.ui.moveHint}</span>
+      </div></div>
+      <div class="place-actions">${cancel}
+        ${pos && !error ? `<button class="btn btn-teal" data-action="confirm-placement">${icon("pin")}${DE.ui.moveHouse}</button>` : ""}
+      </div>${pos ? houseControls(state, pos, facing) : ""}</div>`;
+  }
   if (tool === "demolish") {
     const target = demolishTargetId !== null ? state.buildings.find((b) => b.id === demolishTargetId) : undefined;
     if (!pos || !target) {
@@ -352,7 +385,7 @@ export function renderPlacementBar(
     : DE.placementErrors[preview.reason ?? "cannot_build_type"];
 
   return `
-    <div class="panel place-bar ${preview.valid ? "is-valid" : "is-invalid"}">
+    <div class="panel place-bar ${tool === "house" ? "house-sheet" : ""} ${preview.valid ? "is-valid" : "is-invalid"}">
       <div class="place-main">
         <span class="place-visual">${buildingVisual(tool, "place-img")}</span>
         <div class="place-text">
@@ -367,6 +400,7 @@ export function renderPlacementBar(
         ${cancel}
         ${preview.valid ? `<button class="btn btn-teal" data-action="confirm-placement">${icon("check")}<span>${DE.ui.buildConfirm}</span></button>` : ""}
       </div>
+      ${tool === "house" ? houseControls(state, pos, facing) : ""}
     </div>`;
 }
 

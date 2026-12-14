@@ -4,6 +4,11 @@
  * HUD, updates wait, so a button is never replaced between press and release.
  * Scroll positions and keyboard focus survive every patch.
  */
+import { renderFrontier } from "./frontier.ts";
+import { renderDiscoveries } from "./discoveries.ts";
+import { DISCOVERY_BUILDINGS, discoveryPoints } from "../engine/discoveries.ts";
+import { encodeFrontierSeed, FRONTIER_NUMBER_MAX, type FrontierSettings } from "../engine/frontiers.ts";
+import type { RoadKind, Facing } from "../engine/types.ts";
 import type { RoadPlan } from "../engine/roads.ts";
 import { renderSurvey } from "./planning.ts";
 import type { AccountView } from "../account/profile.ts";
@@ -59,7 +64,10 @@ export interface HudCallbacks {
   onSaveNow: () => void;
   onExportSave: () => void;
   onImportSave: (json: string) => void;
-  onNewIsland: () => void;
+  onNewIsland: (seed:number) => void;
+  onResearch: (id:string) => void;
+  onRoadKind: (kind:RoadKind) => void;
+  onHouse: (action:"move"|"turn"|"auto") => void;
   onSail: (seed: number) => void;
   onAccount: (command: AccountAction, name: string) => void;
 }
@@ -79,6 +87,9 @@ export interface HudViewState {
   soundEnabled: boolean;
   showSites: boolean;
   roadPlan: RoadPlan | null;
+  roadKind: RoadKind;
+  movingHouseId: number | null;
+  facing?: Facing;
   musicEnabled: boolean;
   activeModal: ModalKind;
   toast: { text: string; tone: ToastTone; medal?: string } | null;
@@ -124,12 +135,14 @@ export class HudController {
   private lastView: HudViewState | null = null;
 
   private industry = false;
+  private learning = false;
   private goalCollapsed =
     readFlag(GOAL_COLLAPSED_KEY) ?? window.matchMedia("(max-width: 580px), (max-height: 580px)").matches;
   private expandedDuringPlacement = false;
   private atlasTab: "maps" | "medals" = "maps";
   private confirmation: Confirmation | null = null;
   private bookTab: BookTab = "goals";
+  private frontier: FrontierSettings = {shape:"fjord", size:72, number:1 + Date.now() % FRONTIER_NUMBER_MAX};
   private confirmNewIsland = false;
   private confirmDemolishId: number | null = null;
   private lastModal: ModalKind = null;
@@ -144,6 +157,11 @@ export class HudController {
     }
 
     root.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && (ev.target as HTMLElement)?.id === "frontier-number") {
+        ev.preventDefault();
+        root.querySelector<HTMLButtonElement>('[data-action="frontier-apply"]')?.click();
+        return;
+      }
       if (ev.key !== "Tab" || !this.lastModal) return;
       const buttons = root.querySelectorAll<HTMLButtonElement>(
         ".modal button:enabled, .modal input:enabled, .modal a[href]",
@@ -216,7 +234,7 @@ export class HudController {
       for (const [region, el] of this.regions) {
         if (region !== "modal") el.inert = view.activeModal !== null;
       }
-      if (this.lastModal === "menu") this.confirmNewIsland = false;
+      if (this.lastModal === "frontier") this.confirmNewIsland = false;
       this.lastModal = view.activeModal;
     }
     if (view.selectedBuildingId !== this.lastSelectedId) {
@@ -230,6 +248,7 @@ export class HudController {
       musicEnabled: view.musicEnabled,
       bookTab: this.bookTab,
       confirmNewIsland: this.confirmNewIsland,
+      frontier: this.frontier,
       freeSeed: view.visited.find((seed) => seed !== state.seed && !ISLANDS.some((i) => i.seed === seed)),
     };
 
@@ -237,10 +256,10 @@ export class HudController {
     this.patch(
       "compass",
       tool && tool !== "demolish" && tool !== "road"
-        ? renderSurvey(state, tool, view.previewPos, view.showSites)
+        ? renderSurvey(state, tool, view.previewPos, view.showSites, view.movingHouseId)
         : tool || selected
           ? ""
-          : renderCompass(state.seed, view.progress, view.account),
+          : renderCompass(state.seed, view.progress, view.account, discoveryPoints(state)),
     );
     this.patch("top", renderTopBar(state, econ, view.soundEnabled));
     const showToast =
@@ -261,18 +280,24 @@ export class HudController {
         view.demolishTargetId,
         view.justBuilt,
         view.roadPlan,
+        view.roadKind, view.movingHouseId, view.facing,
       ),
     );
     this.patch(
       "inspector",
       selected && !view.selectedTool ? renderInspector(state, selected, this.confirmDemolishId === selected.id) : "",
     );
-    if (tool && tool !== "demolish" && tool !== "road") this.industry = industryTool(tool);
-    updateBuildDock(this.regions.get("dock")!, state, tool, this.industry);
+    if (tool && tool !== "demolish" && tool !== "road") {
+      this.learning = !!DISCOVERY_BUILDINGS[tool];
+      this.industry = industryTool(tool);
+    }
+    updateBuildDock(this.regions.get("dock")!, state, view.movingHouseId ? null : tool, this.industry, this.learning);
 
     let modal = "";
     if (view.activeModal === "atlas") modal = renderAtlas(state, view.progress, this.atlasTab, view.visited);
     else if (view.activeModal === "account") modal = renderAccount(view.account, view.progress, this.confirmation);
+    else if (view.activeModal === "discoveries") modal = renderDiscoveries(state);
+    else if (view.activeModal === "frontier") modal = this.confirmNewIsland ? renderModal(state,econ,"menu",ui) : renderFrontier(this.frontier);
     else if (view.activeModal) modal = renderModal(state, econ, view.activeModal, ui);
     this.patch("modal", modal);
     if (dialogChanged && view.activeModal) {
@@ -349,6 +374,7 @@ export class HudController {
         return;
       case "dock-page":
         this.industry = d.page === "craft";
+        this.learning = d.page === "learning";
         if (this.lastView?.selectedTool) this.cb.onSelectTool(this.lastView.selectedTool, true);
         this.repaint();
         return;
@@ -385,7 +411,7 @@ export class HudController {
         if (d.tab === "goals" || d.tab === "treasury" || d.tab === "chronicle") this.bookTab = d.tab;
         else if (m === "harbor") this.bookTab = "goals";
         this.cb.onOpenModal(
-          m === "economy" || m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account"
+          m === "frontier" || m === "discoveries" || m === "economy" || m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account"
             ? m
             : null,
         );
@@ -463,17 +489,65 @@ export class HudController {
       case "import-save":
         this.triggerImportFile();
         return;
-      case "new-island":
-        this.confirmNewIsland = true;
+      case "house-move":
+        this.cb.onHouse("move");
+        return;
+      case "house-turn":
+        this.cb.onHouse("turn");
+        return;
+      case "house-auto":
+        this.cb.onHouse("auto");
+        return;
+      case "road-kind":
+        this.cb.onRoadKind(d.kind === "stone" ? "stone" : "dirt");
+        return;
+      case "milestones":
+        this.root.querySelector<HTMLElement>("#disc-ms-title")?.scrollIntoView({block:"start"});
+        return;
+      case "research":
+        if (d.id) this.cb.onResearch(d.id);
+        return;
+      case "frontier-shape":
+        this.frontier.shape = d.shape as FrontierSettings["shape"];
         this.repaint();
         return;
+      case "frontier-size":
+        this.frontier.size = d.size === "96" ? 96 : 72;
+        this.repaint();
+        return;
+      case "frontier-reroll":
+        this.frontier.number = 1 + crypto.getRandomValues(new Uint32Array(1))[0]! % FRONTIER_NUMBER_MAX;
+        this.repaint();
+        return;
+      case "frontier-apply":
+      case "new-island": {
+        const input = this.root.querySelector<HTMLInputElement>("#frontier-number");
+        if (input) {
+          if (!input.reportValidity()) return;
+          const n = Number(input.value);
+          if (!Number.isInteger(n) || n < 1 || n > FRONTIER_NUMBER_MAX) {
+            input.focus();
+            return;
+          }
+          this.frontier.number = n;
+          if (d.action === "frontier-apply") {
+            this.repaint();
+            this.root.querySelector<HTMLElement>(".frontier-body")?.scrollTo({ top: 0 });
+            return;
+          }
+        }
+        this.confirmNewIsland = true;
+        this.repaint();
+        this.root.querySelector<HTMLButtonElement>('[data-action="cancel-new-island"]')?.focus();
+        return;
+      }
       case "cancel-new-island":
         this.confirmNewIsland = false;
         this.repaint();
         return;
       case "confirm-new-island":
         this.confirmNewIsland = false;
-        this.cb.onNewIsland();
+        this.cb.onNewIsland(encodeFrontierSeed(this.frontier));
         return;
     }
   }

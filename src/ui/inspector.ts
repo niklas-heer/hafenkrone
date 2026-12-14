@@ -1,7 +1,9 @@
 /** Building inspector: status, house upgrade checklist, production bottlenecks and actions. */
+import { houseControls } from "./planning.ts";
 import { BUILDING_DEFS, EMERGENCY_EXTINGUISH_COST, PROSPERITY_GOODS, TIER_CONFIGS } from "../engine/buildings.ts";
 import {
   INPUT_BUFFER_CAPACITY,
+  territoryRadius,
   computeEconomySummary,
   isCoveredBy,
   isCoveredByMarketOrKontor,
@@ -53,7 +55,7 @@ function houseBody(state: GameState, b: Building): string {
     cov(isCoveredBy(state, c.x, c.y, "fire_station"), ci.fire_station),
     cov(isCoveredBy(state, c.x, c.y, "healer"), ci.healer),
     // Prosperity venues appear once the town has one, so early houses stay uncluttered.
-    ...(["tavern", "guildhall"] as const)
+    ...(["tavern", "guildhall", "school"] as const)
       .filter((t) => state.buildings.some((o) => o.type === t))
       .map((t) => cov(isCoveredBy(state, c.x, c.y, t), ci[t])),
   ].join("");
@@ -128,6 +130,7 @@ function serviceBody(state: GameState, b: Building): string {
     const cov = houseCoverage(state, buildingCenterOf(b), def.serviceRadius, b.type);
     stats.push(stat(DE.inspector.housesInRange, String(cov.count)));
   }
+  if (def.influenceRadius) stats.push(stat(DE.inspector.territory, DE.inspector.radiusValue(territoryRadius(state,b.type))));
   if (def.upkeep > 0) stats.push(stat(DE.inspector.upkeep, DE.inspector.upkeepValue(def.upkeep)));
   const note = b.type === "kontor" ? `<p class="muted small">${DE.inspector.kontorNote}</p>` : "";
   const prosperity = b.type === "tavern" || b.type === "guildhall" ? prosperityBody(state) : "";
@@ -154,7 +157,8 @@ function prosperityBody(state: GameState): string {
 export function renderInspector(state: GameState, b: Building, confirmingDemolish: boolean): string {
   const info = DE.buildings[b.type];
   const def = BUILDING_DEFS[b.type];
-  const title = b.type === "house" ? DE.tierHouse[b.tier] : info.name;
+  const stone = b.type === "road" && b.roadKind === "stone";
+  const title = b.type === "house" ? DE.tierHouse[b.tier] : stone ? DE.ui.stone : info.name;
   const badges: string[] = [];
   if (b.onFire) badges.push(`<span class="badge badge-bad">${icon("fire")}${DE.inspector.onFire}</span>`);
   if (b.paused) badges.push(`<span class="badge badge-warn">${icon("pause")}${DE.inspector.paused}</span>`);
@@ -170,7 +174,7 @@ export function renderInspector(state: GameState, b: Building, confirmingDemolis
       </div>
       <p class="muted small">${DE.inspector.carriersOnTheWay}</p>`;
   } else if (b.type === "house") {
-    body = houseBody(state, b);
+    body = (b.onFire ? "" : houseControls(state,b,b.facing)) + houseBody(state, b);
   } else if (def.produces) {
     body = productionBody(state, b);
   } else {
@@ -190,6 +194,9 @@ export function renderInspector(state: GameState, b: Building, confirmingDemolis
         `<button class="btn btn-danger" data-action="extinguish" data-id="${b.id}">${icon("fire")}<span>${DE.inspector.extinguish(EMERGENCY_EXTINGUISH_COST)}</span></button>`,
       );
     }
+    if (b.type === "house" && !b.onFire && b.buildProgress >= 100) {
+      actions.push(`<button class="btn btn-teal" data-action="house-move">${icon("pin")}${DE.ui.moveHouse}</button>`);
+    }
     if (b.type !== "house" && b.type !== "road" && b.type !== "kontor") {
       actions.push(
         `<button class="btn" data-action="toggle-pause" data-id="${b.id}">${icon(b.paused ? "play" : "pause")}<span>${b.paused ? DE.inspector.resume : DE.inspector.pause}</span></button>`,
@@ -208,7 +215,7 @@ export function renderInspector(state: GameState, b: Building, confirmingDemolis
         <span class="inspector-visual">${buildingVisual(b.type, "inspector-img", b.tier)}</span>
         <div class="inspector-titles">
           <h3>${escapeHtml(title)}</h3>
-          <p class="muted small">${escapeHtml(info.desc)}</p>
+          <p class="muted small">${escapeHtml(stone ? DE.ui.pavedDesc : info.desc)}</p>
           ${badges.length ? `<div class="badges">${badges.join("")}</div>` : ""}
         </div>
         <button class="icon-btn" data-action="close-inspector" title="${DE.inspector.close}" aria-label="${DE.inspector.close}">${icon("close")}</button>

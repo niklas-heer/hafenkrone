@@ -656,3 +656,22 @@
     display: none;
   }
 }
+
+.atlas-free, .atlas-free strong {
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+.atlas-free {
+  flex-wrap:wrap;
+  justify-content:space-between;
+  background:#12505310;
+  border-radius:12px;
+  padding:8px 12px;
+  color:var(--teal-800);
+  font-size:14px;
+}
+@media (max-width:620px) {
+  .atlas-foot .modal-paused { display:none; }
+  .atlas-foot .btn { flex:1 0 auto; }
+}

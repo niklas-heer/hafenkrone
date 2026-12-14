@@ -1,4 +1,5 @@
 import { ALL_GOODS, BUILDING_DEFS } from "./buildings.ts";
+import { normalizeDiscoveries } from "./discoveries.ts";
 import { MAX_NOTICES } from "./common.ts";
 import type {
   AdvisorNotice,
@@ -125,7 +126,9 @@ function sanitizeGameState(parsed: unknown): GameState | null {
     b.inputBuffer = num(b.inputBuffer, 0, 0, 64);
     b.outputBuffer = num(b.outputBuffer, 0, 0, 64);
     b.productionProgress = num(b.productionProgress, 0, 0, 1000);
-    b.efficiency = num(b.efficiency, 1, 0, 1);
+    b.efficiency = num(b.efficiency, 1, 0, 1.2);
+    if (b.type !== "house" || !isInt(b.facing) || b.facing < 0 || b.facing > 3) delete b.facing;
+    if (b.type !== "road" || (b.roadKind !== "stone" && b.roadKind !== "dirt")) delete b.roadKind;
     b.tier = b.tier === 2 || b.tier === 3 ? b.tier : 1;
     b.residents = num(b.residents, 0, 0, 24);
     b.satisfaction = num(b.satisfaction, 50, 0, 100);
@@ -146,6 +149,7 @@ function sanitizeGameState(parsed: unknown): GameState | null {
   }
   if (!buildings.some((b) => b.type === "kontor")) return null;
   parsed.buildings = buildings;
+  if (parsed.discoveries !== undefined) parsed.discoveries = normalizeDiscoveries(parsed.discoveries);
   const maxBuildingId = maxOf(seenIds);
   parsed.nextBuildingId =
     isInt(parsed.nextBuildingId) && parsed.nextBuildingId > maxBuildingId
