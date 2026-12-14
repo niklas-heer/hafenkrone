@@ -4,15 +4,19 @@ import { canPlaceBuilding, isWithinTerritory } from "../engine/simulation.ts";
 import type { Building, BuildingType, Cart, GameState, GridPos, Tile } from "../engine/types.ts";
 import {
   buildingSpriteKey,
-  type CanvasSprite,
-  type CanvasSpriteAtlas,
-  createCanvasSpriteAtlas,
-  PIXEL_TILE_H,
-  PIXEL_TILE_W,
-} from "./pixelSprites.ts";
+  createPaintedSpriteAtlas,
+  type PaintedSprite,
+  type PaintedSpriteAtlas,
+} from "./paintedSprites.ts";
+import {
+  bakePaintedTerrain,
+  PAINTED_TILE_H,
+  PAINTED_TILE_W,
+  type PaintedTerrainData,
+} from "./paintedTerrain.ts";
 
-export const TILE_W = PIXEL_TILE_W;
-export const TILE_H = PIXEL_TILE_H;
+export const TILE_W = PAINTED_TILE_W;
+export const TILE_H = PAINTED_TILE_H;
 
 export interface Camera {
   x: number;
@@ -47,10 +51,21 @@ export function screenToGrid(
   return { x: gx, y: gy };
 }
 
+interface BakedTerrainLayer {
+  seed: number;
+  terrainHash: number;
+  canvas: HTMLCanvasElement;
+  originX: number;
+  originY: number;
+  worldWidth: number;
+  worldHeight: number;
+}
+
 export class IsoRenderer {
   private ctx: CanvasRenderingContext2D;
   private canvas: HTMLCanvasElement;
-  private atlas: CanvasSpriteAtlas;
+  private atlas: PaintedSpriteAtlas;
+  private terrainLayer: BakedTerrainLayer | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -59,7 +74,7 @@ export class IsoRenderer {
       throw new Error("2D Canvas context unavailable");
     }
     this.ctx = ctx;
-    this.atlas = createCanvasSpriteAtlas();
+    this.atlas = createPaintedSpriteAtlas();
   }
 
   public resize(width: number, height: number): void {
@@ -69,7 +84,46 @@ export class IsoRenderer {
     this.canvas.style.width = `${width}px`;
     this.canvas.style.height = `${height}px`;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.ctx.imageSmoothingEnabled = false;
+    this.ctx.imageSmoothingEnabled = true;
+    this.ctx.imageSmoothingQuality = "high";
+  }
+
+  private ensureTerrainLayer(state: GameState): BakedTerrainLayer {
+    // Re-bake only when seed or cleared forest count changes
+    let forestCount = 0;
+    for (const t of state.tiles) {
+      if (t.terrain === "forest") forestCount++;
+    }
+    if (
+      this.terrainLayer &&
+      this.terrainLayer.seed === state.seed &&
+      this.terrainLayer.terrainHash === forestCount
+    ) {
+      return this.terrainLayer;
+    }
+
+    const scale = 0.55;
+    const baked: PaintedTerrainData = bakePaintedTerrain(state, scale);
+    const off = document.createElement("canvas");
+    off.width = baked.width;
+    off.height = baked.height;
+    const octx = off.getContext("2d");
+    if (octx) {
+      const img = octx.createImageData(baked.width, baked.height);
+      img.data.set(baked.rgba);
+      octx.putImageData(img, 0, 0);
+    }
+
+    this.terrainLayer = {
+      seed: state.seed,
+      terrainHash: forestCount,
+      canvas: off,
+      originX: baked.originX,
+      originY: baked.originY,
+      worldWidth: baked.width / scale,
+      worldHeight: baked.height / scale,
+    };
+    return this.terrainLayer;
   }
 
   public render(
@@ -82,52 +136,51 @@ export class IsoRenderer {
     const width = this.canvas.clientWidth;
     const height = this.canvas.clientHeight;
 
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
 
-    // Deep sunlit 32-bit ocean backdrop
-    ctx.fillStyle = "#215375";
+    // Warm deep maritime backdrop
+    const seaGrad = ctx.createLinearGradient(0, 0, 0, height);
+    seaGrad.addColorStop(0, "#1c4d6e");
+    seaGrad.addColorStop(1, "#163d59");
+    ctx.fillStyle = seaGrad;
     ctx.fillRect(0, 0, width, height);
 
     ctx.save();
-    ctx.translate(Math.round(width / 2), Math.round(height / 2));
+    ctx.translate(width / 2, height / 2);
     ctx.scale(camera.zoom, camera.zoom);
-    ctx.translate(-Math.round(camera.x), -Math.round(camera.y));
-    ctx.imageSmoothingEnabled = false;
+    ctx.translate(-camera.x, -camera.y);
+
+    // 1. Blit continuous organic hand-painted island terrain
+    const terrain = this.ensureTerrainLayer(state);
+    ctx.drawImage(
+      terrain.canvas,
+      terrain.originX,
+      terrain.originY,
+      terrain.worldWidth,
+      terrain.worldHeight,
+    );
+
+    // 2. Subtle animated ocean wave glints
+    this.drawAnimatedWaterRipples(ctx, state, timeMs);
 
     const buildingById = new Map<number, Building>();
     for (const b of state.buildings) {
       buildingById.set(b.id, b);
     }
 
-    const showTerritory =
-      overlay.selectedTool !== null && overlay.selectedTool !== "demolish";
-    const waterFrame = Math.floor(timeMs / 480) % 4;
-
-    // 1. Render crisp isometric pixel terrain tiles in painter's order
-    for (let y = 0; y < state.mapHeight; y++) {
-      for (let x = 0; x < state.mapWidth; x++) {
-        const tile = state.tiles[y * state.mapWidth + x];
-        if (!tile) continue;
-        this.drawTerrainTile(ctx, state, tile, waterFrame, showTerritory);
-      }
+    // 3. Soft build-mode territory grid overlay (only visible while placing a building)
+    if (overlay.selectedTool !== null && overlay.selectedTool !== "demolish") {
+      this.drawTerritoryOverlay(ctx, state);
     }
 
-    // 2. Draw service/work/territory radius rings on ground plane
-    this.drawRadiusHints(ctx, state, overlay, buildingById);
+    // 4. Radius rings for selected/previewed service buildings
+    this.drawRadiusHints(ctx, overlay, buildingById);
 
-    // 3. Draw bitmask-connected cobblestone/dirt roads cleanly on the ground
-    for (let y = 0; y < state.mapHeight; y++) {
-      for (let x = 0; x < state.mapWidth; x++) {
-        const tile = state.tiles[y * state.mapWidth + x];
-        if (!tile || tile.buildingId === null) continue;
-        const b = buildingById.get(tile.buildingId);
-        if (b?.type === "road") {
-          this.drawRoad(ctx, state, tile, buildingById);
-        }
-      }
-    }
+    // 5. Organic warm packed-earth & cobblestone lanes connecting roads and buildings
+    this.drawPaintedRoads(ctx, state, buildingById);
 
-    // 4. Depth-sort all vertical pixel sprites: forest groves, buildings, carts, trader ship
+    // 6. Depth-sorted painterly sprites: trees, buildings, carts, sailing cog
     interface Drawable {
       depth: number;
       draw: () => void;
@@ -141,7 +194,7 @@ export class IsoRenderer {
 
         if (tile.terrain === "forest" && tile.buildingId === null) {
           drawables.push({
-            depth: x + y + 0.12,
+            depth: x + y + 0.1,
             draw: () => this.drawForest(ctx, tile),
           });
         }
@@ -152,7 +205,7 @@ export class IsoRenderer {
             const isSelected = overlay.selectedBuildingId === b.id;
             drawables.push({
               depth: x + y + 0.35,
-              draw: () => this.drawBuilding(ctx, state, b, timeMs, isSelected),
+              draw: () => this.drawBuilding(ctx, b, timeMs, isSelected),
             });
           }
         }
@@ -178,158 +231,204 @@ export class IsoRenderer {
       item.draw();
     }
 
-    // 5. Drifting pixel seagulls over the coastal waters (Style B signature touch)
+    // 7. Gentle gliding seagulls over the bay
     this.drawSeagulls(ctx, state, timeMs);
 
-    // 6. Placement / demolish ghost preview on top
+    // 8. Placement / demolish ghost preview
     if (overlay.previewPos && overlay.selectedTool) {
       this.drawPreview(ctx, state, overlay.selectedTool, overlay.previewPos, timeMs);
     }
 
     ctx.restore();
 
-    // Subtle warm sunlight glaze during a dry spell
+    // Warm golden haze during dry spells
     if (state.droughtTicksRemaining > 0) {
-      ctx.fillStyle = "rgba(235, 175, 70, 0.09)";
+      ctx.fillStyle = "rgba(235, 175, 70, 0.08)";
       ctx.fillRect(0, 0, width, height);
     }
   }
 
   private drawSprite(
     ctx: CanvasRenderingContext2D,
-    sprite: CanvasSprite,
+    sprite: PaintedSprite,
     wx: number,
     wy: number,
   ): void {
     ctx.drawImage(
       sprite.canvas,
-      Math.round(wx - sprite.anchorX),
-      Math.round(wy - sprite.anchorY),
+      wx - sprite.anchorX,
+      wy - sprite.anchorY,
+      sprite.width,
+      sprite.height,
     );
   }
 
-  private drawTerrainTile(
+  private drawAnimatedWaterRipples(
     ctx: CanvasRenderingContext2D,
     state: GameState,
-    tile: Tile,
-    waterFrame: number,
-    showTerritory: boolean,
+    timeMs: number,
   ): void {
-    const pos = gridToWorld(tile.x, tile.y);
-    const elevPx = tile.elevation * 4;
-    const drawY = pos.y - elevPx;
-
-    const sprites = this.atlas.terrain[tile.terrain];
-    const index =
-      tile.terrain === "deep_water" || tile.terrain === "shallow_water"
-        ? (waterFrame + ((tile.x + tile.y) & 1)) % sprites.length
-        : tile.variant % sprites.length;
-
-    const sprite = sprites[index];
-    if (sprite) {
-      this.drawSprite(ctx, sprite, pos.x, drawY);
+    ctx.save();
+    ctx.lineCap = "round";
+    for (let y = 0; y < state.mapHeight; y += 2) {
+      for (let x = 0; x < state.mapWidth; x += 2) {
+        const tile = state.tiles[y * state.mapWidth + x];
+        if (!tile || (tile.terrain !== "deep_water" && tile.terrain !== "shallow_water")) continue;
+        const pos = gridToWorld(x, y);
+        const phase = timeMs * 0.0018 + x * 0.9 + y * 0.6;
+        const drift = Math.sin(phase) * 5;
+        const alpha = 0.14 + 0.12 * Math.sin(phase * 1.3);
+        ctx.strokeStyle =
+          tile.terrain === "shallow_water"
+            ? `rgba(235, 250, 250, ${alpha.toFixed(2)})`
+            : `rgba(175, 224, 240, ${(alpha * 0.75).toFixed(2)})`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(pos.x - 11 + drift, pos.y);
+        ctx.quadraticCurveTo(pos.x + drift, pos.y - 2.5, pos.x + 11 + drift, pos.y);
+        ctx.stroke();
+      }
     }
+    ctx.restore();
+  }
 
-    if (showTerritory && isLandTile(tile) && tile.buildingId === null) {
-      if (isWithinTerritory(state, tile.x, tile.y)) {
-        this.fillDiamond(ctx, pos.x, drawY, "rgba(255, 248, 200, 0.14)");
-      } else {
-        this.fillDiamond(ctx, pos.x, drawY, "rgba(18, 32, 46, 0.28)");
+  private drawTerritoryOverlay(ctx: CanvasRenderingContext2D, state: GameState): void {
+    for (let y = 0; y < state.mapHeight; y++) {
+      for (let x = 0; x < state.mapWidth; x++) {
+        const tile = state.tiles[y * state.mapWidth + x];
+        if (!tile || !isLandTile(tile) || tile.buildingId !== null) continue;
+        const pos = gridToWorld(x, y);
+        if (isWithinTerritory(state, x, y)) {
+          this.fillDiamond(ctx, pos.x, pos.y, "rgba(255, 248, 212, 0.13)");
+          ctx.strokeStyle = "rgba(255, 248, 212, 0.28)";
+          ctx.lineWidth = 0.8;
+          this.strokeDiamond(ctx, pos.x, pos.y);
+        } else {
+          this.fillDiamond(ctx, pos.x, pos.y, "rgba(18, 30, 42, 0.25)");
+        }
       }
     }
   }
 
-  private drawRoad(
+  private drawPaintedRoads(
     ctx: CanvasRenderingContext2D,
     state: GameState,
-    tile: Tile,
     buildingById: Map<number, Building>,
   ): void {
-    const hasConnect = (dx: number, dy: number): boolean => {
-      const nt = getTile(state, tile.x + dx, tile.y + dy);
-      if (!nt || nt.buildingId === null) return false;
-      return buildingById.has(nt.buildingId);
+    const roadTiles: Tile[] = [];
+    for (const tile of state.tiles) {
+      if (tile.buildingId !== null && buildingById.get(tile.buildingId)?.type === "road") {
+        roadTiles.push(tile);
+      }
+    }
+    if (roadTiles.length === 0) return;
+
+    const neighbors: Array<[number, number, number, number]> = [
+      [0, -1, TILE_W / 4, -TILE_H / 4],
+      [1, 0, TILE_W / 4, TILE_H / 4],
+      [0, 1, -TILE_W / 4, TILE_H / 4],
+      [-1, 0, -TILE_W / 4, -TILE_H / 4],
+    ];
+
+    const strokeLayer = (color: string, width: number, dotRx: number, dotRy: number): void => {
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineCap = "round";
+
+      for (const tile of roadTiles) {
+        const c = gridToWorld(tile.x, tile.y);
+        ctx.beginPath();
+        ctx.ellipse(c.x, c.y, dotRx, dotRy, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        for (const [dx, dy, ox, oy] of neighbors) {
+          const nt = getTile(state, tile.x + dx, tile.y + dy);
+          if (nt && nt.buildingId !== null && buildingById.has(nt.buildingId)) {
+            ctx.beginPath();
+            ctx.moveTo(c.x, c.y);
+            ctx.lineTo(c.x + ox, c.y + oy);
+            ctx.stroke();
+          }
+        }
+      }
     };
 
-    let mask = 0;
-    if (hasConnect(0, -1)) mask |= 1;
-    if (hasConnect(1, 0)) mask |= 2;
-    if (hasConnect(0, 1)) mask |= 4;
-    if (hasConnect(-1, 0)) mask |= 8;
-
-    const pos = gridToWorld(tile.x, tile.y);
-    const sprite = this.atlas.roads[mask];
-    if (sprite) {
-      this.drawSprite(ctx, sprite, pos.x, pos.y - tile.elevation * 4);
-    }
+    ctx.save();
+    // Soft grassy-earth outer shadow border -> warm ochre dirt lane -> sunlit sandy center track
+    strokeLayer("rgba(116, 98, 66, 0.45)", 17, 13, 7);
+    strokeLayer("#c4ac7e", 13, 10, 5.5);
+    strokeLayer("#d9c59c", 7.5, 6.5, 3.5);
+    ctx.restore();
   }
 
   private drawForest(ctx: CanvasRenderingContext2D, tile: Tile): void {
     const pos = gridToWorld(tile.x, tile.y);
     const sprite = this.atlas.trees[tile.variant % this.atlas.trees.length];
     if (sprite) {
-      this.drawSprite(ctx, sprite, pos.x, pos.y - tile.elevation * 4);
+      this.drawSprite(ctx, sprite, pos.x, pos.y);
     }
   }
 
   private drawBuilding(
     ctx: CanvasRenderingContext2D,
-    state: GameState,
     b: Building,
     timeMs: number,
     isSelected: boolean,
   ): void {
-    const tile = getTile(state, b.x, b.y);
-    const elevPx = (tile?.elevation ?? 2) * 4;
     const pos = gridToWorld(b.x, b.y);
-    const cy = pos.y - elevPx;
 
     if (isSelected) {
       ctx.save();
-      ctx.strokeStyle = "#ffe285";
-      ctx.lineWidth = 2;
-      this.strokeDiamond(ctx, pos.x, cy);
+      ctx.strokeStyle = "#ffe58c";
+      ctx.lineWidth = 2.5;
+      this.strokeDiamond(ctx, pos.x, pos.y);
       ctx.restore();
     }
 
-    const key = buildingSpriteKey(b.type, b.tier);
-    const sprite = this.atlas.buildings[key];
+    const sprite = this.atlas.buildings[buildingSpriteKey(b.type, b.tier)];
     if (sprite) {
-      this.drawSprite(ctx, sprite, pos.x, cy);
+      this.drawSprite(ctx, sprite, pos.x, pos.y);
     }
 
-    // Gentle rising pixel chimney smoke on Settler & Citizen houses
+    // Soft rising watercolor chimney smoke on Settler & Citizen homes
     if (b.type === "house" && b.tier >= 2 && !b.onFire) {
-      this.drawPixelSmoke(ctx, pos.x + 5, cy - (b.tier === 3 ? 40 : 30), timeMs);
+      this.drawSoftSmoke(ctx, pos.x + 6, pos.y - (b.tier === 3 ? 52 : 38), timeMs);
     }
 
-    // Crisp pixel status overlays
     if (b.onFire) {
-      this.drawPixelFire(ctx, pos.x, cy - 20, timeMs);
+      this.drawPaintedFire(ctx, pos.x, pos.y - 24, timeMs);
     } else if (b.sick) {
-      const bob = Math.round(Math.sin(timeMs * 0.007) * 2);
+      const pulse = 0.88 + 0.12 * Math.sin(timeMs * 0.007);
+      ctx.save();
+      ctx.translate(pos.x, pos.y - 44);
+      ctx.scale(pulse, pulse);
       ctx.fillStyle = "#2d7a4f";
-      ctx.fillRect(Math.round(pos.x - 6), Math.round(cy - 40 + bob), 12, 12);
-      ctx.fillStyle = "#faf7ee";
-      ctx.fillRect(Math.round(pos.x - 4), Math.round(cy - 35 + bob), 8, 2);
-      ctx.fillRect(Math.round(pos.x - 1), Math.round(cy - 38 + bob), 2, 8);
+      ctx.beginPath();
+      ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(-5, -1.8, 10, 3.6);
+      ctx.fillRect(-1.8, -5, 3.6, 10);
+      ctx.restore();
     } else if (b.paused) {
-      ctx.fillStyle = "rgba(32, 24, 18, 0.85)";
-      ctx.fillRect(Math.round(pos.x - 6), Math.round(cy - 36), 12, 12);
+      ctx.fillStyle = "rgba(38, 28, 20, 0.82)";
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y - 38, 9, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = "#f5cb66";
-      ctx.fillRect(Math.round(pos.x - 4), Math.round(cy - 34), 3, 8);
-      ctx.fillRect(Math.round(pos.x + 1), Math.round(cy - 34), 3, 8);
+      ctx.fillRect(pos.x - 4, pos.y - 42, 2.8, 8);
+      ctx.fillRect(pos.x + 1.2, pos.y - 42, 2.8, 8);
     }
 
-    // Ready-for-pickup crate indicator on producers
+    // Warm ready-to-collect cargo crates on producers
     if (b.outputBuffer > 0) {
+      ctx.fillStyle = "#dfa34a";
+      ctx.strokeStyle = "#452e1d";
+      ctx.lineWidth = 1;
       for (let i = 0; i < Math.min(3, b.outputBuffer); i++) {
-        const kx = Math.round(pos.x + 12 + i * 5);
-        const ky = Math.round(cy + 2 - i * 2);
-        ctx.fillStyle = "#332419";
-        ctx.fillRect(kx - 1, ky - 1, 6, 6);
-        ctx.fillStyle = "#e0aa53";
-        ctx.fillRect(kx, ky, 4, 4);
+        ctx.fillRect(pos.x + 16 + i * 5, pos.y + 3 - i * 2.5, 5.5, 5.5);
+        ctx.strokeRect(pos.x + 16 + i * 5, pos.y + 3 - i * 2.5, 5.5, 5.5);
       }
     }
   }
@@ -337,7 +436,7 @@ export class IsoRenderer {
   private drawCart(ctx: CanvasRenderingContext2D, cart: Cart): void {
     const pos = gridToWorld(cart.x, cart.y);
     const sprite = cart.amount > 0 ? this.atlas.cartLoaded : this.atlas.cartEmpty;
-    this.drawSprite(ctx, sprite, pos.x, pos.y - 8);
+    this.drawSprite(ctx, sprite, pos.x, pos.y);
   }
 
   private drawTraderShip(
@@ -347,90 +446,95 @@ export class IsoRenderer {
     timeMs: number,
   ): void {
     const pos = gridToWorld(tx, ty);
-    const bob = Math.round(Math.sin(timeMs * 0.003) * 2);
+    const bob = Math.sin(timeMs * 0.0028) * 2.4;
     this.drawSprite(ctx, this.atlas.traderShip, pos.x, pos.y + bob);
   }
 
   private drawSeagulls(ctx: CanvasRenderingContext2D, state: GameState, timeMs: number): void {
-    const flap = Math.floor(timeMs / 340) % 2;
+    const flap = Math.floor(timeMs / 380) % 2;
     const sprite = this.atlas.seagulls[flap];
     if (!sprite) return;
-
-    const flocks = [
-      { bx: 5, by: state.mapHeight - 7, speed: 0.0005, r: 2.5 },
-      { bx: 6.2, by: state.mapHeight - 6.3, speed: 0.0005, r: 2.5 },
-      { bx: state.mapWidth - 7, by: 7, speed: 0.0004, r: 3.0 },
+    const birds = [
+      { bx: 5, by: state.mapHeight - 7, s: 0.00045, r: 2.6 },
+      { bx: 6.4, by: state.mapHeight - 6.1, s: 0.00045, r: 2.6 },
+      { bx: state.mapWidth - 7, by: 7, s: 0.00038, r: 3.1 },
     ];
-
-    for (let i = 0; i < flocks.length; i++) {
-      const f = flocks[i]!;
-      const angle = timeMs * f.speed + i * 1.3;
-      const gx = f.bx + Math.cos(angle) * f.r;
-      const gy = f.by + Math.sin(angle) * f.r * 0.7;
-      const pos = gridToWorld(gx, gy);
-      this.drawSprite(ctx, sprite, pos.x, pos.y - 28);
+    for (let i = 0; i < birds.length; i++) {
+      const b = birds[i]!;
+      const a = timeMs * b.s + i * 1.4;
+      const p = gridToWorld(b.bx + Math.cos(a) * b.r, b.by + Math.sin(a) * b.r * 0.7);
+      this.drawSprite(ctx, sprite, p.x, p.y - 34);
     }
   }
 
-  private drawPixelSmoke(
+  private drawSoftSmoke(
     ctx: CanvasRenderingContext2D,
     x: number,
     y: number,
     timeMs: number,
   ): void {
     for (let i = 0; i < 3; i++) {
-      const phase = (timeMs * 0.00065 + i * 0.33) % 1;
-      const px = Math.round(x + Math.sin(phase * 5) * 3);
-      const py = Math.round(y - phase * 15);
-      const size = phase > 0.5 ? 4 : 3;
-      ctx.fillStyle = `rgba(246, 244, 236, ${((1 - phase) * 0.55).toFixed(2)})`;
-      ctx.fillRect(px, py, size, size);
+      const phase = (timeMs * 0.0006 + i * 0.33) % 1;
+      const px = x + Math.sin(phase * 5) * 3.5;
+      const py = y - phase * 18;
+      ctx.fillStyle = `rgba(250, 246, 238, ${((1 - phase) * 0.45).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(px, py, 2.5 + phase * 4.2, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
-  private drawPixelFire(
+  private drawPaintedFire(
     ctx: CanvasRenderingContext2D,
     cx: number,
     cy: number,
     timeMs: number,
   ): void {
-    const frame = Math.floor(timeMs / 130) % 2;
-    const x = Math.round(cx);
-    const y = Math.round(cy);
+    const flick = Math.sin(timeMs * 0.017) * 3;
+    ctx.save();
+    // Warm fire glow
+    const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 22);
+    glow.addColorStop(0, "rgba(255, 165, 45, 0.55)");
+    glow.addColorStop(1, "rgba(255, 100, 20, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 22, 0, Math.PI * 2);
+    ctx.fill();
 
-    ctx.fillStyle = "#d93d1a";
-    ctx.fillRect(x - 6, y - 4, 12, 10);
-    ctx.fillRect(x - 4, y - 10 - frame * 2, 8, 8);
-    ctx.fillRect(x - 2, y - 14 + frame * 2, 4, 5);
+    ctx.fillStyle = "rgba(228, 76, 24, 0.9)";
+    ctx.beginPath();
+    ctx.moveTo(cx - 10, cy + 7);
+    ctx.quadraticCurveTo(cx - 5, cy - 13 - flick, cx, cy - 20 - flick);
+    ctx.quadraticCurveTo(cx + 6, cy - 11 + flick, cx + 10, cy + 7);
+    ctx.closePath();
+    ctx.fill();
 
-    ctx.fillStyle = "#f7a428";
-    ctx.fillRect(x - 4, y - 3, 8, 8);
-    ctx.fillRect(x - 2, y - 8 - frame, 4, 6);
-
-    ctx.fillStyle = "#fff18a";
-    ctx.fillRect(x - 2, y, 4, 4);
+    ctx.fillStyle = "rgba(255, 220, 82, 0.94)";
+    ctx.beginPath();
+    ctx.moveTo(cx - 4.5, cy + 7);
+    ctx.quadraticCurveTo(cx, cy - 10 - flick * 0.6, cx + 4.5, cy + 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 
   private drawRadiusHints(
     ctx: CanvasRenderingContext2D,
-    state: GameState,
     overlay: RenderOverlayState,
     buildingById: Map<number, Building>,
   ): void {
     const drawCircle = (gx: number, gy: number, radius: number, color: string): void => {
       const center = gridToWorld(gx, gy);
-      const tile = getTile(state, gx, gy);
-      const elev = (tile?.elevation ?? 2) * 4;
       ctx.save();
-      ctx.translate(center.x, center.y - elev);
+      ctx.translate(center.x, center.y);
       ctx.scale(1, 0.5);
       ctx.beginPath();
       ctx.arc(0, 0, radius * (TILE_W * 0.72), 0, Math.PI * 2);
-      ctx.fillStyle = color.replace("ALPHA", "0.12");
+      ctx.fillStyle = color.replace("ALPHA", "0.11");
       ctx.fill();
-      ctx.strokeStyle = color.replace("ALPHA", "0.75");
-      ctx.lineWidth = 2;
-      ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = color.replace("ALPHA", "0.72");
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([8, 6]);
       ctx.stroke();
       ctx.restore();
     };
@@ -440,7 +544,7 @@ export class IsoRenderer {
       if (b) {
         const def = BUILDING_DEFS[b.type];
         const r = def.serviceRadius ?? def.workRadius ?? def.influenceRadius;
-        if (r) drawCircle(b.x, b.y, r, "rgba(255, 224, 120, ALPHA)");
+        if (r) drawCircle(b.x, b.y, r, "rgba(255, 226, 130, ALPHA)");
       }
     }
 
@@ -466,8 +570,7 @@ export class IsoRenderer {
     if (!tile) return;
 
     const world = gridToWorld(pos.x, pos.y);
-    const topY = world.y - tile.elevation * 4;
-    const pulse = 0.55 + 0.2 * Math.sin(timeMs * 0.008);
+    const pulse = 0.52 + 0.18 * Math.sin(timeMs * 0.008);
 
     if (tool === "demolish") {
       const hasRemovable =
@@ -476,12 +579,12 @@ export class IsoRenderer {
       this.fillDiamond(
         ctx,
         world.x,
-        topY,
+        world.y,
         hasRemovable ? `rgba(220, 68, 52, ${pulse})` : "rgba(120, 120, 120, 0.35)",
       );
       ctx.strokeStyle = hasRemovable ? "#ff7766" : "#cccccc";
-      ctx.lineWidth = 2;
-      this.strokeDiamond(ctx, world.x, topY);
+      ctx.lineWidth = 2.2;
+      this.strokeDiamond(ctx, world.x, world.y);
       return;
     }
 
@@ -489,19 +592,19 @@ export class IsoRenderer {
     this.fillDiamond(
       ctx,
       world.x,
-      topY,
-      valid ? `rgba(110, 215, 130, ${pulse * 0.65})` : `rgba(225, 78, 62, ${pulse * 0.65})`,
+      world.y,
+      valid ? `rgba(110, 215, 130, ${pulse * 0.6})` : `rgba(225, 78, 62, ${pulse * 0.6})`,
     );
     ctx.strokeStyle = valid ? "#c8ffd0" : "#ffb0a6";
-    ctx.lineWidth = 2;
-    this.strokeDiamond(ctx, world.x, topY);
+    ctx.lineWidth = 2.2;
+    this.strokeDiamond(ctx, world.x, world.y);
 
     if (tool !== "road") {
       const sprite = this.atlas.buildings[buildingSpriteKey(tool, 1)];
       if (sprite) {
         ctx.save();
         ctx.globalAlpha = 0.78;
-        this.drawSprite(ctx, sprite, world.x, topY);
+        this.drawSprite(ctx, sprite, world.x, world.y);
         ctx.restore();
       }
     }

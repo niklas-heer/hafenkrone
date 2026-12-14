@@ -41,8 +41,6 @@ body,
   width: 100%;
   height: 100%;
   touch-action: none;
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 #hud-root {
