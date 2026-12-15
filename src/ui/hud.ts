@@ -370,7 +370,7 @@ export class HudController {
     this.patch(
       "compass",
       tool && tool !== "demolish" && tool !== "road"
-        ? renderSurvey(state, tool, view.previewPos, view.showSites, view.movingHouseId)
+        ? renderSurvey(state, tool, view.previewPos, view.showSites, view.movingHouseId, view.progress.earned.includes("gardener"))
         : tool || selected
           ? ""
           : renderCompass(state.seed, view.progress, view.account, discoveryPoints(state)),
@@ -403,7 +403,7 @@ export class HudController {
     );
     this.patch(
       "inspector",
-      selected && !view.selectedTool ? renderInspector(state, selected, this.confirmDemolishId === selected.id) : "",
+      selected && !view.selectedTool ? renderInspector(state, selected, this.confirmDemolishId === selected.id, view.progress.earned.includes("gardener")) : "",
     );
     if (tool && tool !== "demolish" && tool !== "road") {
       this.dockPage = toolPage(tool);

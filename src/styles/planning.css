@@ -151,9 +151,10 @@
     gap: 2px;
   }
 }
-@media (min-width: 970px) and (max-width: 1160px) {
+@media (min-width: 970px) and (max-width: 1240px) {
   .dock .dock-item {
-    width: calc((100vw - 194px - var(--safe-left) - var(--safe-right)) / 11);
+    /* Allow for both tab columns, the gaps between eleven tools and safe areas. */
+    width: min(88px, calc((100vw - 268px - var(--safe-left) - var(--safe-right)) / 11));
     padding-inline: 1px;
   }
   .dock .dock-name {

@@ -100,6 +100,8 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
   const unserved = amenities.filter((service) => !houses.some((h) => isCoveredBy(s, h.x, h.y, service)));
   const connection = type === "house" ? streetNetwork(s) : null;
   const planGarden = isGarden(type) ? gardenPlanner(s, type) : null;
+  const gardenScores = new Map<Site, number>();
+  let bestGain = 0;
   const distances = haulDistances(s, hubs);
   // Leave room for a street between neighbouring plots. Otherwise a sequence
   // of individually good suggestions can wall off the entire harbour.
@@ -160,7 +162,7 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
       reason = "service";
       value = impact.improved;
       gain = gardenGain(impact);
-      grade = impact.completed || value >= 3 ? "prime" : value ? "fair" : "poor";
+      grade = value ? "fair" : "poor";
     } else if (def.serviceRadius) {
       reason = "service";
       value = uncovered.filter((p) => distance(p) <= def.serviceRadius!).length;
@@ -180,6 +182,10 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
     }
     const site = { x, y, grade, reason, value };
     sites.set(i, site);
+    if (gain) {
+      gardenScores.set(site, gain);
+      if (cost < 10000) bestGain = Math.max(bestGain, gain);
+    }
     const merit =
       reason === "trees" || reason === "homes" || reason === "service" || reason === "expansion" ? value : -value;
     let adjoining = false;
@@ -205,6 +211,15 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
       (adjoining ? 160 : 0);
     if ((cost < 10000 || def.influenceRadius) && (x !== source?.x || y !== source?.y))
       candidates.push({ site, score });
+  }
+
+  // Compare reachable plots by actual satisfaction gained. A single completed
+  // trio can be the best spot in a hamlet, but only a fringe plot in a city.
+  if (bestGain > 0) {
+    for (const [site, gain] of gardenScores) {
+      if (gain >= bestGain * 0.75) site.grade = "prime";
+    }
+    for (const candidate of candidates) if (candidate.site.grade === "prime") candidate.score += 1000;
   }
 
   // On narrow headlands a single building can isolate a whole district. Test

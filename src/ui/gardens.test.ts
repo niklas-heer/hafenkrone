@@ -1,10 +1,11 @@
 import { expect, it } from "vitest";
 import { activeTown, decodeArchive, encodeArchive, startArchive } from "../account/archive.ts";
 import { GARDENS, gardenImpact } from "../engine/gardens.ts";
-import { createInitialState, demolishBuilding, getKontor, placeBuilding, stepSimulation } from "../engine/simulation.ts";
+import { createInitialState, demolishBuilding, getKontor, placeBuilding, stepSimulation, toggleBuildingPause } from "../engine/simulation.ts";
 import { surveySites } from "../engine/sites.ts";
 import { emptyProgress, ISLANDS, updateProgress, xpFor } from "../engine/voyages.ts";
 import { GARDEN } from "../i18n/gardens.ts";
+import { missingBuildings } from "./economy.ts";
 import { renderInspector } from "./inspector.ts";
 import { renderPlacementBar } from "./panels.ts";
 import { renderSurvey } from "./planning.ts";
@@ -29,6 +30,7 @@ it("guides a new town through the three parks and keeps Gartenstadt after a relo
   const harbor = getKontor(town)!;
   town.gold = 4000;
   town.goods.wood = 100;
+  for (const type of GARDENS) expect(missingBuildings(town)).not.toContain(type);
   const empty = renderSurvey(town, "rose_garden", null, true);
   expect(empty).toContain(GARDEN.nextHome);
   expect(empty).not.toContain('data-action="suggest"');
@@ -50,8 +52,13 @@ it("guides a new town through the three parks and keeps Gartenstadt after a relo
     const completed = i === 2 ? 4 : 0;
     expect(gardenImpact(town, type, site)).toMatchObject({ improved: 4, completed });
     expect(renderPlacementBar(town, type, site, null, false)).toContain(GARDEN.impact(4, completed));
+    const broke = renderPlacementBar({ ...town, gold: 0 }, type, site, null, false);
+    expect(broke).toContain(GARDEN.impact(4, completed));
+    expect(broke).not.toContain('data-action="confirm-placement"');
     const park = placeBuilding(town, type, site.x, site.y);
     if (!park.ok) throw Error(park.reason);
+    expect(toggleBuildingPause(town, park.building.id)).toBe(false);
+    expect(renderInspector(town, park.building, false, true)).not.toContain(GARDEN.prize);
     expect(renderInspector(town, park.building, false)).toContain(GARDEN.impact(4, completed));
     expect(renderSurvey(town, type, null, true)).toContain(GARDEN.covered);
     stepSimulation(town);

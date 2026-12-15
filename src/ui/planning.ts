@@ -18,6 +18,7 @@ export function renderSurvey(
   pos: GridPos | null,
   enabled: boolean,
   movingId?: number | null,
+  gardener = false,
 ): string {
   const { sites, best } = surveySites(state, type, movingId);
   const site = pos && pos.x >= 0 && pos.x < state.mapWidth ? sites.get(pos.y * state.mapWidth + pos.x) : null;
@@ -39,11 +40,18 @@ export function renderSurvey(
   const park = isGarden(type);
   const suggest = best && (!park || (best.reason === "service" && best.value > 0));
   const hasHomes = park && state.buildings.some(b => b.type === "house" && b.buildProgress >= 100);
-  const label = site ? PLAN.details(site) : !best ? PLAN.noSpace : park
-    ? !hasHomes ? GARDEN.empty : suggest ? GARDEN.prize : GARDEN.covered
-    : PLAN.reason[tip];
+  const gardenTip = gardener ? GARDEN.flowers : GARDEN.prize;
+  const label = site ? PLAN.details(site) : !best ? PLAN.noSpace : !park ? PLAN.reason[tip]
+    : !hasHomes ? GARDEN.empty : suggest ? gardenTip : GARDEN.covered;
+  const shown = new Set<string>();
+  if (park && enabled && suggest) {
+    for (const site of sites.values()) {
+      if (site.grade === "prime" || site.grade === "fair") shown.add(site.grade);
+      if (shown.size === 2) break;
+    }
+  }
   const grades = Object.entries(PLAN.grade)
-    .filter(([k]) => !park || k === "prime" || k === "fair")
+    .filter(([k]) => !park || shown.has(k))
     .map(([k, name]) => `<span class="grade-${k}">${name}</span>`)
     .join("");
   return `<div class="panel site-survey">

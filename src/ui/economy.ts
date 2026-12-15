@@ -3,6 +3,7 @@
  * functions are pure and DOM-free; `renderEconomy` turns them into the modal body.
  */
 import { ALL_GOODS, BUILD_MENU_ORDER, BUILDING_DEFS, PROSPERITY_GOODS, TIER_CONFIGS } from "../engine/buildings.ts";
+import { isGarden } from "../engine/gardens.ts";
 import { getHarborStage, HARBOR_STAGE_COUNT } from "../engine/harbor.ts";
 import { isCoveredBy, isCoveredByMarketOrKontor, prosperitySummary } from "../engine/simulation.ts";
 import type { BuildingType, EconomySummary, GameState, GoodType } from "../engine/types.ts";
@@ -164,10 +165,10 @@ export function serviceRows(state: GameState): ServiceRow[] {
   });
 }
 
-/** Buildable types not yet on the island, in build-menu order. */
+/** Optional gardens do not count as gaps in the town economy. */
 export function missingBuildings(state: GameState): BuildingType[] {
   const built = new Set(state.buildings.map((b) => b.type));
-  return BUILD_MENU_ORDER.filter((t) => t !== "road" && BUILDING_DEFS[t].buildable && !built.has(t));
+  return BUILD_MENU_ORDER.filter((t) => t !== "road" && !isGarden(t) && BUILDING_DEFS[t].buildable && !built.has(t));
 }
 
 // --- Rendering -------------------------------------------------------------------------

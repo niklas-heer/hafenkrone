@@ -1646,7 +1646,9 @@ export class ThreeIslandRenderer {
     this.clearAndDisposeGroup(this.overlayGroup);
     let flowers: THREE.Points | undefined;
     const gardenPos = overlay.previewPos ?? selBuilding;
-    if (garden && gardenPos && (selBuilding || canPlaceBuilding(state, garden, gardenPos.x, gardenPos.y).ok)) {
+    const placement = garden && gardenPos && !selBuilding
+      ? canPlaceBuilding(state, garden, gardenPos.x, gardenPos.y) : null;
+    if (garden && gardenPos && (!placement || placement.ok || placement.reason.startsWith("not_enough_"))) {
       const { ids } = gardenImpact(state, garden, gardenPos, selBuilding?.id);
       if (ids.length) {
         flowers = gardenPins(state.buildings.filter(b => ids.includes(b.id)).map(buildingCenter));

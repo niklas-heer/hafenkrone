@@ -105,6 +105,18 @@ describe("garden sites", () => {
     expect(impact.completed).toBe(1);
   });
 
+  it("distinguishes a one-home fringe plot from a shared fountain that finishes four trios", () => {
+    const { s, x, y } = meadow();
+    for (const dx of [-2, 2]) for (const dy of [-2, 2]) build(s, "house", x + dx, y + dy);
+    build(s, "rose_garden", x, y - 1);
+    build(s, "linden", x + 1, y - 1);
+    const { best, sites } = surveySites(s, "fountain");
+    expect(best).toMatchObject({ grade: "prime", value: 4 });
+    const fringe = sites.get((y - 4) * s.mapWidth + x - 4)!;
+    expect(gardenImpact(s, "fountain", fringe).completed).toBe(1);
+    expect(fringe).toMatchObject({ grade: "fair", value: 1 });
+  });
+
   it("moves on to homes without that park once a spot is served", () => {
     const { s, x, y } = meadow();
     build(s, "house", x - 6, y);

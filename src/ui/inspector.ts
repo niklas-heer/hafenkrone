@@ -133,13 +133,13 @@ function productionBody(state: GameState, b: Building): string {
     <div class="stats">${stats.join("")}</div>`;
 }
 
-function serviceBody(state: GameState, b: Building): string {
+function serviceBody(state: GameState, b: Building, gardener: boolean): string {
   const def = BUILDING_DEFS[b.type];
   if (isGarden(b.type)) {
     const { nearby, improved, completed } = gardenImpact(state, b.type, b, b.id);
     return `<div class="park-status"><strong>${icon("garden")}
       ${improved ? GARDEN.impact(improved, completed) : nearby ? GARDEN.overlap : GARDEN.missing}
-    </strong>${GARDEN.help}<span>${GARDEN.prize}</span></div>`;
+    </strong>${GARDEN.help}${gardener ? "" : `<span>${GARDEN.prize}</span>`}</div>`;
   }
   const stats: string[] = [];
   if (def.serviceRadius) {
@@ -171,7 +171,7 @@ function prosperityBody(state: GameState): string {
     <button class="btn btn-sm" data-action="open-modal" data-modal="economy">${icon("warehouse")}<span>${DE.inspector.openEconomy}</span></button>`;
 }
 
-export function renderInspector(state: GameState, b: Building, confirmingDemolish: boolean): string {
+export function renderInspector(state: GameState, b: Building, confirmingDemolish: boolean, gardener = false): string {
   const info = DE.buildings[b.type];
   const def = BUILDING_DEFS[b.type];
   const stone = b.type === "road" && b.roadKind === "stone";
@@ -195,7 +195,7 @@ export function renderInspector(state: GameState, b: Building, confirmingDemolis
   } else if (def.produces) {
     body = productionBody(state, b);
   } else {
-    body = serviceBody(state, b);
+    body = serviceBody(state, b, gardener);
   }
 
   if (!confirmingDemolish) {

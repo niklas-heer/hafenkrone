@@ -400,7 +400,7 @@ export function demolishBuilding(
 
 export function toggleBuildingPause(state: GameState, buildingId: number): boolean {
   const b = state.buildings.find((item) => item.id === buildingId);
-  if (!b || b.type === "house" || b.type === "road" || b.type === "kontor") return false;
+  if (!b || isGarden(b.type) || b.type === "house" || b.type === "road" || b.type === "kontor") return false;
   b.paused = !b.paused;
   return true;
 }

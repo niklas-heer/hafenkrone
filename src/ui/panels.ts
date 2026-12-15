@@ -387,7 +387,8 @@ export function renderPlacementBar(
   }
 
   const preview = buildPreview(state, tool, pos);
-  const park = preview.valid && isGarden(tool) ? gardenImpact(state, tool, pos) : null;
+  const park = isGarden(tool) && (preview.valid || preview.reason?.startsWith("not_enough_"))
+    ? gardenImpact(state, tool, pos) : null;
   const notes = preview.notes
     .map((n) => `<li class="tone-${n.tone}">${escapeHtml(formatPreviewNote(n))}</li>`)
     .join("");
