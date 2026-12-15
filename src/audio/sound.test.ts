@@ -262,6 +262,39 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     }
   }
 
+  it("prepares sound away from the render loop and resumes the interrupted job", () => {
+    const workers: FakeWorker[] = [];
+    class FakeWorker {
+      postMessage = vi.fn();
+      terminate = vi.fn();
+      onmessage?: (event: { data: { data: Float32Array; sampleRate: number } }) => void;
+      onerror?: (event: { preventDefault(): void }) => void;
+      constructor() { workers.push(this); }
+    }
+    vi.stubGlobal("Worker", FakeWorker);
+    const sound = new SoundEngine();
+    expect(workers).toHaveLength(0);
+    sound.unlock();
+    sound.unlock();
+    expect(workers).toHaveLength(1);
+    const first = workers[0]!;
+    expect(first.postMessage).toHaveBeenCalledWith({ effect: "tap" });
+    const sample = { data: { data: new Float32Array(20), sampleRate: 22050 } };
+    first.onmessage!(sample);
+    expect(first.postMessage).toHaveBeenLastCalledWith({ effect: "build" });
+    emitVisibility(true);
+    expect(first.terminate).toHaveBeenCalledOnce();
+    first.onmessage!(sample);
+    emitVisibility(false);
+    const resumed = workers[1]!;
+    expect(resumed.postMessage).toHaveBeenCalledWith({ effect: "build" });
+    resumed.onerror!({ preventDefault: vi.fn() });
+    expect(resumed.terminate).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(200);
+    expect(workers).toHaveLength(2);
+    sound.dispose();
+  });
+
   it("stays silent and creates no AudioContext before a user gesture", () => {
     const sound = new SoundEngine();
     expect(sound.enabled).toBe(true);

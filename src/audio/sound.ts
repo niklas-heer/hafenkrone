@@ -6,6 +6,7 @@
  */
 
 import { HarborVoice, type Greeting } from "./harborVoice.ts";
+import type { WarmRequest } from "./warm.worker.ts";
 import { Rng } from "./dsp.ts";
 import { INSTRUMENTS, INSTRUMENT_MIX, renderReverbImpulse, sampleFor, type InstrumentName, type RenderedSample } from "./instruments.ts";
 import { composePiece, nextTheme, THEME_IDS, type NoteEvent, type Piece, type ThemeId } from "./music.ts";
@@ -189,6 +190,8 @@ export class SoundEngine {
     INSTRUMENTS[name].roots.map((root) => `${name}:${root}`),
   );
   private readonly warmEffects = [...WARM_FIRST, ...SFX_NAMES.filter((name) => !WARM_FIRST.includes(name))];
+  private warmer?: Worker;
+  private workerFailed = false;
   private warmTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly onVisibilityChange = (): void => {
@@ -640,6 +643,7 @@ export class SoundEngine {
     this.fadingUntil = 0;
     this.musicTimer = null;
     this.warmTimer = null;
+    this.stopWarmer();
     if (this.ctx?.state === "running") void this.ctx.suspend().catch(() => {});
   }
 
@@ -708,27 +712,69 @@ export class SoundEngine {
     return this.sfxVariant(ctx, name, count % sfxVariants(name));
   }
 
-  /**
-   * Renders instruments and effects in the background after unlock, one small piece
-   * per step, so the first note of a piece or the first celebration never hitches.
-   */
+  private stopWarmer() {
+    this.warmer?.terminate();
+    this.warmer = undefined;
+  }
+
+  /** Only one synthesis job can be outstanding. Keep its place in the
+   * queue until delivery so suspension or a worker failure loses no notes. */
   private warm(): void {
-    if (this.warmTimer !== null) return;
+    if (this.warmTimer !== null || this.warmer) return;
     const pending = () => (this._effectsEnabled && this.warmEffects.length) || (this._musicEnabled && this.warmNotes.length);
     if (!pending()) return;
+
     const step = (): void => {
       this.warmTimer = null;
       const ctx = this.ctx;
-      if (!ctx || !pending()) return;
+      if (!ctx || !this.canPlay() || !pending()) return this.stopWarmer();
       const effect = this._effectsEnabled && this.warmEffects[0];
-      if (effect && (WARM_FIRST.includes(effect) || !this._musicEnabled || !this.warmNotes.length)) {
-        this.warmEffects.shift();
-        this.sfxVariant(ctx, effect, 0);
-      } else {
-        this.sampleByKey(ctx, this.warmNotes.shift()!);
+      const job: WarmRequest = effect && (WARM_FIRST.includes(effect) || !this._musicEnabled || !this.warmNotes.length)
+        ? { effect } : { note: this.warmNotes[0]! };
+      const worker = this.warmer;
+      if (worker) {
+        worker.onmessage = ({ data: sample }: MessageEvent<RenderedSample>) => {
+          if (worker !== this.warmer) return;
+          if ("effect" in job) {
+            this.warmEffects.shift();
+            const key = job.effect + ":0";
+            if (!this.sfxBuffers.has(key)) this.sfxBuffers.set(key, this.toBuffer(ctx, sample.data, sample.sampleRate));
+          } else {
+            this.warmNotes.shift();
+            if (!this.samples.has(job.note)) {
+              this.samples.set(job.note, { sample, buffer: this.toBuffer(ctx, sample.data, sample.sampleRate) });
+            }
+          }
+          step();
+        };
+        worker.postMessage(job);
+        return;
       }
+
+      // Browsers without workers keep the original staggered preparation.
+      if ("effect" in job) this.sfxVariant(ctx, this.warmEffects.shift()!, 0);
+      else this.sampleByKey(ctx, this.warmNotes.shift()!);
       if (pending()) this.warmTimer = this.later(WARM_STEP_MS, step);
     };
+
+    if (!this.workerFailed && typeof Worker !== "undefined") {
+      try {
+        const worker = new Worker(new URL("./warm.worker.ts", import.meta.url), { type: "module" });
+        this.warmer = worker;
+        worker.onerror = event => {
+          event.preventDefault();
+          if (worker !== this.warmer) return;
+          this.workerFailed = true;
+          this.stopWarmer();
+          this.warm();
+        };
+        step();
+        return;
+      } catch {
+        this.stopWarmer();
+        this.workerFailed = true;
+      }
+    }
     this.warmTimer = this.later(WARM_STEP_MS, step);
   }
 
