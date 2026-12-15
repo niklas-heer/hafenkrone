@@ -253,24 +253,84 @@ const hostGoals: Goal[][] = [
 
 // The first three host commissions and their matching guild counterparts.
 // Keep legacy cargo identities intact, including partially delivered stages.
-export function commissionTheme(id:number){
-  switch(id){
-    case 2: case 12: return "weavers";
-    case 4: case 34: return "fleet";
-    case 5: case 45: return "orchard";
+export function commissionTheme(id: number) {
+  switch (id) {
+    case 2:
+    case 12:
+      return "weavers";
+    case 4:
+    case 34:
+      return "fleet";
+    case 5:
+    case 45:
+      return "orchard";
   }
 }
-const commissions:Record<NonNullable<ReturnType<typeof commissionTheme>>,{
-  supplies:[GoodType,GoodType]; tests:[Goal,Goal][]
-}>={
- weavers:{supplies:["wool","cloth"],tests:[
-    [["looms",2],["flowerHomes",2]], [["settlers",5],["flowerHomes",4]], [["looms",3],["flowerHomes",8]]]},
- fleet:{supplies:["ore","tools"],tests:[
-    [["smiths",1],["ports",2]], [["tools",90],["voyages",15]], [["ports",3],["allies",1]]]},
- orchard:{supplies:["apples","cider"],tests:[
-    [["presses",1],["friends",1]], [["feasts",3],["friends",2]], [["friends",4],["feasts",6]]]}
+const commissions: Record<
+  NonNullable<ReturnType<typeof commissionTheme>>,
+  {
+    supplies: [GoodType, GoodType];
+    tests: [Goal, Goal][];
+  }
+> = {
+  weavers: {
+    supplies: ["wool", "cloth"],
+    tests: [
+      [
+        ["looms", 2],
+        ["flowerHomes", 2],
+      ],
+      [
+        ["settlers", 5],
+        ["flowerHomes", 4],
+      ],
+      [
+        ["looms", 3],
+        ["flowerHomes", 8],
+      ],
+    ],
+  },
+  fleet: {
+    supplies: ["ore", "tools"],
+    tests: [
+      [
+        ["smiths", 1],
+        ["ports", 2],
+      ],
+      [
+        ["tools", 90],
+        ["voyages", 15],
+      ],
+      [
+        ["ports", 3],
+        ["allies", 1],
+      ],
+    ],
+  },
+  orchard: {
+    supplies: ["apples", "cider"],
+    tests: [
+      [
+        ["presses", 1],
+        ["friends", 1],
+      ],
+      [
+        ["feasts", 3],
+        ["friends", 2],
+      ],
+      [
+        ["friends", 4],
+        ["feasts", 6],
+      ],
+    ],
+  },
 };
-export function stagePlan(id: number, stage: number, charter: Expedition["charter"],regional=false): Stage {
+export function stagePlan(
+  id: number,
+  stage: number,
+  charter: Expedition["charter"],
+  regional = false,
+): Stage {
   const guild = Math.floor(id / 10),
     port = id % 10;
   const first = GUILDS[guild]!;
@@ -281,20 +341,22 @@ export function stagePlan(id: number, stage: number, charter: Expedition["charte
     [second, Math.ceil([6, 14, 30, 55, 85][stage]! * scale)],
   ];
   let goals = [guildGoals[guild]![stage]!, hostGoals[port]![stage]!];
-  const theme=regional && stage>=2 && commissionTheme(id);
-  if(theme){
-    const {supplies,tests}=commissions[theme];
-    goals=tests[stage-2]!.slice();
-    const [local,finished]=supplies;
+  const theme = regional && stage >= 2 && commissionTheme(id);
+  if (theme) {
+    const { supplies, tests } = commissions[theme];
+    goals = tests[stage - 2]!.slice();
+    const [local, finished] = supplies;
     // The sea charter accepts raw local goods. Workshops deliver refined products in smaller lots.
-    const preferred=charter==="sail"?local:finished;
-    const good=preferred===first?(preferred===local?finished:local):preferred;
-    cargo[1]=[good,Math.ceil(cargo[1]![1]*(good === finished ? .55 : 1))];
+    const preferred = charter === "sail" ? local : finished;
+    const good = preferred === first ? (preferred === local ? finished : local) : preferred;
+    cargo[1] = [good, Math.ceil(cargo[1]![1] * (good === finished ? 0.55 : 1))];
   }
   if (stage === 4) goals.push(["lighthouse", 1]);
   if (stage >= 2 && charter)
     goals.push(
-      charter === "sail" ? ["voyages", [0, 0, 4, 14, 30][stage]!] : ["delivery", [0, 0, 400, 1000, 2200][stage]!],
+      charter === "sail"
+        ? ["voyages", [0, 0, 4, 14, 30][stage]!]
+        : ["delivery", [0, 0, 400, 1000, 2200][stage]!],
     );
   const unique = new Map<Metric, number>();
   for (const [metric, n] of goals) unique.set(metric, Math.max(n, unique.get(metric) ?? 0));

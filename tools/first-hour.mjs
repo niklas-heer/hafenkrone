@@ -349,18 +349,25 @@ function specialize(p, kind) {
   }
   if (!g.ambitionReady || !g.neighbors)
     throw Error("This revision predates resident projects or ambitions. Use a standard profile.");
-  if(s.expedition && p.left && g.currentStage(s)){
-    p.expedition(kind==="trade"?"sail":"work",8);
-    const order=g.currentStage(s);
-    if(order && p.left){
-      const sites={foresters:"woodcutter",markets:"market",presses:"cider_press",looms:"weaver",smiths:"smithy",schools:"school"};
-      for(const [key,count] of order.goals){
-        if(p.left && sites[key] && p.count(sites[key])<count)p.build(sites[key]);
-        if(p.left && key==="orders" && s.trader.phase==="docked")p.deliver();
+  if (s.expedition && p.left && g.currentStage(s)) {
+    p.expedition(kind === "trade" ? "sail" : "work", 8);
+    const order = g.currentStage(s);
+    if (order && p.left) {
+      const sites = {
+        foresters: "woodcutter",
+        markets: "market",
+        presses: "cider_press",
+        looms: "weaver",
+        smiths: "smithy",
+        schools: "school",
+      };
+      for (const [key, count] of order.goals) {
+        if (p.left && sites[key] && p.count(sites[key]) < count) p.build(sites[key]);
+        if (p.left && key === "orders" && s.trader.phase === "docked") p.deliver();
       }
-      if(p.left && s.trader.phase==="docked"){
-        const offer=g.exhibitionOffers(s).find(o=>s.gold>=o.price+400);
-        if(offer)p.book(offer.id,g.purchaseForExhibition(s,offer.id));
+      if (p.left && s.trader.phase === "docked") {
+        const offer = g.exhibitionOffers(s).find((o) => s.gold >= o.price + 400);
+        if (offer) p.book(offer.id, g.purchaseForExhibition(s, offer.id));
       }
     }
   }
@@ -373,22 +380,27 @@ function specialize(p, kind) {
     if (g.replyToNeighbor(s, i, n.home, choice)) p.book("letter:" + i + ":" + choice, true);
   }
   if (!p.left) return;
-  if(g.bookStall && !s.story?.stall && p.count("market")){
-    const stall=kind==="trade"?"cloth":kind==="craft"?"bread":"harvest";
-    if(g.bookStall(s,stall))p.book("stall:"+stall,true);
+  if (g.bookStall && !s.story?.stall && p.count("market")) {
+    const stall = kind === "trade" ? "cloth" : kind === "craft" ? "bread" : "harvest";
+    if (g.bookStall(s, stall)) p.book("stall:" + stall, true);
   }
-  if(p.left && g.workPlan && s.story?.honors[kind]!==undefined){
-    const target=kind==="trade"?"quay":kind==="garden"?"garden":"academy";
-    const plan=g.workPlan(s,target);
-    if(plan && !plan.site && !p.count(g.VENUES[target]))p.build(g.VENUES[target]);
-    if(plan?.ready && s.gold>=plan.gold+750 && s.goods.wood>=plan.wood+8 && s.goods[plan.good]>=plan.goods+4)
-      p.book("commission:"+plan.id,!!g.commission(s,plan.id));
+  if (p.left && g.workPlan && s.story?.honors[kind] !== undefined) {
+    const target = kind === "trade" ? "quay" : kind === "garden" ? "garden" : "academy";
+    const plan = g.workPlan(s, target);
+    if (plan && !plan.site && !p.count(g.VENUES[target])) p.build(g.VENUES[target]);
+    if (
+      plan?.ready &&
+      s.gold >= plan.gold + 750 &&
+      s.goods.wood >= plan.wood + 8 &&
+      s.goods[plan.good] >= plan.goods + 4
+    )
+      p.book("commission:" + plan.id, !!g.commission(s, plan.id));
   }
   if (!p.left) return;
   p.restock({ wood: 18, tools: 8 });
   if (kind === "trade") {
-    if(!p.count("market"))p.build("market");
-    if(!p.left)return;
+    if (!p.count("market")) p.build("market");
+    if (!p.left) return;
     // Keep one route earning an alliance while another explores a third port.
     if (!s.shipping || s.shipping.ships.length < 2) manageShips(p);
     if (
@@ -401,7 +413,13 @@ function specialize(p, kind) {
     for (const [i, ship] of (s.shipping?.ships ?? []).entries()) {
       // Routes may be edited at sea. Waiting for the one-tick stop missed entire seasons.
       const port =
-        i === 2 ? "salzwiek" : i ? "birkenholm" : g.portOpen(s.shipping, "sonnenkap") ? "sonnenkap" : "salzwiek";
+        i === 2
+          ? "salzwiek"
+          : i
+            ? "birkenholm"
+            : g.portOpen(s.shipping, "sonnenkap")
+              ? "sonnenkap"
+              : "salzwiek";
       const good = i === 2 ? "grain" : i ? "tools" : "wood";
       const command = (id) => p.left > 0 && g.shippingAction(s, id) && p.book(id, true);
       if (ship.status === "docked" && ship.level < 3 && s.gold > 3000) command("upgrade:" + ship.id);

@@ -147,15 +147,17 @@ export function renderNeighbors(s: GameState, selected?: number, walking: number
  <aside><div class="folk-roster">${nav}</div><small>${P.letters(cast.filter((n) => n.opened !== undefined).length)} · ${cast.length < PROJECTS.length ? P.more : P.intro}</small></aside></div>`;
 }
 
-function memoryPage(n: Neighbor, index:number){
- const m=n.memories;
- if(!m)return "";
- const lines=[
- [m.upstairs,SQUARE.upstairs],
- [m.calling,SQUARE.calling[index]!],
- [m.market,SQUARE.friend(P.people[index^1]!.name.split(" ")[0]!)],
- [m.anniversary,SQUARE.year[index]!]
- ] as const;
- const notes=lines.filter(([tick])=>tick!==undefined).sort(([a],[b])=>b!-a!);
- return notes.length ? `<section class="family-notes"><strong>${SQUARE.memories}</strong>${notes.map(([tick,note])=>`<p><small>${islandDateTimeLabel(tick!)}</small><br>${note}</p>`).join("")}</section>`:"";
+function memoryPage(n: Neighbor, index: number) {
+  const m = n.memories;
+  if (!m) return "";
+  const lines = [
+    [m.upstairs, SQUARE.upstairs],
+    [m.calling, SQUARE.calling[index]!],
+    [m.market, SQUARE.friend(P.people[index ^ 1]!.name.split(" ")[0]!)],
+    [m.anniversary, SQUARE.year[index]!],
+  ] as const;
+  const notes = lines.filter(([tick]) => tick !== undefined).sort(([a], [b]) => b! - a!);
+  return notes.length
+    ? `<section class="family-notes"><strong>${SQUARE.memories}</strong>${notes.map(([tick, note]) => `<p><small>${islandDateTimeLabel(tick!)}</small><br>${note}</p>`).join("")}</section>`
+    : "";
 }

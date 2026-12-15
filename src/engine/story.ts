@@ -14,22 +14,22 @@ export const PROJECTS = [
   ["smithy", "fountain"],
 ] as const satisfies readonly (readonly [BuildingType, BuildingType])[];
 export type Project = (typeof PROJECTS)[number][number];
-export const STALLS = ["harvest","bread","cloth"] as const;
-export type Stall = typeof STALLS[number];
-export const MOMENTS = ["arrival","upstairs","market","calling","anniversary"] as const;
-export type Moment = typeof MOMENTS[number];
+export const STALLS = ["harvest", "bread", "cloth"] as const;
+export type Stall = (typeof STALLS)[number];
+export const MOMENTS = ["arrival", "upstairs", "market", "calling", "anniversary"] as const;
+export type Moment = (typeof MOMENTS)[number];
 export interface Neighbor {
-  memories?: Partial<Record<Moment,number>>;
+  memories?: Partial<Record<Moment, number>>;
   home: number | null;
   path?: 0 | 1;
   opened?: number;
 }
-export const WORKS = ["garden","quay","academy"] as const;
-export type Work = typeof WORKS[number];
+export const WORKS = ["garden", "quay", "academy"] as const;
+export type Work = (typeof WORKS)[number];
 export interface Story {
-  works?: Partial<Record<Work,number>>;
+  works?: Partial<Record<Work, number>>;
   stall?: Stall;
-  marketDay?: {tick:number; good:import("./types.ts").GoodType; income:number};
+  marketDay?: { tick: number; good: import("./types.ts").GoodType; income: number };
   firsts: Partial<Record<First, { tick: number; building: number }>>;
   honors: Partial<Record<Ambition, number>>;
   focus?: Ambition;
@@ -66,7 +66,8 @@ export function readNeighbors(raw: unknown, tick: number): Neighbor[] | undefine
 export function readStory(s: GameState) {
   const raw = s.story;
   const story: Story = { firsts: {}, honors: {} };
-  const valid = (t: unknown): t is number => typeof t === "number" && Number.isSafeInteger(t) && t >= 0 && t <= s.tick;
+  const valid = (t: unknown): t is number =>
+    typeof t === "number" && Number.isSafeInteger(t) && t >= 0 && t <= s.tick;
   // Preserve insertion order for byte-identical save/reload replays.
   for (const key of Object.keys(raw?.firsts ?? {}) as First[]) {
     if (!FIRSTS.includes(key)) continue;
@@ -81,18 +82,35 @@ export function readStory(s: GameState) {
       const t = raw?.honors?.[key];
       if (valid(t)) story.honors[key] = t;
     }
-    if (raw?.focus && AMBITIONS.includes(raw.focus) && story.honors[raw.focus] === undefined) story.focus = raw.focus;
+    if (raw?.focus && AMBITIONS.includes(raw.focus) && story.honors[raw.focus] === undefined)
+      story.focus = raw.focus;
   }
   const neighbors = readNeighbors(raw?.neighbors, s.tick);
   if (neighbors) story.neighbors = neighbors;
-  for(const key of WORKS){
-    const level=raw?.works?.[key];
-    if(level && Number.isInteger(level) && level>=1 && level<=3)(story.works??={})[key]=level;
+  for (const key of WORKS) {
+    const level = raw?.works?.[key];
+    if (level && Number.isInteger(level) && level >= 1 && level <= 3) (story.works ??= {})[key] = level;
   }
   if (raw?.stall && STALLS.includes(raw.stall)) story.stall = raw.stall;
   const sale = raw?.marketDay;
-  if (sale && valid(sale.tick) && ["apples","wool","cider","grain","bread","cloth"].includes(sale.good) &&
-    Number.isSafeInteger(sale.income) && sale.income >= 0 && sale.income <= 2000) story.marketDay = { tick:sale.tick, good:sale.good, income:sale.income };
-  if (story.works || story.stall || story.marketDay || neighbors || story.focus || Object.keys(story.honors).length || Object.keys(story.firsts).length) s.story = story;
+  if (
+    sale &&
+    valid(sale.tick) &&
+    ["apples", "wool", "cider", "grain", "bread", "cloth"].includes(sale.good) &&
+    Number.isSafeInteger(sale.income) &&
+    sale.income >= 0 &&
+    sale.income <= 2000
+  )
+    story.marketDay = { tick: sale.tick, good: sale.good, income: sale.income };
+  if (
+    story.works ||
+    story.stall ||
+    story.marketDay ||
+    neighbors ||
+    story.focus ||
+    Object.keys(story.honors).length ||
+    Object.keys(story.firsts).length
+  )
+    s.story = story;
   else delete s.story;
 }
