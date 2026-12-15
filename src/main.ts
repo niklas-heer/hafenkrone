@@ -92,8 +92,9 @@ const invalidateScene = () => { sceneDirty = true; };
 canvas.addEventListener("webglcontextrestored", invalidateScene);
 window.addEventListener("pageshow", invalidateScene);
 
-const { user, offline } = await resumeUser();
-let profile = user ? await Profile.open(user, offline) : new Profile(null, guestArchive());
+const lab = import.meta.env.DEV && import.meta.env.MODE === "lab" ? await import("./dev/lab.ts") : null;
+const { user, offline } = lab ? { user: null, offline: false } : await resumeUser();
+let profile: Profile = lab ? lab.createProfile() : user ? await Profile.open(user, offline) : new Profile(null, guestArchive());
 let state = activeTown(profile.archive);
 let seenFirsts = new Set(Object.keys(state.story?.firsts ?? {}));
 sampleStock(state);
@@ -529,7 +530,7 @@ function startNewState(next: GameState, message: string): void {
 }
 
 async function handleAccount(command: AccountAction, name: string) {
-  if (accountBusy) return;
+  if (lab || accountBusy) return;
   if (command === "register" && !parseName(name)) {
     showToast(ACCOUNT.nameRequired, "error");
     return;
@@ -588,6 +589,7 @@ async function handleAccount(command: AccountAction, name: string) {
 // --- HUD ------------------------------------------------------------------------------
 
 function tutorialKey() {
+  if (lab) return "hafenkrone.lab.tutorial";
   return `hafenkrone.intro.${profile.user?.id ?? "guest"}`;
 }
 
@@ -1632,11 +1634,30 @@ window.addEventListener("pagehide", () => persist());
 handleResize();
 refreshHud(true);
 
-// Camera hook for automated visual verification and debugging.
-(window as unknown as { __setCamera?: (patch: Partial<Camera3D>) => void }).__setCamera = (patch) => {
-  Object.assign(goalCam, patch);
-  Object.assign(camera, patch);
-};
+const probe = lab?.attach({
+  renderer, camera, goalCam, hud, openModal, setSpeed, invalidateScene,
+  state: () => state, archive: () => profile.archive, tutorial: () => tutorial,
+  selected: () => selectedBuildingId,
+  focus(id) {
+    selectTool(null);
+    selectedBuildingId = id;
+    refreshHud(true);
+  },
+  load(archive, meta) {
+    visit = null;
+    profile.archive = archive;
+    startNewState(activeTown(archive), "");
+    setTutorial(meta.tutorial);
+    selectedBuildingId = meta.selected ?? null;
+    toast = null;
+    refreshHud(true);
+  },
+  stepped() {
+    simAccumulator = 0;
+    checkAwards();
+    refreshHud(true);
+  },
+});
 
 let lastFrameMs = performance.now();
 let lastIslandMs = -1;
@@ -1659,9 +1680,10 @@ function loop(nowMs: number): void {
   camera.pitchOffset += (goalCam.pitchOffset - camera.pitchOffset) * lerp;
 
   // A dialog stops the island without changing the player's chosen speed.
-  const speed = activeModal || accountBusy || document.hidden ? 0 : state.speed;
+  const speed = activeModal || accountBusy || probe?.hold || document.hidden ? 0 : state.speed;
   const { steps, remainderMs, islandMs } = advanceIslandClock(state.tick, simAccumulator, dt, speed);
   simAccumulator = remainderMs;
+  probe?.begin(steps);
   for (let i = 0; i < steps; i++) {
     const { year, phase: previousPhase } = islandTime(state.tick);
     stepSimulation(state);
@@ -1676,6 +1698,7 @@ function loop(nowMs: number): void {
     autosaveCounter += 1;
   }
 
+  probe?.simulated();
   processNewNotices();
   celebrateFirsts(islandMs / 1000);
   if (!atTitle && activeModal !== "audio" && !accountBusy) sound.updateNarration(nowMs);
@@ -1697,8 +1720,9 @@ function loop(nowMs: number): void {
     renderer.render(
       state, camera,
       { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites, roadKind, movingHouseId, facing, following: visit?.subject },
-      islandMs, hud.daylightOnly ? 11 : hour, hour,
+      islandMs, probe?.lightHour ?? (hud.daylightOnly ? 11 : hour), hour,
     );
+    probe?.drawn();
     Object.assign(drawnCamera, camera);
     lastIslandMs = islandMs;
     lastDaylight = hud.daylightOnly;
@@ -1707,6 +1731,7 @@ function loop(nowMs: number): void {
 
   refreshHud();
   hud.syncTraderPulse(islandMs);
+  probe?.frame(nowMs);
   requestAnimationFrame(loop);
 }
 

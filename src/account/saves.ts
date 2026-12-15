@@ -38,7 +38,7 @@ export class SaveError extends Error {
   }
 }
 
-const DATABASE = "hafenkrone.saves";
+const DATABASE = import.meta.env?.DEV && import.meta.env.MODE === "lab" ? "hafenkrone.lab.saves" : "hafenkrone.saves";
 // Listing must not read whole archives, so descriptions live in their own store.
 // Both stores use the key [owner, id].
 const ENTRIES = "entries";
