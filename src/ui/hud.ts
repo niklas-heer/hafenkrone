@@ -62,6 +62,9 @@ export interface HudCallbacks {
   onSetSpeed: (speed: 0 | 1 | 2 | 3) => void;
   onMixer: (action: MixerAction) => void;
   onMapToggle: () => void;
+  onLetter: (index:number,home:number,path:0|1|"open")=>void;
+  onGardenPlan: (home:number,tool:import("../engine/gardens.ts").GardenType)=>void;
+  onWalkWith: (home:number)=>void;
   onDream: (kind: Ambition, fund: boolean) => void;
   onTitle: (action: string, slot?: string, name?: string, guide?: boolean) => void;
   onSuggest: () => void;
@@ -120,6 +123,7 @@ export interface HudViewState {
   movingHouseId: number | null;
   facing?: Facing;
   point: ViewPoint;
+  walking?: number[];
   visit?: VisitView;
   activeModal: ModalKind;
   toast: { text: string; tone: ToastTone; medal?: string } | null;
@@ -182,6 +186,7 @@ export class HudController {
   private expandedDuringPlacement = false;
   private atlasTab: "maps" | "medals" = "maps";
   private confirmation: Confirmation | null = null;
+  private person?: number;
   private dream?: Ambition;
   private flowGood: GoodType = "wood";
   private bookTab: BookTab = "goals";
@@ -378,6 +383,7 @@ export class HudController {
       view.selectedBuildingId !== null ? state.buildings.find((b) => b.id === view.selectedBuildingId) : undefined;
     if (dialogChanged || this.bookTab !== "goals") this.dream = undefined;
     const ui: ModalUiState = {
+      person:this.person, walking:view.walking,
       dream: this.dream,
       council:this.council,point:view.point,streets:this.streets,
       campaign: { gift:this.gift, id: this.mission, browse: this.browse, confirm: this.confirmMission, saved, seals: view.seals ?? [] },
@@ -702,15 +708,34 @@ export class HudController {
       }
       case "open-modal": {
         const m = d.modal;
+        if (m === "neighbors") this.person = d.person === undefined ? undefined : Number(d.person);
         if (m === "economy" && d.good && this.lastView && Object.hasOwn(this.lastView.state.goods, d.good)) this.flowGood = d.good as GoodType;
         if (m === "atlas") this.atlasTab = d.tab === "medals" ? "medals" : "maps";
         if (d.tab === "goals" || d.tab === "treasury" || d.tab === "chronicle") this.bookTab = d.tab;
         else if (m === "harbor") this.bookTab = "goals";
         this.cb.onOpenModal(
-          m === "celebration" || m === "council" || m === "chart" || m === "campaign" || m === "shipping" || m === "audio" || m === "calendar" || m === "frontier" || m === "discoveries" || m === "economy" || m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account"
+          m === "neighbors" || m === "celebration" || m === "council" || m === "chart" || m === "campaign" || m === "shipping" || m === "audio" || m === "calendar" || m === "frontier" || m === "discoveries" || m === "economy" || m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account"
             ? m
             : null,
         );
+        return;
+      }
+      case "folk-garden":
+        if (d.tool==="rose_garden"||d.tool==="linden"||d.tool==="fountain")this.cb.onGardenPlan(Number(d.home),d.tool);
+        return;
+      case "folk-walk":
+        if (this.lastModal === "neighbors") this.cb.onWalkWith(Number(d.home));
+        return;
+      case "folk-page":
+      case "folk-reply": {
+        if (this.lastModal !== "neighbors") return;
+        this.person = Number(d.id);
+        if(d.action==="folk-page") this.repaint();
+        else if(d.choice==="0" || d.choice==="1" || d.choice==="open")
+          this.cb.onLetter(this.person,Number(d.home),d.choice==="open"?"open":d.choice==="0"?0:1);
+        const page=this.root.querySelector<HTMLElement>(".folk-page");
+        page?.closest(".modal-body")?.scrollTo(0,0);
+        page?.focus({preventScroll:true});
         return;
       }
       case "dream": {

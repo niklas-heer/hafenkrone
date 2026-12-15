@@ -1,4 +1,6 @@
+import { OUTFITS } from "./neighborLooks.ts";
 import { BUILDING_DEFS } from "../engine/buildings.ts";
+import { neighbors, PROJECTS, type Neighbor } from "../engine/neighbors.ts";
 import { houseFacing } from "../engine/housing.ts";
 import { buildingById, buildingCenter, isLandTile, roadKindOf } from "../engine/pathfinding.ts";
 import type { Building, BuildingType, Cart, CitizenTier, Facing, GameState, GridPos } from "../engine/types.ts";
@@ -50,6 +52,8 @@ export interface ResidentAgent {
   seed: number;
   active: boolean;
   homeHouseId: number;
+  /** Album index, only one walker per household plays the named role. */
+  neighbor?: number;
   homeTier: CitizenTier;
   appearance: ResidentAppearance;
   activity: ResidentActivity;
@@ -955,6 +959,31 @@ export function computeResidentPose(agent: ResidentAgent, out: ResidentPose): Re
  */
 export class ResidentSimulation {
   readonly agents: ResidentAgent[] = [];
+  private households: Neighbor[] = [];
+  private letters?: Neighbor[];
+
+  private dressResident(agent:ResidentAgent) {
+    const index=agent.neighbor;
+    if(index===undefined) return;
+    const appearance=generateResidentAppearance(1492+index*73,agent.homeTier);
+    const [coat,hat,hair,skin,style,torso] = OUTFITS[index]!;
+    Object.assign(appearance,{garmentColor:coat,hatColor:hat,hairColor:hair,skinColor:skin,hatStyle:style,torsoStyle:torso,hairStyle:index%2===0?1:0});
+    agent.appearance=appearance;
+  }
+
+  private bindHouseholds() {
+    let used=0;
+    for(const a of this.agents) {
+      if(!a.active) continue;
+      const i=this.households.findIndex(n=>n.home===a.homeHouseId);
+      const role=i>=0 && !(used & (1<<i)) ? i : undefined;
+      if(role!==undefined) used|=1<<role;
+      if(a.neighbor===role) continue;
+      a.neighbor=role;
+      if(role===undefined) a.appearance=generateResidentAppearance(a.seed,a.homeTier);
+      else this.dressResident(a);
+    }
+  }
   nav: TownNavGrid | null = null;
 
   private readonly astar = new GridAStar();
@@ -1105,6 +1134,11 @@ export class ResidentSimulation {
     }
 
     const nav = this.nav!;
+    const changedLetters=this.letters!==state.story?.neighbors;
+    if(navChanged || changedLetters){
+      this.letters=state.story?.neighbors;
+      this.households=neighbors(state);
+    }
     const wasCelebrating = this.festivalActiveNow;
     this.syncFestivalState(state, safeTime, worldReset);
     // Repainting a paused dusk must not dispatch another group home on every frame.
@@ -1114,6 +1148,7 @@ export class ResidentSimulation {
     if (worldReset) {
       this.syncCartTrackers(state, nav, safeTime, 0, false, true);
       this.resetAllAgents(state, nav, normHour);
+      this.bindHouseholds();
       this.lastTimeSec = safeTime;
       this.lastHour = normHour;
       return;
@@ -1135,6 +1170,7 @@ export class ResidentSimulation {
       this.syncPopulationBounds(state, nav, normHour, hourJump > 0.65);
     }
 
+    if(navChanged || changedLetters || hourJump>0.65 || state.tick!==prevTick) this.bindHouseholds();
     if (rawDt <= 0) return;
 
     // Step in bounded increments so smooth turning, cart avoidance, and corner checks never overshoot
@@ -1208,6 +1244,7 @@ export class ResidentSimulation {
       a.destFaceZ = 0;
       a.prop = "none";
       a.homeHouseId = -1;
+      a.neighbor = undefined;
       a.homeTier = 1;
       a.x = 0;
       a.z = 0;
@@ -1281,6 +1318,8 @@ export class ResidentSimulation {
     agent.homeHouseId = house.id;
     agent.homeTier = house.tier;
     agent.appearance = generateResidentAppearance(seed, house.tier);
+    if(agent.neighbor!==undefined && this.households[agent.neighbor]?.home!==house.id) agent.neighbor=undefined;
+    this.dressResident(agent);
     agent.baseSpeed = 0.72 + nextRand(agent) * 0.24; // 0.72..0.96 tiles/sec
     agent.laneBias = 0.14 + nextRand(agent) * 0.09;
     agent.gaitPhase = nextRand(agent) * Math.PI * 2;
@@ -1362,6 +1401,7 @@ export class ResidentSimulation {
         // House upgraded! Update citizen attire smoothly
         agent.homeTier = home.tier;
         agent.appearance = generateResidentAppearance(agent.seed, home.tier);
+        this.dressResident(agent);
       }
 
       if (agent.activity === "indoors") continue;
@@ -1447,6 +1487,12 @@ export class ResidentSimulation {
       // Then activate fresh slots bound to occupied houses
       if (needed > 0) {
         const houses = this.pickHousesForCount(state.seed + nav.version * 13, nav, desired);
+        // Give a newly occupied house a walker before duplicating another family.
+        for (const n of this.households) {
+          if (!n.home || this.agents.some(a => a.active && a.homeHouseId===n.home)) continue;
+          const house=nav.buildingsById.get(n.home);
+          if(house && !houses.slice(0,needed).includes(house)) houses.unshift(house);
+        }
         let houseIdx = 0;
         for (let i = 0; i < this.agents.length && needed > 0; i++) {
           const a = this.agents[i]!;
@@ -1548,6 +1594,30 @@ export class ResidentSimulation {
     const awayFromHome = agent.destBuildingId !== null && agent.destBuildingId !== home?.id;
     if (awayFromHome && home && (agent.errandLegs >= 2 || nextRand(agent) < 0.56)) {
       return { target: home, category: "home" };
+    }
+
+    // When both letters have been read, the two neighbors visit each other.
+    const friend=agent.neighbor===undefined?undefined:this.households[agent.neighbor^1];
+    if(!awayFromHome && friend?.home && friend.opened!==undefined && agent.neighbor!==undefined &&
+       this.households[agent.neighbor]?.opened!==undefined && hour>=7 && hour<20 && nextRand(agent)<.32){
+      const target=nav.buildingsById.get(friend.home);
+      if(target)return {target,category:"social"};
+    }
+
+    // A personal project gives some daytime errands a specific destination.
+    // Use the ordinary path search, including its blocked-route fallback.
+    const index=agent.neighbor;
+    const path=index===undefined?undefined:this.households[index]?.path;
+    if(index!==undefined && path!==undefined && !awayFromHome && hour>=7 && hour<18 && nextRand(agent)<0.55){
+      const type=PROJECTS[index]![path];
+      let target:BuildingEntryInfo|null=null;
+      let distance=Infinity;
+      for(const b of nav.buildingsById.values()){
+        if(b.type!==type || !b.access.length || b.id===agent.destBuildingId)continue;
+        const d=Math.hypot(b.centerX-agent.x,b.centerZ-agent.z);
+        if(d<distance){target=b;distance=d;}
+      }
+      if(target) return {target,category:MARKET_TYPES.has(type)?"market":JOB_TYPES.has(type)?"job":"civic"};
     }
 
     // Choose category based on island hour

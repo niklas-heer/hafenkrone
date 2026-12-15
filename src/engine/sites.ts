@@ -65,10 +65,11 @@ function haulDistances(s: GameState, hubs: Building[], avoid?: GridPos, size = 0
 const cache = new WeakMap<GameState, Survey>();
 
 /** One rating per possible footprint anchor. Money never changes the map. */
-export function surveySites(s: GameState, type: BuildingType, movingId?: number | null): Survey {
+export function surveySites(s: GameState, type: BuildingType, movingId?: number | null, gardenHome?: number): Survey {
   const key = [
     type,
     movingId,
+    gardenHome,
     type === "house" && !!s.stats.festivals,
     s.discoveries?.join(),
     ...s.buildings.map((b) => `${b.id}:${b.x},${b.y}:${Number(working(b))}${b.roadKind === "stone" ? "s" : ""}`),
@@ -161,6 +162,7 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
     } else if (planGarden) {
       // Parks only reach a few homes, so rate the boost itself, not a share of the town.
       const impact = planGarden(tile);
+      if (gardenHome !== undefined && !impact.ids.includes(gardenHome)) continue;
       reason = "service";
       value = impact.improved;
       gain = gardenGain(impact);

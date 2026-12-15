@@ -83,6 +83,14 @@ Tippe neben dem Seeatlas auf **Wissen**. Die erste Erkenntnis bekommst du mit de
 - **Hafenwege** bringen mehr Platz im Lager, schnellere Karren und ein größeres Baugebiet.
 - **Gewerbe** steigert den Holzertrag, das Tempo der Werkstätten und die Steuereinnahmen.
 
+## Aus der Nachbarschaft
+
+Tippe auf die **Einwohnerzahl** oder besuche ein bewohntes Haus. In den ersten sechs Häusern lernst du Jette, Pelle, Alva, Sönke, Runa und Bent kennen. Wenn jemand draußen unterwegs ist, kannst du über **Mitgehen** einen Spaziergang starten. Das Porträt unten führt dich zurück zur Geschichte.
+
+Jette hat einen Brief ohne Hausnummer. Rätst du ihr zu Rosen oder zu einer Bank unter der Dorflinde? **Am Haus planen** schlägt einen Platz vor, der bis zu ihrem Haus reicht. Erst wenn du den Bau bestätigst, gibst du dafür etwas aus. Ein kleiner Umschlag an der Einwohnerzahl zeigt dir, wann Post da ist.
+
+Bis du den Brief öffnest, kannst du deine Antwort ändern. Die Briefe und ihre Andenken bleiben auch nach einem Umzug erhalten. Schau noch einmal bei Jette vorbei, wenn du Pelles Brief gelesen hast.
+
 ## Hafenrat und Inselkarte
 
 Im **Hafenrat** lernst du die Gärtnerin, den Zimmermann und die Schifferin kennen. Die erste Wahl hast du gleich zu Beginn. Mit dem Kräuterbeet steigt die Zufriedenheit in jedem Haus um drei Punkte. Für sechs Holz kannst du stattdessen Bienenkörbe aufstellen. Damit erntest du später mehr Äpfel und Korn.

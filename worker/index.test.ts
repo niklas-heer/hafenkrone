@@ -265,6 +265,8 @@ describe("accounts worker", () => {
     expect((await save(12, 7)).status).toBe(200);
     expect((await save(13, 8)).status).toBe(200);
     expect((await save(14, 7)).status).toBe(409);
+    expect((await save(14, 9)).status).toBe(200);
+    expect((await save(15, 8)).status).toBe(409);
   });
 
   it("stores the archive with optimistic concurrency", async () => {

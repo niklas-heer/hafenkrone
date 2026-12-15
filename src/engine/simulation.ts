@@ -1,5 +1,6 @@
 import { bonuses } from "./neighborhood.ts";
 import { contribute, expeditionYield, loadExpedition, routeDividend, sailingGifts } from "./campaign.ts";
+import { settleNeighbors, residentHome } from "./neighbors.ts";
 import { remember } from "./story.ts";
 import { recordFlow, sampleStock } from "./flows.ts";
 import { shippingSummary, updateShipping } from "./shipping.ts";
@@ -1066,6 +1067,7 @@ function updateCarts(state: GameState): void {
 
 function updateHousesAndConsumption(state: GameState): void {
   const houses = state.buildings.filter((b) => b.type === "house" && b.buildProgress >= 100);
+  settleNeighbors(state, houses.filter(residentHome));
   if (houses.length === 0) return;
   if (!state.stats.peakPopulation && !state.story?.firsts.family) {
     // A house opens with two residents, including when a cart finishes construction.

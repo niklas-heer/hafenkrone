@@ -1,5 +1,6 @@
 /** Building inspector: status, house upgrade checklist, production bottlenecks and actions. */
 import { GARDENS, gardenImpact, gardenCoverage, isGarden } from "../engine/gardens.ts";
+import { householdLink } from "./neighbors.ts";
 import { GARDEN } from "../i18n/gardens.ts";
 import { buildingAccess } from "../engine/connections.ts";
 import { PLAN } from "../i18n/planning.ts";
@@ -78,6 +79,7 @@ function houseBody(state: GameState, b: Building): string {
       ${stat(DE.inspector.residents, `${b.residents} / ${cfg.maxResidents}`)}
       ${stat(DE.inspector.satisfaction, `${Math.round(b.satisfaction)} %${b.sick ? ` · ${DE.inspector.sick}` : ""}`)}
     </div>
+    ${householdLink(state,b)}
     <div class="section-label">${DE.inspector.coverage}</div>
     <div class="cov-row">${coverage}</div>${offer}`;
 

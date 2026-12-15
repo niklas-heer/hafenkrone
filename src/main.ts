@@ -3,6 +3,9 @@ import { FIRSTS } from "./engine/story.ts";
 import { endow, followAmbition, honorSite } from "./engine/ambitions.ts";
 import { MEMORY, TITLES } from "./i18n/story.ts";
 import "./styles/story.css";
+import "./styles/neighbors.css";
+import { PEOPLE } from "./i18n/neighbors.ts";
+import { replyToNeighbor } from "./engine/neighbors.ts";
 import { kontorBeaconOffset } from "./render/coastLayout.ts";
 import { TownVisit } from "./render/townVisit.ts";
 import { councilQuay } from "./render/councilQuay.ts";
@@ -718,10 +721,17 @@ async function handleTitle(action: string, slot?: string, name?: string, guide =
   }
 }
 
-function suggestSite() {
+function suggestSite(gardenHome?:number) {
   if (!selectedTool || selectedTool === "demolish" || selectedTool === "road") return;
-  const site = surveySites(state, selectedTool, movingHouseId).best;
-  if (!site) return;
+  const site = surveySites(state, selectedTool, movingHouseId,gardenHome).best;
+  if (!site) {
+    const home = gardenHome === undefined ? undefined : findBuilding(gardenHome);
+    if(home) {
+      returnToBuilding(home);
+      showToast(PEOPLE.noPlot,"info");
+    }
+    return;
+  }
   previewPos = { x: site.x, y: site.y };
   const off = (BUILDING_DEFS[selectedTool].footprint - 1) / 2;
   // Pull back from street level so neighbouring roofs don't obscure the suggested site.
@@ -736,17 +746,40 @@ function suggestSite() {
   }
 }
 
-function startVisit(mode: ConstructorParameters<typeof TownVisit>[0]) {
+function startVisit(mode: ConstructorParameters<typeof TownVisit>[0], slot?:number) {
   selectTool(null);
   if (state.speed === 0) setSpeed(1);
   else sound.playTap();
-  visit = new TownVisit(mode, state, goalCam, matchMedia("(prefers-reduced-motion: reduce)").matches);
+  visit = new TownVisit(mode, state, goalCam, matchMedia("(prefers-reduced-motion: reduce)").matches,slot);
   visit.update(state, renderer, goalCam, (state.tick * TICK_MS + simAccumulator) / 1000);
   openModal(null);
 }
 
 const hud = new HudController(hudRoot, {
   onAccount: handleAccount,
+  onLetter(index,home,choice){
+    if(activeModal!=="neighbors" || !replyToNeighbor(state,index,home,choice)) return;
+    if(choice==="open") {
+      const house=findBuilding(home)!;
+      const center=buildingCenterOf(house);
+      renderer.honors.celebrate("family",center.x,center.y,(state.tick*TICK_MS+simAccumulator)/1000);
+      sound.playUpgrade();
+    } else sound.playTap();
+    persist();
+    refreshHud(true);
+  },
+  onGardenPlan(home,tool){
+    if(activeModal!=="neighbors" || !isGarden(tool))return;
+    activeModal=null;
+    selectTool(tool);
+    guidedPlot=true;
+    suggestSite(home);
+  },
+  onWalkWith(home) {
+    if(activeModal!=="neighbors")return;
+    const walker=renderer.pedestrians.find(p=>p.active && p.activity!=="indoors" && p.neighbor!==undefined && p.homeHouseId===home);
+    if(walker)startVisit("walk",walker.slot);
+  },
   onCouncil(thread, option) {
     if (activeModal !== "council") return;
     if (option !== null) {
@@ -930,6 +963,7 @@ const hud = new HudController(hudRoot, {
     return sound.mix;
   },
   onOpenModal(modal) {
+    if (modal==="neighbors" && visit)leaveVisit(false);
     if (modal === "audio") sound.unlock();
     sound.playTap();
     if (!modal) closeScreen();
@@ -1075,6 +1109,7 @@ function refreshHud(force = false): void {
       progress: profile.archive.progress,
       point: { x:camera.targetX,y:camera.targetZ,yaw:camera.yaw,distance:camera.distance,
         pedestrians:activeModal==="chart" && renderer.pedestrians.some(p=>p.active&&p.activity!=="indoors") },
+      walking: activeModal==="neighbors" ? renderer.pedestrians.filter(p=>p.active && p.activity!=="indoors" && p.neighbor!==undefined).map(p=>p.homeHouseId) : undefined,
       visit: visit?.getView(state.speed===0),
       seals: profile.archive.seals,
       visited: profile.archive.towns.map((s) => s.seed),
@@ -1522,7 +1557,7 @@ function celebrateFirsts(timeSec:number) {
     latest = key;
   }
   if (!latest) return;
-  if (toast?.tone !== "error") showToast(MEMORY[latest],"success",3600);
+  if (toast?.tone !== "error") showToast(latest==="family"?PEOPLE.welcome:MEMORY[latest],"success",latest==="family"?5200:3600);
   if (latest === "sailing") sound.playSail();
   else if (latest === "family") sound.playSelect("house");
   else if (latest === "chain" || latest === "light") sound.playUpgrade();

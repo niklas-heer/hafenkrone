@@ -1,5 +1,7 @@
 import type { GameState } from "../engine/types.ts";
 import { buildingCenter, buildingById, getTile } from "../engine/pathfinding.ts";
+import { PROJECTS } from "../engine/neighbors.ts";
+import { PEOPLE } from "../i18n/neighbors.ts";
 import { VIEW } from "../i18n/islandView.ts";
 import { DE } from "../i18n/de.ts";
 import type { Visit, VisitView } from "../ui/islandView.ts";
@@ -49,6 +51,8 @@ export class TownVisit {
   private stops: Scene[];
   private id = -1;
   private title = "";
+  private person?: number;
+  private aside?: string;
   private start = -1;
   private selected = false;
   private yaw = 0;
@@ -64,13 +68,15 @@ export class TownVisit {
     s: GameState,
     origin: Camera3D,
     reduced = false,
+    preferredSlot?: number,
   ) {
+    if (preferredSlot !== undefined && mode === "walk") this.id = preferredSlot - 1;
     this.origin = { ...origin };
     this.stops = viewpoints(s);
     this.reduced = reduced;
   }
   getView(paused: boolean): VisitView {
-    return { mode: this.mode, title: this.title, paused };
+    return { mode: this.mode, title: this.title, paused, person: this.person, aside: this.aside };
   }
   next() {
     this.selected = false;
@@ -118,6 +124,8 @@ export class TownVisit {
       if (!this.selected || !ids.includes(this.id)) {
         const id = ids.find((i) => i > this.id) ?? ids[0];
         if (id === undefined) {
+          this.person = undefined;
+          this.aside = undefined;
           this.title = people ? VIEW.walkEnd : VIEW.unload;
           if (!this.selected) {
             this.mode = "orbit";
@@ -144,6 +152,33 @@ export class TownVisit {
             : person.activity === "dwelling"
               ? VIEW.viewing
               : VIEW.stroll[person.destCategory];
+      this.person = person.neighbor;
+      const resident = this.person === undefined ? undefined : PEOPLE.people[this.person];
+      const goal = person.destBuildingId === null ? null : buildingById(s, person.destBuildingId);
+      if (goal && person.gesture !== "chat" && person.destCategory !== "home" && person.activity !== "celebrating") {
+        const name = DE.buildings[goal.type].name;
+        this.title = person.activity === "dwelling" ? PEOPLE.at(name) : PEOPLE.onWay(name);
+      }
+      this.aside = undefined;
+      if (person.homeHouseId > 0) {
+        const seed = (s.seed + person.homeHouseId * 7 + person.slot * 13) >>> 0;
+        const name = resident?.name.split(" ")[0] ?? PEOPLE.kin[seed % PEOPLE.kin.length]!;
+        this.title = PEOPLE.say(name, this.title);
+        if (resident && this.person !== undefined) {
+          const index = this.person;
+          const note = s.story?.neighbors?.[index];
+          const friend = s.story?.neighbors?.[index ^ 1];
+          const lines = PEOPLE.greetings[index]!;
+          const place = note?.path === undefined ? undefined : PROJECTS[index]![note.path];
+          if (goal && friend?.home === goal.id && person.destCategory === "social") {
+            this.title = PEOPLE.say(name, PEOPLE.visiting(PEOPLE.people[index ^ 1]!.name.split(" ")[0]!));
+            this.aside = resident.sequel;
+          } else if (person.activity === "celebrating") this.aside = PEOPLE.fest[index];
+          else if (person.prop === "lantern") this.aside = PEOPLE.lantern[index];
+          else if (goal && goal.type === place && note?.path !== undefined) this.aside = lines[1 + note.path];
+          else this.aside = person.destCategory === "home" ? lines[0] : resident.aside;
+        }
+      }
     } else {
       const cart = s.carts.find((c) => c.id === this.id);
       if (!cart) return;

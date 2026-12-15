@@ -3,6 +3,8 @@ import { drawStreets, isAddress, streetBounds, streetGuide } from "./streetChart
 import { traceContours } from "./atlasChart.ts";
 import { BUILDING_DEFS } from "../engine/buildings.ts";
 import { DE } from "../i18n/de.ts";
+import { portrait } from "./neighbors.ts";
+import { PEOPLE } from "../i18n/neighbors.ts";
 import { VIEW } from "../i18n/islandView.ts";
 import { icon } from "./icons.ts";
 import { buildingCenterOf, productionStatus, statusTone } from "./advice.ts";
@@ -11,6 +13,8 @@ import { productionStatusText } from "./format.ts";
 export type Visit = "walk" | "cart" | "orbit" | "bay";
 export interface VisitView {
   title: string;
+  person?: number;
+  aside?: string;
   mode: Visit;
   paused: boolean;
 }
@@ -305,5 +309,6 @@ export function paintChart(
 export function renderVisit(v: VisitView) {
   const btn = (id: string, label: string, art: Parameters<typeof icon>[0]) =>
     `<button data-action="visit-control" data-id="${id}" aria-label="${label}" title="${label}">${icon(art)}<span>${label}</span></button>`;
-  return `<div class="bar visit-strip"><b>${v.title}</b>${btn("pause", v.paused ? VIEW.resume : VIEW.paused, v.paused ? "play" : "pause")}${btn("next", v.mode === "bay" ? VIEW.angle : VIEW.next, "skip")}${btn("stay", VIEW.stay, "pin")}${btn("exit", VIEW.exit, "close")}</div>`;
+  const who=v.person===undefined?`<b>${v.title}</b>`:`<button class="folk-visit" data-action="open-modal" data-modal="neighbors" data-person="${v.person}" title="${PEOPLE.title}">${portrait(v.person)}<span>${v.title}<small>„${v.aside}“</small></span>${icon("book")}</button>`;
+  return `<div class="bar visit-strip">${who}${btn("pause", v.paused ? VIEW.resume : VIEW.paused, v.paused ? "play" : "pause")}${btn("next", v.mode === "bay" ? VIEW.angle : VIEW.next, "skip")}${btn("stay", VIEW.stay, "pin")}${btn("exit", VIEW.exit, "close")}</div>`;
 }

@@ -1,8 +1,8 @@
 /** 1.65 MiB of UTF-8 archive text; D1 caps a single value at 2 MB. */
 export const MAX_ARCHIVE_BYTES = Math.floor(1.65 * 1024 * 1024);
 
-// Older clients drop the island chronicle, tracked ambition and endowed honors.
-export const ARCHIVE_VERSION = 8;
+// Older clients cannot retain residents’ homes and letters.
+export const ARCHIVE_VERSION = 9;
 export function isArchiveVersion(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= ARCHIVE_VERSION;
 }

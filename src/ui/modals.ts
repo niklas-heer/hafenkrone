@@ -20,6 +20,8 @@ import { AUDIO } from "../i18n/audio.ts";
 import { orderReserve } from "../engine/harbor.ts";
 import type { Ambition } from "../engine/story.ts";
 import { STORY } from "../i18n/story.ts";
+import { PEOPLE } from "../i18n/neighbors.ts";
+import { renderNeighbors } from "./neighbors.ts";
 import { lessons, renderDreams, renderMemories } from "./story.ts";
 import { renderEconomy } from "./economy.ts";
 import { coinIcon, escapeHtml, goodIcon, meter, noticeIconName, rewardChips } from "./format.ts";
@@ -30,7 +32,7 @@ import type { FrontierSettings } from "../engine/frontiers.ts";
 import { FRONTIER_DE } from "../i18n/frontier.ts";
 
 import { START } from "../i18n/start.ts";
-export type ModalKind = "title" | "newgame" | "saves" | "chart" | "council" | "shipping" | "campaign" | "audio" | "calendar" | "frontier" | "discoveries" | "trader" | "menu" | "harbor" | "economy" | "celebration" | "atlas" | "account" | null;
+export type ModalKind = "neighbors" | "title" | "newgame" | "saves" | "chart" | "council" | "shipping" | "campaign" | "audio" | "calendar" | "frontier" | "discoveries" | "trader" | "menu" | "harbor" | "economy" | "celebration" | "atlas" | "account" | null;
 export type BookTab = "goals" | "treasury" | "chronicle";
 
 export interface ModalUiState {
@@ -39,6 +41,8 @@ export interface ModalUiState {
   streets?: boolean;
   campaign?: CampaignView;
   freeSeed?: number;
+  person?: number;
+  walking?: number[];
   dream?: Ambition;
   flowGood?: import("../engine/types.ts").GoodType;
   bookTab: BookTab;
@@ -244,6 +248,7 @@ function renderChronicleTab(state: GameState, econ: Economy): string {
     })
     .join("");
   return `
+    <button class="btn btn-ghost" data-action="open-modal" data-modal="neighbors">${icon("people")}${PEOPLE.album}</button>
     ${renderMemories(state)}
     <h3 class="section-title">${DE.book.stats}</h3>
     ${statGrid(state, econ)}
@@ -335,6 +340,8 @@ function renderCelebration(state: GameState, econ: Economy): string {
 
 export function renderModal(state: GameState, econ: Economy, modal: Exclude<ModalKind, null | "newgame" | "saves" | "title" | "atlas" | "account" | "frontier" | "discoveries">, ui: ModalUiState): string {
   switch (modal) {
+    case "neighbors":
+      return shell("neighbors","people",PEOPLE.title,renderNeighbors(state,ui.person,ui.walking),"","modal-neighbors");
     case "council":
       return shell("council", "people", VIEW.council, renderCouncil(state, ui.council!), "", "modal-council");
     case "chart":

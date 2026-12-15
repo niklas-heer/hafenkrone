@@ -1,5 +1,7 @@
 import { aimButton, nextAim } from "./story.ts";
 import { STORY, TITLES } from "../i18n/story.ts";
+import { hasPost } from "../engine/neighbors.ts";
+import { PEOPLE } from "../i18n/neighbors.ts";
 import { campaignLink } from "./campaign.ts";
 import { AUDIO } from "../i18n/audio.ts";
 import type { AudioMix } from "../audio/sound.ts";
@@ -50,6 +52,7 @@ export function renderTopBar(
   econ: Economy,
   mix: Pick<AudioMix, "music" | "effects" | "voice">,
 ): string {
+  const post=hasPost(state);
   const audioLabel = escapeHtml(`${AUDIO.title} · ${AUDIO.status(!!mix.music, !!mix.effects, !!mix.voice)}`);
   const cap = econ.storageCapacity;
   const goods = ALL_GOODS.filter((g) => ["wood", "tools", "fish", "wool", "cloth"].includes(g))
@@ -81,9 +84,9 @@ export function renderTopBar(
         ${coinIcon()}<span class="num strong">${formatNumber(state.gold)}</span>
         <span class="delta ${net >= 0 ? "is-pos" : "is-neg"}">${formatSigned(net)}</span>
       </button>
-      <span class="res res-pop" title="${escapeHtml(DE.hud.populationTitle(econ.populationByTier[1], econ.populationByTier[2], econ.populationByTier[3]))}">
+      <button class="res res-pop${post?" has-letter":""}" data-action="open-modal" data-modal="neighbors" aria-label="${post?PEOPLE.ready:PEOPLE.album} · ${formatNumber(econ.totalPopulation)}" title="${post?PEOPLE.ready:PEOPLE.title} · ${escapeHtml(DE.hud.populationTitle(econ.populationByTier[1], econ.populationByTier[2], econ.populationByTier[3]))}">
         ${icon("people", "res-icon res-people")}<span class="num strong">${formatNumber(econ.totalPopulation)}</span>
-      </span>
+      </button>
       <span class="bar-divider" aria-hidden="true"></span>
       ${goods}
       <button class="ctl ctl-icon stock-button" data-action="open-modal" data-modal="economy" title="${PLAN.goods}" aria-label="${PLAN.goods}">${icon("warehouse")}</button>

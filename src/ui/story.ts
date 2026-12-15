@@ -7,6 +7,7 @@ import { CAMPUS, INDUSTRY, objectives, ENDOWMENT, ambitionReady, honorSite } fro
 import { VIEW } from "../i18n/islandView.ts";
 import { DE } from "../i18n/de.ts";
 import { islandDateTimeLabel } from "../i18n/calendar.ts";
+import { PEOPLE } from "../i18n/neighbors.ts";
 import { MEMORY, STORY, TITLES, TASKS } from "../i18n/story.ts";
 import { actionAttrs, actionLabel, buildingVisual, meter } from "./format.ts";
 import { icon } from "./icons.ts";
@@ -21,6 +22,9 @@ export function renderMemories(s: GameState) {
     if (tick !== undefined)
       events.push({ tick, building: honorSite(s, kind)?.id ?? -1, text: STORY.granted(TITLES[kind][0]) });
   }
+  s.story?.neighbors?.forEach((n,index)=>{
+    if(n.opened!==undefined)events.push({tick:n.opened,building:n.home??-1,text:PEOPLE.letter(PEOPLE.people[index]!.name)});
+  });
   if (!events.length) return "";
   return `<h3 class="section-title">${STORY.memories}</h3><div class="memories">${events
     .sort((a, b) => a.tick - b.tick)

@@ -1,13 +1,29 @@
-import type { Building, GameState } from "./types.ts";
+import type { Building, BuildingType, GameState } from "./types.ts";
 
 export const FIRSTS = ["family", "chain", "upgrade", "contract", "light", "sailing", "festival"] as const;
 export type First = (typeof FIRSTS)[number];
 export const AMBITIONS = ["garden", "trade", "craft", "study", "island"] as const;
 export type Ambition = (typeof AMBITIONS)[number];
+// Stable save indices. A resident can move house without losing a letter.
+export const PROJECTS = [
+  ["rose_garden", "linden"],
+  ["weaver", "sheep_farm"],
+  ["bakery", "cider_press"],
+  ["kontor", "market"],
+  ["school", "library"],
+  ["smithy", "fountain"],
+] as const satisfies readonly (readonly [BuildingType, BuildingType])[];
+export type Project = (typeof PROJECTS)[number][number];
+export interface Neighbor {
+  home: number | null;
+  path?: 0 | 1;
+  opened?: number;
+}
 export interface Story {
   firsts: Partial<Record<First, { tick: number; building: number }>>;
   honors: Partial<Record<Ambition, number>>;
   focus?: Ambition;
+  neighbors?: Neighbor[];
 }
 
 export function storyOf(s: GameState): Story {
@@ -19,6 +35,18 @@ export function remember(s: GameState, first: First, building?: Building) {
   if (s.story?.firsts[first]) return;
   const place = building ?? s.buildings.find((b) => b.type === "kontor");
   if (place) storyOf(s).firsts[first] = { tick: s.tick, building: place.id };
+}
+
+export function readNeighbors(raw: unknown, tick: number): Neighbor[] | undefined {
+  if (!Array.isArray(raw) || !raw.length) return;
+  return raw.slice(0, PROJECTS.length).map((v) => {
+    const n: Neighbor = { home: Number.isSafeInteger(v?.home) && v.home > 0 ? v.home : null };
+    if (v?.path === 0 || v?.path === 1) {
+      n.path = v.path;
+      if (Number.isSafeInteger(v.opened) && v.opened >= 0 && v.opened <= tick) n.opened = v.opened;
+    }
+    return n;
+  });
 }
 
 export function readStory(s: GameState) {
@@ -41,6 +69,8 @@ export function readStory(s: GameState) {
     }
     if (raw?.focus && AMBITIONS.includes(raw.focus) && story.honors[raw.focus] === undefined) story.focus = raw.focus;
   }
-  if (story.focus || Object.keys(story.honors).length || Object.keys(story.firsts).length) s.story = story;
+  const neighbors = readNeighbors(raw?.neighbors, s.tick);
+  if (neighbors) story.neighbors = neighbors;
+  if (neighbors || story.focus || Object.keys(story.honors).length || Object.keys(story.firsts).length) s.story = story;
   else delete s.story;
 }
