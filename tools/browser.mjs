@@ -1,0 +1,278 @@
+import { withLab, sizes, frames, start, watch } from "./browser-kit.mjs";
+import { runFolder, json } from "./runs.mjs";
+import { parseArgs } from "node:util";
+import { readFileSync, writeFileSync } from "node:fs";
+import assert from "node:assert/strict";
+const { values } = parseArgs({ options: { layout: { type: "string" }, against: { type: "string" } } });
+const folder = runFolder("browser");
+async function panelSmoke(browser, url) {
+  const page = await browser.newPage();
+  const clean = watch(page);
+  page.setDefaultTimeout(5000);
+  try {
+    await start(page, url, "town", true);
+    await page.locator("#routes").click();
+    await page.locator("aside canvas").waitFor();
+    await page.locator("#inspect").selectOption("residents");
+    await page.locator("aside pre").filter({ hasText: "activity" }).waitFor();
+    await page.locator("#event").selectOption("drought");
+    await page.locator("#inject").click();
+    await page.locator("#step").click();
+    assert.equal(await page.evaluate(() => __hk.state().droughtTicksRemaining), 99);
+    const download = page.waitForEvent("download");
+    await page.locator("#export").click();
+    const path = folder + "/town-drought.json";
+    await (await download).saveAs(path);
+    await page.evaluate(() => __hk.load("fresh"));
+    await page.locator("#file").setInputFiles(path);
+    await page.waitForFunction(() => __hk.state().droughtTicksRemaining === 99);
+    clean();
+  } finally {
+    await page.close();
+  }
+}
+const report = [];
+async function play(browser, url, layout) {
+  assert.ok(Object.hasOwn(sizes, layout), "Unknown viewport " + layout);
+  const [width, height] = sizes[layout];
+  const startTime = performance.now();
+  const page = await browser.newPage({ viewport: { width, height }, hasTouch: layout !== "desktop" });
+  const clean = watch(page);
+  page.setDefaultTimeout(5000);
+  const act = (action, id) => '[data-action="' + action + '"]' + (id ? '[data-id="' + id + '"]' : "");
+  const title = (id) => act("title", id);
+  const data = () =>
+    page.evaluate(() => {
+      const s = __hk.state();
+      return {
+        tick: s.tick,
+        speed: s.speed,
+        gold: s.gold,
+        count: s.buildings.length,
+        research: s.discoveries?.length ?? 0,
+      };
+    });
+  let stage = "start";
+  async function tap(selector) {
+    stage = selector;
+    const control = page.locator(selector + ":visible").first();
+    await control.scrollIntoViewIfNeeded();
+    const box = await control.boundingBox();
+    assert.ok(
+      box && box.width >= 43.5 && box.height >= 43.5,
+      selector + " small target " + JSON.stringify(box),
+    );
+    if (layout === "desktop") await control.click();
+    else await control.tap();
+    await frames(page, 2);
+    clean();
+  }
+  async function load(id) {
+    stage = id;
+    await page.evaluate((id) => __hk.load(id), id);
+    await frames(page, 5);
+  }
+  async function open(id) {
+    await page.evaluate((id) => __hk.open(id), id);
+    await frames(page);
+  }
+  async function shot(name) {
+    stage = name;
+    await page.evaluate(() => __hk.settle());
+    await frames(page, 4);
+    clean();
+    const issues = await page.evaluate(() => {
+      const result = [];
+      if (document.documentElement.scrollWidth > innerWidth) result.push("horizontal overflow");
+      for (const modal of document.querySelectorAll(".modal,.modal-body")) {
+        const r = modal.getBoundingClientRect();
+        if (
+          r.left < -1 ||
+          r.top < -1 ||
+          r.right > innerWidth + 1 ||
+          r.bottom > innerHeight + 1 ||
+          modal.scrollWidth > modal.clientWidth + 2
+        )
+          result.push("clipped " + modal.className);
+      }
+      const selector = document.querySelector(".modal")
+        ? ".modal button"
+        : ".hud-top button,.visit-strip button,.inspector button";
+      for (const b of document.querySelectorAll(selector)) {
+        const r = b.getBoundingClientRect(),
+          x = r.left + r.width / 2,
+          y = r.top + r.height / 2;
+        if (
+          !r.width ||
+          b.disabled ||
+          b.closest("[inert]") ||
+          x < 0 ||
+          x >= innerWidth ||
+          y < 0 ||
+          y >= innerHeight
+        )
+          continue;
+        let clipped = false;
+        for (let p = b.parentElement; p; p = p.parentElement) {
+          const pr = p.getBoundingClientRect(),
+            style = getComputedStyle(p);
+          if (
+            (/auto|scroll|hidden/.test(style.overflowY) && (y < pr.top || y > pr.bottom)) ||
+            (/auto|scroll|hidden/.test(style.overflowX) && (x < pr.left || x > pr.right))
+          )
+            clipped = true;
+        }
+        if (!clipped && !b.contains(document.elementFromPoint(x, y)))
+          result.push("covered " + b.outerHTML.slice(0, 100));
+      }
+      return result;
+    });
+    const file = layout + "-" + name + ".png";
+    const bytes = await page.screenshot({ path: folder + "/" + file, animations: "disabled" });
+    assert.deepEqual(issues, [], file + " " + issues.join(", "));
+    const row = { file, ...(await data()) };
+    if (values.against) {
+      row.changedFraction = await page.evaluate(
+        async (images) => {
+          const pixels = await Promise.all(
+            images.map(async (raw) => {
+              const img = new Image();
+              img.src = "data:image/png;base64," + raw;
+              await img.decode();
+              if (img.width !== innerWidth || img.height !== innerHeight)
+                throw Error("Baseline resolution mismatch");
+              const c = document.createElement("canvas");
+              c.width = Math.ceil(innerWidth / 8);
+              c.height = Math.ceil(innerHeight / 8);
+              const ctx = c.getContext("2d");
+              ctx.imageSmoothingQuality = "high";
+              ctx.drawImage(img, 0, 0, c.width, c.height);
+              return ctx.getImageData(0, 0, c.width, c.height).data;
+            }),
+          );
+          let changed = 0;
+          for (let i = 0; i < pixels[0].length; i += 4)
+            if ([0, 1, 2].some((j) => Math.abs(pixels[0][i + j] - pixels[1][i + j]) > 36)) changed++;
+          return (changed * 4) / pixels[0].length;
+        },
+        [readFileSync(values.against + "/" + file).toString("base64"), bytes.toString("base64")],
+      );
+      assert.ok(row.changedFraction < 0.05, file + " changed by " + row.changedFraction);
+    }
+    report.push(row);
+  }
+  try {
+    await start(page, url, "fresh");
+    await tap('[data-speed="1"]');
+    assert.equal((await data()).speed, 1);
+    await page.waitForFunction(() => __hk.state().tick > 0);
+    await tap('[data-speed="0"]');
+    const paused = await data();
+    assert.equal(paused.speed, 0);
+    await frames(page, 20);
+    assert.equal((await data()).tick, paused.tick);
+    await load("fresh");
+    await page.evaluate(() => (__hk.hold = true));
+    await open("menu");
+    await tap(title("tutorial"));
+    for (const type of ["woodcutter", "fishery", "house", "rose_garden"]) {
+      await tap(title("lesson"));
+      if (type === "house") {
+        await tap(act("building-turn"));
+        await shot("planning");
+      }
+      await tap(act("confirm-placement"));
+      assert.ok(
+        await page.evaluate(
+          (t) =>
+            __hk.state().buildings.some((b) => b.type === t && (t !== "house" || b.facing !== undefined)),
+          type,
+        ),
+        type,
+      );
+      await page.evaluate(() => __hk.step(120));
+    }
+    await page.locator(title("tour")).waitFor();
+    await shot("tutorial");
+    await tap(title("tour"));
+    await tap(act("visit-control", "exit"));
+    await load("town");
+    await shot("town");
+    for (const type of ["cart", "walk"]) {
+      await open("chart");
+      await tap(act("visit", type));
+      await page.evaluate(() => __hk.step(5));
+      await page.locator(".visit-strip").waitFor();
+      await tap(act("visit-control", "exit"));
+    }
+    await open("chart");
+    await tap(act("chart-mode", "streets"));
+    await shot("streets");
+    await tap(act("chart-focus"));
+    await tap(act("plan-connection"));
+    const count = (await data()).count;
+    await tap(act("confirm-placement"));
+    assert.ok((await data()).count > count);
+    await load("merchant");
+    await tap(".ctl-trader");
+    const gold = (await data()).gold;
+    await tap(act("trade") + ":enabled");
+    assert.notEqual((await data()).gold, gold);
+    await load("town");
+    await open("discoveries");
+    const before = await data();
+    await tap(act("research") + ":enabled");
+    assert.equal((await data()).research, before.research + 1);
+    await open("harbor");
+    await tap('[data-tab="goals"][data-action="book-tab"]');
+    await tap(act("dream", "follow"));
+    await page.locator(".dream.tracked").first().waitFor();
+    await load("town");
+    await page.evaluate(() => __hk.event("crisis"));
+    const raw = await page.evaluate(() => __hk.export());
+    await load("fresh");
+    await page.evaluate((raw) => __hk.import(raw), raw);
+    assert.equal(await page.evaluate(() => __hk.state().goods.wood), 0);
+    const id = await page.evaluate(
+      () => __hk.state().buildings.find((b) => b.type === "woodcutter" && b.paused).id,
+    );
+    await page.evaluate((id) => __hk.focus(id), id);
+    await shot("shortage");
+    await tap(act("toggle-pause"));
+    await page.evaluate(() => __hk.step(300));
+    assert.ok(await page.evaluate(() => __hk.state().goods.wood > 0));
+    await open("menu");
+    await tap(title("saves"));
+    await page.fill("#save-name", "Lab 1492");
+    await tap(title("copy"));
+    await page.locator(title("load")).first().waitFor();
+    const saved = await data();
+    await load("fresh");
+    await open("menu");
+    await tap(title("saves"));
+    await tap(title("load"));
+    await tap(title("confirm"));
+    await page.locator("#save-name").waitFor({ state: "detached" });
+    assert.deepEqual(await data(), saved);
+    clean();
+    assert.equal(
+      await page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("hafenkrone.voyage."))),
+      false,
+    );
+    console.log(layout, "passed", Math.round(performance.now() - startTime), "ms");
+  } catch (error) {
+    console.error(layout, stage, await page.evaluate(() => document.body.innerText.slice(-400)));
+    await page.screenshot({ path: folder + "/" + layout + "-failure.png" });
+    const raw = await page.evaluate(() => window.__hk?.export());
+    if (raw) writeFileSync(folder + "/" + layout + "-failure.json", raw);
+    clean();
+    throw error;
+  } finally {
+    await page.close();
+  }
+}
+await withLab(async (browser, url) => {
+  if (!values.layout) await panelSmoke(browser, url);
+  for (const layout of values.layout?.split(",") ?? Object.keys(sizes)) await play(browser, url, layout);
+});
+json(folder + "/screens.json", report);

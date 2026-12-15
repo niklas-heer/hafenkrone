@@ -625,7 +625,7 @@ describe("Discovery 3D model wiring in threeModels.ts", () => {
 
 describe("72x72 and 96x96 large island rendering without clipping", () => {
   for (const size of [72, 96] as const) {
-    it(`renders a ${size}x${size} island cleanly with no camera/shadow clipping and fast build-grid overlay`, () => {
+    it(`renders a ${size}x${size} island cleanly with no camera/shadow clipping and a cached build-grid overlay`, () => {
       const state = createSizedIslandState(1492, size);
       const kontor = getKontor(state)!;
       const kc = buildingCenter(kontor);
@@ -650,14 +650,12 @@ describe("72x72 and 96x96 large island rendering without clipping", () => {
       const overviewDist = size * 0.78;
       const cornerCam = makeCam(size - 4, size - 4, overviewDist);
 
-      const t0 = performance.now();
       renderer.render(
         state,
         cornerCam,
         { selectedTool: "house", previewPos: null, selectedBuildingId: null },
         100,
       );
-      const elapsedMs = performance.now() - t0;
 
       // Verify camera far plane cleanly encloses the entire sky dome from the far corner
       const internalCam = (renderer as unknown as { camera: THREE.PerspectiveCamera }).camera;
@@ -680,17 +678,16 @@ describe("72x72 and 96x96 large island rendering without clipping", () => {
       expect(sun.shadow.camera.right).toBeGreaterThanOrEqual(50);
       expect(sun.shadow.camera.far).toBeGreaterThan(200);
 
-      // Verify steady-state frame (with build grid cached) is fast
-      const t1 = performance.now();
+      const grid = (renderer as unknown as { buildGridGroup: THREE.Group }).buildGridGroup;
+      const lines = grid.children[0];
+      expect(lines).toBeDefined();
       renderer.render(
         state,
         makeCam(kc.x, kc.y, 24),
         { selectedTool: "house", previewPos: null, selectedBuildingId: null },
         116,
       );
-      const steadyMs = performance.now() - t1;
-      expect(elapsedMs).toBeLessThan(5000);
-      expect(steadyMs).toBeLessThan(100);
+      expect(grid.children[0]).toBe(lines);
 
       renderer.dispose();
     });

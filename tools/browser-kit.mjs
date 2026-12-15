@@ -1,0 +1,63 @@
+import { chromium } from "playwright";
+import { createServer } from "vite";
+import { existsSync } from "node:fs";
+import assert from "node:assert/strict";
+export const sizes = {
+  desktop: [1440, 900],
+  landscape: [1180, 820],
+  portrait: [820, 1180],
+  phone: [390, 844],
+};
+export function launch() {
+  const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+  return chromium.launch({
+    executablePath: process.env.HK_BROWSER || (existsSync(chrome) ? chrome : undefined),
+    args: ["--enable-unsafe-swiftshader"],
+  });
+}
+export async function withLab(test) {
+  const server = await createServer({
+    mode: "lab",
+    server: { host: "127.0.0.1", port: 0, open: false, hmr: false },
+  });
+  let browser;
+  try {
+    await server.listen();
+    browser = await launch();
+    await test(browser, server.resolvedUrls.local[0]);
+  } finally {
+    await browser?.close();
+    await server.close();
+  }
+}
+export function watch(page) {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.stack));
+  page.on("console", (m) => {
+    if (m.type() === "error" || /shader error|INVALID_OPERATION|WebGL: CONTEXT_LOST/i.test(m.text()))
+      errors.push(m.text());
+  });
+  page.on("response", (r) => {
+    if (r.status() >= 400) errors.push(r.status() + " " + r.url());
+  });
+  return () => assert.deepEqual(errors, []);
+}
+export async function frames(page, n = 3) {
+  await page.evaluate(
+    (n) =>
+      new Promise((resolve) => {
+        function tick() {
+          if (--n <= 0) resolve();
+          else requestAnimationFrame(tick);
+        }
+        requestAnimationFrame(tick);
+      }),
+    n,
+  );
+}
+export async function start(page, url, scene = "fresh", panel = false) {
+  await page.goto(url + "?panel=" + Number(panel) + "&scenario=" + scene);
+  await page.waitForFunction(() => window.__hk?.ready || window.__hk?.error, null, { timeout: 60000 });
+  assert.equal(await page.evaluate(() => window.__hk.error), "");
+  await frames(page);
+}

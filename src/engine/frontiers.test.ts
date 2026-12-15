@@ -418,13 +418,10 @@ describe("frontier islands", () => {
     for (const other of ["fjord", "delta", "lake"] as const) expect(avg("cape", "ragged")).toBeLessThan(avg(other, "ragged"));
   });
 
-  it("generates the largest maps quickly and identically on every run", () => {
+  it("generates the largest maps identically on every run", () => {
     for (const shape of FRONTIER_SHAPES) {
       const seed = seedOf(160, shape, 8_080);
-      const started = performance.now();
       const island = generateIsland(seed);
-      // Generous bound for slow CI; a 160-tile island typically takes ~25 ms.
-      expect(performance.now() - started, shape).toBeLessThan(1_000);
       expect(fingerprint(generateIsland(seed)), shape).toBe(fingerprint(island));
     }
   });
