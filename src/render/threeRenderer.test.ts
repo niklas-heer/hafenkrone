@@ -547,6 +547,17 @@ describe("Fishery coast orientation", () => {
     expect(builtBoat.x).toBeCloseTo(ghostBoat.x, 1);
     expect(builtBoat.z).toBeCloseTo(ghostBoat.z, 1);
 
+    // All four manual directions must leave the skiff at its mooring.
+    for (const facing of [1, 2, 3, 0, undefined] as const) {
+      res.building.facing = facing;
+      renderer.render(state, cam, { ...emptyOverlay, selectedBuildingId: res.building.id }, 200);
+      const mooring = boatWorld(scene);
+      expect(mooring.distanceTo(builtBoat)).toBeCloseTo(0);
+      if (facing !== undefined) {
+        expect(scene.getObjectByName("building-facing")!.rotation.y).toBeCloseTo(facing * Math.PI / 2);
+      }
+    }
+
     renderer.dispose();
   });
 });

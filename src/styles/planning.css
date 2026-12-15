@@ -198,37 +198,37 @@
 .voyage-bar .voyage-user {
   max-width: 76px;
 }
-.hud-sheet > [data-region="place"]:has(.road-panel, .house-sheet) {
+.hud-sheet > [data-region="place"]:has(.road-panel, .facing-sheet) {
   flex-basis: 700px;
 }
-.house-sheet,
+.facing-sheet,
 .road-panel {
   flex-wrap: wrap;
   gap: 8px;
 }
-.house-controls,
+.facing-controls,
 .surface-switch {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
-.house-controls {
+.facing-controls {
   flex: 1 0 100%;
   border-top: 1px solid #86581045;
   padding-top: 7px;
   font-size: 13px;
 }
-.house-controls > div {
+.facing-controls > div {
   display: grid;
   gap: 3px;
   flex: 1 1 148px;
 }
-.inspector .house-controls {
+.inspector .facing-controls {
   border: 0;
   padding: 0 0 8px;
 }
-.inspector .house-controls > div {
+.inspector .facing-controls > div {
   flex-basis: 100%;
 }
 .surface-switch {
@@ -236,13 +236,13 @@
   align-items: stretch;
 }
 .surface-switch .btn,
-.house-controls .btn {
+.facing-controls .btn {
   min-height: 44px;
   font-size: 13px;
   padding: 5px 9px;
 }
 .surface-switch [aria-pressed="true"],
-.house-controls [aria-pressed="true"] {
+.facing-controls [aria-pressed="true"] {
   background: var(--teal-800, #0d4848);
   color: var(--parchment-100);
   border-color: #0f504e;
@@ -259,7 +259,18 @@
     repeating-linear-gradient(#0000 0 5px, #635e57 5px 6px),
     repeating-linear-gradient(90deg, #bebbb1 0 7px, #736d61 7px 8px);
 }
-@media (max-width: 720px) {
+@media (max-width: 760px) {
+  .facing-sheet {
+    max-height: min(46dvh, 330px);
+    overflow-y: auto;
+    touch-action: pan-y;
+    flex-wrap: nowrap;
+  }
+  .facing-sheet .place-main,
+  .facing-sheet .place-actions,
+  .facing-sheet .facing-controls {
+    flex: none;
+  }
   .surface-switch {
     flex-direction: row;
     width: 100%;
@@ -267,16 +278,34 @@
   .surface-switch .btn {
     flex: 1;
   }
-  .road-panel .place-main,
-  .house-sheet .place-main {
+  .road-panel .place-main {
     flex-basis: 190px;
   }
-  .road-panel .place-actions,
-  .house-sheet .place-actions {
+  .road-panel .place-actions {
     flex-grow: 1;
     justify-content: end;
   }
-  .house-controls .btn {
+  .facing-controls > div {
+    flex-basis: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .facing-controls .btn {
     flex: auto;
+    padding-inline: 5px;
+  }
+}
+
+@media (max-width: 580px), (max-width: 760px) and (max-height: 700px) {
+  /* Leave room above the sheet to see which way the facade points. */
+  #hud-root:has(.facing-sheet) [data-region="goal"] {
+    display: none;
+  }
+  .hud-bottom:has(.facing-sheet, .inspector) > [data-region="dock"] {
+    display: none;
+  }
+  .inspector:has(.facing-controls) {
+    max-height: clamp(280px, 40dvh, 390px);
   }
 }

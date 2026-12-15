@@ -7,6 +7,32 @@ import type { BuildingType, GridPos } from "../engine/types.ts";
 type Height = (x: number, y: number, lift: number) => number;
 const shades = { prime: 0x0affaf, fair: 0xffce56, poor: 0xff7048, blocked: 0x512d49 };
 
+/** A small brass chevron just beyond the front edge, visible even behind a tall roof. */
+export function facingMarker(x: number, z: number, size: number, yaw: number): THREE.Group {
+  const marker = new THREE.Group();
+  marker.name = "building-facing";
+  marker.position.set(x, 0.6, z);
+  marker.rotation.y = yaw;
+  const arrow = new THREE.Shape();
+  arrow.moveTo(-0.41, -0.18);
+  arrow.lineTo(0, 0.02);
+  arrow.lineTo(0.41, -0.18);
+  arrow.lineTo(0, 0.28);
+  arrow.closePath();
+  const geometry = new THREE.ShapeGeometry(arrow).rotateX(Math.PI / 2);
+  for (const outline of [true, false]) {
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+      color: outline ? 0x103538 : 0xffdc76,
+      transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+    }));
+    mesh.position.z = size / 2 + 0.36;
+    mesh.scale.setScalar(outline ? 1.28 : 1);
+    mesh.renderOrder = outline ? 8 : 9;
+    marker.add(mesh);
+  }
+  return marker;
+}
+
 export function siteMarkers(type: BuildingType, sites: Iterable<Site>, height: Height): THREE.Group {
   const group = new THREE.Group();
   const shift = Math.floor((BUILDING_DEFS[type].footprint - 1) / 2);

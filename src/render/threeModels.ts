@@ -210,16 +210,17 @@ export function buildBuilding3D(
   mats: PaintedMaterialBank,
   seedId: number,
   fisheryLayout?: FisheryModelLayout,
+  shoreTurn: Facing = 0,
 ): AnimatedModel {
   switch (type) {
     case "kontor":
-      return buildKontor3D(mats);
+      return buildKontor3D(mats, shoreTurn);
     case "house":
       return buildHouse3D(tier, mats, seedId);
     case "woodcutter":
       return buildWoodcutter3D(mats, seedId);
     case "fishery":
-      return buildFishery3D(mats, seedId, fisheryLayout);
+      return buildFishery3D(mats, seedId, fisheryLayout, shoreTurn);
     case "sheep_farm":
       return buildSheepFarm3D(mats, seedId);
     case "weaver":
@@ -242,8 +243,99 @@ export function buildBuilding3D(
   }
 }
 
-function buildKontor3D(mats: PaintedMaterialBank): AnimatedModel {
+interface KontorQuayLayout {
+  pivot: readonly [number, number];
+  crane: readonly [number, number];
+  crate: readonly [number, number];
+  barrels: readonly [readonly [number, number], readonly [number, number]];
+  rolls: readonly [readonly [number, number, number], readonly [number, number, number]];
+  buntingLeft: readonly [number, number, number];
+  buntingRight: readonly [number, number, number];
+  master: {
+    axis: "x" | "z";
+    baseX: number;
+    baseZ: number;
+    span: number;
+  };
+}
+
+/**
+ * Per-orientation land-side placement on the fixed 3x3 Kontor quay.
+ * Facing 0 preserves the original south-facing harbor composition verbatim;
+ * turned orientations keep the warehouse, awning, crane, cargo and harbor master
+ * clear of the fixed seaward bollards, fenders, lantern post and moored skiff.
+ */
+const KONTOR_QUAY_LAYOUTS: Record<Facing, KontorQuayLayout> = {
+  0: {
+    pivot: [-0.2, -0.35],
+    crane: [0.95, 0.55],
+    crate: [-0.94, 0.74],
+    barrels: [
+      [-0.46, 0.94],
+      [-0.18, 0.98],
+    ],
+    rolls: [
+      [-1.04, 0.28, 0.18],
+      [-1.04, 0.1, -0.1],
+    ],
+    buntingLeft: [-0.56, 2.36, 0.51],
+    buntingRight: [0.16, 2.36, 0.51],
+    master: { axis: "x", baseX: 0.25, baseZ: 0.78, span: 0.42 },
+  },
+  1: {
+    pivot: [-0.22, -0.2],
+    crane: [1.04, 0.8],
+    crate: [-0.84, 0.96],
+    barrels: [
+      [-0.48, 0.98],
+      [0.56, 0.98],
+    ],
+    rolls: [
+      [-1.1, 0.56, Math.PI / 2 + 0.1],
+      [-1.26, 0.56, Math.PI / 2 - 0.08],
+    ],
+    buntingLeft: [-0.82, 2.15, 0.87],
+    buntingRight: [0.38, 2.15, 0.87],
+    master: { axis: "x", baseX: 0.02, baseZ: 0.95, span: 0.2 },
+  },
+  2: {
+    pivot: [-0.2, -0.05],
+    crane: [1.04, 0.8],
+    crate: [-0.82, 0.94],
+    barrels: [
+      [0.3, 0.98],
+      [0.58, 0.96],
+    ],
+    rolls: [
+      [1.06, -0.82, 0.14],
+      [1.06, -1.0, -0.1],
+    ],
+    buntingLeft: [-0.78, 1.85, 0.88],
+    buntingRight: [0.62, 1.85, 0.88],
+    master: { axis: "z", baseX: 1.04, baseZ: -0.1, span: 0.34 },
+  },
+  3: {
+    pivot: [-0.02, -0.22],
+    crane: [1.04, 0.8],
+    crate: [-0.96, 0.72],
+    barrels: [
+      [-0.52, 0.96],
+      [0.54, 0.96],
+    ],
+    rolls: [
+      [1.08, -0.92, Math.PI / 2 + 0.12],
+      [1.24, -0.92, Math.PI / 2 - 0.08],
+    ],
+    buntingLeft: [-0.62, 2.15, 0.85],
+    buntingRight: [0.62, 1.92, 0.98],
+    master: { axis: "x", baseX: 0.0, baseZ: 0.94, span: 0.18 },
+  },
+};
+
+function buildKontor3D(mats: PaintedMaterialBank, shoreTurn: Facing = 0): AnimatedModel {
   const g = new THREE.Group();
+  const turn = (shoreTurn & 3) as Facing;
+  const layout = KONTOR_QUAY_LAYOUTS[turn];
 
   // Dressed-stone harbor quay (3x3 footprint) with battered skirt & granite coping trim
   const quayBase = makeMesh(new THREE.BoxGeometry(2.88, 0.72, 2.88), mats.stoneMasonry, true, true);
@@ -308,27 +400,37 @@ function buildKontor3D(mats: PaintedMaterialBank): AnimatedModel {
 
   const wx = -0.2;
   const wz = -0.35;
-  g.add(harborModel("kontor", mats));
+  const arch = new THREE.Group();
+  arch.name = "kontor-architecture";
+  arch.position.set(layout.pivot[0], 0, layout.pivot[1]);
+  arch.rotation.y = facingToYaw(turn);
+  g.add(arch);
+
+  const kontorHouse = harborModel("kontor", mats);
+  kontorHouse.position.set(-wx, 0, -wz);
+  arch.add(kontorHouse);
   const hand = (length: number, width: number, depth: number) => {
     const geometry = new THREE.BoxGeometry(width, length, 0.015);
     geometry.translate(0, length / 2, 0);
     const needle = makeMesh(geometry, mats.pennantCream, false, false);
-    needle.position.set(wx, 2.218, wz + depth);
+    needle.position.set(0, 2.218, depth);
     needle.userData.animated = true;
-    g.add(needle);
+    arch.add(needle);
     return needle;
   };
   const hourHand = hand(0.126, 0.031, 0.944);
   const minuteHand = hand(0.18, 0.02, 0.962);
   hourHand.name = "clock-hour";
   minuteHand.name = "clock-minute";
-  const smoke = createSmokeEmitter(wx - 0.62, 2.86, wz - 0.34);
-  g.add(smoke.group);
+  const smoke = createSmokeEmitter(-0.62, 2.86, -0.34);
+  smoke.group.name = "kontor-smoke";
+  arch.add(smoke.group);
 
   // Draped striped canvas loading awning over the quay front bay
   const awning = createDrapedAwning(1.26, 0.58, 0.22, mats.stripeOchre, mats.woodDark, 0.56);
-  awning.position.set(wx, 1.18, wz + 0.68);
-  g.add(awning);
+  awning.name = "kontor-awning";
+  awning.position.set(0, 1.18, 0.68);
+  arch.add(awning);
 
   // Warm harbor lantern post at seaward-west quay corner
   const lanternPost = makeMesh(new THREE.CylinderGeometry(0.032, 0.046, 1.24, 7), mats.woodDark, true, false);
@@ -344,33 +446,34 @@ function buildKontor3D(mats: PaintedMaterialBank): AnimatedModel {
 
   // Stacked braced cargo crates, staved banded barrels & rolled trade cloth bolts
   const crate1 = createBracedCrate(mats.woodPlank, mats.woodDark, 0.38);
-  crate1.position.set(-0.94, 0.45, 0.74);
+  crate1.position.set(layout.crate[0], 0.45, layout.crate[1]);
   g.add(crate1);
   const crate2 = createBracedCrate(mats.timberLog, mats.woodDark, 0.26);
-  crate2.position.set(-0.92, 0.79, 0.72);
+  crate2.position.set(layout.crate[0] + 0.02, 0.79, layout.crate[1] - 0.02);
   crate2.rotation.y = 0.28;
   g.add(crate2);
 
   const b1 = createStavedBarrel(mats.woodDark, mats.stoneDark, 0.135, 0.32);
-  b1.position.set(-0.46, 0.45, 0.94);
+  b1.position.set(layout.barrels[0][0], 0.45, layout.barrels[0][1]);
   const b2 = createStavedBarrel(mats.woodPlank, mats.woodDark, 0.13, 0.3);
-  b2.position.set(-0.18, 0.45, 0.98);
+  b2.position.set(layout.barrels[1][0], 0.45, layout.barrels[1][1]);
   g.add(b1, b2);
 
   const rollGeo = new THREE.CylinderGeometry(0.072, 0.072, 0.34, 8);
   rollGeo.rotateZ(Math.PI / 2);
   const rollRed = makeMesh(rollGeo, mats.pennantRed, true, false);
-  rollRed.position.set(-1.04, 0.52, 0.28);
-  rollRed.rotation.y = 0.18;
+  rollRed.position.set(layout.rolls[0][0], 0.52, layout.rolls[0][1]);
+  rollRed.rotation.y = layout.rolls[0][2];
   const rollBlue = makeMesh(rollGeo, mats.pennantBlue, true, false);
-  rollBlue.position.set(-1.04, 0.52, 0.1);
-  rollBlue.rotation.y = -0.1;
+  rollBlue.position.set(layout.rolls[1][0], 0.52, layout.rolls[1][1]);
+  rollBlue.rotation.y = layout.rolls[1][2];
   g.add(rollRed, rollBlue);
 
   // Sculpted wooden harbor jib crane with A-frame trestle, brace & swaying cargo sling
   const cranePivot = new THREE.Group();
+  cranePivot.name = "kontor-crane";
   cranePivot.userData.animated = true;
-  cranePivot.position.set(0.95, 0.45, 0.55);
+  cranePivot.position.set(layout.crane[0], 0.45, layout.crane[1]);
   const craneBase = makeMesh(new THREE.CylinderGeometry(0.24, 0.3, 0.18, 8), mats.stoneDark, true, true);
   craneBase.position.y = 0.09;
   cranePivot.add(craneBase);
@@ -429,23 +532,25 @@ function buildKontor3D(mats: PaintedMaterialBank): AnimatedModel {
       pennantMeshes.push(p);
     }
   };
-  addBunting(new THREE.Vector3(-0.56, 2.36, 0.51), new THREE.Vector3(-1.24, 1.66, 1.08), 4);
-  addBunting(new THREE.Vector3(0.16, 2.36, 0.51), new THREE.Vector3(0.95, 1.88, 0.55), 4);
+  addBunting(new THREE.Vector3(...layout.buntingLeft), new THREE.Vector3(-1.24, 1.66, 1.08), 4);
+  addBunting(new THREE.Vector3(...layout.buntingRight), new THREE.Vector3(layout.crane[0], 1.88, layout.crane[1]), 4);
 
   // Waving golden crown swallowtail banner on roof ridge
   const pole = makeMesh(new THREE.CylinderGeometry(0.026, 0.032, 0.92, 6), mats.woodDark, true, false);
-  pole.position.set(wx, 3.16, wz);
-  g.add(pole);
+  pole.position.set(0, 3.16, 0);
+  arch.add(pole);
   const poleOrb = makeMesh(new THREE.SphereGeometry(0.045, 7, 6), mats.gold, false, false);
-  poleOrb.position.set(wx, 3.64, wz);
-  g.add(poleOrb);
+  poleOrb.position.set(0, 3.64, 0);
+  arch.add(poleOrb);
   const flag = createSwallowtailFlag(0.58, 0.25, mats.gold);
+  flag.name = "kontor-flag";
   flag.userData.animated = true;
-  flag.position.set(wx + 0.02, 3.44, wz);
-  g.add(flag);
+  flag.position.set(0.02, 3.44, 0);
+  arch.add(flag);
 
   // Sculpted clinker-built harbor skiff (Beiboot) bobbing gently beside the seaward quay
   const skiff = new THREE.Group();
+  skiff.name = "kontor-skiff";
   skiff.userData.animated = true;
   skiff.position.set(0.24, -0.34, 1.84);
   skiff.rotation.y = 0.08;
@@ -483,8 +588,9 @@ function buildKontor3D(mats: PaintedMaterialBank): AnimatedModel {
 
   // Harbor master checking cargo on the quay
   const master = createVillager3D(mats, 0x365e8a, 0x3e2816);
+  master.group.name = "kontor-master";
   master.group.userData.animated = true;
-  master.group.position.set(0.25, 0.45, 0.78);
+  master.group.position.set(layout.master.baseX, 0.45, layout.master.baseZ);
   g.add(master.group);
 
   return {
@@ -503,8 +609,13 @@ function buildKontor3D(mats: PaintedMaterialBank): AnimatedModel {
       skiff.position.y = -0.34 + Math.sin(timeSec * 1.9) * 0.038;
       skiff.rotation.z = Math.cos(timeSec * 1.45) * 0.045;
       skiff.rotation.x = Math.sin(timeSec * 1.25) * 0.035;
-      master.group.position.x = 0.25 + Math.sin(timeSec * 0.6) * 0.42;
-      master.group.rotation.y = Math.cos(timeSec * 0.6) >= 0 ? Math.PI / 2 : -Math.PI / 2;
+      if (layout.master.axis === "x") {
+        master.group.position.x = layout.master.baseX + Math.sin(timeSec * 0.6) * layout.master.span;
+        master.group.rotation.y = Math.cos(timeSec * 0.6) >= 0 ? Math.PI / 2 : -Math.PI / 2;
+      } else {
+        master.group.position.z = layout.master.baseZ + Math.sin(timeSec * 0.6) * layout.master.span;
+        master.group.rotation.y = Math.cos(timeSec * 0.6) >= 0 ? 0 : Math.PI;
+      }
       animateWalk(master, timeSec * 4.5);
     },
   };
@@ -1352,9 +1463,11 @@ function buildFishery3D(
   mats: PaintedMaterialBank,
   seedId: number,
   layout: FisheryModelLayout = { boatAlong: 0.5, waterLocalY: -0.38, hasWater: true },
+  shoreTurn: Facing = 0,
 ): AnimatedModel {
   const g = new THREE.Group();
   // Faces its water side along local +Z; renderer rotates toward real coast.
+  const turn = (shoreTurn & 3) as Facing;
   const boatX = layout.boatAlong;
   const side = boatX >= 0 ? 1 : -1;
 
@@ -1401,40 +1514,47 @@ function buildFishery3D(
   cleatCoil.position.set(fingerX, 0.21, 1.66);
   g.add(cleatCoil);
 
-  // Weathered timber fisherman's boathouse hut
+  // Weathered timber fisherman's boathouse hut (turns relative to the fixed water-facing base)
   const hx = -0.24;
   const hz = -0.26;
+  const hutGroup = new THREE.Group();
+  hutGroup.name = "fishery-architecture";
+  hutGroup.position.set(hx, 0, hz);
+  hutGroup.rotation.y = facingToYaw(turn);
+  g.add(hutGroup);
+
   const hut = makeMesh(new THREE.BoxGeometry(1.06, 0.68, 0.96), mats.timberLog, true, true);
-  hut.position.set(hx, 0.58, hz);
-  g.add(hut);
+  hut.position.set(0, 0.58, 0);
+  hutGroup.add(hut);
 
   const hutTrim = createTimberFrameTrim(1.06, 0.68, 0.96, mats.woodDark);
-  hutTrim.position.set(hx, 0.24, hz);
-  g.add(hutTrim);
+  hutTrim.position.set(0, 0.24, 0);
+  hutGroup.add(hutTrim);
 
   const door = createArchedPortal(0.26, 0.42, mats.woodDark, mats.woodPlank);
-  door.position.set(hx - 0.18, 0.24, hz + 0.48);
-  g.add(door);
+  door.name = "fishery-door";
+  door.position.set(-0.18, 0.24, 0.48);
+  hutGroup.add(door);
 
   const win = createFramedWindow(0.24, 0.24, mats.woodDark, mats.windowGlow, {
     shutterMat: mats.pennantBlue,
   });
-  win.position.set(hx + 0.24, 0.58, hz + 0.485);
-  g.add(win);
+  win.position.set(0.24, 0.58, 0.485);
+  hutGroup.add(win);
 
   const roof = createCurvedGableRoof(1.12, 1.02, 0.66, mats.roofShingle, mats.woodPlank, mats.woodDark, {
     eaveOut: 0.14,
     gableOut: 0.14,
     rafterTails: true,
   });
-  roof.position.set(hx, 0.92, hz);
-  g.add(roof);
+  roof.position.set(0, 0.92, 0);
+  hutGroup.add(roof);
 
   // Smokehouse chimney & hanging lantern
-  g.add(createSteppedChimney(mats.stoneMasonry, mats.stoneDark, mats.roofTerracotta, hx - 0.34, 1.18, hz - 0.2, 0.44, 1));
+  hutGroup.add(createSteppedChimney(mats.stoneMasonry, mats.stoneDark, mats.roofTerracotta, -0.34, 1.18, -0.2, 0.44, 1));
   const lantern = createWallLantern(mats.woodDark, mats.windowGlow, mats.copperPatina, 0.85);
-  lantern.position.set(hx + 0.02, 0.72, hz + 0.49);
-  g.add(lantern);
+  lantern.position.set(0.02, 0.72, 0.49);
+  hutGroup.add(lantern);
 
   // Wooden fish-drying rack (Stockfischgestell) & staved fish barrels
   const rackX = 0.56;
@@ -1499,6 +1619,7 @@ function buildFishery3D(
 
   // Animated fisherman casting a tapered fishing rod from the seaward deck edge
   const fisher = createVillager3D(mats, 0x3b6e8c, 0x8f6b3a);
+  fisher.group.name = "fishery-fisher";
   fisher.group.userData.animated = true;
   fisher.group.position.set(-side * 0.46, 0.24, 0.64);
   const rod = makeMesh(new THREE.CylinderGeometry(0.009, 0.018, 1.02, 5), mats.woodPlank, false, false);

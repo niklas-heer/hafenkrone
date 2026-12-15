@@ -1,7 +1,7 @@
 import type { RoadPlan } from "../engine/roads.ts";
 import type { RoadKind, Facing } from "../engine/types.ts";
 import { previewHouseMove } from "../engine/housing.ts";
-import { roadPanel, houseControls } from "./planning.ts";
+import { roadPanel, facingControls } from "./planning.ts";
 import { PLAN } from "../i18n/planning.ts";
 import { renderMedalBadge } from "./atlasBadges.ts";
 /** Always-visible HUD regions: top bar, goal card, notices, camera controls, build dock, placement bar. */
@@ -304,14 +304,14 @@ export function renderPlacementBar(
   if (tool === "road") return roadPanel(state, roadPlan, cancel, justBuilt, roadKind);
   if (tool === "house" && movingHouseId !== null) {
     const error = pos ? previewHouseMove(state, movingHouseId, pos.x, pos.y) : null;
-    return `<div class="panel place-bar house-sheet">
+    return `<div class="panel place-bar facing-sheet" data-scroll-key="move-house">
       <div class="place-main"><div class="place-text">
         <strong class="${error ? "tone-bad" : ""}">${error ? DE.placementErrors[error] : DE.ui.moveHouse}</strong>
         <span class="muted">${DE.ui.moveHint}</span>
       </div></div>
       <div class="place-actions">${cancel}
         ${pos && !error ? `<button class="btn btn-teal" data-action="confirm-placement">${icon("pin")}${DE.ui.moveHouse}</button>` : ""}
-      </div>${pos ? houseControls(state, pos, facing) : ""}</div>`;
+      </div>${pos ? facingControls(state, tool, pos, facing) : ""}</div>`;
   }
   if (tool === "demolish") {
     const target = demolishTargetId !== null ? state.buildings.find((b) => b.id === demolishTargetId) : undefined;
@@ -385,7 +385,7 @@ export function renderPlacementBar(
     : DE.placementErrors[preview.reason ?? "cannot_build_type"];
 
   return `
-    <div class="panel place-bar ${tool === "house" ? "house-sheet" : ""} ${preview.valid ? "is-valid" : "is-invalid"}">
+    <div class="panel place-bar facing-sheet ${preview.valid ? "is-valid" : "is-invalid"}" data-scroll-key="place-${tool}">
       <div class="place-main">
         <span class="place-visual">${buildingVisual(tool, "place-img")}</span>
         <div class="place-text">
@@ -400,7 +400,7 @@ export function renderPlacementBar(
         ${cancel}
         ${preview.valid ? `<button class="btn btn-teal" data-action="confirm-placement">${icon("check")}<span>${DE.ui.buildConfirm}</span></button>` : ""}
       </div>
-      ${tool === "house" ? houseControls(state, pos, facing) : ""}
+      ${facingControls(state, tool, pos, facing)}
     </div>`;
 }
 

@@ -9,12 +9,13 @@ import {
 } from "./threeRoads.ts";
 import { surveySites } from "../engine/sites.ts";
 import type { RoadPlan } from "../engine/roads.ts";
-import { siteMarkers, previewRoad } from "./threePlanning.ts";
+import { siteMarkers, previewRoad, facingMarker } from "./threePlanning.ts";
 import { buildIndustry3D } from "./threeIndustries.ts";
 import * as THREE from "three";
 import { BUILDING_DEFS, TICK_MS } from "../engine/buildings.ts";
 import { getHarborStage, HARBOR_STAGE_COUNT } from "../engine/harbor.ts";
-import { houseFacing, previewHouseMove } from "../engine/housing.ts";
+import { facingFromYaw } from "../engine/coast.ts";
+import { buildingFacing, previewHouseMove } from "../engine/housing.ts";
 import { buildingCenter, getTile, isLandTile } from "../engine/pathfinding.ts";
 import { canPlaceBuilding, territoryRadius } from "../engine/simulation.ts";
 import type { Building, BuildingType, Facing, GameState, GridPos, RoadKind } from "../engine/types.ts";
@@ -517,6 +518,35 @@ export class ThreeIslandRenderer {
     }
   }
 
+  /** Shift the camera just far enough to keep all four possible front edges in view. */
+  public frameFacing(
+    pos: GridPos,
+    footprint: number,
+    cam: Camera3D,
+    width: number,
+    height: number,
+    panel: Pick<DOMRect, "left" | "right" | "top">,
+    sidePanel: boolean,
+  ): GridPos | null {
+    this.syncCamera(cam);
+    const offset = (footprint - 1) / 2;
+    const center = new THREE.Vector3(pos.x + offset, 0.6, pos.y + offset);
+    const ndc = center.clone().project(this.camera);
+    const x = (1 + ndc.x) * width / 2;
+    const y = (1 - ndc.y) * height / 2;
+    const view = this.camera.getViewSize(center.distanceTo(this.camera.position), new THREE.Vector2());
+    const radius = (footprint / 2 + 0.85) * height / view.y;
+    if (x + radius < panel.left || x - radius > panel.right || y + radius < panel.top) return null;
+    const aimX = sidePanel ? Math.max(panel.left / 2, panel.left - radius) : x;
+    const aimY = sidePanel ? y : Math.max(panel.top / 2, panel.top - radius);
+    if (aimX >= x && aimY >= y) return null;
+    // Unproject on the same horizontal plane. The result accounts for zoom, pitch and yaw.
+    this.setRayFromScreen(aimX, aimY, width, height);
+    const markerPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -center.y);
+    const hit = this.raycaster.ray.intersectPlane(markerPlane, new THREE.Vector3());
+    return hit && { x: cam.targetX + center.x - hit.x, y: cam.targetZ + center.z - hit.z };
+  }
+
   public screenToGrid(clientX: number, clientY: number, viewportW: number, viewportH: number, cam: Camera3D): GridPos {
     if (viewportW <= 0 || viewportH <= 0) {
       return { x: -1, y: -1 };
@@ -789,21 +819,23 @@ export class ThreeIslandRenderer {
     groundY: number,
     facing?: Facing,
   ): AnimatedModel {
-    const industry = buildIndustry3D(type, this.mats, seedId);
-    if (industry) return industry;
-    if (type === "house") {
-      const model = buildBuilding3D(type, tier, this.mats, seedId);
-      model.group.rotation.y = facingToYaw(facing ?? 0);
+    // Waterfront buildings turn on their platforms. Keep the boats and piers
+    // aligned with the actual coast even when the facade faces inland.
+    if (type === "kontor") return buildBuilding3D(type, tier, this.mats, seedId, undefined, facing);
+    if (type === "fishery") {
+      const layout = fisheryWaterLayout(state, x, y);
+      const coast = facingFromYaw(layout.yaw);
+      const turn = (((facing ?? coast) - coast + 4) % 4) as Facing;
+      const model = buildBuilding3D(type, tier, this.mats, seedId, {
+        boatAlong: layout.boatAlong,
+        waterLocalY: WATER_LEVEL - groundY,
+        hasWater: layout.hasWater,
+      }, turn);
+      model.group.rotation.y = layout.yaw;
       return model;
     }
-    if (type !== "fishery") return buildBuilding3D(type, tier, this.mats, seedId);
-    const layout = fisheryWaterLayout(state, x, y);
-    const model = buildBuilding3D(type, tier, this.mats, seedId, {
-      boatAlong: layout.boatAlong,
-      waterLocalY: WATER_LEVEL - groundY,
-      hasWater: layout.hasWater,
-    });
-    model.group.rotation.y = layout.yaw;
+    const model = buildIndustry3D(type, this.mats, seedId) ?? buildBuilding3D(type, tier, this.mats, seedId);
+    model.group.rotation.y = facingToYaw(facing ?? 0);
     return model;
   }
 
@@ -952,7 +984,9 @@ export class ThreeIslandRenderer {
       activeIds.add(b.id);
 
       const isSite = b.buildProgress < 100;
-      const sig = `${b.type}:${b.tier}:${isSite ? "site" : "done"}:${b.x},${b.y}`;
+      // Only a waterfront turn changes the geometry baked into a model.
+      const quay = !isSite && (b.type === "kontor" || b.type === "fishery");
+      const sig = `${b.type}:${b.tier}:${isSite ? "site" : "done"}:${b.x},${b.y}:${quay ? b.facing ?? "auto" : ""}`;
       const bc = buildingCenter(b);
 
       let entry = this.buildingEntries.get(b.id);
@@ -966,8 +1000,10 @@ export class ThreeIslandRenderer {
         const fp = BUILDING_DEFS[b.type].footprint;
         const { groundY, skirtDepth } = this.placementGround(b.type, b.x, b.y);
 
+        const resolvedFacing = buildingFacing(state, b.type, b, b.facing);
         if (isSite) {
           const site = buildConstructionSite3D(this.mats, fp);
+          site.group.rotation.y = facingToYaw(resolvedFacing);
           if (skirtDepth > 0) addGroundSkirt(site.group, fp, skirtDepth, this.mats.stoneMasonry);
           site.group.position.set(bc.x, groundY, bc.y);
           site.group.userData.buildingId = b.id;
@@ -978,9 +1014,11 @@ export class ThreeIslandRenderer {
             groundY,
             model: { group: site.group, animate: site.animate },
             setProgress: site.setProgress,
+            facing: resolvedFacing,
+            rawFacing: b.facing,
+            roadTopologyVersion: this.roadTopologyVersion,
           };
         } else {
-          const resolvedFacing = b.type === "house" ? houseFacing(state, b) : undefined;
           const model = this.buildPlacedModel(state, b.type, b.tier, b.id, b.x, b.y, groundY, resolvedFacing);
           if (skirtDepth > 0) addGroundSkirt(model.group, fp, skirtDepth, this.mats.stoneMasonry);
           batchArchitecture(model);
@@ -1001,19 +1039,15 @@ export class ThreeIslandRenderer {
         this.buildingEntries.set(b.id, entry);
       } else {
         entry.model.group.position.set(bc.x, entry.groundY, bc.y);
-        // Instant house re-facing when manual rotation or nearby roads change
-        if (
-          b.type === "house" &&
-          !entry.isSite &&
-          (entry.rawFacing !== b.facing || entry.roadTopologyVersion !== this.roadTopologyVersion)
-        ) {
+        const streetsChanged = b.type === "house" && entry.roadTopologyVersion !== this.roadTopologyVersion;
+        if (entry.rawFacing !== b.facing || streetsChanged) {
           entry.rawFacing = b.facing;
           entry.roadTopologyVersion = this.roadTopologyVersion;
-          const nextFacing = houseFacing(state, b);
+          const nextFacing = buildingFacing(state, b.type, b, b.facing);
           if (nextFacing !== entry.facing) {
             entry.facing = nextFacing;
             entry.model.group.rotation.y = facingToYaw(nextFacing);
-            this.blocks.change(entry.model.group, true);
+            if (!entry.isSite) this.blocks.change(entry.model.group, true);
           }
         }
       }
@@ -1418,11 +1452,7 @@ export class ThreeIslandRenderer {
     if (movingHouse && overlay.previewPos) {
       const pos = overlay.previewPos;
       resolvedMoveErr = previewHouseMove(state, movingHouse.id, pos.x, pos.y);
-      resolvedGhostFacing = houseFacing(state, {
-        x: pos.x,
-        y: pos.y,
-        facing: overlay.facing,
-      });
+      resolvedGhostFacing = buildingFacing(state, "house", pos, overlay.facing);
       const tileMask = computePreviewTileMask(state, "house", pos, movingHouse.id);
       previewSig = `move:${movingHouse.id}:${movingHouse.tier}:${movingHouse.x},${movingHouse.y}:${pos.x},${pos.y}:${resolvedMoveErr ?? "ok"}:${resolvedGhostFacing}:${tileMask}`;
     } else if (overlay.previewPos && overlay.selectedTool) {
@@ -1434,15 +1464,10 @@ export class ThreeIslandRenderer {
       } else {
         const check = canPlaceBuilding(state, overlay.selectedTool, pos.x, pos.y);
         const tileMask = computePreviewTileMask(state, overlay.selectedTool, pos);
-        if (overlay.selectedTool === "house") {
-          resolvedGhostFacing = houseFacing(state, { x: pos.x, y: pos.y, facing: overlay.facing });
-        }
-        const extra =
-          overlay.selectedTool === "house"
-            ? `:f${resolvedGhostFacing}:id${state.nextBuildingId}`
-            : overlay.selectedTool === "road"
-              ? `:rk${overlay.roadKind ?? "dirt"}`
-              : "";
+        resolvedGhostFacing = buildingFacing(state, overlay.selectedTool, pos, overlay.facing);
+        const extra = overlay.selectedTool === "road"
+          ? `:rk${overlay.roadKind ?? "dirt"}`
+          : `:f${resolvedGhostFacing}:id${state.nextBuildingId}`;
         previewSig = `bld:${overlay.selectedTool}:${pos.x},${pos.y}:${check.ok ? "ok" : check.reason}:${tileMask}${extra}`;
       }
     }
@@ -1453,8 +1478,9 @@ export class ThreeIslandRenderer {
       const kind = p.kind ?? overlay.roadKind ?? "dirt";
       previewSig = `way:${kind}:${p.from.x},${p.from.y}:${p.to?.x},${p.to?.y}:${p.path.length}:${p.fresh.length}:${upgrades.length}:${p.gold}:${Number(state.gold >= p.gold)}`;
     }
+    const selectedFacing = selBuilding ? this.buildingEntries.get(selBuilding.id)?.facing : undefined;
     const selSig = selBuilding
-      ? `sel:${selBuilding.id}:${selBuilding.type}:${selBuilding.x},${selBuilding.y}`
+      ? `sel:${selBuilding.id}:${selBuilding.type}:${selBuilding.x},${selBuilding.y}:${selectedFacing}`
       : "sel:none";
     const sig = `${state.seed}|${territoryHash}|${selSig}|${previewSig}`;
 
@@ -1598,6 +1624,7 @@ export class ThreeIslandRenderer {
 
         ghost.group.position.set(cx, ghostY, cz);
         this.overlayGroup.add(ghost.group);
+        if (facing !== undefined) this.overlayGroup.add(facingMarker(cx, cz, def.footprint, facingToYaw(facing)));
       }
     };
 
@@ -1645,6 +1672,9 @@ export class ThreeIslandRenderer {
       pad.renderOrder = 3;
       this.overlayGroup.add(pad);
       addBorderFrame(bc.x, bc.y, def.footprint, 0xffe88c, 0.095);
+      if (selectedFacing !== undefined && !overlay.previewPos) {
+        this.overlayGroup.add(facingMarker(bc.x, bc.y, def.footprint, facingToYaw(selectedFacing)));
+      }
 
       const r = def.serviceRadius ?? def.workRadius ?? def.influenceRadius;
       if (r) addRing(bc.x, bc.y, r, 0xffe07a);

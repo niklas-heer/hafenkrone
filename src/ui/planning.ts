@@ -1,8 +1,7 @@
-import type { Facing, RoadKind } from "../engine/types.ts";
-import { houseFacing } from "../engine/housing.ts";
+import { buildingFacing } from "../engine/housing.ts";
 import { streetNetwork } from "../engine/streetNetwork.ts";
 import type { RoadPlan } from "../engine/roads.ts";
-import type { BuildingType, GameState, GridPos } from "../engine/types.ts";
+import type { BuildingType, Facing, GameState, GridPos, RoadKind } from "../engine/types.ts";
 import { surveySites } from "../engine/sites.ts";
 import { BUILDING_DEFS } from "../engine/buildings.ts";
 import { PLAN } from "../i18n/planning.ts";
@@ -99,14 +98,22 @@ export function roadPanel(
     </div></div>`;
 }
 
-export function houseControls(state: GameState, pos: GridPos, facing?: Facing) {
-  const entrance = DE.ui.direction[houseFacing(state, { ...pos, facing })];
-  const street = streetNetwork(state)(pos);
-  const label = street === "stone" ? DE.ui.stoneBonus : street === "dirt" ? DE.ui.dirtBonus : DE.ui.disconnected;
-  return `<div class="house-controls">
-    <div><strong>${DE.ui.entrance} · ${entrance}</strong>
-      <span class="${street ? "tone-good" : "muted"}">${label}</span></div>
-    <button class="btn" data-action="house-turn" title="${DE.ui.turn} (R)">${icon("rotateLeft")}${DE.ui.turn}</button>
-    <button class="btn" data-action="house-auto" aria-pressed="${facing === undefined}">${DE.ui.autoFace}</button>
+export function facingControls(state: GameState, type: BuildingType, pos: GridPos, facing?: Facing): string {
+  if (type === "road") return "";
+  const direction = DE.ui.direction[buildingFacing(state, type, pos, facing)];
+  const automatic = type === "house" || type === "fishery";
+  let detail = "";
+  if (type === "house") {
+    const street = streetNetwork(state)(pos);
+    const label = street === "stone" ? DE.ui.stoneBonus : street === "dirt" ? DE.ui.dirtBonus : DE.ui.disconnected;
+    detail = `<span class="${street ? "tone-good" : "muted"}">${label}</span>`;
+  } else if (type === "fishery" || type === "kontor") {
+    detail = `<span class="muted">${DE.ui.quayFixed}</span>`;
+  }
+  return `<div class="facing-controls" role="group" aria-label="${DE.ui.turn}">
+    <div><strong>${type === "house" ? DE.ui.entrance : DE.ui.front} · ${direction}</strong>${detail}</div>
+    <button class="btn" data-action="building-turn" aria-keyshortcuts="R" aria-label="${DE.ui.turnLeft}" title="${DE.ui.turnLeft} (R)">${icon("rotateLeft")}${DE.ui.left}</button>
+    <button class="btn" data-action="building-reverse" aria-keyshortcuts="Shift+R" aria-label="${DE.ui.turnRight}" title="${DE.ui.turnRight} (⇧ R)">${icon("rotateRight")}${DE.ui.right}</button>
+    <button class="btn" data-action="building-auto" aria-pressed="${facing === undefined}">${automatic ? DE.ui.autoFace : DE.ui.standardFace}</button>
   </div>`;
 }

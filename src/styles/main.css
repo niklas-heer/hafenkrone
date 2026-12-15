@@ -1298,12 +1298,12 @@ button {
 }
 
 @media (min-width: 760px) {
-  .inspector:has(.house-controls) {
+  .inspector:has(.facing-controls) {
     max-height: min(72vh, 620px, calc(100dvh - 255px));
   }
 }
 @media (min-width: 760px) and (max-width: 970px) {
-  .inspector:has(.house-controls) {
+  .inspector:has(.facing-controls) {
     max-height: min(620px, calc(100dvh - 306px));
   }
 }

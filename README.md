@@ -23,7 +23,9 @@ Mit der **Leertaste** hältst du die Insel an und spielst danach im selben Tempo
 
 Wähle **Weg**. Tippe auf den Start und dann auf das Ziel. Das können zwei Gebäude sein. Prüfe den Verlauf und den Preis. Tippe auf ein anderes Ziel, um den Weg zu ändern. Mit **Weg bauen** legst du die ganze Strecke an. Ein Feldweg kostet 4 Taler pro Feld, eine Pflasterstraße 12. Für den Ausbau eines Feldwegs zahlst du nur die 8 Taler Unterschied. Bereits gepflasterte Abschnitte nutzt du kostenlos.
 
-**Wohnhäuser** richten sich von selbst zur Straße aus. Tippe auf ein Haus, um den Eingang mit **Drehen** oder der Taste **R** zu versetzen. Mit **Automatisch** folgt der Eingang wieder dem Straßenverlauf. Über **Versetzen** ziehst du mit allen Bewohnern kostenlos um. Tippe auf den neuen Platz und bestätige ihn.
+**Gebäude drehen.** Wähle einen Bauplatz oder tippe auf eine Baustelle oder ein fertiges Gebäude. Mit **Links** (R) und **Rechts** (Umschalt + R) drehst du es jeweils um 90 Grad. Der goldene Pfeil zeigt die Vorderseite. Das Drehen ist kostenlos. Am Kontor und an der Fischerhütte bleibt der Anleger am Wasser.
+
+**Wohnhäuser** richten sich von selbst zur Straße aus, Fischerhütten zum Wasser. Mit **Automatisch** stellst du diese Ausrichtung wieder her. Bei allen anderen Gebäuden setzt **Standard** die Drehung zurück. Über **Versetzen** ziehst du mit allen Bewohnern eines Hauses kostenlos um. Tippe auf den neuen Platz und bestätige ihn.
 
 Ein durchgehender Weg zu einem aktiven Markt oder zum Kontor erhöht die Zufriedenheit im Haus um 5 Punkte. Sind alle Felder bis dorthin gepflastert, steigt der Bonus auf 10 Punkte. Karren fahren auf Pflaster am schnellsten.
 
@@ -59,6 +61,7 @@ Erst mit **Insel besiedeln** ersetzt du die bisherige freie Insel. Die fünf St�
 | Kamera drehen | Rechte Maustaste halten und ziehen oder Q und E | Zwei Finger drehen |
 | Zoomen | Mausrad | Zwei Finger spreizen oder zusammenziehen |
 | Gebäude ansehen | Anklicken | Antippen |
+| Gebäude drehen | R oder Umschalt + R | **Links** oder **Rechts** antippen |
 
 Über den Lautsprecher schaltest du den gesamten Ton ein und aus. Im Menü kannst du nur die Musik ausschalten und den Hafen weiter hören.
 
@@ -72,7 +75,7 @@ Wähle vor einem Gerätewechsel im Kapitänskonto **Jetzt abgleichen**. Warte, b
 
 Wenn du auf zwei Geräten unabhängig weitergespielt hast, kannst du im Kapitänskonto eine der beiden Fassungen wählen. Sichere vorher deine lokalen Inseln über **Spielstand exportieren**. Die Auswahl gilt für alle Inseln zusammen.
 
-Wenn du auf mehreren Geräten spielst, öffne das Spiel auf jedem Gerät einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Im Menü erkennst du die aktuelle Fassung am Eintrag **Entdeckungen**. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.
+Wenn du auf mehreren Geräten spielst, öffne das Spiel auf jedem Gerät einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Die aktuelle Fassung erkennst du an den Tasten **Links** und **Rechts**, wenn du auf das Kontor tippst. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.
 
 Die veröffentlichte Version lässt sich nach dem ersten vollständigen Laden auch offline öffnen. Dafür muss der Browser die Spieldaten auf dem Gerät behalten.
 

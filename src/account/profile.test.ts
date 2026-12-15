@@ -45,7 +45,7 @@ describe("device and cloud saves", () => {
     expect(request.mock.calls.at(-1)?.[1]?.method).toBe("GET");
   });
 
-  it("moves legacy guests and offline accounts into discovery slots", async () => {
+  it("moves legacy guests and offline accounts into the latest slots", async () => {
     const snapshot = (seed: number) => {
       const data = JSON.parse(encodeArchive(startArchive(createInitialState(seed))));
       data.version = 1;
@@ -59,14 +59,27 @@ describe("device and cloud saves", () => {
     expect(guest.save()).toBe(true);
     localStorage.setItem("hafenkrone.voyage.v1.guest",snapshot(9));
     expect(guestArchive().active).toBe(7);
-    const latest = JSON.parse(localStorage.getItem("hafenkrone.voyage.v3.guest")!);
-    expect(JSON.parse(latest.archive).version).toBe(3);
+    const latest = JSON.parse(localStorage.getItem("hafenkrone.voyage.v4.guest")!);
+    expect(JSON.parse(latest.archive).version).toBe(4);
 
     localStorage.setItem("hafenkrone.voyage.v1."+user.id,snapshot(8));
     const account = await Profile.open(user, true);
     expect(account.archive.active).toBe(8);
     expect(account.save()).toBe(true);
-    expect(JSON.parse(localStorage.getItem("hafenkrone.voyage.v3."+user.id)!).revision).toBe(3);
+    expect(JSON.parse(localStorage.getItem("hafenkrone.voyage.v4."+user.id)!).revision).toBe(3);
+  });
+
+  it("preserves a turned Kontor when a legacy tab writes to the older slot", () => {
+    const data = JSON.parse(encodeArchive(startArchive(createInitialState(42))));
+    data.version = 3;
+    const legacy = JSON.stringify({ revision: 0, archive: JSON.stringify(data) });
+    localStorage.setItem("hafenkrone.voyage.v3.guest", legacy);
+    const guest = new Profile(null, guestArchive());
+    expect(guest.archive.active).toBe(42);
+    activeTown(guest.archive).buildings.find(b => b.type === "kontor")!.facing = 2;
+    expect(guest.save()).toBe(true);
+    localStorage.setItem("hafenkrone.voyage.v3.guest", legacy);
+    expect(activeTown(guestArchive()).buildings.find(b => b.type === "kontor")?.facing).toBe(2);
   });
 
   it("prefers an existing workshop town over an older guest snapshot", () => {

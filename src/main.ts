@@ -11,7 +11,7 @@ import "./styles/frontier.css";
 import "./styles/discoveries.css";
 import "./styles/calendar.css";
 import { advanceIslandClock, islandTime } from "./engine/calendar.ts";
-import { houseFacing, moveHouse, rotateHouse } from "./engine/housing.ts";
+import { buildingFacing, moveHouse, rotateBuilding, turnFacing } from "./engine/housing.ts";
 import { research } from "./engine/discoveries.ts";
 import type { RoadKind, Facing } from "./engine/types.ts";
 import { activeTown, canVisit, decodeArchive, encodeArchive, selectTown } from "./account/archive.ts";
@@ -200,19 +200,32 @@ function setSpeed(speed: 0 | 1 | 2 | 3): void {
   refreshHud(true);
 }
 
-function houseCommand(action:"move"|"turn"|"auto"): void {
-  const house = findBuilding(selectedBuildingId);
+/** A close-up can put the front edge under the inspector, especially on a tablet. */
+function revealFacing(pos: GridPos, footprint: number): void {
+  const panel = hudRoot!.querySelector(".facing-controls")?.closest(".panel")?.getBoundingClientRect();
+  if (!panel) return;
+  const target = renderer.frameFacing(pos, footprint, goalCam, innerWidth, innerHeight, panel, !selectedTool && innerWidth > 760);
+  if (target) centerOnGrid(target, true);
+}
+
+function buildingCommand(action: "move" | "turn" | "reverse" | "auto"): void {
+  const selected = findBuilding(selectedBuildingId);
   if (action === "move") {
-    if (!house || house.type !== "house" || house.buildProgress < 100 || house.onFire) return;
+    if (!selected || selected.type !== "house" || selected.buildProgress < 100 || selected.onFire) return;
     selectTool("house");
-    movingHouseId = house.id;
-    facing = house.facing;
-  } else if (selectedTool === "house" && previewPos) {
-    facing = action === "auto" ? undefined : ((houseFacing(state,{...previewPos, facing}) + 1) % 4) as Facing;
-  } else if (house?.type === "house") {
-    const next = action === "auto" ? undefined : ((houseFacing(state,house) + 1) % 4) as Facing;
-    if (rotateHouse(state,house.id,next)) persist();
-  } else return;
+    movingHouseId = selected.id;
+    facing = selected.facing;
+  } else {
+    const type = selectedTool ?? selected?.type;
+    const pos = selectedTool ? previewPos : selected;
+    if (!type || type === "road" || type === "demolish" || !pos) return;
+    const current = buildingFacing(state, type, pos, selectedTool ? facing : selected?.facing);
+    const next = action === "auto" ? undefined : turnFacing(current, action === "turn" ? "left" : "right");
+    if (selectedTool) facing = next;
+    else if (selected && rotateBuilding(state, selected.id, next)) persist();
+    else return;
+    revealFacing(pos, BUILDING_DEFS[type].footprint);
+  }
   sound.playTap();
   refreshHud(true);
 }
@@ -254,7 +267,9 @@ function confirmPlacement(): void {
   } else {
     const res = placeBuilding(state, selectedTool, previewPos.x, previewPos.y);
     if (res.ok) {
-      if (res.building.type === "house" && facing !== undefined) res.building.facing = facing;
+      if (facing !== undefined) rotateBuilding(state, res.building.id, facing);
+      // The next plot may have a different street or shoreline.
+      if (selectedTool === "house" || selectedTool === "fishery") facing = undefined;
       sound.playBuild();
       clearPlacement();
       justBuilt = true;
@@ -374,6 +389,8 @@ const hud = new HudController(hudRoot, {
     if (!site) return;
     previewPos = { x: site.x, y: site.y };
     const off = (BUILDING_DEFS[selectedTool].footprint - 1) / 2;
+    // Pull back from street level so neighbouring roofs don't obscure the suggested site.
+    goalCam.distance = Math.max(goalCam.distance, 18);
     centerOnGrid({ x: site.x + off, y: site.y + off }, true);
     sound.playTap();
     refreshHud(true);
@@ -384,7 +401,7 @@ const hud = new HudController(hudRoot, {
     selectTool(toggle && selectedTool === tool ? null : tool);
     refreshHud(true);
   },
-  onHouse: houseCommand,
+  onBuilding: buildingCommand,
   onRoadKind(kind) {
     roadKind = kind;
     if (roadPlan) roadPlan = planRoad(state, roadPlan.from, roadPlan.to, kind);
@@ -883,8 +900,8 @@ window.addEventListener("keydown", (ev) => {
     if (!ev.repeat) setSpeed(Number(key) as GameState["speed"]);
     return;
   }
-  if (key === "r" && !ev.repeat) {
-    houseCommand("turn");
+  if (key === "r" && !ev.repeat && !hud.confirmingDemolition) {
+    buildingCommand(ev.shiftKey ? "reverse" : "turn");
     return;
   }
   if (CAMERA_KEYS.has(key)) {

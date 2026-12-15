@@ -154,6 +154,56 @@ function createSizedIslandState(seed: number, size: number): GameState {
   return base;
 }
 
+it("keeps the direction marker clear of the inspector without changing a clear view", () => {
+  const renderer = new ThreeIslandRenderer(DUMMY_CANVAS);
+  const pos = { x: 23, y: 23 };
+  const cam = makeCam(24, 24, 11);
+  renderer.resize(1180, 820);
+  const side = { left: 735, right: 1105, top: 295 };
+  const target = renderer.frameFacing(pos, 3, cam, 1180, 820, side, true)!;
+  expect(target).toBeTruthy();
+  const adjusted = { ...cam, targetX: target.x, targetZ: target.y };
+  expect(renderer.frameFacing(pos, 3, adjusted, 1180, 820, side, true)).toBeNull();
+  expect(renderer.frameFacing(pos, 3, { ...cam, distance: 25 }, 1180, 820, side, true)).toBeNull();
+  renderer.resize(390, 844);
+  const bottom = { left: 5, right: 385, top: 506 };
+  const raised = renderer.frameFacing(pos, 3, cam, 390, 844, bottom, false)!;
+  expect(raised.x).toBeGreaterThan(cam.targetX);
+  expect(raised.y).toBeGreaterThan(cam.targetZ);
+  renderer.dispose();
+});
+
+it.each(["chapel", "windmill", "observatory"] as const)(
+  "keeps the %s and its direction marker aligned through preview, construction and later turns",
+  (type) => {
+    const state = createInitialState();
+    const pos = findClearHousePlotWithPerimeter(state);
+    const renderer = new ThreeIslandRenderer(DUMMY_CANVAS);
+    const { scene, buildingGroup } = renderer as unknown as { scene: THREE.Scene; buildingGroup: THREE.Group };
+    const cam = makeCam(pos.x, pos.y);
+    const arrow = () => scene.getObjectByName("building-facing")!;
+    renderer.render(state, cam, { ...emptyOverlay(), selectedTool: type, previewPos: pos, facing: 1 }, 0);
+    const ghost = scene.getObjectByName("placement-ghost-valid") ?? scene.getObjectByName("placement-ghost-invalid");
+    expect(ghost!.rotation.y).toBeCloseTo(facingToYaw(1));
+    expect(arrow().rotation.y).toBeCloseTo(facingToYaw(1));
+
+    const site: Building = { ...getKontor(state)!, ...pos, type, id: state.nextBuildingId++, buildProgress: 10, facing: 1 };
+    state.buildings.push(site);
+    const selected = { ...emptyOverlay(), selectedBuildingId: site.id };
+    for (const progress of [10, 100]) {
+      site.buildProgress = progress;
+      for (const facing of [1, 2, 3, 0] as const) {
+        site.facing = facing;
+        renderer.render(state, cam, selected, 0);
+        const root = buildingGroup.children.find((b) => b.userData.buildingId === site.id)!;
+        expect(root.rotation.y).toBeCloseTo(facingToYaw(facing));
+        expect(arrow().rotation.y).toBeCloseTo(facingToYaw(facing));
+      }
+    }
+    renderer.dispose();
+  },
+);
+
 describe("Dirt roads vs dressed stone streets (threeRoads & ThreeIslandRenderer)", () => {
   it("batches dirt roads with wheel ruts and stone streets with curbstones into <= 4 meshes and invalidates on roadKind change", () => {
     const state = createInitialState(1492);

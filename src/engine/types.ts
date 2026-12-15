@@ -102,6 +102,11 @@ export type Facing = 0 | 1 | 2 | 3;
 
 export interface Building {
   roadKind?: RoadKind;
+  /**
+   * Manual facing of any non-road building (0 = south/+y, 1 = east/+x, 2 = north/-y,
+   * 3 = west/-x). Absent means automatic: houses face their street, fisheries the sea,
+   * all else south. Purely visual: production and pathfinding ignore it.
+   */
   facing?: Facing;
   id: number;
   type: BuildingType;

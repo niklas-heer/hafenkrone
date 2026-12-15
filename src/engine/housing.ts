@@ -1,4 +1,5 @@
 import { BUILDING_DEFS } from "./buildings.ts";
+import { fisheryCoastFacing } from "./coast.ts";
 import {
   buildingById,
   buildingCenter,
@@ -10,7 +11,16 @@ import {
   roadKindOf,
 } from "./pathfinding.ts";
 import { getKontor, isWithinTerritory } from "./simulation.ts";
-import type { Building, Cart, Facing, GameState, GridPos, PlacementError, RoadKind } from "./types.ts";
+import type {
+  Building,
+  BuildingType,
+  Cart,
+  Facing,
+  GameState,
+  GridPos,
+  PlacementError,
+  RoadKind,
+} from "./types.ts";
 
 /** Facing 0 = south (+y), 1 = east (+x), 2 = north (-y), 3 = west (-x). */
 const FACING_STEP: readonly GridPos[] = [
@@ -24,6 +34,11 @@ const HOUSE_FOOTPRINT = BUILDING_DEFS.house.footprint;
 
 export function isFacing(value: unknown): value is Facing {
   return value === 0 || value === 1 || value === 2 || value === 3;
+}
+
+/** The next facing a quarter turn on: south, east, north, west, south. */
+export function turnFacing(facing: Facing, direction: "left" | "right" = "left"): Facing {
+  return ((facing + (direction === "left" ? 1 : 3)) % 4) as Facing;
 }
 
 function sideTiles(x: number, y: number, facing: Facing): GridPos[] {
@@ -150,14 +165,34 @@ export function moveHouse(state: GameState, id: number, x: number, y: number, fa
   return true;
 }
 
-/** Sets a house's facing, or returns it to automatic when none is given. */
-export function rotateHouse(state: GameState, id: number, facing?: Facing): boolean {
-  const house = state.buildings.find((b) => b.id === id);
-  if (house?.type !== "house") return false;
-  if (facing === undefined) delete house.facing;
-  else if (isFacing(facing)) house.facing = facing;
+/**
+ * The way any building looks. A set facing wins. Otherwise houses face their street,
+ * fisheries face the open water, and everything else faces south. Roads never turn.
+ */
+export function buildingFacing(state: GameState, type: BuildingType, pos: GridPos, facing?: Facing): Facing {
+  if (type === "road") return 0;
+  if (isFacing(facing)) return facing;
+  if (type === "house") return houseFacing(state, pos);
+  if (type === "fishery") return fisheryCoastFacing(state, pos.x, pos.y);
+  return 0;
+}
+
+/**
+ * Turning a building or construction site leaves production and paths unchanged.
+ * Omit the facing to restore automatic alignment.
+ */
+export function rotateBuilding(state: GameState, id: number, facing?: Facing): boolean {
+  const b = state.buildings.find((item) => item.id === id);
+  if (!b || b.type === "road") return false;
+  if (facing === undefined) delete b.facing;
+  else if (isFacing(facing)) b.facing = facing;
   else return false;
   return true;
+}
+
+/** Sets a house's facing, or returns it to automatic when none is given. */
+export function rotateHouse(state: GameState, id: number, facing?: Facing): boolean {
+  return buildingById(state, id)?.type === "house" && rotateBuilding(state, id, facing);
 }
 
 /** A walk into a building that always has a next step, so a cart never stalls on arrival. */

@@ -70,7 +70,7 @@ export interface HudCallbacks {
   onNewIsland: (seed:number) => void;
   onResearch: (id:string) => void;
   onRoadKind: (kind:RoadKind) => void;
-  onHouse: (action:"move"|"turn"|"auto") => void;
+  onBuilding: (action: "move" | "turn" | "reverse" | "auto") => void;
   onSail: (seed: number) => void;
   onAccount: (command: AccountAction, name: string) => void;
 }
@@ -212,6 +212,10 @@ export class HudController {
     this.pendingView = null;
     this.lastRenderAt = now;
     this.paint(view);
+  }
+
+  public get confirmingDemolition(): boolean {
+    return this.confirmDemolishId !== null;
   }
 
   /** Clears local confirmation prompts. Returns true if one was open (Escape handling). */
@@ -531,13 +535,16 @@ export class HudController {
         this.triggerImportFile();
         return;
       case "house-move":
-        this.cb.onHouse("move");
+        this.cb.onBuilding("move");
         return;
-      case "house-turn":
-        this.cb.onHouse("turn");
+      case "building-turn":
+        this.cb.onBuilding("turn");
         return;
-      case "house-auto":
-        this.cb.onHouse("auto");
+      case "building-reverse":
+        this.cb.onBuilding("reverse");
+        return;
+      case "building-auto":
+        this.cb.onBuilding("auto");
         return;
       case "road-kind":
         this.cb.onRoadKind(d.kind === "stone" ? "stone" : "dirt");

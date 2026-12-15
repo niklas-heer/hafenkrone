@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { houseFacing, houseStreet, moveHouse, previewHouseMove, rotateHouse } from "./housing.ts";
+import { facingFromYaw, fisheryWaterLayout } from "./coast.ts";
+import {
+  buildingFacing,
+  houseFacing,
+  houseStreet,
+  moveHouse,
+  previewHouseMove,
+  rotateBuilding,
+  rotateHouse,
+  turnFacing,
+} from "./housing.ts";
 import { findBuildingPath, getTile } from "./pathfinding.ts";
 import { createInitialState, getKontor, placeBuilding } from "./simulation.ts";
-import { serializeGameState } from "./save.ts";
+import { deserializeGameState, serializeGameState } from "./save.ts";
 import type { Building, Cart, CarrierRole, Facing, GameState, GridPos, RoadKind } from "./types.ts";
 
 function town() {
@@ -214,5 +224,80 @@ describe("moving houses", () => {
     expect(back.state).toBe("to_home");
     expect(back.pathIndex).toBe(0);
     expect(back.path[0]).toEqual(was);
+  });
+});
+
+describe("building facing", () => {
+  /** All-grass map with one water strip beside a 2x2 fishery footprint at (4, 4). */
+  function coast(side: "south" | "east" | "north" | "west"): GameState {
+    const s = createInitialState(7);
+    for (const t of s.tiles) {
+      t.terrain = "grass";
+      t.buildingId = null;
+    }
+    for (let i = 0; i < s.mapWidth; i++) {
+      const [x, y] = side === "south" ? [i, 6] : side === "north" ? [i, 3] : side === "east" ? [6, i] : [3, i];
+      getTile(s, x, y)!.terrain = "shallow_water";
+    }
+    return s;
+  }
+
+  it("turns a quarter at a time and wraps around", () => {
+    expect([0, 1, 2, 3].map((f) => turnFacing(f as Facing))).toEqual([1, 2, 3, 0]);
+    expect([0, 1, 2, 3].map((f) => turnFacing(f as Facing, "right"))).toEqual([3, 0, 1, 2]);
+  });
+
+  it("faces a fishery towards the sea on every coast", () => {
+    const expected = { south: 0, east: 1, north: 2, west: 3 } as const;
+    for (const side of ["south", "east", "north", "west"] as const) {
+      const s = coast(side);
+      expect(buildingFacing(s, "fishery", { x: 4, y: 4 })).toBe(expected[side]);
+      expect(facingFromYaw(fisheryWaterLayout(s, 4, 4).yaw)).toBe(expected[side]);
+      expect(buildingFacing(s, "fishery", { x: 4, y: 4 }, 2)).toBe(2);
+    }
+  });
+
+  it("keeps houses on their street, others south, and roads unturned", () => {
+    const { s, k, x, y } = town();
+    road(s, x + 2, y);
+    expect(buildingFacing(s, "house", { x, y })).toBe(houseFacing(s, { x, y }));
+    expect(buildingFacing(s, "house", { x, y })).toBe(1);
+    expect(buildingFacing(s, "kontor", k)).toBe(0);
+    expect(buildingFacing(s, "woodcutter", { x, y }, 3)).toBe(3);
+    expect(buildingFacing(s, "road", { x, y }, 3)).toBe(0);
+  });
+
+  it("rotates any non-road building, also a Baustelle, and back to automatic", () => {
+    const { s, k, x, y } = town();
+    const site = placeBuilding(s, "woodcutter", x, y);
+    if (!site.ok) throw Error(site.reason);
+    expect(site.building.buildProgress).toBeLessThan(100);
+    expect(rotateBuilding(s, site.building.id, 2)).toBe(true);
+    expect(buildingFacing(s, site.building.type, site.building, site.building.facing)).toBe(2);
+    expect(rotateBuilding(s, k.id, 3)).toBe(true);
+    expect(k.facing).toBe(3);
+    expect(rotateBuilding(s, k.id, 9 as Facing)).toBe(false);
+    expect(k.facing).toBe(3);
+    expect(rotateBuilding(s, k.id)).toBe(true);
+    expect("facing" in k).toBe(false);
+    road(s, x + 3, y + 3);
+    const r = s.buildings.find((b) => b.type === "road")!;
+    expect(rotateBuilding(s, r.id, 1)).toBe(false);
+    expect("facing" in r).toBe(false);
+    expect(rotateBuilding(s, 9999, 1)).toBe(false);
+  });
+
+  it("keeps facings through a save but never on roads or out of range", () => {
+    const { s, k, x, y } = town();
+    road(s, x + 3, y + 3);
+    rotateBuilding(s, k.id, 2);
+    const raw = JSON.parse(serializeGameState(s));
+    const savedRoad = raw.buildings.find((b: Building) => b.type === "road");
+    savedRoad.facing = 1;
+    const back = deserializeGameState(JSON.stringify(raw))!;
+    expect(back.buildings.find((b) => b.id === k.id)!.facing).toBe(2);
+    expect("facing" in back.buildings.find((b) => b.id === savedRoad.id)!).toBe(false);
+    raw.buildings.find((b: Building) => b.id === k.id).facing = 7;
+    expect("facing" in deserializeGameState(JSON.stringify(raw))!.buildings.find((b) => b.id === k.id)!).toBe(false);
   });
 });

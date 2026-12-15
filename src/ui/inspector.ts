@@ -1,5 +1,5 @@
 /** Building inspector: status, house upgrade checklist, production bottlenecks and actions. */
-import { houseControls } from "./planning.ts";
+import { facingControls } from "./planning.ts";
 import { BUILDING_DEFS, EMERGENCY_EXTINGUISH_COST, PROSPERITY_GOODS, TIER_CONFIGS } from "../engine/buildings.ts";
 import {
   INPUT_BUFFER_CAPACITY,
@@ -174,12 +174,14 @@ export function renderInspector(state: GameState, b: Building, confirmingDemolis
       </div>
       <p class="muted small">${DE.inspector.carriersOnTheWay}</p>`;
   } else if (b.type === "house") {
-    body = (b.onFire ? "" : houseControls(state,b,b.facing)) + houseBody(state, b);
+    body = houseBody(state, b);
   } else if (def.produces) {
     body = productionBody(state, b);
   } else {
     body = serviceBody(state, b);
   }
+
+  if (!confirmingDemolish) body = facingControls(state, b.type, b, b.facing) + body;
 
   const actions: string[] = [];
   if (confirmingDemolish) {

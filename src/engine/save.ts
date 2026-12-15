@@ -127,7 +127,8 @@ function sanitizeGameState(parsed: unknown): GameState | null {
     b.outputBuffer = num(b.outputBuffer, 0, 0, 64);
     b.productionProgress = num(b.productionProgress, 0, 0, 1000);
     b.efficiency = num(b.efficiency, 1, 0, 1.2);
-    if (b.type !== "house" || !isInt(b.facing) || b.facing < 0 || b.facing > 3) delete b.facing;
+    // Any building but a road may keep a manual facing; older saves only had it on houses.
+    if (b.type === "road" || !isInt(b.facing) || b.facing < 0 || b.facing > 3) delete b.facing;
     if (b.type !== "road" || (b.roadKind !== "stone" && b.roadKind !== "dirt")) delete b.roadKind;
     b.tier = b.tier === 2 || b.tier === 3 ? b.tier : 1;
     b.residents = num(b.residents, 0, 0, 24);

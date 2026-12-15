@@ -1,4 +1,4 @@
-import { MAX_ARCHIVE_BYTES, parseName } from "../src/account/rules.ts";
+import { isArchiveVersion, MAX_ARCHIVE_BYTES, parseName } from "../src/account/rules.ts";
 // Hafenkrone accounts API: passkey-only sign-in and one private, versioned save archive per account.
 // Serves /api/* only. State lives in D1 (see migrations/0001_accounts.sql); no email or password.
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
@@ -523,7 +523,7 @@ async function putArchive(request: Request, env: Env, cfg: Config): Promise<Resp
   try {
     const data: unknown = JSON.parse(archive);
     if (isRecord(data) && data.version !== undefined) {
-      if (data.version !== 1 && data.version !== 2 && data.version !== 3) throw new HttpError(400, "invalid_archive");
+      if (!isArchiveVersion(data.version)) throw new HttpError(400, "invalid_archive");
       format = data.version;
     }
   } catch {
