@@ -7,6 +7,8 @@ import type { GameState, TaxLevel } from "../engine/types.ts";
 import { DE, formatAge, formatClock, formatNotice, formatNumber, formatSigned } from "../i18n/de.ts";
 import { tradeRows, type TradeRow } from "./advice.ts";
 import { renderCalendar } from "./calendar.ts";
+import { renderMixer } from "./audio.ts";
+import { AUDIO } from "../i18n/audio.ts";
 import { renderEconomy } from "./economy.ts";
 import { coinIcon, escapeHtml, goodIcon, meter, noticeIconName, rewardChips } from "./format.ts";
 import { icon, type IconName } from "./icons.ts";
@@ -15,7 +17,7 @@ import type { Economy } from "./panels.ts";
 import type { FrontierSettings } from "../engine/frontiers.ts";
 import { FRONTIER_DE } from "../i18n/frontier.ts";
 
-export type ModalKind = "calendar" | "frontier" | "discoveries" | "trader" | "menu" | "harbor" | "economy" | "celebration" | "atlas" | "account" | null;
+export type ModalKind = "audio" | "calendar" | "frontier" | "discoveries" | "trader" | "menu" | "harbor" | "economy" | "celebration" | "atlas" | "account" | null;
 export type BookTab = "goals" | "treasury" | "chronicle";
 
 export interface ModalUiState {
@@ -23,8 +25,6 @@ export interface ModalUiState {
   bookTab: BookTab;
   confirmNewIsland: boolean;
   frontier?: FrontierSettings;
-  /** Background music state; the menu offers to toggle it when known. */
-  musicEnabled?: boolean;
   daylightOnly?: boolean;
 }
 
@@ -240,7 +240,6 @@ function renderBook(state: GameState, econ: Economy, tab: BookTab): string {
 // --- Menu ------------------------------------------------------------------------
 
 function renderMenu(ui: ModalUiState): string {
-  const music = ui.musicEnabled === true;
   const newIsland = `<button class="btn" data-action="open-modal" data-modal="frontier">${icon("island")}<span>${DE.ui.newIsland}</span></button>`;
   if (ui.confirmNewIsland) return shell("new-island", "island", DE.ui.newIsland, `<div class="confirm-box">
          ${ui.frontier ? `<strong>${FRONTIER_DE.destination(ui.frontier)}</strong>` : ""}
@@ -262,7 +261,7 @@ function renderMenu(ui: ModalUiState): string {
       <button class="btn" data-action="open-modal" data-modal="economy">${icon("warehouse")}<span>${DE.menu.economy}</span></button>
       <button class="btn" data-action="open-modal" data-modal="account">${icon("people")}<span>${ACCOUNT.title}</span></button>
       <button class="btn" data-action="open-modal" data-modal="calendar">${icon("clock")}<span>${CAL.title}</span></button>
-      <button class="btn" data-action="toggle-music" aria-pressed="${music}">${icon(music ? "music" : "musicOff")}<span>${DE.menu.music(music)}</span></button>
+      <button class="btn" data-action="open-modal" data-modal="audio">${icon("music")}<span>${escapeHtml(AUDIO.title)}</span></button>
       <button class="btn btn-teal" data-action="save-now">${icon("save")}<span>${DE.ui.saveNow}</span></button>
       <button class="btn" data-action="export-save">${icon("download")}<span>${DE.ui.exportSave}</span></button>
       <button class="btn" data-action="import-save">${icon("upload")}<span>${DE.ui.importSave}</span></button>
@@ -304,6 +303,8 @@ export function renderModal(state: GameState, econ: Economy, modal: Exclude<Moda
       return renderBook(state, econ, ui.bookTab);
     case "menu":
       return renderMenu(ui);
+    case "audio":
+      return shell("audio", "music", AUDIO.title, renderMixer(), "", "modal-audio");
     case "calendar":
       return shell("calendar", "clock", CAL.title, renderCalendar(state, ui.daylightOnly ?? false), "", "modal-calendar");
     case "economy":

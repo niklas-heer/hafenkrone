@@ -453,6 +453,119 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     }
   }
 
+  it("runs a music-only session without harbor sounds, scheduled gulls or effect ducking", async () => {
+    const { sound, ctx } = await unlocked();
+    sound.toggleChannel("effects");
+    expect(sound.mix).toMatchObject({ effects: 0, music: 75 });
+    expect(ctx.bufferSources.every((s) => s.disconnected)).toBe(true);
+    play(ctx, 22_000);
+    const count = rendered(ctx).length;
+    expect(count).toBeGreaterThan(0);
+    expect(ctx.oscillators).toHaveLength(2); // Only the two original swell oscillators.
+    const ramps = ctx.gains.map((g) => g.gain.linearRampToValueAtTime.mock.calls.length);
+    sound.playSpeedChange(1, 3);
+    sound.playRoad();
+    sound.playRotate();
+    sound.playShip();
+    sound.playSail();
+    sound.playUpgrade();
+    expect(rendered(ctx)).toHaveLength(count);
+    expect(ctx.gains.map((g) => g.gain.linearRampToValueAtTime.mock.calls.length)).toEqual(ramps);
+    emitVisibility(true);
+    emitVisibility(false);
+    play(ctx, 4_000);
+    expect(ctx.oscillators).toHaveLength(2);
+    expect(rendered(ctx).length).toBeGreaterThan(count);
+    sound.dispose();
+  });
+
+  it("keeps levels and solo selections across master mute, reload and independent unmute", async () => {
+    const { sound, ctx } = await unlocked();
+    sound.setVolume("music", 38);
+    sound.setVolume("effects", 82);
+    for (const level of [38, 82]) {
+      expect(ctx.gains.some((node) => node.gain.value === (level / 75) ** 1.5)).toBe(true);
+    }
+    sound.setVolume("effects", 0);
+    sound.toggle();
+    expect(sound.mix).toMatchObject({ music: 0, effects: 0 });
+    sound.dispose();
+    const reloaded = new SoundEngine();
+    expect(reloaded.mix).toMatchObject({ music: 0, effects: 0 });
+    reloaded.toggle();
+    expect(reloaded.mix).toMatchObject({ music: 38, effects: 0 });
+    reloaded.toggle();
+    reloaded.toggleChannel("effects");
+    expect(reloaded.mix).toMatchObject({ music: 0, effects: 82 });
+    reloaded.toggleChannel("effects");
+    expect(reloaded.mix).toMatchObject({ music: 0, effects: 0 });
+    reloaded.toggle();
+    expect(reloaded.mix).toMatchObject({ music: 38, effects: 82 });
+    reloaded.dispose();
+  });
+
+  it("restores the level from before a drag to zero and retries blocked playback on a gesture", async () => {
+    const { sound, ctx } = await unlocked();
+    sound.setVolume("music", 67);
+    sound.setVolume("music", 8, false);
+    expect(sound.mix.music).toBe(8);
+    sound.setVolume("music", 0);
+    sound.toggleChannel("music");
+    expect(sound.mix.music).toBe(67);
+    sound.setVolume("music", 2, false);
+    sound.setVolume("music", 0);
+    sound.toggleChannel("effects");
+    sound.toggle();
+    expect(sound.mix.music).toBe(67);
+    ctx.state = "suspended";
+    Object.defineProperty(navigator.userActivation, "isActive", { value: true });
+    sound.setVolume("music", 67);
+    expect(ctx.state).toBe("running");
+    sound.dispose();
+  });
+
+  it("keeps the previous fade intact through rapid track skips", async () => {
+    const { sound, ctx } = await unlocked();
+    play(ctx, FIRST_MUSIC_DELAY_MS + 800);
+    expect(sound.mix.theme).toBe("morgenhafen");
+    sound.nextPiece();
+    sound.nextPiece();
+    play(ctx, 200);
+    expect(sound.mix.theme).toBeNull();
+    play(ctx, 400);
+    expect(sound.mix.theme).toBe("marktgassen");
+    sound.dispose();
+  });
+
+  it("limits fader values and ignores corrupt preferences", () => {
+    storage.setItem("hafenkrone.music.volume.v1", "NaN");
+    storage.setItem("hafenkrone.effects.volume.v1", "-5");
+    const sound = new SoundEngine();
+    expect(sound.mix).toMatchObject({ music: 75, effects: 65 });
+    sound.setVolume("music", NaN);
+    sound.setVolume("effects", 123);
+    expect(sound.mix).toMatchObject({ music: 75, effects: 100 });
+    sound.setVolume("music", -1);
+    expect(sound.mix.music).toBe(0);
+    sound.dispose();
+  });
+
+  it("opens quietly at night and can skip without restarting the waves", async () => {
+    const { sound, ctx } = await unlocked();
+    sound.setNight(true);
+    play(ctx, FIRST_MUSIC_DELAY_MS + 800);
+    expect(sound.mix.theme).toBe("abendsegel");
+    sound.nextPiece();
+    play(ctx, 800);
+    expect(sound.mix.theme).toBe("leuchtfeuer");
+    expect(ctx.oscillators).toHaveLength(2);
+    sound.toggleChannel("music");
+    sound.nextPiece();
+    play(ctx, 2_000);
+    expect(sound.mix.theme).toBeNull();
+    sound.dispose();
+  });
+
   it("plays composed music after the waves settle: phrased melody, chords and sustained strings", async () => {
     const { sound, ctx } = await unlocked();
     expect(sound.musicEnabled).toBe(true);

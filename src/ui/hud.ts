@@ -4,6 +4,8 @@
  * HUD, updates wait, so a button is never replaced between press and release.
  * Scroll positions and keyboard focus survive every patch.
  */
+import { syncMixer, type MixerAction } from "./audio.ts";
+import type { AudioChannel, AudioMix } from "../audio/sound.ts";
 import { islandTime } from "../engine/calendar.ts";
 import { formatIslandClock } from "../i18n/calendar.ts";
 import { renderTimeBadge } from "./calendar.ts";
@@ -46,10 +48,10 @@ export interface HudCallbacks {
   onConfirmPlacement: () => void;
   onCancelPlacement: () => void;
   onSetSpeed: (speed: 0 | 1 | 2 | 3) => void;
-  onToggleMusic: () => void;
+  onMixer: (action: MixerAction) => void;
   onMapToggle: () => void;
   onSuggest: () => void;
-  onToggleSound: () => void;
+  onVolume: (channel: AudioChannel, volume: number, commit: boolean) => AudioMix;
   onOpenModal: (modal: ModalKind) => void;
   onFocusNotice: (noticeId: number) => void;
   onFocusBuilding: (buildingId: number, pos: GridPos) => void;
@@ -87,13 +89,12 @@ export interface HudViewState {
   demolishTargetId: number | null;
   /** True right after a successful placement while the tool stays selected. */
   justBuilt: boolean;
-  soundEnabled: boolean;
+  mix: AudioMix;
   showSites: boolean;
   roadPlan: RoadPlan | null;
   roadKind: RoadKind;
   movingHouseId: number | null;
   facing?: Facing;
-  musicEnabled: boolean;
   activeModal: ModalKind;
   toast: { text: string; tone: ToastTone; medal?: string } | null;
 }
@@ -185,6 +186,16 @@ export class HudController {
       ev.preventDefault();
       (ev.shiftKey ? last : first).focus();
     });
+    const adjustVolume = (event: Event) => {
+      const slider = event.target;
+      if (!(slider instanceof HTMLInputElement) || this.lastModal !== "audio") return;
+      const channel = slider.dataset.volume;
+      if (channel === "music" || channel === "effects") {
+        syncMixer(root, this.cb.onVolume(channel, slider.valueAsNumber, event.type === "change"));
+      }
+    };
+    root.addEventListener("input", adjustVolume);
+    root.addEventListener("change", adjustVolume);
     root.addEventListener("click", (ev) => this.handleClick(ev));
     root.addEventListener("pointerdown", () => {
       this.pointerHeld = true;
@@ -262,7 +273,6 @@ export class HudController {
     const selected =
       view.selectedBuildingId !== null ? state.buildings.find((b) => b.id === view.selectedBuildingId) : undefined;
     const ui: ModalUiState = {
-      musicEnabled: view.musicEnabled,
       daylightOnly: this.fixedDaylight,
       bookTab: this.bookTab,
       confirmNewIsland: this.confirmNewIsland,
@@ -280,7 +290,7 @@ export class HudController {
           : renderCompass(state.seed, view.progress, view.account, discoveryPoints(state)),
     );
     this.paintClock(state.tick);
-    this.patch("top", renderTopBar(state, econ, view.soundEnabled));
+    this.patch("top", renderTopBar(state, econ, view.mix));
     const showToast =
       !view.activeModal ||
       view.toast?.tone === "error" ||
@@ -319,6 +329,7 @@ export class HudController {
     else if (view.activeModal === "frontier") modal = this.confirmNewIsland ? renderModal(state,econ,"menu",ui) : renderFrontier(this.frontier);
     else if (view.activeModal) modal = renderModal(state, econ, view.activeModal, ui);
     this.patch("modal", modal);
+    if (view.activeModal === "audio") syncMixer(this.root, view.mix);
     if (dialogChanged && view.activeModal) {
       this.regions.get("modal")?.querySelector<HTMLElement>(".modal [data-action]")?.focus({ preventScroll: true });
     }
@@ -408,8 +419,10 @@ export class HudController {
         writeFlag(DAYLIGHT_KEY, this.fixedDaylight);
         this.repaint();
         return;
-      case "toggle-music":
-        this.cb.onToggleMusic();
+      case "mix":
+        if (d.id === "music" || d.id === "effects" || d.id === "master" || d.id === "next" || d.id === "sample") {
+          this.cb.onMixer(d.id);
+        }
         return;
       case "map-toggle":
         this.cb.onMapToggle();
@@ -422,9 +435,6 @@ export class HudController {
         this.learning = d.page === "learning";
         if (this.lastView?.selectedTool) this.cb.onSelectTool(this.lastView.selectedTool, true);
         this.repaint();
-        return;
-      case "toggle-sound":
-        this.cb.onToggleSound();
         return;
       case "atlas-tab":
         this.atlasTab = d.tab === "medals" ? "medals" : "maps";
@@ -456,7 +466,7 @@ export class HudController {
         if (d.tab === "goals" || d.tab === "treasury" || d.tab === "chronicle") this.bookTab = d.tab;
         else if (m === "harbor") this.bookTab = "goals";
         this.cb.onOpenModal(
-          m === "calendar" || m === "frontier" || m === "discoveries" || m === "economy" || m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account"
+          m === "audio" || m === "calendar" || m === "frontier" || m === "discoveries" || m === "economy" || m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account"
             ? m
             : null,
         );

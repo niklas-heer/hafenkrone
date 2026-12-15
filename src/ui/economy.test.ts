@@ -74,16 +74,16 @@ describe("economy planner", () => {
     expect(serviceRows(state).find((r) => r.type === "tavern")).toMatchObject({ built: 0, covered: 0 });
   });
 
-  it("renders as a modal and is reachable from the menu with a music switch", () => {
+  it("renders as a modal and is reachable from the menu with the sound mixer", () => {
     const state = createInitialState(7);
     const econ = computeEconomySummary(state);
     const ui = { bookTab: "goals" as const, confirmNewIsland: false };
     const modal = renderModal(state, econ, "economy", ui);
     expect(modal).toContain("modal-economy");
     expect(modal).toContain("Lager &amp; Wirtschaft");
-    const menu = renderModal(state, econ, "menu", { ...ui, musicEnabled: true });
+    const menu = renderModal(state, econ, "menu", ui);
     expect(menu).toContain('data-modal="economy"');
-    expect(menu).toContain('data-action="toggle-music" aria-pressed="true"');
-    expect(menu).toContain("Musik ausschalten");
+    expect(menu).toContain('data-action="open-modal" data-modal="audio"');
+    expect(menu).toContain("Musik &amp; Ton");
   });
 });

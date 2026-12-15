@@ -14,7 +14,7 @@ related_to = []
 
 Write the music as original themes and arrangements. Synthesize the instruments and effects locally with Web Audio. Start sound on a player gesture. Prepare samples gradually and reuse them. Schedule notes on the audio clock so a slow frame does not change the tempo.
 
-Let the player turn off music and keep the harbor sounds. The main mute button silences both. Stop playback when the page is hidden.
+Give music and effects separate switches and volume sliders. Group waves and gulls with effects so players can listen to the score alone. Save the last audible level for each channel on the device. Master mute silences both and restores the previous mix when released. Stop playback when the page is hidden.
 
 ## Context
 

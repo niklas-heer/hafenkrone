@@ -63,7 +63,9 @@ Erst mit **Insel besiedeln** ersetzt du die bisherige freie Insel. Die fünf St�
 | Gebäude ansehen | Anklicken | Antippen |
 | Gebäude drehen | R oder Umschalt + R | **Links** oder **Rechts** antippen |
 
-Über den Lautsprecher schaltest du den gesamten Ton ein und aus. Im Menü kannst du nur die Musik ausschalten und den Hafen weiter hören.
+Tippe oben auf die Note oder wähle im Menü **Musik & Ton**. Du kannst Musik und Geräusche einzeln ein- und ausschalten und die Lautstärke für beide einstellen. Zu den Geräuschen gehören auch Wellen und Möwen. Mit **Nächstes Stück** wechselst du die Musik. Mit **Schiffsglocke** hörst du zur Probe, wie ein Schiff anlegt.
+
+**Alles stummschalten** merkt sich deine Mischung. Mit **Ton einschalten** holst du sie zurück. Die Einstellungen bleiben auf diesem Gerät.
 
 ## Spielstand
 
@@ -75,7 +77,7 @@ Wähle vor einem Gerätewechsel im Kapitänskonto **Jetzt abgleichen**. Warte, b
 
 Wenn du auf zwei Geräten unabhängig weitergespielt hast, kannst du im Kapitänskonto eine der beiden Fassungen wählen. Sichere vorher deine lokalen Inseln über **Spielstand exportieren**. Die Auswahl gilt für alle Inseln zusammen.
 
-Wenn du auf mehreren Geräten spielst, öffne das Spiel auf jedem Gerät einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Die aktuelle Fassung erkennst du an den Tasten **Links** und **Rechts**, wenn du auf das Kontor tippst. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.
+Wenn du auf mehreren Geräten spielst, öffne das Spiel auf jedem Gerät einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Die aktuelle Fassung erkennst du am Eintrag **Musik & Ton** im Menü. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.
 
 Die veröffentlichte Version lässt sich nach dem ersten vollständigen Laden auch offline öffnen. Dafür muss der Browser die Spieldaten auf dem Gerät behalten.
 

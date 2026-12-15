@@ -1,3 +1,5 @@
+import { AUDIO } from "../i18n/audio.ts";
+import type { AudioMix } from "../audio/sound.ts";
 import type { RoadPlan } from "../engine/roads.ts";
 import type { RoadKind, Facing } from "../engine/types.ts";
 import { previewHouseMove } from "../engine/housing.ts";
@@ -38,7 +40,8 @@ const NOTICE_LIST_MAX = 1;
 /** Notices younger than this slide in; older ones re-render without animating. */
 const NOTICE_FRESH_TICKS = 6;
 
-export function renderTopBar(state: GameState, econ: Economy, soundEnabled: boolean): string {
+export function renderTopBar(state: GameState, econ: Economy, mix: Pick<AudioMix, "music" | "effects">): string {
+  const audioLabel = escapeHtml(`${AUDIO.title} · ${AUDIO.status(!!mix.music, !!mix.effects)}`);
   const cap = econ.storageCapacity;
   const goods = ALL_GOODS.filter((g) => ["wood", "tools", "fish", "wool", "cloth"].includes(g))
     .map((g) => {
@@ -85,8 +88,8 @@ export function renderTopBar(state: GameState, econ: Economy, soundEnabled: bool
       <button class="ctl" data-action="open-modal" data-modal="harbor" title="${DE.hud.harborBook}">
         ${icon("book")}<span class="ctl-label">${DE.hud.harborBook}</span>
       </button>
-      <button class="ctl ctl-icon" data-action="toggle-sound" aria-pressed="${soundEnabled}" title="${soundEnabled ? DE.ui.soundOn : DE.ui.soundOff}" aria-label="${soundEnabled ? DE.ui.soundOn : DE.ui.soundOff}">
-        ${icon(soundEnabled ? "soundOn" : "soundOff")}
+      <button class="ctl ctl-icon" data-action="open-modal" data-modal="audio" aria-haspopup="dialog" title="${audioLabel}" aria-label="${audioLabel}">
+        ${icon(mix.music ? "music" : mix.effects ? "soundOn" : "musicOff")}
       </button>
       <button class="ctl ctl-icon" data-action="open-modal" data-modal="menu" title="${DE.hud.menu}" aria-label="${DE.hud.menu}">
         ${icon("menu")}

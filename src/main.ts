@@ -10,6 +10,7 @@ import "./styles/account.css";
 import "./styles/frontier.css";
 import "./styles/discoveries.css";
 import "./styles/calendar.css";
+import "./styles/audio.css";
 import { advanceIslandClock, islandTime } from "./engine/calendar.ts";
 import { buildingFacing, moveHouse, rotateBuilding, turnFacing } from "./engine/housing.ts";
 import { research } from "./engine/discoveries.ts";
@@ -227,7 +228,8 @@ function buildingCommand(action: "move" | "turn" | "reverse" | "auto"): void {
     else return;
     revealFacing(pos, BUILDING_DEFS[type].footprint);
   }
-  sound.playTap();
+  if (action === "move") sound.playTap();
+  else sound.playRotate();
   refreshHud(true);
 }
 
@@ -376,8 +378,14 @@ const hud = new HudController(hudRoot, {
     startNewState(town, ACCOUNT.sail(ISLANDS.some((i) => i.seed === seed) ? islandName(seed) : ACCOUNT.extra));
     void profile.sync();
   },
-  onToggleMusic() {
-    sound.toggleMusic();
+  onMixer(action) {
+    if (action === "master") sound.toggle();
+    else if (action === "next") sound.nextPiece();
+    else if (action === "sample") sound.playShip();
+    else {
+      sound.toggleChannel(action);
+      if (action === "effects") sound.playTap();
+    }
     refreshHud(true);
   },
   onMapToggle() {
@@ -428,11 +436,14 @@ const hud = new HudController(hudRoot, {
     refreshHud(true);
   },
   onSetSpeed: setSpeed,
-  onToggleSound() {
-    sound.toggle();
-    refreshHud(true);
+  onVolume(channel, level, commit) {
+    sound.setVolume(channel, level, commit);
+    // Retry on release for browsers that reject an audio start mid-drag.
+    if (commit && level > 0) sound.unlock();
+    return sound.mix;
   },
   onOpenModal(modal) {
+    if (modal === "audio") sound.unlock();
     sound.playTap();
     openModal(modal);
   },
@@ -578,8 +589,7 @@ function refreshHud(force = false): void {
       selectedBuildingId,
       demolishTargetId,
       justBuilt,
-      soundEnabled: sound.enabled,
-      musicEnabled: sound.musicEnabled,
+      mix: sound.mix,
       showSites,
       roadPlan, roadKind, movingHouseId, facing,
       activeModal,
@@ -865,7 +875,7 @@ function isTextInput(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
     (target.isContentEditable ||
-      target.tagName === "INPUT" ||
+      (target instanceof HTMLInputElement && target.type !== "range") ||
       target.tagName === "TEXTAREA" ||
       target.tagName === "SELECT")
   );
