@@ -7,11 +7,11 @@
 //
 // Players think once every 15 game seconds at normal speed. They only use actions the
 // interface offers: suggested plots, trades at the dock, pausing, research and so on.
-// Nothing here writes to a town directly, and nothing depends on chance or the clock,
-// so two runs of one build give byte-identical JSON.
+// Config overrides apply once before the first move. All later actions use game rules.
 import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
-import { availableParallelism, tmpdir } from "node:os";
+import { existsSync, writeFileSync } from "node:fs";
+import { runFolder } from "./runs.mjs";
+import { availableParallelism } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
@@ -67,8 +67,19 @@ const PROFILES = {
     reserve: { gold: 100, wood: 4, tools: 2 },
     play: playTrader,
   },
+  ...Object.fromEntries(
+    ["garden", "trade", "study", "craft", "island"].map((kind) => [
+      kind,
+      {
+        note: "works toward the " + kind + " honor and helps residents",
+        actions: 4,
+        play: (p) => specialize(p, kind),
+      },
+    ]),
+  ),
   mistakes: { note: "follows the card, but makes six lasting mistakes", play: playMistakes },
 };
+
 const CARD_PROFILES = ["beginner", "capped3", "cautious"];
 const STRESS = { profiles: ["beginner", "aggressive", "trader"], maps: ["kapland", "campaign-4"] };
 
@@ -88,7 +99,11 @@ async function loadGame(root) {
       "engine/simulation",
       "engine/sites",
       "engine/harbor",
-    ].map(load),
+      "engine/ambitions",
+      "engine/neighbors",
+      "engine/flows",
+      "account/archive",
+    ].filter(path => existsSync(join(root, "src", path + ".ts"))).map(load),
   );
   // The card's `canAfford` would clash with the shipyard's, so take only what we need.
   const { currentGoal } = await load("ui/advice");
@@ -321,6 +336,78 @@ class Player {
     if (this.left > 0 && game.contribute(s, keep)) this.book("contribute", true);
     if (this.left > 0 && game.ready(s)) this.book("commission", game.finishStage(s));
   }
+}
+
+function specialize(p, kind) {
+  const { game: g, s } = p;
+  p.care();
+  if (!s.stats.festivals) {
+    p.followCard({ cap: 2 });
+    return;
+  }
+  if (!g.ambitionReady || !g.neighbors)
+    throw Error("This revision predates resident projects or ambitions. Use a standard profile.");
+  if (s.story?.honors[kind] === undefined && s.story?.focus !== kind && p.left)
+    p.book("aim:" + kind, g.followAmbition(s, kind));
+  if (p.left && g.ambitionReady(s, kind)) p.book("honor:" + kind, g.endow(s, kind));
+  for (const [i, n] of g.neighbors(s).entries()) {
+    if (!p.left || !n.home || n.opened !== undefined) continue;
+    const choice = n.path === undefined ? Number(kind === "trade" || kind === "study") : "open";
+    if (g.replyToNeighbor(s, i, n.home, choice)) p.book("letter:" + i + ":" + choice, true);
+  }
+  if (!p.left) return;
+  p.restock({ wood: 18, tools: 8 });
+  if (kind === "trade") {
+    // Keep one route earning an alliance while another explores a third port.
+    if (!s.shipping || s.shipping.ships.length < 2) manageShips(p);
+    if (
+      s.shipping?.ships.length === 2 &&
+      g.shippingSummary(s).ports >= 2 &&
+      p.left > 0 &&
+      g.shippingAction(s, "build:jolle")
+    )
+      p.book("build:jolle", true);
+    for (const [i, ship] of (s.shipping?.ships ?? []).entries()) {
+      if (ship.status !== "docked") continue;
+      const port =
+        i === 2 ? "salzwiek" : i ? "birkenholm" : g.portOpen(s.shipping, "sonnenkap") ? "sonnenkap" : "salzwiek";
+      const good = i === 2 ? "cloth" : i ? "tools" : "wood";
+      const command = (id) => p.left > 0 && g.shippingAction(s, id) && p.book(id, true);
+      if (ship.level < 3 && s.gold > 3000) command("upgrade:" + ship.id);
+      if (ship.route.port !== port) command("port:" + ship.id + ":" + port);
+      if (ship.route.export !== good) command("export:" + ship.id + ":" + good);
+      if (ship.route.reserve !== 12) command("reserve:" + ship.id + ":12");
+      if (!ship.route.auto) command("auto:" + ship.id + ":on");
+    }
+    if (s.trader.phase === "docked") p.sellAbove(28);
+  }
+  if (kind === "garden") {
+    // Leave room for eight families before filling the closest plots with parks.
+    if (!p.count("market")) p.build("market");
+    p.home(10);
+    for (const type of ["fountain", "rose_garden", "linden"]) {
+      if (p.left && p.has(g.BUILDING_DEFS[type].cost) && g.surveySites(s, type).best?.value) p.build(type);
+    }
+  }
+  if (kind === "study" && p.left) {
+    p.research(["tutors", "archives", "stars", "forestry", "craft", "markets"]);
+    if (!p.count("observatory") && g.unlockedBuilding(s, "observatory")) p.build("observatory");
+  }
+  if (kind === "craft" || kind === "island") {
+    for (const type of g.INDUSTRY) {
+      const target =
+        kind === "craft" &&
+        ["iron_mine", "smithy", "windmill", "grain_farm", "bakery", "orchard", "cider_press"].includes(type)
+          ? 2
+          : 1;
+      if (p.count(type) < target) p.build(type);
+    }
+  }
+  p.supply();
+  p.home(kind === "garden" ? 14 : 10);
+  p.research(["forestry", "depots", "craft", "axles", "markets", "tutors", "archives", "stars"]);
+  p.council(kind === "garden" ? 0 : 1);
+  p.expedition(kind === "trade" ? "sail" : "work", 12);
 }
 
 function playAggressive(p) {
@@ -582,8 +669,23 @@ class Spells {
 function play(game, job) {
   const { createInitialState, stepSimulation, computeEconomySummary, BUILDING_DEFS } = game;
   const profile = PROFILES[job.profile];
-  const s = createInitialState(job.seed);
-  const end = job.minutes * MINUTE;
+  const s = job.raw ? game.activeTown(game.decodeArchive(job.raw)) : createInitialState(job.seed);
+  const start = s.tick;
+  const end = start + job.minutes * MINUTE;
+  for (const [key, value] of Object.entries(job.config ?? {})) {
+    if (key === "gold") s.gold = value;
+    else if (key === "tax") game.setTaxLevel(s, value);
+    else s.goods[key] = value;
+  }
+  game.sampleStock?.(s);
+  const goods = game.goodFlow
+    ? Object.fromEntries(Object.keys(s.goods).map((g) => [g, { made: 0, used: 0 }]))
+    : {};
+  const legs = new Map(),
+    delays = [],
+    gaps = [];
+  let lastAction = start;
+  const initialGold = s.gold;
   const log = { mistakes: [] };
   const p = new Player(game, s, profile, log);
   const spells = Object.fromEntries(["wood", "tools", "fish", "cloth", "treasury"].map((k) => [k, new Spells()]));
@@ -593,9 +695,10 @@ function play(game, job) {
   const waiting = { beats: 0, waits: 0, failed: 0, saving: 0, nothing: 0, longest: 0, advice: {} };
   const stages = [];
   const timeline = [];
-  const trace = [];
+  const trace = job.history ?? [];
   const money = [];
-  let festival = null;
+  let festival = s.stats.festivals ? 0 : null;
+  while (stages.length < (s.stats.harborStage ?? 0)) stages.push(0);
   let streak = 0;
   let atLighthouse = null;
   let early = null;
@@ -611,9 +714,18 @@ function play(game, job) {
   });
 
   while (s.tick < end) {
-    if (s.tick % BEAT === 0) {
+    if ((s.tick - start) % BEAT === 0) {
       p.startBeat();
-      profile.play(p);
+      try {
+        profile.play(p);
+      } catch (error) {
+        trace.push({ tick: s.tick, done: p.done, failed: p.failed });
+        throw error;
+      }
+      if (p.done.length) {
+        gaps.push((s.tick - lastAction) / TICKS_PER_SECOND);
+        lastAction = s.tick;
+      }
       waiting.beats++;
       for (const { key } of p.done) if (key.startsWith("build:")) builds.placed++;
       for (const { key, reason } of p.failed) {
@@ -640,6 +752,19 @@ function play(game, job) {
       .filter((b) => BUILDING_DEFS[b.type].produces && b.buildProgress >= 100)
       .map((b) => [b, idleReason(b, BUILDING_DEFS[b.type])]);
     stepSimulation(s);
+    // Time loaded goods legs only, excluding empty returns and pre-existing trips.
+    for (const cart of s.carts) {
+      if (cart.amount > 0 && ["collect", "supply"].includes(cart.role)) {
+        const key = cart.id + "/" + cart.state;
+        if (!legs.has(key)) legs.set(key, { start: s.tick, seen: s.tick });
+        legs.get(key).seen = s.tick;
+      }
+    }
+    for (const [key, leg] of legs)
+      if (leg.seen !== s.tick) {
+        if (leg.start > start + 1) delays.push((s.tick - leg.start) / TICKS_PER_SECOND);
+        legs.delete(key);
+      }
     for (const [b, reason] of before) {
       const type = (workshops.types[b.type] ??= { ticks: 0, idle: 0 });
       workshops.ticks++;
@@ -663,15 +788,31 @@ function play(game, job) {
     spells.cloth.update(settlers > 0 && s.goods.cloth < 1, s.tick);
     spells.treasury.update(s.gold < 1, s.tick);
     watchMistake(p);
-    while (stages.length < (s.stats.harborStage ?? 0)) stages.push(s.tick / TICKS_PER_SECOND);
+    while (stages.length < (s.stats.harborStage ?? 0)) stages.push((s.tick - start) / TICKS_PER_SECOND);
     if (stages.length === 5) atLighthouse ??= share(waiting.waits, waiting.beats);
-    if (s.stats.festivals) festival ??= s.tick / TICKS_PER_SECOND;
-    if (s.tick === EARLY) early = snapshot();
-    if (s.tick % MINUTE === 0) {
+    if (s.stats.festivals) festival ??= (s.tick - start) / TICKS_PER_SECOND;
+    if (s.tick - start === EARLY) early = snapshot();
+    if ((s.tick - start) % MINUTE === 0) {
+      for (const [key, row] of Object.entries(goods)) {
+        const flow = game.goodFlow(s, key);
+        row.made += flow.made;
+        row.used += flow.used;
+      }
       const net = computeEconomySummary(s).netPerCycle;
       const { wood, tools, fish, cloth, bread, cider } = s.goods;
       money.push({ gold: s.gold, net });
-      timeline.push([s.tick / MINUTE, Math.round(s.gold), net, residents, wood, tools, fish, cloth, bread, cider]);
+      timeline.push([
+        (s.tick - start) / MINUTE,
+        Math.round(s.gold),
+        net,
+        residents,
+        wood,
+        tools,
+        fish,
+        cloth,
+        bread,
+        cider,
+      ]);
       if (![s.gold, ...Object.values(s.goods)].every((n) => Number.isFinite(n) && n >= 0)) {
         throw new Error(`impossible stock in minute ${s.tick / MINUTE}`);
       }
@@ -687,6 +828,19 @@ function play(game, job) {
   for (const b of s.buildings) add(counts, b.type);
   return {
     ...identity(job),
+    startTick: start,
+    initialGold,
+    goods,
+    deliveries: {
+      completedLegs: delays.length,
+      medianSeconds: median(delays),
+      longestSeconds: Math.max(0, ...delays),
+    },
+    decisions: {
+      beats: gaps.length,
+      medianSeconds: median(gaps.slice(1)),
+      longestSeconds: Math.max((s.tick - lastAction) / TICKS_PER_SECOND, ...gaps),
+    },
     lighthouseSeconds: stages[4] ?? null,
     firstFestivalSeconds: festival,
     stageSeconds: stages,
@@ -697,7 +851,10 @@ function play(game, job) {
       idleMinutes: round(workshops.idle / MINUTE),
       idleShare: share(workshops.idle, workshops.ticks),
       idleReasons: mapValues(workshops.reasons, (n) => round(n / MINUTE)),
-      types: mapValues(workshops.types, (t) => ({ totalMinutes: round(t.ticks / MINUTE), idleShare: share(t.idle, t.ticks) })),
+      types: mapValues(workshops.types, (t) => ({
+        totalMinutes: round(t.ticks / MINUTE),
+        idleShare: share(t.idle, t.ticks),
+      })),
     },
     builds,
     otherFailures,
@@ -709,7 +866,11 @@ function play(game, job) {
       longest: undefined,
     },
     lateGold: { ...lateGold(money), emptySeconds: treasury.seconds },
-    recovery: { spells: shortages.length, medianSeconds: median(shortages), longestSeconds: Math.max(0, ...shortages) },
+    recovery: {
+      spells: shortages.length,
+      medianSeconds: median(shortages),
+      longestSeconds: Math.max(0, ...shortages),
+    },
     mistakes: log.mistakes.map(({ name, at, repaired, fixedBy }) => ({
       name,
       atSeconds: at / TICKS_PER_SECOND,
@@ -728,11 +889,18 @@ function play(game, job) {
       contracts: s.stats.contractsCompleted ?? 0,
       voyages: s.shipping?.voyages ?? 0,
       discoveries: s.discoveries?.length ?? 0,
+      projects: game.neighbors?.(s).filter((n) => n.opened !== undefined).length ?? null,
+      honors: Object.keys(s.story?.honors ?? {}),
+      objectives: game.objectives && game.isAmbition(job.profile) ? game.objectives(s, job.profile) : [],
+      houseBudgets: Math.floor(s.gold / BUILDING_DEFS.house.cost.gold),
       councilDecisions: p.game.history(s).length,
       commissionStage: s.expedition?.stage ?? null,
       advice: game.currentGoal(s).advice.code,
     },
-    timeline: { columns: ["minute", "gold", "net", "people", "wood", "tools", "fish", "cloth", "bread", "cider"], rows: timeline },
+    timeline: {
+      columns: ["minute", "gold", "net", "people", "wood", "tools", "fish", "cloth", "bread", "cider"],
+      rows: timeline,
+    },
     // Equal digests mean the towns ended tick for tick the same.
     digest: createHash("sha256").update(JSON.stringify(s)).digest("hex").slice(0, 16),
     ...(job.trace ? { trace } : {}),
@@ -995,8 +1163,8 @@ async function main() {
   for (const group of Object.values(totals)) for (const name in group) group[name] = aggregate(group[name]);
   const result = { harness: "first-hour", root, beatSeconds: 15, totals, runs };
 
-  const out = resolve(typeof options.out === "string" ? options.out : join(tmpdir(), "hafenkrone-first-hour.json"));
-  writeFileSync(out, JSON.stringify(result, null, 1) + "\n");
+  const out = resolve(typeof options.out === "string" ? options.out : join(runFolder("first-hour"), "results.json"));
+  writeFileSync(out, JSON.stringify(result, null, 1) + "\n",{flag:"wx"});
   if (options.trace) for (const r of runs) if (r.trace) console.log(`\n${r.profile} on ${r.map}, ${r.group}\n${r.trace.join("\n")}`);
   console.log(`Playing ${root}`);
   console.log(summarize(result));
@@ -1034,8 +1202,9 @@ function runAll(jobs, root, threads) {
   });
 }
 
+export {play,loadGame,MAPS,PROFILES};
 if (isMainThread) {
-  await main().catch((error) => {
+  if(resolve(process.argv[1]??"")===fileURLToPath(import.meta.url)) await main().catch((error) => {
     console.error(error.message);
     process.exitCode = 1;
   });
