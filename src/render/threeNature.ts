@@ -1,6 +1,13 @@
 import * as THREE from "three";
 import { BUILDING_DEFS } from "../engine/buildings.ts";
 import type { GameState } from "../engine/types.ts";
+import {
+  createBotanicalShrubGeometry,
+  createCoastalRockGeometry,
+  createFlowerBlossomGeometry,
+  createFlowerStemGeometry,
+  createGrassTuftGeometry,
+} from "./threeNatureGeo.ts";
 import { hash2D, sculptedSurfaceY, smoothNoise2D } from "./threeTerrain.ts";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
 import { buildWoodlandForest } from "./threeWoodland.ts";
@@ -26,6 +33,11 @@ export interface InstancedForestLayer {
 
 const DUMMY = new THREE.Object3D();
 const COLOR = new THREE.Color();
+
+const MAX_ROCKS = 850;
+const MAX_SHRUBS = 520;
+const MAX_GRASS = 2100;
+const MAX_FLOWERS = 950;
 
 export { sculptedSurfaceY };
 
@@ -82,47 +94,6 @@ export function computeOccupancyHash(state: GameState): number {
 }
 
 /**
- * Builds a single merged 3-blade grass tuft geometry (zero extra draw calls per tuft).
- */
-function createGrassTuftGeometry(): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const indices: number[] = [];
-  const blades = [
-    { angle: 0.0, lean: 0.07, h: 0.24, w: 0.042, ox: 0, oz: 0 },
-    { angle: 2.05, lean: 0.08, h: 0.2, w: 0.038, ox: 0.03, oz: 0.02 },
-    { angle: 4.15, lean: 0.075, h: 0.22, w: 0.04, ox: -0.025, oz: 0.025 },
-  ];
-
-  const colors: number[] = [];
-  for (const { angle, lean, h, w, ox, oz } of blades) {
-    const ca = Math.cos(angle);
-    const sa = Math.sin(angle);
-    const base = positions.length / 3;
-    // Arch the blade outward and lighten its tip. Both sides share the same
-    // upward normals so a turn of the camera never flips the grass into shade.
-    for (const t of [0, 0.6, 1]) {
-      const bend = lean * t * t * 1.52;
-      for (const side of t === 1 ? [0] : [-1, 1]) {
-        const offset = w * (0.8 - 0.45 * t) * side;
-        positions.push(ox + ca * bend - sa * offset, h * t, oz + sa * bend + ca * offset);
-        normals.push(ca * 0.2, 0.98, sa * 0.2);
-        colors.push(0.52 + t, 0.53 + 0.78 * t, 0.42 + 0.55 * t);
-      }
-    }
-    const a = base, b = a + 1, c = a + 2, d = a + 3, tip = a + 4;
-    indices.push(a, b, c, b, d, c, c, d, tip, c, b, a, c, d, b, tip, d, c);
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
-  geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-  geo.setIndex(indices);
-  return geo;
-}
-
-/**
  * Builds an iPad-friendly batched woodland forest using at most 8 InstancedMeshes
  * across four distinct conifer and deciduous tree archetypes.
  */
@@ -135,9 +106,10 @@ export function buildInstancedForest(
 }
 
 /**
- * Builds clustered, natural ground details (coastal rocks, meadow grass tufts,
- * wildflowers, and beach shrubs) using 5 InstancedMeshes total.
- * Strictly excludes all building & road footprints with clean edge clearance.
+ * Builds clustered, habitat-aware natural ground details (stratified coastal rock
+ * outcrops, dune & woodland shrubs, arching meadow & marram dune grass tufts, and
+ * multi-blossom wildflower bouquets) using at most 5 InstancedMeshes total.
+ * Strictly excludes all building & road footprints with O(1) spatial clearance checks.
  */
 export function buildGroundDetails(
   state: GameState,
@@ -148,24 +120,44 @@ export function buildGroundDetails(
   const seed = state.seed;
   const mw = state.mapWidth;
   const mh = state.mapHeight;
+  const mapSpan = Math.max(mw, mh);
 
-  // Build fast axis-aligned exclusion boxes around every building & road footprint
+  // Smoothly scale spawn probability on large 128x128 / 160x160 maps while keeping
+  // individual clusters slightly fuller so close and middle zoom stay lush and fast.
+  const densityScale = mapSpan <= 64 ? 1.0 : Math.max(0.32, Math.pow(64 / mapSpan, 1.12));
+  const largeSizeBoost = 1 + (1 - densityScale) * 0.14;
+
+  // Spatial bucket index (8x8 tile cells) for O(1) building & road exclusion checks
   interface ExclusionBox {
     minX: number;
     maxX: number;
     minZ: number;
     maxZ: number;
   }
-  const exclusions: ExclusionBox[] = [];
-  for (const b of state.buildings) {
+  const CELL = 8;
+  const gridCols = Math.ceil(mw / CELL);
+  const gridRows = Math.ceil(mh / CELL);
+  const exclCells: ExclusionBox[][] = Array.from({ length: gridCols * gridRows }, () => []);
+
+  for (let i = 0; i < state.buildings.length; i++) {
+    const b = state.buildings[i]!;
     const fp = BUILDING_DEFS[b.type].footprint;
-    const pad = b.type === "road" ? 0.12 : b.type === "kontor" ? 0.45 : 0.28;
-    exclusions.push({
+    const pad = b.type === "road" ? 0.14 : b.type === "kontor" ? 0.48 : 0.3;
+    const box: ExclusionBox = {
       minX: b.x - 0.5 - pad,
       maxX: b.x + fp - 0.5 + pad,
       minZ: b.y - 0.5 - pad,
       maxZ: b.y + fp - 0.5 + pad,
-    });
+    };
+    const c0 = Math.max(0, Math.min(gridCols - 1, Math.floor(box.minX / CELL)));
+    const c1 = Math.max(0, Math.min(gridCols - 1, Math.floor(box.maxX / CELL)));
+    const r0 = Math.max(0, Math.min(gridRows - 1, Math.floor(box.minZ / CELL)));
+    const r1 = Math.max(0, Math.min(gridRows - 1, Math.floor(box.maxZ / CELL)));
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        exclCells[r * gridCols + c]!.push(box);
+      }
+    }
   }
 
   const isBlocked = (wx: number, wz: number): boolean => {
@@ -174,8 +166,11 @@ export function buildGroundDetails(
     if (tx < 0 || tz < 0 || tx >= mw || tz >= mh) return true;
     const tile = state.tiles[tz * mw + tx];
     if (!tile || tile.buildingId !== null) return true;
-    for (let i = 0; i < exclusions.length; i++) {
-      const ex = exclusions[i]!;
+    const cx = Math.max(0, Math.min(gridCols - 1, Math.floor(wx / CELL)));
+    const cz = Math.max(0, Math.min(gridRows - 1, Math.floor(wz / CELL)));
+    const list = exclCells[cz * gridCols + cx]!;
+    for (let i = 0; i < list.length; i++) {
+      const ex = list[i]!;
       if (wx >= ex.minX && wx <= ex.maxX && wz >= ex.minZ && wz <= ex.maxZ) {
         return true;
       }
@@ -199,7 +194,8 @@ export function buildGroundDetails(
     x: number;
     y: number;
     z: number;
-    scale: number;
+    sx: number;
+    sy: number;
     rot: number;
     color: number;
   }
@@ -228,119 +224,226 @@ export function buildGroundDetails(
   const shrubs: ShrubItem[] = [];
   const detailPositions: NatureLayer["detailPositions"] = [];
 
-  const rockPalette = [0x9e9583, 0xb0a793, 0x8a8272, 0xa89b84, 0x7e796d];
-  const grassPalette = [0x6da142, 0x7db34b, 0x5c8f38, 0x8bbd54, 0x67983e];
-  const flowerPalette = [0xfcf6de, 0xf7cf4a, 0xe87058, 0x6fa6db, 0xf2b5d4];
-  const shrubPalette = [0x588a40, 0x6a9a46, 0x4c7a38, 0x78a34c];
+  // Habitat-tuned painterly palettes
+  const coastalRockPalette = [0xa89d88, 0xb7ac96, 0x918876, 0xa2947e, 0x857f72];
+  const wetReefRockPalette = [0x6d6c67, 0x7a766c, 0x606562, 0x76746b];
+  const mossyRockPalette = [0x888473, 0x7c7e6a, 0x948e7c, 0x737664];
+
+  const meadowGrassPalette = [0x6ea344, 0x7eb54e, 0x5d903a, 0x8cc056, 0x679a40];
+  const marramGrassPalette = [0xa6ac6a, 0x97a25f, 0xb4b574, 0x8c9a5a];
+  const woodlandGrassPalette = [0x4c7e34, 0x56893a, 0x43702e, 0x5e903e];
+
+  const flowerPalette = [0xfdf8e6, 0xf7cf48, 0xe86e54, 0x6ea6de, 0xc996d8, 0xf2a6be];
+  const duneShrubPalette = [0x6c8d56, 0x7b985d, 0x5e814d, 0x879f62];
+  const woodlandShrubPalette = [0x4b7e38, 0x5c8e3e, 0x3f6e30, 0x6c9a46];
+
+  const terrainAt = (tx: number, ty: number) => state.tiles[ty * mw + tx]?.terrain;
 
   for (let ty = 1; ty < mh - 1; ty++) {
     for (let tx = 1; tx < mw - 1; tx++) {
       const tile = state.tiles[ty * mw + tx];
       if (!tile || tile.buildingId !== null) continue;
-      if (tile.terrain === "deep_water" || tile.terrain === "shallow_water") continue;
+      if (tile.terrain === "deep_water") continue;
 
       const r0 = hash2D(tx, ty, seed + 17);
-      const meadowCluster = smoothNoise2D(tx * 0.28, ty * 0.28, seed + 61);
-      const flowerCluster = smoothNoise2D(tx * 0.34, ty * 0.34, seed + 149);
-      const rockCluster = smoothNoise2D(tx * 0.42, ty * 0.42, seed + 223);
+      const rGate = hash2D(tx + 71, ty + 37, seed + 911);
+      if (rGate > densityScale) continue;
 
-      // 1. Coastal rocks & mossy boulders along sandy coves, bluffs, and forest borders
-      if (
-        (tile.terrain === "sand" && rockCluster > 0.58 && r0 < 0.34) ||
-        (tile.terrain === "grass" && rockCluster > 0.74 && r0 < 0.14) ||
-        (tile.terrain === "forest" && rockCluster > 0.68 && r0 < 0.22)
-      ) {
-        const count = r0 < 0.12 ? 3 : 2;
-        for (let k = 0; k < count; k++) {
-          const ox = (hash2D(tx * 3 + k, ty * 5, seed + 301) - 0.5) * 0.72;
-          const oz = (hash2D(tx * 7, ty * 3 + k, seed + 307) - 0.5) * 0.72;
+      const nTerrain = terrainAt(tx, ty - 1);
+      const sTerrain = terrainAt(tx, ty + 1);
+      const wTerrain = terrainAt(tx - 1, ty);
+      const eTerrain = terrainAt(tx + 1, ty);
+
+      const adjSand = nTerrain === "sand" || sTerrain === "sand" || wTerrain === "sand" || eTerrain === "sand";
+      const adjForest =
+        nTerrain === "forest" || sTerrain === "forest" || wTerrain === "forest" || eTerrain === "forest";
+      const adjWater =
+        nTerrain === "shallow_water" ||
+        sTerrain === "shallow_water" ||
+        wTerrain === "shallow_water" ||
+        eTerrain === "shallow_water";
+
+      const meadowCluster = smoothNoise2D(tx * 0.25, ty * 0.25, seed + 61);
+      const flowerCluster = smoothNoise2D(tx * 0.3, ty * 0.3, seed + 149);
+      const rockCluster = smoothNoise2D(tx * 0.38, ty * 0.38, seed + 223);
+
+      // 0. Partially submerged coastal tide-line reef boulders right beside sandy coves
+      if (tile.terrain === "shallow_water") {
+        if (adjSand && rockCluster > 0.72 && r0 < 0.26 && rocks.length + 2 <= MAX_ROCKS) {
+          const ox = (hash2D(tx * 3, ty * 7, seed + 271) - 0.5) * 0.55;
+          const oz = (hash2D(tx * 7, ty * 3, seed + 277) - 0.5) * 0.55;
           const wx = tx + ox;
           const wz = ty + oz;
+          if (!isBlocked(wx, wz)) {
+            const rawH = sampleHeight(wx, wz);
+            if (rawH > -0.14 && rawH < 0.08) {
+              const baseS = (0.19 + hash2D(tx, ty, seed + 281) * 0.14) * largeSizeBoost;
+              const surfY = sculptedSurfaceY(rawH);
+              rocks.push({
+                x: wx,
+                y: surfY + baseS * 0.26,
+                z: wz,
+                sx: baseS * (1.2 + hash2D(tx + 1, ty, seed + 283) * 0.45),
+                sy: baseS * (0.64 + hash2D(tx, ty + 1, seed + 293) * 0.3),
+                sz: baseS * (1.05 + hash2D(tx + 2, ty, seed + 307) * 0.45),
+                rx: (hash2D(tx, ty + 2, seed + 311) - 0.5) * 0.24,
+                ry: hash2D(tx + 3, ty, seed + 313) * Math.PI * 2,
+                rz: (hash2D(tx + 1, ty + 3, seed + 317) - 0.5) * 0.24,
+                color:
+                  wetReefRockPalette[Math.floor(hash2D(tx, ty, seed + 331) * wetReefRockPalette.length)] ?? 0x6d6c67,
+              });
+              detailPositions.push({ x: wx, z: wz, kind: "rock" });
+            }
+          }
+        }
+        continue;
+      }
+
+      // 1. Coastal rock outcrops, headland clusters & mossy woodland boulders
+      const spawnRock =
+        (tile.terrain === "sand" && rockCluster > 0.54 && r0 < 0.38) ||
+        (tile.terrain === "grass" && ((adjForest && rockCluster > 0.64 && r0 < 0.24) || (rockCluster > 0.74 && r0 < 0.14))) ||
+        (tile.terrain === "forest" && rockCluster > 0.66 && r0 < 0.22);
+
+      if (spawnRock && rocks.length < MAX_ROCKS) {
+        const count = r0 < 0.16 ? 3 : 2;
+        const anchorOx = (hash2D(tx * 3, ty * 5, seed + 301) - 0.5) * 0.52;
+        const anchorOz = (hash2D(tx * 7, ty * 3, seed + 307) - 0.5) * 0.52;
+        const palette =
+          tile.terrain === "sand"
+            ? adjWater
+              ? wetReefRockPalette
+              : coastalRockPalette
+            : mossyRockPalette;
+
+        for (let k = 0; k < count && rocks.length < MAX_ROCKS; k++) {
+          // Cluster satellite stones snugly around the hero boulder to form authentic vignettes
+          const ang = hash2D(tx + k * 7, ty + k * 11, seed + 349) * Math.PI * 2;
+          const dist = k === 0 ? 0 : 0.18 + hash2D(tx * 5 + k, ty * 3, seed + 353) * 0.22;
+          const wx = tx + anchorOx + Math.cos(ang) * dist;
+          const wz = ty + anchorOz + Math.sin(ang) * dist;
           if (isBlocked(wx, wz)) continue;
           const rawH = sampleHeight(wx, wz);
-          if (rawH < 0.06) continue;
+          if (rawH < 0.04) continue;
 
-          const baseS = k === 0 ? 0.16 + hash2D(tx, ty + k, seed + 313) * 0.13 : 0.09 + hash2D(tx + k, ty, seed + 317) * 0.08;
+          const baseS =
+            (k === 0
+              ? 0.18 + hash2D(tx, ty + k, seed + 313) * 0.14
+              : 0.09 + hash2D(tx + k, ty, seed + 317) * 0.085) * largeSizeBoost;
           const surfY = sculptedSurfaceY(rawH);
           rocks.push({
             x: wx,
-            y: surfY + baseS * 0.28,
+            y: surfY + baseS * 0.24,
             z: wz,
-            sx: baseS * (1.05 + hash2D(tx + k, ty * 2, seed + 331) * 0.55),
-            sy: baseS * (0.58 + hash2D(tx * 2, ty + k, seed + 337) * 0.36),
-            sz: baseS * (0.95 + hash2D(tx + k * 3, ty, seed + 347) * 0.5),
-            rx: hash2D(tx, ty + k * 2, seed + 353) * 0.4,
+            sx: baseS * (1.1 + hash2D(tx + k, ty * 2, seed + 331) * 0.5),
+            sy: baseS * (0.56 + hash2D(tx * 2, ty + k, seed + 337) * 0.36),
+            sz: baseS * (0.98 + hash2D(tx + k * 3, ty, seed + 347) * 0.48),
+            rx: (hash2D(tx, ty + k * 2, seed + 353) - 0.5) * 0.28,
             ry: hash2D(tx + k, ty, seed + 359) * Math.PI * 2,
-            rz: hash2D(tx * 2, ty + k, seed + 367) * 0.35,
-            color: rockPalette[Math.floor(hash2D(tx + k, ty + k, seed + 373) * rockPalette.length)] ?? 0x9e9583,
+            rz: (hash2D(tx * 2, ty + k, seed + 367) - 0.5) * 0.28,
+            color: palette[Math.floor(hash2D(tx + k, ty + k, seed + 373) * palette.length)] ?? 0x9e9583,
           });
           detailPositions.push({ x: wx, z: wz, kind: "rock" });
         }
       }
 
-      // 2. Coastal dune shrubs on sand-to-grass bluffs
-      if (tile.terrain === "sand" && meadowCluster > 0.52 && r0 > 0.68 && r0 < 0.86) {
-        const ox = (hash2D(tx + 5, ty, seed + 401) - 0.5) * 0.6;
-        const oz = (hash2D(tx, ty + 5, seed + 409) - 0.5) * 0.6;
-        const wx = tx + ox;
-        const wz = ty + oz;
-        if (!isBlocked(wx, wz)) {
+      // 2. Coastal dune shrubs & lush woodland-border understory bushes
+      const spawnDuneShrub = tile.terrain === "sand" && meadowCluster > 0.46 && r0 > 0.58 && r0 < 0.88;
+      const spawnEdgeShrub = tile.terrain === "grass" && adjForest && meadowCluster > 0.52 && r0 > 0.62 && r0 < 0.86;
+      if ((spawnDuneShrub || spawnEdgeShrub) && shrubs.length < MAX_SHRUBS) {
+        const pairCount = r0 > 0.76 && shrubs.length + 2 <= MAX_SHRUBS ? 2 : 1;
+        const baseOx = (hash2D(tx + 5, ty, seed + 401) - 0.5) * 0.54;
+        const baseOz = (hash2D(tx, ty + 5, seed + 409) - 0.5) * 0.54;
+        const palette = spawnDuneShrub ? duneShrubPalette : woodlandShrubPalette;
+
+        for (let k = 0; k < pairCount; k++) {
+          const ang = hash2D(tx + k * 5, ty + 9, seed + 415) * Math.PI * 2;
+          const dist = k === 0 ? 0 : 0.2 + hash2D(tx, ty + k * 7, seed + 417) * 0.16;
+          const wx = tx + baseOx + Math.cos(ang) * dist;
+          const wz = ty + baseOz + Math.sin(ang) * dist;
+          if (isBlocked(wx, wz)) continue;
           const rawH = sampleHeight(wx, wz);
-          if (rawH > 0.18) {
-            const s = 0.16 + hash2D(tx, ty, seed + 419) * 0.12;
-            shrubs.push({
-              x: wx,
-              y: sculptedSurfaceY(rawH) + s * 0.42,
-              z: wz,
-              sx: s * 1.25,
-              sy: s * 0.85,
-              sz: s * 1.15,
-              rot: hash2D(tx, ty, seed + 421) * Math.PI * 2,
-              color: shrubPalette[Math.floor(hash2D(tx, ty, seed + 431) * shrubPalette.length)] ?? 0x588a40,
-            });
-            detailPositions.push({ x: wx, z: wz, kind: "shrub" });
-          }
+          if (rawH < (spawnDuneShrub ? 0.16 : 0.4)) continue;
+
+          const s = (k === 0 ? 0.18 + hash2D(tx, ty, seed + 419) * 0.13 : 0.12 + hash2D(tx + 2, ty, seed + 423) * 0.08) * largeSizeBoost;
+          shrubs.push({
+            x: wx,
+            y: sculptedSurfaceY(rawH) + s * 0.34,
+            z: wz,
+            sx: s * 1.28,
+            sy: s * 0.84,
+            sz: s * 1.18,
+            rot: hash2D(tx + k, ty, seed + 421) * Math.PI * 2,
+            color: palette[Math.floor(hash2D(tx + k, ty, seed + 431) * palette.length)] ?? 0x588a40,
+          });
+          detailPositions.push({ x: wx, z: wz, kind: "shrub" });
         }
       }
 
-      // 3. Clustered sunlit meadow grass tufts
-      if (tile.terrain === "grass" && meadowCluster > 0.44 && r0 < 0.56) {
+      // 3. Coastal marram dune grass on dry sand crests & clustered meadow/woodland tufts
+      if (tile.terrain === "sand" && meadowCluster > 0.44 && r0 < 0.46 && grasses.length < MAX_GRASS) {
+        const tufts = meadowCluster > 0.65 ? 3 : 2;
+        for (let k = 0; k < tufts && grasses.length < MAX_GRASS; k++) {
+          const ox = (hash2D(tx * 5 + k, ty * 7, seed + 487) - 0.5) * 0.72;
+          const oz = (hash2D(tx * 7, ty * 5 + k, seed + 491) - 0.5) * 0.72;
+          const wx = tx + ox;
+          const wz = ty + oz;
+          if (isBlocked(wx, wz)) continue;
+          const rawH = sampleHeight(wx, wz);
+          if (rawH < 0.17) continue;
+
+          const baseScale = (0.85 + hash2D(tx + k, ty, seed + 499) * 0.52) * largeSizeBoost;
+          grasses.push({
+            x: wx,
+            y: sculptedSurfaceY(rawH) - 0.012,
+            z: wz,
+            sx: baseScale * 0.92,
+            sy: baseScale * 1.24, // Taller arching marram dune grass
+            rot: hash2D(tx, ty + k, seed + 501) * Math.PI * 2,
+            color: marramGrassPalette[Math.floor(hash2D(tx + k, ty + k, seed + 507) * marramGrassPalette.length)] ?? 0xa6ac6a,
+          });
+          detailPositions.push({ x: wx, z: wz, kind: "grass" });
+        }
+      } else if (tile.terrain === "grass" && meadowCluster > 0.42 && r0 < 0.58 && grasses.length < MAX_GRASS) {
         const tufts = meadowCluster > 0.64 ? 3 : 2;
-        for (let k = 0; k < tufts; k++) {
+        const gPal = adjForest ? woodlandGrassPalette : adjSand ? marramGrassPalette : meadowGrassPalette;
+        for (let k = 0; k < tufts && grasses.length < MAX_GRASS; k++) {
           const ox = (hash2D(tx * 5 + k, ty * 7, seed + 503) - 0.5) * 0.78;
           const oz = (hash2D(tx * 7, ty * 5 + k, seed + 509) - 0.5) * 0.78;
           const wx = tx + ox;
           const wz = ty + oz;
           if (isBlocked(wx, wz)) continue;
           const rawH = sampleHeight(wx, wz);
-          if (rawH < 0.38) continue;
+          if (rawH < 0.36) continue;
 
+          const baseScale = (0.8 + hash2D(tx + k, ty, seed + 521) * 0.52) * largeSizeBoost;
           grasses.push({
             x: wx,
             y: sculptedSurfaceY(rawH) - 0.01,
             z: wz,
-            scale: 0.78 + hash2D(tx + k, ty, seed + 521) * 0.55,
+            sx: baseScale,
+            sy: baseScale * (adjForest ? 1.1 : 1.0),
             rot: hash2D(tx, ty + k, seed + 523) * Math.PI * 2,
-            color: grassPalette[Math.floor(hash2D(tx + k, ty + k, seed + 541) * grassPalette.length)] ?? 0x6da142,
+            color: gPal[Math.floor(hash2D(tx + k, ty + k, seed + 541) * gPal.length)] ?? 0x6da142,
           });
           detailPositions.push({ x: wx, z: wz, kind: "grass" });
         }
       }
 
-      // 4. Wildflower patches clustered organically across sunny meadows
-      if (tile.terrain === "grass" && flowerCluster > 0.56 && r0 > 0.25 && r0 < 0.72) {
+      // 4. Coherent impressionist wildflower drifts across sunny meadows & coastal grass bluffs
+      if (tile.terrain === "grass" && flowerCluster > 0.54 && r0 > 0.22 && r0 < 0.74 && flowers.length < MAX_FLOWERS) {
         const patchColor =
-          flowerPalette[Math.floor(hash2D(Math.floor(tx / 2), Math.floor(ty / 2), seed + 607) * flowerPalette.length)] ??
-          0xfcf6de;
-        const count = flowerCluster > 0.7 ? 3 : 2;
-        for (let k = 0; k < count; k++) {
-          const ox = (hash2D(tx * 11 + k, ty * 3, seed + 613) - 0.5) * 0.68;
-          const oz = (hash2D(tx * 3, ty * 11 + k, seed + 617) - 0.5) * 0.68;
+          flowerPalette[Math.floor(hash2D(Math.floor(tx / 3), Math.floor(ty / 3), seed + 607) * flowerPalette.length)] ??
+          0xfdf8e6;
+        const count = flowerCluster > 0.72 ? 3 : 2;
+        for (let k = 0; k < count && flowers.length < MAX_FLOWERS; k++) {
+          const ox = (hash2D(tx * 11 + k, ty * 3, seed + 613) - 0.5) * 0.7;
+          const oz = (hash2D(tx * 3, ty * 11 + k, seed + 617) - 0.5) * 0.7;
           const wx = tx + ox;
           const wz = ty + oz;
           if (isBlocked(wx, wz)) continue;
           const rawH = sampleHeight(wx, wz);
-          if (rawH < 0.4) continue;
+          if (rawH < 0.38) continue;
 
           const useAlt = hash2D(tx + k, ty, seed + 631) > 0.72;
           const col = useAlt
@@ -350,7 +453,7 @@ export function buildGroundDetails(
             x: wx,
             y: sculptedSurfaceY(rawH),
             z: wz,
-            scale: 0.78 + hash2D(tx + k, ty, seed + 643) * 0.48,
+            scale: (0.82 + hash2D(tx + k, ty, seed + 643) * 0.48) * largeSizeBoost,
             rot: hash2D(tx, ty + k, seed + 647) * Math.PI * 2,
             blossomColor: col,
           });
@@ -360,19 +463,12 @@ export function buildGroundDetails(
     }
   }
 
-  // Instantiate rocks (1 draw call)
+  // Instantiate stratified coastal rocks (1 draw call)
   if (rocks.length > 0) {
-    const rockGeo = new THREE.IcosahedronGeometry(1, 1);
-    const stone = rockGeo.getAttribute("position");
-    for (let i = 0; i < stone.count; i++) {
-      const x = stone.getX(i), y = stone.getY(i), z = stone.getZ(i);
-      // A sloping weathered top with an irregular, broader foot.
-      const r = 1 - y * 0.14 + 0.09 * Math.cos(5 * x + 3 * z);
-      stone.setXYZ(i, r * x, Math.min(0.72 + x * 0.22, y) + 0.09 * Math.sin(5 * z), z * r);
-    }
-    rockGeo.computeVertexNormals();
+    const rockGeo = createCoastalRockGeometry();
     const rockMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
+      vertexColors: true,
       roughness: 0.94,
       metalness: 0.02,
     });
@@ -391,21 +487,16 @@ export function buildGroundDetails(
     }
     rockMesh.instanceMatrix.needsUpdate = true;
     if (rockMesh.instanceColor) rockMesh.instanceColor.needsUpdate = true;
+    rockMesh.computeBoundingSphere();
     group.add(rockMesh);
   }
 
-  // Instantiate coastal shrubs (1 draw call)
+  // Instantiate multi-lobe botanical dune & woodland shrubs (1 draw call)
   if (shrubs.length > 0) {
-    const shrubGeo = new THREE.IcosahedronGeometry(1, 2);
-    const leaves = shrubGeo.getAttribute("position");
-    for (let i = 0; i < leaves.count; i++) {
-      const x = leaves.getX(i), y = leaves.getY(i), z = leaves.getZ(i);
-      const r = 1 + 0.21 * Math.cos(x * 8 + z * 2) * Math.sin(z * 7 - y * 4);
-      leaves.setXYZ(i, x * r, y * r * 0.84 + x * 0.15, z * r);
-    }
-    shrubGeo.computeVertexNormals();
+    const shrubGeo = createBotanicalShrubGeometry();
     const shrubMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
+      vertexColors: true,
       roughness: 0.9,
     });
     const shrubMesh = new THREE.InstancedMesh(shrubGeo, shrubMat, shrubs.length);
@@ -423,10 +514,11 @@ export function buildGroundDetails(
     }
     shrubMesh.instanceMatrix.needsUpdate = true;
     if (shrubMesh.instanceColor) shrubMesh.instanceColor.needsUpdate = true;
+    shrubMesh.computeBoundingSphere();
     group.add(shrubMesh);
   }
 
-  // Instantiate meadow grass tufts (1 draw call)
+  // Instantiate meadow grass & marram dune grass tufts (1 draw call)
   if (grasses.length > 0) {
     const grassGeo = createGrassTuftGeometry();
     const grassMat = new THREE.MeshStandardMaterial({
@@ -440,7 +532,7 @@ export function buildGroundDetails(
       const g = grasses[i]!;
       DUMMY.position.set(g.x, g.y, g.z);
       DUMMY.rotation.set(0, g.rot, 0);
-      DUMMY.scale.setScalar(g.scale);
+      DUMMY.scale.set(g.sx, g.sy, g.sx);
       DUMMY.updateMatrix();
       grassMesh.setMatrixAt(i, DUMMY.matrix);
       COLOR.setHex(g.color);
@@ -448,32 +540,28 @@ export function buildGroundDetails(
     }
     grassMesh.instanceMatrix.needsUpdate = true;
     if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
+    grassMesh.computeBoundingSphere();
     group.add(grassMesh);
     swayMeshes.push(grassMesh);
   }
 
-  // Instantiate wildflower stems + colorful blossoms (2 draw calls)
+  // Instantiate 3-sprig wildflower stems + basal leaves and multi-blossom heads (2 draw calls)
   if (flowers.length > 0) {
-    const stemGeo = new THREE.CylinderGeometry(0.012, 0.018, 0.14, 4);
-    stemGeo.translate(0, 0.07, 0);
-    const stemMat = new THREE.MeshStandardMaterial({ color: 0x4f8334, roughness: 0.92 });
+    const stemGeo = createFlowerStemGeometry();
+    const stemMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.92,
+    });
     const stemMesh = new THREE.InstancedMesh(stemGeo, stemMat, flowers.length);
 
-    // Six cupped petals around the stem. One shared mesh for the entire island.
-    const headGeo = new THREE.BufferGeometry();
-    const petals: number[] = [];
-    const vertex = (angle: number, radius: number, y: number) =>
-      [Math.cos(angle) * radius, y, Math.sin(angle) * radius];
-    for (let i = 0; i < 6; i++) {
-      const angle = i * Math.PI / 3;
-      const tip = vertex(angle, 0.077, 0.177 + 0.008 * (i % 2));
-      const left = vertex(angle - 0.49, 0.052, 0.161);
-      const right = vertex(angle + 0.49, 0.052, 0.161);
-      petals.push(0, 0.134, 0, ...right, ...left, ...left, ...right, ...tip);
-    }
-    headGeo.setAttribute("position", new THREE.Float32BufferAttribute(petals, 3));
-    headGeo.computeVertexNormals();
-    const headMat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.78 });
+    const headGeo = createFlowerBlossomGeometry();
+    const headMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      side: THREE.DoubleSide,
+      roughness: 0.76,
+    });
     const headMesh = new THREE.InstancedMesh(headGeo, headMat, flowers.length);
 
     for (let i = 0; i < flowers.length; i++) {
@@ -490,6 +578,8 @@ export function buildGroundDetails(
     stemMesh.instanceMatrix.needsUpdate = true;
     headMesh.instanceMatrix.needsUpdate = true;
     if (headMesh.instanceColor) headMesh.instanceColor.needsUpdate = true;
+    stemMesh.computeBoundingSphere();
+    headMesh.computeBoundingSphere();
     group.add(stemMesh, headMesh);
     swayMeshes.push(stemMesh, headMesh);
   }

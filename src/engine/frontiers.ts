@@ -1,5 +1,5 @@
 /**
- * Freie Inseln ("frontiers"): large, seeded islands in four geographic styles.
+ * Freie Inseln ("frontiers"): large, seeded islands in five geographic styles and four sizes.
  *
  * A frontier seed packs its settings into the reserved range 1_000_000_000..1_999_999_999
  * as decimal digits `1 Z S NNNNNNN`: Z is the size index, S the shape index and N the
@@ -16,16 +16,17 @@ import type { GeneratedIsland } from "./mapgen.ts";
 import { nextRandom } from "./rng.ts";
 import type { GridPos, TerrainType, Tile } from "./types.ts";
 
-export type FrontierShape = "fjord" | "delta" | "lagoon" | "lake";
+export type FrontierShape = "fjord" | "delta" | "lagoon" | "lake" | "cape";
 
 export interface FrontierSettings {
-  size: 72 | 96;
+  size: 72 | 96 | 128 | 160;
   shape: FrontierShape;
   number: number;
 }
 
-export const FRONTIER_SIZES: readonly FrontierSettings["size"][] = [72, 96];
-export const FRONTIER_SHAPES: readonly FrontierShape[] = ["fjord", "delta", "lagoon", "lake"];
+// New sizes and shapes are only ever appended: their index is part of every saved seed.
+export const FRONTIER_SIZES: readonly FrontierSettings["size"][] = [72, 96, 128, 160];
+export const FRONTIER_SHAPES: readonly FrontierShape[] = ["fjord", "delta", "lagoon", "lake", "cape"];
 export const FRONTIER_SEED_MIN = 1_000_000_000;
 export const FRONTIER_SEED_MAX = 1_999_999_999;
 export const FRONTIER_NUMBER_MAX = 999_999;
@@ -133,6 +134,21 @@ const STYLES: Record<FrontierShape, StyleSpec> = {
     beach: 1,
     beachVariation: 1,
     forest: 0.36,
+  },
+  // Kapland: broad, gently rolling headlands reach into the sea between sandy coves,
+  // leaving wide open meadows to build on and wind-shorn copses out on the capes.
+  cape: {
+    warp: 3,
+    coastCell: 12,
+    coastAmp: 0.13,
+    lobes: [0, 0],
+    lobeLength: [0, 0],
+    lobeWidth: [0, 0],
+    bites: [0, 0],
+    margin: [4, 6],
+    beach: 1.5,
+    beachVariation: 1.1,
+    forest: 0.2,
   },
 };
 
@@ -277,7 +293,7 @@ export function generateFrontierIsland(seed: number, settings: FrontierSettings)
     });
   }
   // Peninsulas: gently bent ridges that reach beyond the main coast.
-  const lobeCount = int(spec.lobes[0], spec.lobes[1]) + (N > 72 ? 1 : 0);
+  const lobeCount = shape === "cape" ? 0 : int(spec.lobes[0], spec.lobes[1]) + (N > 72 ? 1 : 0) + (N >= 128 ? 1 : 0);
   for (let i = 0; i < lobeCount; i++) {
     const a = coastAngle(0.45);
     const root = range(0.5, 0.7);
@@ -293,7 +309,7 @@ export function generateFrontierIsland(seed: number, settings: FrontierSettings)
     });
   }
   // Bays: soft bites out of the coast.
-  const biteCount = int(spec.bites[0], spec.bites[1]);
+  const biteCount = shape === "cape" ? 0 : int(spec.bites[0], spec.bites[1]);
   for (let i = 0; i < biteCount; i++) {
     const a = coastAngle(0.9);
     const r = range(0.8, 1);
@@ -324,6 +340,44 @@ export function generateFrontierIsland(seed: number, settings: FrontierSettings)
       width: range(0.2, 0.28),
       amp: 0.42,
     });
+  }
+  // A Kapland splits its coast into broad headlands fanned around the north, east and
+  // west: deep, rounded coves bite in between them, and each headland swells a little
+  // past the core coastline into a blunt, buildable cape.
+  if (shape === "cape") {
+    const count = int(3, 4) + (N >= 128 ? 1 : 0);
+    // The sector facing the Kontor (measured in the tilted island frame) stays free of coves.
+    const hx = (kcx - ecx) / erx;
+    const hy = (ky - ecy) / ery;
+    const harborAngle = Math.atan2(-hx * sinT + hy * cosT, hx * cosT + hy * sinT);
+    const span = range(3.9, 4.3);
+    const start = harborAngle + (2 * Math.PI - span) / 2 + range(-0.12, 0.12);
+    for (let i = 0; i <= count; i++) {
+      const a = start + (span * i) / count + range(-0.1, 0.1);
+      const flank = i === 0 || i === count;
+      const r = flank ? range(0.8, 0.9) : range(0.5, 0.62);
+      strokes.push({
+        ax: Math.cos(a) * r,
+        ay: Math.sin(a) * r,
+        bx: Math.cos(a) * 1.3,
+        by: Math.sin(a) * 1.3,
+        width: range(0.12, 0.17),
+        amp: -range(0.8, 1),
+      });
+    }
+    for (let i = 0; i < count; i++) {
+      const a = start + (span * (i + 0.5)) / count + range(-0.12, 0.12);
+      const bend = a + range(-0.3, 0.3);
+      const len = range(0.22, 0.38);
+      strokes.push({
+        ax: Math.cos(a) * 0.62,
+        ay: Math.sin(a) * 0.62,
+        bx: Math.cos(a) * 0.62 + Math.cos(bend) * len,
+        by: Math.sin(a) * 0.62 + Math.sin(bend) * len,
+        width: range(0.2, 0.28),
+        amp: range(0.35, 0.5),
+      });
+    }
   }
 
   // Lagoon basins, drawn in tile space. An "atoll" lagoon sits inside a closed rim
@@ -364,7 +418,7 @@ export function generateFrontierIsland(seed: number, settings: FrontierSettings)
       });
     }
     // Coral islets dot the lagoon towards its rim, leaving open water in the middle.
-    const motuCount = int(1, 4) + (N > 72 ? 2 : 0);
+    const motuCount = int(1, 4) + (N > 72 ? 2 : 0) + (N >= 128 ? 2 : 0);
     for (let i = 0; i < motuCount; i++) {
       const b = basins[int(0, basins.length - 1)]!;
       const a = range(0, Math.PI * 2);
@@ -596,10 +650,11 @@ export function generateFrontierIsland(seed: number, settings: FrontierSettings)
     if (barrier) protectInlets();
     else carveLagoonPass();
   }
-  else carveLakes();
+  else if (shape === "lake") carveLakes();
+  else carveCapeBrooks();
 
   function carveFjords(): void {
-    const count = int(4, 6) + (N > 72 ? 2 : 0);
+    const count = int(4, 6) + (N > 72 ? 2 : 0) + (N >= 128 ? 2 : 0) + (N >= 160 ? 1 : 0);
     const base = range(0, Math.PI * 2);
     const carved: GridPos[] = [];
     /** Cuts a walk short where it would run into an earlier fjord. */
@@ -676,7 +731,7 @@ export function generateFrontierIsland(seed: number, settings: FrontierSettings)
     const main = meander(source, apex, range(0.6, 1));
     carve(main, (t) => (0.6 + 0.7 * t) * Math.min(1.25, scale), Water.River);
     // Distributaries fan out across the delta lobe, split again, and run into the sea.
-    const arms = int(3, 5);
+    const arms = int(3, 5) + (N >= 128 ? 1 : 0);
     const fan = range(0.3, 0.5);
     for (let i = 0; i < arms; i++) {
       const raw = fromFrame(range(1.3, 1.45), deltaAngle - fan + (2 * fan * i) / (arms - 1) + range(-0.05, 0.05));
@@ -698,7 +753,7 @@ export function generateFrontierIsland(seed: number, settings: FrontierSettings)
       }
     }
     // Tributaries join from inland springs.
-    const tributaries = int(1, 3);
+    const tributaries = int(1, 3) + (N >= 128 ? 1 : 0);
     for (let i = 0; i < tributaries; i++) {
       const spring = inlandPoint(dist, 4, (x, y) => {
         let near = Infinity;
@@ -781,7 +836,7 @@ export function generateFrontierIsland(seed: number, settings: FrontierSettings)
     const dist = distanceToWater();
     const lakeNoise = valueNoise(4 * scale);
     const lakes: { x: number; y: number; r: number }[] = [];
-    const count = int(3, 5) + (N > 72 ? 2 : 0);
+    const count = int(3, 5) + (N > 72 ? 2 : 0) + (N >= 128 ? 2 : 0);
     for (let i = 0; i < count; i++) {
       let r = (i === 0 ? range(0.08, 0.12) : range(0.035, 0.07)) * N;
       let centre: GridPos | null = null;
@@ -851,6 +906,29 @@ export function generateFrontierIsland(seed: number, settings: FrontierSettings)
       }
     }
     if (mouth) carve(meander(outflow, mouth, range(0.5, 0.9)), (t) => 0.6 + 0.4 * t, Water.River);
+  }
+
+  /** Kapland: one or two short brooks run from the uplands down into the coves. */
+  function carveCapeBrooks(): void {
+    const dist = distanceToWater();
+    const brooks = int(1, 2) + (N >= 128 ? 1 : 0);
+    for (let i = 0; i < brooks; i++) {
+      const spring = inlandPoint(dist, Math.max(5, Math.round(5 * scale)), () => true);
+      if (!spring) continue;
+      let mouth: GridPos | null = null;
+      let best = Infinity;
+      for (let y = 1; y < N - 1; y++) {
+        for (let x = 1; x < N - 1; x++) {
+          if (water[idx(x, y)] !== Water.Sea || inKeepout(x, y) || Math.abs(x - kcx) <= HARBOR_HALF_WIDTH + 2) continue;
+          const d = Math.hypot(x - spring.x, y - spring.y);
+          if (d < best) {
+            best = d;
+            mouth = { x, y };
+          }
+        }
+      }
+      if (mouth && best < 0.35 * N) carve(meander(spring, mouth, range(0.5, 0.9)), (t) => 0.55 + 0.35 * t, Water.River);
+    }
   }
 
   // --- Offshore islets: skerries off fjords, sandy cays elsewhere.
@@ -1158,6 +1236,9 @@ export function generateFrontierIsland(seed: number, settings: FrontierSettings)
   const landDistance = distanceToSeaFromLand();
 
   const terrain: TerrainType[] = new Array<TerrainType>(N * N);
+  // Sandy coasts on the largest charts widen with the map so they keep their character;
+  // rocky fjord shores stay rocky.
+  const beachScale = N >= 128 && spec.beach >= 1 ? N / 96 : 1;
   const beachNoise = valueNoise(6 * scale);
   const depthNoise = valueNoise(4 * scale);
   for (let y = 0; y < N; y++) {
@@ -1176,7 +1257,7 @@ export function generateFrontierIsland(seed: number, settings: FrontierSettings)
         terrain[i] = deep ? "deep_water" : "shallow_water";
         continue;
       }
-      const beach = spec.beach + beachNoise(x, y) * spec.beachVariation;
+      const beach = (spec.beach + beachNoise(x, y) * spec.beachVariation) * beachScale;
       const shore = oceanDistance[i]!;
       terrain[i] = fords[i] || shore <= beach ? "sand" : "grass";
     }
@@ -1223,6 +1304,12 @@ export function generateFrontierIsland(seed: number, settings: FrontierSettings)
         if (wd >= 2 && wd <= 3) f -= 0.2;
       }
       else if (shape === "lagoon") f += 0.05 * Math.min(oceanDistance[i]!, 8);
+      else if (shape === "cape") {
+        // Copses cluster out on the capes; the rolling heartland stays open meadow.
+        const ex = (x - ecx) / erx;
+        const ey = (y - ecy) / ery;
+        f += 0.9 * smoothstep(0.75, 1.35, Math.hypot(ex * cosT + ey * sinT, -ex * sinT + ey * cosT));
+      }
       else {
         let nearLake = false;
         for (let dy = -3; dy <= 3 && !nearLake; dy++) {

@@ -17,6 +17,8 @@ export interface FrontierSizeCopy {
   readonly dimensions: string;
   readonly areaBadge: string;
   readonly description: string;
+  /** How far the island reaches, compared with a 48 × 48 Seeatlas island. */
+  readonly span: string;
 }
 
 export const FRONTIER_SHAPES: Readonly<Record<FrontierShape, FrontierShapeCopy>> = {
@@ -48,6 +50,13 @@ export const FRONTIER_SHAPES: Readonly<Record<FrontierShape, FrontierShapeCopy>>
       "Zwischen Seen und Bächen liegen weite Wiesen. Halte die schmalen Landbrücken für deine Karren frei.",
     character: "Weite Wiesen · stille Seen",
   },
+  cape: {
+    name: "Kapland",
+    tagline: "Breite Landzungen & sanfte Buchten",
+    description:
+      "Breite, sanft gewellte Landzungen ragen weit ins Meer, dazwischen liegen geschützte Sandbuchten. Das hügelige Herzland bleibt offene Wiese, nur draußen auf den Kaps stehen windzerzauste Wäldchen.",
+    character: "Viel Bauland · geschützte Buchten",
+  },
 };
 
 export const FRONTIER_SIZES: Readonly<Record<FrontierSize, FrontierSizeCopy>> = {
@@ -57,6 +66,7 @@ export const FRONTIER_SIZES: Readonly<Record<FrontierSize, FrontierSizeCopy>> = 
     areaBadge: "2,2× Atlas-Fläche",
     description:
       "Großzügiges Bauland mit übersichtlichen Wegen zwischen Kontor, Feldern und Hafenstadt.",
+    span: "1,5-mal so breit wie eine Atlas-Insel",
   },
   96: {
     label: "Großinsel",
@@ -64,6 +74,23 @@ export const FRONTIER_SIZES: Readonly<Record<FrontierSize, FrontierSizeCopy>> = 
     areaBadge: "4× Atlas-Fläche",
     description:
       "Riesige Seekarte für ausgedehnte Viertel, lange Handelsstraßen und mehrere Ortsteile.",
+    span: "doppelt so breit wie eine Atlas-Insel",
+  },
+  128: {
+    label: "Inselreich",
+    dimensions: "128 × 128",
+    areaBadge: "7× Atlas-Fläche",
+    description:
+      "Ein ganzes Inselreich mit mehreren Landschaften. Plane Straßen und weitere Kontore früh, die Wege werden lang.",
+    span: "2,7-mal so breit wie eine Atlas-Insel",
+  },
+  160: {
+    label: "Kontinent",
+    dimensions: "160 × 160",
+    areaBadge: "11× Atlas-Fläche",
+    description:
+      "Die größte Seekarte für lange Partien. Braucht auf älteren Geräten etwas mehr Rechenleistung.",
+    span: "mehr als dreimal so breit wie eine Atlas-Insel",
   },
 };
 
@@ -76,6 +103,7 @@ export const FRONTIER_DE = {
   previewCaption: "Der Anker zeigt, wo dein Kontor steht.",
   shapeHeading: "Küstenform",
   sizeHeading: "Inselgröße",
+  sizeHint: "Maßstab: Das gestrichelte Quadrat ist eine Insel aus dem Seeatlas mit 48 × 48 Feldern.",
   numberHeading: "Kartennummer",
   numberHint:
     "Wähle eine Nummer zwischen 1 und 999.999 oder würfle neu. Dieselbe Auswahl erzeugt stets dieselbe Insel.",
@@ -85,7 +113,7 @@ export const FRONTIER_DE = {
   reroll: "Neu würfeln",
   slotNoticeTitle: "Ein Platz für deine freie Insel",
   slotNoticeBody:
-    "Freie Inseln teilen sich genau einen Speicherplatz. Die benannten Inseln im Seeatlas und deine Ehrenzeichen bleiben sicher.",
+    "Freie Inseln teilen sich genau einen Speicherplatz. Die benannten Inseln im Seeatlas, deine Reisestadt und alle Auszeichnungen bleiben sicher.",
   proceed: "Insel ansteuern",
   proceedHint: "Im nächsten Schritt bestätigst du den Aufbruch.",
   backToMenu: "Zurück zum Menü",

@@ -78,6 +78,16 @@ function renderShapeVignette(shape: FrontierShape): string {
         fill="#8cb8b6" stroke="#265f69" stroke-width="0.9"/>
       <path d="M21 15 L19 19 L23 19 Z M44 15 L42 19 L46 19 Z M45 25 L43 29 L47 29 Z M20 26 L18 30 L22 30 Z"
         fill="#4f6c43" fill-opacity="0.8"/>`,
+    cape: `
+      <path d="M8 13 C10 6 17 4 21 8 C24 4 31 3 34 7 C38 3 46 3 49 8 C54 6 59 11 56 17 C60 22 57 30 51 31 C48 37 40 39 32 38 C23 39 15 37 12 31 C6 29 4 20 8 13 Z"
+        fill="#97beb9" fill-opacity="0.52" stroke="#265f69" stroke-width="0.7" stroke-dasharray="2 1.6"/>
+      <path d="M11 14 C12 8 18 7 20 11 C22 14 24 13 24 10 C25 6 31 6 33 10 C34 13 37 13 38 10 C40 6 46 6 47 10 C48 13 50 13 51 11 C54 10 57 14 54 18 C52 21 53 22 55 24 C57 28 52 31 48 30 C45 34 39 35 32 35 C25 35 18 34 15 30 C9 29 8 24 12 21 C14 19 13 18 11 17 Z"
+        fill="#ebd9af" stroke="#4d3720" stroke-width="1.2" stroke-linejoin="round"/>
+      <path d="M14 15 C15 11 18 11 19 13 C21 16 25 16 26 12 C27 9 30 9 31 12 C33 16 38 16 40 12 C41 9 45 9 45 12 C46 15 50 16 51 14 C53 14 54 16 52 19 C50 21 51 24 52 26 C52 28 49 28 46 28 C43 31 38 32 32 32 C26 32 20 31 18 28 C13 27 12 24 15 22 C17 20 16 17 14 15 Z"
+        fill="#c1cc95"/>
+      <path d="M22 23 q5 -3 10 0 t10 0" fill="none" stroke="#7d8952" stroke-width="0.8" stroke-linecap="round" stroke-opacity="0.7"/>
+      <path d="M23 28 q4 -2.4 8 0 t8 0" fill="none" stroke="#7d8952" stroke-width="0.8" stroke-linecap="round" stroke-opacity="0.6"/>
+      <path d="M15 12 L13 16 L17 16 Z M44 9 L42 13 L46 13 Z M52 17 L50 21 L54 21 Z" fill="#4f6c43" fill-opacity="0.82"/>`,
   };
 
   return `<svg class="frontier-shape-svg" viewBox="0 0 64 44" aria-hidden="true" focusable="false">
@@ -86,11 +96,19 @@ function renderShapeVignette(shape: FrontierShape): string {
   </svg>`;
 }
 
-/** Miniature comparative grid showing relative map footprint (72 or 96 vs 48 Atlas reference). */
+/** Largest selectable map edge; every emblem is drawn to this common scale. */
+const EMBLEM_MAX_SIZE = Math.max(...SIZES);
+const ATLAS_SIZE = 48;
+
+/**
+ * True-to-scale miniature: the solid square is the chosen map, the dashed square a
+ * 48 × 48 Seeatlas island, both measured against the largest frontier size.
+ */
 function renderSizeEmblem(size: FrontierSize): string {
-  const span = size === 96 ? 30 : 22.5;
+  const unit = 32 / EMBLEM_MAX_SIZE;
+  const span = size * unit;
   const offset = (36 - span) / 2;
-  const atlasSpan = 15;
+  const atlasSpan = ATLAS_SIZE * unit;
   const atlasOffset = (36 - atlasSpan) / 2;
   return `<svg class="frontier-size-svg" viewBox="0 0 36 36" aria-hidden="true" focusable="false">
     <rect x="${offset}" y="${offset}" width="${span}" height="${span}" rx="3.5" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.6"/>
@@ -151,7 +169,8 @@ function renderSizePicker(activeSize: FrontierSize): string {
         class="frontier-size-card ${active ? "is-active" : ""}"
         data-action="frontier-size"
         data-size="${size}"
-        aria-pressed="${active}">
+        aria-pressed="${active}"
+        title="${escapeHtml(copy.span)}">
         <span class="frontier-size-top">
           ${renderSizeEmblem(size)}
           <span class="frontier-size-head">
@@ -167,6 +186,7 @@ function renderSizePicker(activeSize: FrontierSize): string {
   return `
     <section class="frontier-group" aria-labelledby="frontier-size-heading">
       <h3 id="frontier-size-heading" class="frontier-group-title">${escapeHtml(FRONTIER_DE.sizeHeading)}</h3>
+      <p class="frontier-group-hint">${escapeHtml(FRONTIER_DE.sizeHint)}</p>
       <div class="frontier-size-grid">${buttons}</div>
     </section>`;
 }
@@ -295,12 +315,12 @@ export function renderFrontier(settings: FrontierSettings): string {
                   </dl>
                 </div>
               </div>
+              ${renderSlotNotice()}
             </section>
             <div class="frontier-controls">
               ${renderShapePicker(normalized.shape)}
               ${renderSizePicker(normalized.size)}
               ${renderNumberControls(number)}
-              ${renderSlotNotice()}
             </div>
           </div>
         </div>

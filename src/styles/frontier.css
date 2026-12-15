@@ -297,6 +297,11 @@
   gap: 9px;
 }
 
+/* An odd last style card spans the row instead of leaving a gap. */
+.frontier-shape-card:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
 .frontier-shape-card {
   position: relative;
   display: flex;
@@ -612,7 +617,14 @@
 
 @media (min-width: 910px) and (max-height: 880px) {
   .frontier-size-desc, .frontier-group-hint { display:none; }
-  .frontier-controls .frontier-size-card { min-height:64px; }
+  .frontier-controls .frontier-size-card { min-height:64px; padding: 7px 9px; gap:4px; }
+  .frontier-stage {gap:8px}
+  .frontier-chart-svg {max-height:clamp(175px, calc(100dvh - 568px), 305px)}
+  .frontier-chart-dossier .frontier-dossier-desc {font-size:13px;line-height:1.35}
+  .frontier-stage .frontier-slot-notice {padding:7px 10px}
+  .frontier-body {padding:10px 18px}
+  .frontier-controls { gap:8px; }
+  .frontier-controls .frontier-group {gap:5px;}
   .frontier-studio .frontier-shape-card { min-height:78px; }
 }
 @media (min-width: 910px) {
@@ -621,7 +633,7 @@
     align-items:center;
     padding-right:16px;
   }
-  .frontier-shape-art { flex: 0 0 34%; }
+  .frontier-shape-art { flex: 0 0 34%; max-width:76px; }
   .frontier-size-top { gap:5px; }
   .frontier-size-badge { font-size:10px; padding: 2px 4px; }
 }
@@ -648,6 +660,7 @@
   }
 
   .frontier-stage { display: contents; }
+  .frontier-slot-notice {order:2}
   .frontier-chart-frame { max-width: 435px; margin:auto; }
   .frontier-head-sub, .frontier-dossier-head, .frontier-dossier-desc,
   .frontier-size-desc, .frontier-shape-tag { display:none; }

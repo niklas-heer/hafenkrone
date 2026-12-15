@@ -77,6 +77,7 @@ interface LeafCushionOptions {
   rz: number;
   seed: number;
   rings: 2 | 3;
+  segs?: 5 | 6;
   sunBias: number;
   flatBottom?: number;
   palette: FoliagePalette;
@@ -490,7 +491,7 @@ function addLeafCushion(builder: WoodlandGeoBuilder, opts: LeafCushionOptions): 
     crownSpanY,
   } = opts;
   const flatBottom = opts.flatBottom ?? 0.62;
-  const segs = 6;
+  const segs = opts.segs ?? 6;
   const col = new THREE.Color();
 
   const pushShaded = (vx: number, vy: number, vz: number, gnx: number, gny: number, gnz: number): number => {
@@ -515,9 +516,9 @@ function addLeafCushion(builder: WoodlandGeoBuilder, opts: LeafCushionOptions): 
       0,
       1,
     );
-    const sunDot = clamp(unx * 0.34 + uny * 0.8 + unz * 0.24, 0, 1);
+    const sunDot = clamp(-unx * 0.36 + uny * 0.82 - unz * 0.24, 0, 1);
     const tone =
-      0.14 + 0.34 * localUp + 0.22 * treeUp + 0.14 * radialOut + 0.16 * sunDot + sunBias;
+      0.11 + 0.34 * localUp + 0.23 * treeUp + 0.14 * radialOut + 0.18 * sunDot + sunBias;
     sampleTonalColor(palette, tone, col);
 
     return builder.pushVertex(vx, vy, vz, unx, uny, unz, 0, 0, col.r, col.g, col.b);
@@ -653,11 +654,11 @@ function buildSpruceArchetype(mats: PaintedMaterialBank): TreeArchetypeGeometry 
   }
 
   const palette = makePalette(
-    mats.foliagePineDark.color,
-    mats.foliagePineDark.color.clone().lerp(mats.foliagePineLight.color, 0.58),
-    mats.foliagePineLight.color.clone().lerp(mats.foliageOakSun.color, 0.42),
-    0.64,
-    1.08,
+    mats.foliagePineDark.color.clone().offsetHSL(0.02, 0.04, -0.02),
+    mats.foliagePineDark.color.clone().lerp(mats.foliagePineLight.color, 0.62),
+    mats.foliagePineLight.color.clone().lerp(mats.foliageOakSun.color, 0.48),
+    0.58,
+    1.12,
   );
 
   const tiers: Array<{
@@ -676,7 +677,7 @@ function buildSpruceArchetype(mats: PaintedMaterialBank): TreeArchetypeGeometry 
       count: 5,
       yBase: 0.72,
       len: 0.72,
-      width: 0.3,
+      width: 0.31,
       thick: 0.2,
       droop: 0.27,
       lift: 0.1,
@@ -687,20 +688,20 @@ function buildSpruceArchetype(mats: PaintedMaterialBank): TreeArchetypeGeometry 
     {
       count: 4,
       yBase: 1.16,
-      len: 0.6,
-      width: 0.28,
+      len: 0.61,
+      width: 0.29,
       thick: 0.18,
       droop: 0.22,
       lift: 0.1,
       angleOffset: 0.82,
       tierFrac: 0.4,
-      detailed: true,
+      detailed: false,
     },
     {
-      count: 4,
+      count: 3,
       yBase: 1.56,
-      len: 0.43,
-      width: 0.21,
+      len: 0.45,
+      width: 0.23,
       thick: 0.15,
       droop: 0.14,
       lift: 0.09,
@@ -711,8 +712,8 @@ function buildSpruceArchetype(mats: PaintedMaterialBank): TreeArchetypeGeometry 
     {
       count: 3,
       yBase: 1.9,
-      len: 0.27,
-      width: 0.15,
+      len: 0.28,
+      width: 0.16,
       thick: 0.12,
       droop: 0.06,
       lift: 0.08,
@@ -759,6 +760,7 @@ function buildSpruceArchetype(mats: PaintedMaterialBank): TreeArchetypeGeometry 
     rz: 0.14,
     seed: 1.7,
     rings: 2,
+    segs: 5,
     sunBias: 0.36,
     flatBottom: 0.45,
     palette,
@@ -819,27 +821,26 @@ function buildScotsPineArchetype(mats: PaintedMaterialBank): TreeArchetypeGeomet
   }
 
   const palette = makePalette(
-    mats.foliagePineDark.color,
-    mats.foliagePineLight.color.clone().lerp(mats.foliagePineDark.color, 0.24),
-    mats.foliagePineLight.color.clone().lerp(mats.foliageOakSun.color, 0.56),
-    0.66,
-    1.08,
+    mats.foliagePineDark.color.clone().offsetHSL(0.055, 0.04, -0.01),
+    mats.foliagePineLight.color.clone().lerp(mats.foliagePineDark.color, 0.26).offsetHSL(0.035, -0.02, 0.0),
+    mats.foliagePineLight.color.clone().lerp(mats.foliageOakSun.color, 0.52),
+    0.62,
+    1.1,
   );
 
   // Layered flattened pine needle clouds perched on each limb and at the crown apex
-  const pads: Array<[number, number, number, number, number, number, number, number]> = [
-    // [cx, cy, cz, rx, ry, rz, seed, sunBias]
-    [0.44, 1.42, 0.18, 0.36, 0.16, 0.32, 0.5, 0.04],
-    [0.36, 1.56, 0.12, 0.26, 0.14, 0.24, 1.6, 0.22],
-    [-0.38, 1.58, 0.24, 0.38, 0.17, 0.34, 2.7, 0.08],
-    [-0.3, 1.74, 0.18, 0.27, 0.14, 0.25, 3.8, 0.26],
-    [-0.1, 1.78, -0.32, 0.36, 0.16, 0.33, 4.9, 0.14],
-    [0.14, 1.68, -0.12, 0.34, 0.16, 0.32, 6.1, 0.16],
-    [0.02, 1.92, -0.02, 0.38, 0.18, 0.36, 7.2, 0.28],
-    [-0.08, 2.06, -0.08, 0.24, 0.13, 0.23, 8.4, 0.38],
+  const pads: Array<[number, number, number, number, number, number, number, number, 5 | 6]> = [
+    // [cx, cy, cz, rx, ry, rz, seed, sunBias, segs]
+    [0.44, 1.42, 0.18, 0.37, 0.16, 0.33, 0.5, 0.04, 6],
+    [0.35, 1.56, 0.12, 0.27, 0.14, 0.25, 1.6, 0.24, 5],
+    [-0.38, 1.58, 0.24, 0.39, 0.17, 0.35, 2.7, 0.08, 6],
+    [-0.29, 1.74, 0.18, 0.28, 0.14, 0.26, 3.8, 0.28, 5],
+    [-0.1, 1.78, -0.32, 0.37, 0.16, 0.34, 4.9, 0.14, 5],
+    [0.14, 1.68, -0.12, 0.34, 0.16, 0.32, 6.1, 0.16, 5],
+    [0.02, 1.92, -0.02, 0.39, 0.18, 0.37, 7.2, 0.3, 6],
   ];
 
-  for (const [cx, cy, cz, rx, ry, rz, seed, sunBias] of pads) {
+  for (const [cx, cy, cz, rx, ry, rz, seed, sunBias, segs] of pads) {
     addLeafCushion(foliage, {
       cx,
       cy,
@@ -849,6 +850,7 @@ function buildScotsPineArchetype(mats: PaintedMaterialBank): TreeArchetypeGeomet
       rz,
       seed,
       rings: 2,
+      segs,
       sunBias,
       flatBottom: 0.44,
       palette,
@@ -919,14 +921,14 @@ function buildGrandOakArchetype(mats: PaintedMaterialBank): TreeArchetypeGeometr
   }
 
   const palette = makePalette(
-    mats.foliagePineDark.color.clone().lerp(mats.foliageOak.color, 0.26),
+    mats.foliagePineDark.color.clone().lerp(mats.foliageOak.color, 0.24),
     mats.foliageOak.color,
-    mats.foliageOakSun.color,
-    0.72,
-    1.08,
+    mats.foliageOakSun.color.clone().offsetHSL(-0.015, 0.04, 0.02),
+    0.66,
+    1.12,
   );
 
-  // Clustered oak canopy: 3 hero 3-ring lobes + 7 secondary/highlight 2-ring tufts
+  // Clustered oak canopy: 3 hero 3-ring lobes + 5 secondary/highlight 5-sided scalloped puffs
   const clusters: Array<{
     cx: number;
     cy: number;
@@ -936,20 +938,20 @@ function buildGrandOakArchetype(mats: PaintedMaterialBank): TreeArchetypeGeometr
     rz: number;
     seed: number;
     rings: 2 | 3;
+    segs: 5 | 6;
     sunBias: number;
   }> = [
     // Hero branch-supported sub-crowns
-    { cx: 0.44, cy: 1.24, cz: 0.22, rx: 0.42, ry: 0.29, rz: 0.38, seed: 0.9, rings: 3, sunBias: 0.0 },
-    { cx: -0.42, cy: 1.34, cz: -0.2, rx: 0.44, ry: 0.31, rz: 0.4, seed: 2.4, rings: 3, sunBias: 0.04 },
-    { cx: -0.02, cy: 1.54, cz: 0.02, rx: 0.48, ry: 0.34, rz: 0.45, seed: 4.1, rings: 3, sunBias: 0.16 },
+    { cx: 0.44, cy: 1.24, cz: 0.22, rx: 0.43, ry: 0.3, rz: 0.39, seed: 0.9, rings: 3, segs: 6, sunBias: 0.0 },
+    { cx: -0.42, cy: 1.34, cz: -0.2, rx: 0.45, ry: 0.31, rz: 0.41, seed: 2.4, rings: 3, segs: 6, sunBias: 0.04 },
+    { cx: -0.02, cy: 1.54, cz: 0.02, rx: 0.49, ry: 0.35, rz: 0.46, seed: 4.1, rings: 3, segs: 6, sunBias: 0.16 },
     // Flanking clustered bough masses (creating a craggy multi-lobe silhouette)
-    { cx: -0.28, cy: 1.4, cz: 0.36, rx: 0.36, ry: 0.26, rz: 0.34, seed: 5.5, rings: 2, sunBias: 0.08 },
-    { cx: 0.22, cy: 1.44, cz: -0.34, rx: 0.36, ry: 0.27, rz: 0.34, seed: 6.8, rings: 2, sunBias: 0.12 },
-    { cx: -0.04, cy: 1.14, cz: -0.06, rx: 0.35, ry: 0.22, rz: 0.33, seed: 8.1, rings: 2, sunBias: -0.16 },
+    { cx: -0.28, cy: 1.4, cz: 0.36, rx: 0.37, ry: 0.27, rz: 0.35, seed: 5.5, rings: 2, segs: 5, sunBias: 0.08 },
+    { cx: 0.22, cy: 1.44, cz: -0.34, rx: 0.37, ry: 0.27, rz: 0.35, seed: 6.8, rings: 2, segs: 5, sunBias: 0.12 },
+    { cx: -0.04, cy: 1.14, cz: -0.06, rx: 0.35, ry: 0.22, rz: 0.33, seed: 8.1, rings: 2, segs: 5, sunBias: -0.18 },
     // Sunlit upper highlight puffs perched asymmetrically across the oak crown
-    { cx: 0.28, cy: 1.52, cz: 0.16, rx: 0.28, ry: 0.21, rz: 0.26, seed: 10.7, rings: 2, sunBias: 0.24 },
-    { cx: -0.22, cy: 1.68, cz: -0.12, rx: 0.29, ry: 0.22, rz: 0.27, seed: 12.1, rings: 2, sunBias: 0.3 },
-    { cx: 0.06, cy: 1.78, cz: 0.04, rx: 0.26, ry: 0.2, rz: 0.24, seed: 13.6, rings: 2, sunBias: 0.34 },
+    { cx: 0.26, cy: 1.56, cz: 0.15, rx: 0.3, ry: 0.22, rz: 0.28, seed: 10.7, rings: 2, segs: 5, sunBias: 0.26 },
+    { cx: -0.14, cy: 1.74, cz: -0.08, rx: 0.31, ry: 0.23, rz: 0.29, seed: 12.1, rings: 2, segs: 5, sunBias: 0.34 },
   ];
 
   for (const cl of clusters) {
@@ -1015,10 +1017,10 @@ function buildWoodlandBeechArchetype(mats: PaintedMaterialBank): TreeArchetypeGe
 
   const palette = makePalette(
     mats.foliagePineLight.color.clone().lerp(mats.foliagePineDark.color, 0.38),
-    mats.foliageOak.color.clone().lerp(mats.foliageOakSun.color, 0.22),
-    mats.foliageOakSun.color,
-    0.72,
-    1.12,
+    mats.foliageOak.color.clone().lerp(mats.foliageOakSun.color, 0.28),
+    mats.foliageOakSun.color.clone().offsetHSL(-0.02, 0.06, 0.04),
+    0.68,
+    1.15,
   );
 
   const clusters: Array<{
@@ -1030,15 +1032,15 @@ function buildWoodlandBeechArchetype(mats: PaintedMaterialBank): TreeArchetypeGe
     rz: number;
     seed: number;
     rings: 2 | 3;
+    segs: 5 | 6;
     sunBias: number;
   }> = [
-    { cx: 0.3, cy: 1.38, cz: 0.2, rx: 0.34, ry: 0.26, rz: 0.32, seed: 1.2, rings: 3, sunBias: 0.04 },
-    { cx: -0.26, cy: 1.44, cz: 0.14, rx: 0.35, ry: 0.27, rz: 0.32, seed: 3.1, rings: 3, sunBias: 0.08 },
-    { cx: -0.06, cy: 1.54, cz: -0.26, rx: 0.34, ry: 0.26, rz: 0.32, seed: 4.9, rings: 2, sunBias: 0.12 },
-    { cx: 0.06, cy: 1.24, cz: -0.06, rx: 0.3, ry: 0.22, rz: 0.28, seed: 6.3, rings: 2, sunBias: -0.14 },
-    { cx: 0.16, cy: 1.62, cz: 0.04, rx: 0.28, ry: 0.22, rz: 0.26, seed: 7.7, rings: 2, sunBias: 0.2 },
-    { cx: -0.12, cy: 1.66, cz: -0.02, rx: 0.28, ry: 0.23, rz: 0.27, seed: 9.1, rings: 2, sunBias: 0.24 },
-    { cx: 0.02, cy: 1.82, cz: -0.04, rx: 0.24, ry: 0.2, rz: 0.23, seed: 10.4, rings: 2, sunBias: 0.32 },
+    { cx: 0.3, cy: 1.38, cz: 0.2, rx: 0.35, ry: 0.27, rz: 0.33, seed: 1.2, rings: 3, segs: 6, sunBias: 0.04 },
+    { cx: -0.26, cy: 1.44, cz: 0.14, rx: 0.36, ry: 0.28, rz: 0.33, seed: 3.1, rings: 3, segs: 6, sunBias: 0.08 },
+    { cx: -0.06, cy: 1.54, cz: -0.26, rx: 0.35, ry: 0.26, rz: 0.33, seed: 4.9, rings: 2, segs: 5, sunBias: 0.12 },
+    { cx: 0.06, cy: 1.24, cz: -0.06, rx: 0.31, ry: 0.22, rz: 0.29, seed: 6.3, rings: 2, segs: 5, sunBias: -0.16 },
+    { cx: 0.14, cy: 1.64, cz: 0.03, rx: 0.3, ry: 0.23, rz: 0.28, seed: 7.7, rings: 2, segs: 5, sunBias: 0.22 },
+    { cx: -0.06, cy: 1.78, cz: -0.03, rx: 0.28, ry: 0.22, rz: 0.27, seed: 10.4, rings: 2, segs: 5, sunBias: 0.34 },
   ];
 
   for (const cl of clusters) {
@@ -1097,6 +1099,14 @@ export function planWoodlandPlacements(
   const mw = state.mapWidth;
   const mh = state.mapHeight;
   const seed = state.seed;
+  const mapSpan = Math.max(mw, mh);
+  // On large 128x128 / 160x160 maps, gently thin interior copse doubling and boost crown fullness
+  // slightly so forests stay visually lush while bounding total tree triangles for iPad/WebGL.
+  const largeFactor = mapSpan <= 96 ? 1.0 : Math.max(0.56, 96 / mapSpan);
+  const largeScaleBoost = 1 + (1 - largeFactor) * 0.16;
+  const copseThreshold = mapSpan <= 96 ? 0.75 : 0.75 + (1 - largeFactor) * 0.36;
+  const singleThreshold = mapSpan <= 96 ? 0.46 : 0.46 + (1 - largeFactor) * 0.2;
+  const sepScale = 1 + (1 - largeFactor) * 0.42;
 
   // Spatial bucket index for building & road exclusion footprints (8x8 tile cells)
   const CELL = 8;
@@ -1217,12 +1227,12 @@ export function planWoodlandPlacements(
       // Isolated single/tiny patches always stay visibly treed; groves alternate lush copses & tiny dappled pockets
       let targetCount = 0;
       if (forestNeighbors <= 2) {
-        targetCount = micro < 0.78 ? 1 : 0;
+        targetCount = micro < 0.78 * (0.78 + 0.22 * largeFactor) ? 1 : 0;
       } else {
         const densityScore = groveNoise * 0.56 + micro * 0.44;
-        if (densityScore > 0.75) {
+        if (densityScore > copseThreshold) {
           targetCount = 2; // Tight organic copse (dominant tree + companion)
-        } else if (densityScore > 0.46) {
+        } else if (densityScore > singleThreshold) {
           targetCount = 1; // Grounded woodland tree
         } else {
           targetCount = 0; // Small dappled woodland breathing pocket
@@ -1289,11 +1299,12 @@ export function planWoodlandPlacements(
 
         // Age & height stratification: dominant interior trees vs tucked companions & edge saplings
         const isCompanion = k === 1;
-        let baseScale = isCompanion
-          ? 0.64 + hScale * 0.28
-          : isEdge
-            ? 0.74 + hScale * 0.32
-            : 0.86 + hScale * 0.38;
+        let baseScale =
+          (isCompanion
+            ? 0.64 + hScale * 0.28
+            : isEdge
+              ? 0.74 + hScale * 0.32
+              : 0.86 + hScale * 0.38) * largeScaleBoost;
 
         // Dampen scale near buildings/roads so overhanging canopies never clip plots or streets
         const baseCrown = baseCrownRadii[species];
@@ -1305,7 +1316,7 @@ export function planWoodlandPlacements(
         const scaleXZ = Math.min(baseScale * (1 - aspectVar * 0.45), maxScaleForClearance);
         const scaleY = baseScale * (1 + aspectVar * 0.65);
 
-        const reqSep = (species === "oak" ? 0.54 : 0.44) * Math.min(1, scaleXZ);
+        const reqSep = (species === "oak" ? 0.54 : 0.44) * Math.min(1.15, scaleXZ) * sepScale;
         if (hasCloseTree(wx, wz, reqSep)) continue;
 
         recordTree(wx, wz, reqSep * 0.85);
@@ -1315,20 +1326,21 @@ export function planWoodlandPlacements(
         const leanMag = (0.015 + hLean * 0.04) * (species === "scotsPine" ? 1.35 : 1);
         const leanDir = hash2D(tx * 7 + k, ty * 19, seed + 613) * Math.PI * 2;
 
-        // Subtle painterly per-tree linear tint variation
+        // Subtle painterly per-tree linear tint variation (including warm sunlit beech accents)
         const warmth = (hTint - 0.5) * 2; // [-1, 1]
-        const luma = 0.94 + (hash2D(tx + 3, ty + k * 13, seed + 647) - 0.5) * 0.14;
+        const luma = 0.94 + (hash2D(tx + 3, ty + k * 13, seed + 647) - 0.5) * 0.16;
+        const goldenBeech = species === "beech" && hTint > 0.82 ? 0.12 : 0;
         const foliageTint: [number, number, number] =
           species === "spruce" || species === "scotsPine"
             ? [
-                clamp(luma * (0.96 + warmth * 0.1), 0.76, 1.16),
-                clamp(luma * (1.0 + warmth * 0.04), 0.84, 1.14),
-                clamp(luma * (0.98 - warmth * 0.1), 0.78, 1.14),
+                clamp(luma * (0.95 + warmth * 0.1), 0.76, 1.16),
+                clamp(luma * (1.0 + warmth * 0.05), 0.84, 1.16),
+                clamp(luma * (0.98 - warmth * 0.1), 0.78, 1.16),
               ]
             : [
-                clamp(luma * (1.0 + warmth * 0.12), 0.82, 1.2),
-                clamp(luma * (0.99 + warmth * 0.05), 0.84, 1.14),
-                clamp(luma * (0.94 - warmth * 0.12), 0.72, 1.12),
+                clamp(luma * (1.0 + warmth * 0.13 + goldenBeech), 0.82, 1.24),
+                clamp(luma * (0.99 + warmth * 0.06 + goldenBeech * 0.35), 0.84, 1.18),
+                clamp(luma * (0.93 - warmth * 0.13 - goldenBeech * 0.4), 0.7, 1.12),
               ];
 
         const barkWarm = (hash2D(tx + k * 5, ty + 23, seed + 701) - 0.5) * 0.16;
@@ -1459,8 +1471,8 @@ export function buildWoodlandForest(
     foliageMesh.instanceMatrix.needsUpdate = true;
     if (barkMesh.instanceColor) barkMesh.instanceColor.needsUpdate = true;
     if (foliageMesh.instanceColor) foliageMesh.instanceColor.needsUpdate = true;
-    barkMesh.boundingSphere = null;
-    foliageMesh.boundingSphere = null;
+    barkMesh.computeBoundingSphere();
+    foliageMesh.computeBoundingSphere();
 
     group.add(barkMesh);
     canopyGroup.add(foliageMesh);
@@ -1469,29 +1481,64 @@ export function buildWoodlandForest(
   if (!usedConiferMat) coniferFoliageMat.dispose();
   if (!usedDeciduousMat) deciduousFoliageMat.dispose();
 
-  // Miniaturize trees in place on the survey/planning map while keeping their exact root anchors
+  // Miniaturize trees in place on the survey/planning map while keeping exact root anchors.
+  // Lazily cache pre-scaled Float32Array buffers so toggling planning mode is a single
+  // zero-allocation memcpy with no Matrix4 math or bounding-sphere stalls on large islands.
+  const PLAN_SCALE = 0.43;
   let planning = false;
-  const originals = new Map<THREE.InstancedMesh, Float32Array>();
+  const cachedMeshes: Array<{
+    mesh: THREE.InstancedMesh;
+    orig: Float32Array;
+    mini: Float32Array | null;
+  }> = [];
   group.traverse((o) => {
     if (o instanceof THREE.InstancedMesh) {
-      originals.set(o, new Float32Array(o.instanceMatrix.array));
+      cachedMeshes.push({
+        mesh: o,
+        orig: new Float32Array(o.instanceMatrix.array),
+        mini: null,
+      });
     }
   });
-
-  const matrix = new THREE.Matrix4();
-  const miniScale = new THREE.Vector3(0.43, 0.43, 0.43);
 
   function setPlanningMode(active: boolean): void {
     if (planning === active) return;
     planning = active;
-    for (const [mesh, transforms] of originals) {
-      for (let i = 0; i < mesh.count; i++) {
-        matrix.fromArray(transforms, i * 16);
-        if (active) matrix.scale(miniScale);
-        mesh.setMatrixAt(i, matrix);
+    for (let m = 0; m < cachedMeshes.length; m++) {
+      const entry = cachedMeshes[m]!;
+      const target = entry.mesh.instanceMatrix.array as Float32Array;
+      if (active) {
+        if (!entry.mini) {
+          const src = entry.orig;
+          const mini = new Float32Array(src.length);
+          const count = entry.mesh.count;
+          for (let i = 0; i < count; i++) {
+            const o = i * 16;
+            // Scale basis columns (0, 1, 2) by PLAN_SCALE while preserving translation (column 3)
+            mini[o] = src[o]! * PLAN_SCALE;
+            mini[o + 1] = src[o + 1]! * PLAN_SCALE;
+            mini[o + 2] = src[o + 2]! * PLAN_SCALE;
+            mini[o + 3] = src[o + 3]!;
+            mini[o + 4] = src[o + 4]! * PLAN_SCALE;
+            mini[o + 5] = src[o + 5]! * PLAN_SCALE;
+            mini[o + 6] = src[o + 6]! * PLAN_SCALE;
+            mini[o + 7] = src[o + 7]!;
+            mini[o + 8] = src[o + 8]! * PLAN_SCALE;
+            mini[o + 9] = src[o + 9]! * PLAN_SCALE;
+            mini[o + 10] = src[o + 10]! * PLAN_SCALE;
+            mini[o + 11] = src[o + 11]!;
+            mini[o + 12] = src[o + 12]!;
+            mini[o + 13] = src[o + 13]!;
+            mini[o + 14] = src[o + 14]!;
+            mini[o + 15] = src[o + 15]!;
+          }
+          entry.mini = mini;
+        }
+        target.set(entry.mini);
+      } else {
+        target.set(entry.orig);
       }
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.boundingSphere = null;
+      entry.mesh.instanceMatrix.needsUpdate = true;
     }
   }
 

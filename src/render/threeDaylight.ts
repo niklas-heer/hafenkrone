@@ -440,6 +440,8 @@ function compileFrame(k: RawKeyframe): CompiledKeyframe {
 const KEYFRAMES = RAW_KEYFRAMES.map(compileFrame);
 
 const SCRATCH_SKY_COLOR = new THREE.Color();
+const SCRATCH_RIPPLE_COLOR = new THREE.Color();
+const COOL_RIPPLE_TINT = new THREE.Color(0xcdeef8);
 
 /** Wraps any finite decimal hour cleanly into [0, 24); falls back to 10 for NaN/Infinity. */
 export function normalizeLightHour(lightHour: number): number {
@@ -588,11 +590,22 @@ export function applySkyDomeLighting(rig: TerrainRig, sample: DaylightSample): v
         }
 
         if (glow > 0.001) {
-          const align = Math.max(0, dx * lx + dy * ly + dz * lz);
+          const dot = dx * lx + dy * ly + dz * lz;
+          const align = Math.max(0, dot);
           const horizonBand = Math.pow(1 - Math.min(1, t * 1.45), 1.6);
-          const scatter = Math.min(0.85, Math.pow(align, 3) * horizonBand * glow);
+          // Broad atmospheric scatter around sun/moon + tighter luminous solar/lunar aureole
+          const wideScatter = Math.pow(align, 2.8) * horizonBand * glow;
+          const aureole = Math.pow(align, 14) * Math.pow(1 - Math.min(1, t * 0.9), 0.8) * glow * 0.48;
+          const scatter = Math.min(0.88, wideScatter + aureole);
           if (scatter > 0.0005) {
             SCRATCH_SKY_COLOR.lerp(sample.skyGlowColor, scatter);
+          }
+          // Subtle anti-solar twilight shadow tint across the opposite low horizon at dawn/dusk
+          if (glow > 0.35 && dot < -0.15) {
+            const anti = Math.min(0.24, Math.pow(-dot - 0.15, 1.5) * horizonBand * (glow - 0.35) * 0.55);
+            if (anti > 0.001) {
+              SCRATCH_SKY_COLOR.lerp(sample.skyZenith, anti);
+            }
           }
         }
 
@@ -623,6 +636,16 @@ export function applyWaterDaylight(rig: TerrainRig, sample: DaylightSample): voi
   if (rig.foamMesh) {
     const foamMat = rig.foamMesh.material as THREE.MeshBasicMaterial;
     foamMat.color.copy(sample.foamColor);
+  }
+
+  if (rig.rippleMesh) {
+    const rippleMat = rig.rippleMesh.material as THREE.MeshBasicMaterial;
+    // Outer coastal ripples stay slightly more translucent sea-tinted than cresting tide foam
+    SCRATCH_RIPPLE_COLOR.copy(sample.foamColor).lerp(
+      COOL_RIPPLE_TINT,
+      0.24 * (1 - sample.nightFactor * 0.65),
+    );
+    rippleMat.color.copy(SCRATCH_RIPPLE_COLOR);
   }
 
   if (rig.sparkleMesh) {

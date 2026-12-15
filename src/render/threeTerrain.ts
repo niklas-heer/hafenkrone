@@ -1,10 +1,14 @@
 import * as THREE from "three";
 import type { GameState } from "../engine/types.ts";
+import { createSparkleTexture } from "./threeTextures.ts";
 import {
-  createSeafoamTexture,
-  createSparkleTexture,
-  createWaterDetailTexture,
-} from "./threeTextures.ts";
+  createCoastalRippleTexture,
+  createLacyFoamTexture,
+  createPainterlyTerrainMap,
+  createPainterlyWaterMap,
+  createTerrainBumpMap,
+  createWaterRippleBumpMap,
+} from "./threeTerrainTextures.ts";
 
 /** Ground elevation height of flat buildable island meadow in 3D world units (1 tile = 1 unit). */
 export const LAND_ELEVATION = 0.52;
@@ -16,6 +20,15 @@ export function sculptedSurfaceY(rawH: number): number {
 export const WATER_LEVEL = 0.0;
 export const HORIZON_FOG_COLOR = 0x9acbe2;
 export const OCEAN_OUTER_RADIUS = 320;
+
+const DEEP_SEABED_HEX = 0x133e54;
+const MAX_TERRAIN_SEGS = 240;
+const MAX_ANIMATED_WATER_VERTS = 2600;
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
 
 function terrainHeight(terrain: GameState["tiles"][number]["terrain"]): number {
   switch (terrain) {
@@ -66,12 +79,19 @@ export interface TerrainRig {
   skyMesh?: THREE.Mesh;
   skyDirs?: Float32Array;
   starsMesh?: THREE.Points;
+  terrainBumpTexture?: THREE.Texture | null;
   waterMesh: THREE.Mesh;
   waterBaseY: Float32Array;
   waterAnimatedIndices: Uint32Array;
+  waterAnimX?: Float32Array;
+  waterAnimZ?: Float32Array;
+  waterAnimAmp?: Float32Array;
   waterTexture?: THREE.Texture | null;
+  waterBumpTexture?: THREE.Texture | null;
   foamMesh?: THREE.Mesh;
   foamTexture?: THREE.Texture | null;
+  rippleMesh?: THREE.Mesh;
+  rippleTexture?: THREE.Texture | null;
   sparkleMesh?: THREE.InstancedMesh;
   sparkleSpecs?: SparkleSpec[];
   sparkleTexture?: THREE.Texture | null;
@@ -80,32 +100,78 @@ export interface TerrainRig {
 
 const SPARKLE_DUMMY = new THREE.Object3D();
 
+interface ShoreRibbonOptions {
+  iso: number;
+  landInset: number;
+  seaExtentMin: number;
+  seaExtentMax: number;
+  yShore: number;
+  ySea: number;
+  uvScale: number;
+  baseColor: number;
+  opacity: number;
+  renderOrder: number;
+  seedOffset: number;
+  texture: THREE.Texture | null;
+}
+
 /**
- * Extracts a smooth, single-draw-call shoreline seafoam ribbon along the water-meets-sand
- * contour using marching squares on the continuous heightfield.
+ * Extracts a smooth, single-draw-call coastal surf/ripple contour ribbon along a target
+ * elevation isoline using marching squares with an exact tile-bounds early reject so
+ * large 128x128 and 160x160 maps build quickly while preserving crisp shoreline curves.
  */
-function buildShoreFoamMesh(
+function buildShoreContourMesh(
   mw: number,
   mh: number,
+  seed: number,
+  hGrid: Float32Array,
   sampleHeight: (gx: number, gy: number) => number,
+  opts: ShoreRibbonOptions,
 ): { mesh: THREE.Mesh; texture: THREE.Texture | null } | null {
   const step = 0.5;
-  const iso = 0.025;
+  const iso = opts.iso;
   const cols = Math.floor((mw - 1) / step);
   const rows = Math.floor((mh - 1) / step);
-
-  // Pre-sample heightfield grid for fast marching squares
   const stride = cols + 1;
-  const samples = new Float32Array((cols + 1) * (rows + 1));
-  for (let r = 0; r <= rows; r++) {
-    const z = r * step;
-    for (let c = 0; c <= cols; c++) {
-      samples[r * stride + c] = sampleHeight(c * step, z);
+
+  // Exact early-reject mask: organic noise is bounded by +/-0.07, so a tile whose 4 corners
+  // are all strictly below iso-0.09 or strictly above iso+0.09 cannot cross the isoline.
+  const tileActive = new Uint8Array((mw - 1) * (mh - 1));
+  let anyActive = false;
+  for (let ty = 0; ty < mh - 1; ty++) {
+    const r0 = ty * mw;
+    const r1 = (ty + 1) * mw;
+    for (let tx = 0; tx < mw - 1; tx++) {
+      const h00 = hGrid[r0 + tx] ?? -0.9;
+      const h10 = hGrid[r0 + tx + 1] ?? -0.9;
+      const h01 = hGrid[r1 + tx] ?? -0.9;
+      const h11 = hGrid[r1 + tx + 1] ?? -0.9;
+      const lo = Math.min(h00, h10, h01, h11);
+      const hi = Math.max(h00, h10, h01, h11);
+      if (lo <= iso + 0.09 && hi >= iso - 0.09) {
+        tileActive[ty * (mw - 1) + tx] = 1;
+        anyActive = true;
+      }
     }
   }
+  if (!anyActive) return null;
+
+  // Lazily sample only grid corners touched by active coastal tiles
+  const samples = new Float32Array((cols + 1) * (rows + 1));
+  samples.fill(Number.NaN);
+  const getSample = (c: number, r: number): number => {
+    const idx = r * stride + c;
+    let v = samples[idx]!;
+    if (Number.isNaN(v)) {
+      v = sampleHeight(c * step, r * step);
+      samples[idx] = v;
+    }
+    return v;
+  };
 
   const positions: number[] = [];
   const uvs: number[] = [];
+  const colors: number[] = [];
   const indices: number[] = [];
   let vertCount = 0;
   let uAccum = 0;
@@ -127,7 +193,6 @@ function buildShoreFoamMesh(
     const segLen = Math.hypot(bx - ax, bz - az);
     if (segLen < 0.04) return;
 
-    // Outward normal pointing toward lower elevation (seaward)
     const mx = (ax + bx) * 0.5;
     const mz = (az + bz) * 0.5;
     const eps = 0.25;
@@ -144,30 +209,45 @@ function buildShoreFoamMesh(
       nz /= nLen;
     }
 
-    const landInset = -0.14;
-    const seaExtent = 0.66;
-    const yShore = WATER_LEVEL + 0.064;
-    const ySea = WATER_LEVEL + 0.052;
+    // Vary foam width and froth intensity naturally along coves vs exposed headlands
+    const surfNoise = smoothNoise2D(mx * 0.28, mz * 0.28, seed + opts.seedOffset);
+    const seaExtent = opts.seaExtentMin + (opts.seaExtentMax - opts.seaExtentMin) * surfNoise;
+    const shoreLuma = 0.86 + surfNoise * 0.14;
+    const seaLuma = 0.76 + surfNoise * 0.18;
 
     const u0 = uAccum;
-    const u1 = uAccum + segLen * 0.42;
+    const u1 = uAccum + segLen * opts.uvScale;
     uAccum = u1;
 
     positions.push(
-      ax + nx * landInset,
-      yShore,
-      az + nz * landInset,
-      bx + nx * landInset,
-      yShore,
-      bz + nz * landInset,
+      ax + nx * opts.landInset,
+      opts.yShore,
+      az + nz * opts.landInset,
+      bx + nx * opts.landInset,
+      opts.yShore,
+      bz + nz * opts.landInset,
       ax + nx * seaExtent,
-      ySea,
+      opts.ySea,
       az + nz * seaExtent,
       bx + nx * seaExtent,
-      ySea,
+      opts.ySea,
       bz + nz * seaExtent,
     );
     uvs.push(u0, 0, u1, 0, u0, 1, u1, 1);
+    colors.push(
+      shoreLuma,
+      shoreLuma,
+      shoreLuma,
+      shoreLuma,
+      shoreLuma,
+      shoreLuma,
+      seaLuma * 0.94,
+      seaLuma,
+      seaLuma,
+      seaLuma * 0.94,
+      seaLuma,
+      seaLuma,
+    );
 
     const base = vertCount;
     indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
@@ -201,14 +281,18 @@ function buildShoreFoamMesh(
   for (let r = 0; r < rows; r++) {
     const z0 = r * step;
     const z1 = z0 + step;
+    const ty = Math.min(mh - 2, Math.floor(z0));
+    const tileRowOff = ty * (mw - 1);
     for (let c = 0; c < cols; c++) {
       const x0 = c * step;
-      const x1 = x0 + step;
+      const tx = Math.min(mw - 2, Math.floor(x0));
+      if (!tileActive[tileRowOff + tx]) continue;
 
-      const hNW = samples[r * stride + c] ?? -0.9;
-      const hNE = samples[r * stride + c + 1] ?? -0.9;
-      const hSE = samples[(r + 1) * stride + c + 1] ?? -0.9;
-      const hSW = samples[(r + 1) * stride + c] ?? -0.9;
+      const x1 = x0 + step;
+      const hNW = getSample(c, r);
+      const hNE = getSample(c + 1, r);
+      const hSE = getSample(c + 1, r + 1);
+      const hSW = getSample(c, r + 1);
 
       let mask = 0;
       if (hSW > iso) mask |= 1;
@@ -246,22 +330,23 @@ function buildShoreFoamMesh(
   const foamGeo = new THREE.BufferGeometry();
   foamGeo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   foamGeo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  foamGeo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   foamGeo.setIndex(indices);
   foamGeo.computeVertexNormals();
 
-  const texture = createSeafoamTexture();
   const foamMat = new THREE.MeshBasicMaterial({
-    map: texture,
-    color: 0xf4fbff,
+    map: opts.texture,
+    color: opts.baseColor,
+    vertexColors: true,
     transparent: true,
-    opacity: 0.62,
+    opacity: opts.opacity,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
 
   const mesh = new THREE.Mesh(foamGeo, foamMat);
-  mesh.renderOrder = 2;
-  return { mesh, texture };
+  mesh.renderOrder = opts.renderOrder;
+  return { mesh, texture: opts.texture };
 }
 
 /**
@@ -276,23 +361,25 @@ function buildWaterSparkles(
   const specs: SparkleSpec[] = [];
   const centerX = mw / 2 - 0.5;
   const centerZ = mh / 2 - 0.5;
-  const maxSparkles = 150;
+  const mapSpan = Math.max(mw, mh);
+  const maxSparkles = Math.min(220, Math.round(145 + Math.max(0, mapSpan - 48) * 0.65));
+  const maxAttempts = maxSparkles * 3;
 
-  for (let i = 0; i < 420 && specs.length < maxSparkles; i++) {
+  for (let i = 0; i < maxAttempts && specs.length < maxSparkles; i++) {
     const rx = hash2D(i * 3 + 11, seed + 17, seed + 101);
     const rz = hash2D(i * 5 + 23, seed + 29, seed + 211);
-    // Concentrate sparkles naturally around harbor and coastal bays
+    // Concentrate sparkles naturally around harbor bays, coves, and surrounding coastal sea
     const angle = rx * Math.PI * 2;
-    const radius = 10 + Math.sqrt(rz) * (Math.max(mw, mh) * 0.72);
+    const radius = 10 + Math.sqrt(rz) * (mapSpan * 0.74);
     const x = centerX + Math.cos(angle) * radius;
     const z = centerZ + Math.sin(angle) * radius;
 
     const inBounds = x >= 0 && x < mw && z >= 0 && z < mh;
-    if (inBounds && sampleHeight(x, z) > -0.08) continue;
+    if (inBounds && sampleHeight(x, z) > -0.07) continue;
 
     const phase = hash2D(i + 7, 13, seed + 307) * Math.PI * 2;
-    const speed = 1.15 + hash2D(i + 19, 31, seed + 409) * 1.45;
-    const baseScale = 0.55 + hash2D(i + 37, 43, seed + 503) * 0.75;
+    const speed = 1.1 + hash2D(i + 19, 31, seed + 409) * 1.45;
+    const baseScale = 0.52 + hash2D(i + 37, 43, seed + 503) * 0.72;
     const rotY = hash2D(i + 59, 61, seed + 601) * Math.PI;
     specs.push({ x, z, phase, speed, baseScale, rotY });
   }
@@ -332,7 +419,7 @@ function buildWaterSparkles(
  */
 function buildSkyDome(centerX: number, centerZ: number): { mesh: THREE.Mesh; dirs: Float32Array } {
   const radius = OCEAN_OUTER_RADIUS + 8;
-  const skyGeo = new THREE.SphereGeometry(radius, 24, 14);
+  const skyGeo = new THREE.SphereGeometry(radius, 28, 16);
   const pos = skyGeo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
   const dirs = new Float32Array(pos.count * 3);
@@ -379,7 +466,7 @@ function buildSkyDome(centerX: number, centerZ: number): { mesh: THREE.Mesh; dir
  * and gently revealed on clear moonlit nights.
  */
 function buildNightStars(centerX: number, centerZ: number, seed: number): THREE.Points {
-  const count = 150;
+  const count = 160;
   const radius = OCEAN_OUTER_RADIUS + 4;
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
@@ -387,7 +474,6 @@ function buildNightStars(centerX: number, centerZ: number, seed: number): THREE.
 
   for (let i = 0; i < count; i++) {
     const az = hash2D(i * 7 + 3, seed + 19, seed + 701) * Math.PI * 2;
-    // Bias stars across the low-to-mid sky band visible when pitching near the horizon
     const elev = 0.06 + Math.pow(hash2D(i * 11 + 5, seed + 41, seed + 809), 1.35) * 0.72;
     const horiz = Math.cos(elev) * radius;
     positions[i * 3] = Math.cos(az) * horiz;
@@ -429,9 +515,10 @@ function buildNightStars(centerX: number, centerZ: number, seed: number): THREE.
 }
 
 /**
- * Builds a continuous, smoothly sculpted 3D island mesh with warm sunlit meadows,
- * rocky coastal bluffs, wet-and-dry sandy coves, seamless circular horizon ocean,
- * lacy coastal foam, and shimmering sunlit water sparkles.
+ * Builds a continuous, smoothly sculpted 3D island mesh with varied painterly meadows,
+ * mossy woodland floors, weathered rocky bluffs, naturally graduated wet-and-dry beaches,
+ * turquoise coastal reef shallows, seamless circular horizon ocean, dual-layer tide foam
+ * and coastal ripples, and shimmering sunlit water sparkles.
  */
 export function buildThreeTerrain(state: GameState): TerrainRig {
   const mw = state.mapWidth;
@@ -439,13 +526,16 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
   const seed = state.seed;
   const centerX = mw / 2 - 0.5;
   const centerZ = mh / 2 - 0.5;
+  const mapSpan = Math.max(mw, mh);
 
   const hGrid = new Float32Array(mw * mh);
   const forestGrid = new Float32Array(mw * mh);
+  const sandGrid = new Float32Array(mw * mh);
   for (let i = 0; i < state.tiles.length; i++) {
     const t = state.tiles[i]!;
     hGrid[i] = terrainHeight(t.terrain);
     forestGrid[i] = t.terrain === "forest" ? 1 : 0;
+    sandGrid[i] = t.terrain === "sand" ? 1 : 0;
   }
 
   const sampleGrid = (grid: Float32Array, gx: number, gy: number): number => {
@@ -459,10 +549,12 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
     const fy = cy - y0;
     const sx = fx * fx * (3 - 2 * fx);
     const sy = fy * fy * (3 - 2 * fy);
-    const v00 = grid[y0 * mw + x0] ?? -0.9;
-    const v10 = grid[y0 * mw + x1] ?? -0.9;
-    const v01 = grid[y1 * mw + x0] ?? -0.9;
-    const v11 = grid[y1 * mw + x1] ?? -0.9;
+    const r0 = y0 * mw;
+    const r1 = y1 * mw;
+    const v00 = grid[r0 + x0] ?? -0.9;
+    const v10 = grid[r0 + x1] ?? -0.9;
+    const v01 = grid[r1 + x0] ?? -0.9;
+    const v11 = grid[r1 + x1] ?? -0.9;
     return v00 + (v10 - v00) * sx + (v01 - v00) * sy + (v00 - v10 - v01 + v11) * sx * sy;
   };
 
@@ -485,7 +577,7 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
   seabedGeo.rotateX(-Math.PI / 2);
   seabedGeo.translate(centerX, -1.12, centerZ);
   const seabedMat = new THREE.MeshStandardMaterial({
-    color: 0x15455d,
+    color: DEEP_SEABED_HEX,
     roughness: 1.0,
     metalness: 0.0,
   });
@@ -493,108 +585,225 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
   seabedMesh.renderOrder = -1;
   group.add(seabedMesh);
 
-  // Subdivided terrain plane covering [0..mw] x [0..mh] in XZ
-  const segX = mw * 3;
-  const segZ = mh * 3;
+  // Adaptive terrain subdivision keeps crisp coastal detail on 48-96 maps while bounding
+  // triangles tightly on large 128x128 and 160x160 islands.
+  const segX = Math.min(mw * 3, MAX_TERRAIN_SEGS);
+  const segZ = Math.min(mh * 3, MAX_TERRAIN_SEGS);
   const geo = new THREE.PlaneGeometry(mw, mh, segX, segZ);
   geo.rotateX(-Math.PI / 2);
   geo.translate(centerX, 0, centerZ);
 
   const posAttr = geo.attributes.position as THREE.BufferAttribute;
-  const colors = new Float32Array(posAttr.count * 3);
-  const c = new THREE.Color();
+  const vertCount = posAttr.count;
+  const rawHeights = new Float32Array(vertCount);
+  const colors = new Float32Array(vertCount * 3);
 
-  for (let i = 0; i < posAttr.count; i++) {
+  // Scratch colors for allocation-free multi-biome blending (all authored in sRGB)
+  const c = new THREE.Color();
+  const cA = new THREE.Color();
+  const cB = new THREE.Color();
+  const cDeepSeabed = new THREE.Color(DEEP_SEABED_HEX);
+  const cReefDark = new THREE.Color().setRGB(0.11, 0.37, 0.41, THREE.SRGBColorSpace);
+  const cShoalAqua = new THREE.Color().setRGB(0.29, 0.66, 0.65, THREE.SRGBColorSpace);
+  const cSubmergedSand = new THREE.Color().setRGB(0.68, 0.62, 0.43, THREE.SRGBColorSpace);
+  const cWetSand = new THREE.Color().setRGB(0.71, 0.61, 0.41, THREE.SRGBColorSpace);
+  const cMidSand = new THREE.Color().setRGB(0.87, 0.78, 0.56, THREE.SRGBColorSpace);
+  const cDryDune = new THREE.Color().setRGB(0.93, 0.86, 0.67, THREE.SRGBColorSpace);
+  const cBluffRock = new THREE.Color().setRGB(0.55, 0.51, 0.43, THREE.SRGBColorSpace);
+  const cBluffLight = new THREE.Color().setRGB(0.67, 0.62, 0.51, THREE.SRGBColorSpace);
+  const cDuneGrass = new THREE.Color().setRGB(0.62, 0.67, 0.4, THREE.SRGBColorSpace);
+  const cMeadowBase = new THREE.Color().setRGB(0.45, 0.64, 0.27, THREE.SRGBColorSpace);
+  const cMeadowLush = new THREE.Color().setRGB(0.34, 0.55, 0.23, THREE.SRGBColorSpace);
+  const cMeadowGolden = new THREE.Color().setRGB(0.61, 0.72, 0.32, THREE.SRGBColorSpace);
+  const cMeadowSage = new THREE.Color().setRGB(0.38, 0.58, 0.33, THREE.SRGBColorSpace);
+  const cForestEdge = new THREE.Color().setRGB(0.3, 0.48, 0.21, THREE.SRGBColorSpace);
+  const cForestLoam = new THREE.Color().setRGB(0.35, 0.36, 0.2, THREE.SRGBColorSpace);
+
+  const colsVerts = segX + 1;
+  const rowsVerts = segZ + 1;
+  const stepX = mw / segX;
+  const stepZ = mh / segZ;
+
+  // Pass 1: Evaluate heights (fast-skipping deep ocean vertices below seabed disc)
+  for (let i = 0; i < vertCount; i++) {
     const gx = posAttr.getX(i);
     const gy = posAttr.getZ(i);
-    const h = sampleHeight(gx, gy);
-    const forest = sampleGrid(forestGrid, gx, gy);
-    const brush = smoothNoise2D(gx * 0.95, gy * 0.95, seed + 31);
-    const macro = smoothNoise2D(gx * 0.24, gy * 0.24, seed + 79);
-    const fine = smoothNoise2D(gx * 2.2, gy * 2.2, seed + 131);
-
-    // Keep flat buildable meadows gently level so buildings sit cleanly grounded
-    const sculptedY = sculptedSurfaceY(h);
-    posAttr.setY(i, sculptedY);
-
-    if (h < -0.25) {
-      c.setRGB(0.1, 0.32, 0.44, THREE.SRGBColorSpace); // deep seabed matching seabed disc
-    } else if (h < 0.02) {
-      c.setRGB(0.26, 0.57, 0.62, THREE.SRGBColorSpace); // sandy turquoise shallows
-    } else if (h < 0.13) {
-      // Wet shoreline sand darkened by lapping tide
-      c.setRGB(
-        0.74 + brush * 0.05,
-        0.65 + brush * 0.04,
-        0.44 + brush * 0.04,
-        THREE.SRGBColorSpace,
-      );
-    } else if (h < 0.3) {
-      // Sunlit golden dry sandy beach
-      c.setRGB(
-        0.88 + brush * 0.05,
-        0.79 + brush * 0.05,
-        0.55 + brush * 0.04,
-        THREE.SRGBColorSpace,
-      );
-    } else if (h < 0.4) {
-      // Warm rocky coastal bluff transition
-      c.setRGB(
-        0.57 + brush * 0.08,
-        0.52 + brush * 0.06,
-        0.37 + brush * 0.05,
-        THREE.SRGBColorSpace,
-      );
-    } else {
-      // Lush sunlit olive-emerald meadow with painterly warm-clover & forest-shade variation
-      const warmth = (macro - 0.5) * 0.09 + (fine - 0.5) * 0.04;
-      const r = Math.max(0.25, Math.min(0.75, 0.44 + brush * 0.13 + warmth - forest * 0.11));
-      const g = Math.max(0.35, Math.min(0.84, 0.63 + brush * 0.11 + warmth * 0.5 - forest * 0.11));
-      const b = Math.max(0.16, Math.min(0.45, 0.24 + brush * 0.06 - warmth * 0.3 - forest * 0.04));
-      c.setRGB(r, g, b, THREE.SRGBColorSpace);
+    const base = sampleGrid(hGrid, gx, gy);
+    if (base <= -0.83) {
+      rawHeights[i] = -0.9;
+      posAttr.setY(i, -1.16);
+      continue;
     }
+    const organic = (smoothNoise2D(gx * 0.45, gy * 0.45, seed + 7) - 0.5) * 0.14;
+    const h = base + organic;
+    rawHeights[i] = h;
 
-    colors[i * 3] = c.r;
-    colors[i * 3 + 1] = c.g;
-    colors[i * 3 + 2] = c.b;
+    const sculptedY = sculptedSurfaceY(h);
+    if (h < -0.52) {
+      const deepT = smoothstep(-0.52, -0.74, h);
+      posAttr.setY(i, sculptedY * (1 - deepT) + -1.16 * deepT);
+    } else {
+      posAttr.setY(i, sculptedY);
+    }
+  }
+
+  // Pass 2: Smooth slope-aware painterly biome coloring (zero harsh elevation steps)
+  for (let r = 0; r < rowsVerts; r++) {
+    const rPrev = Math.max(0, r - 1);
+    const rNext = Math.min(rowsVerts - 1, r + 1);
+    const rowOff = r * colsVerts;
+    for (let col = 0; col < colsVerts; col++) {
+      const i = rowOff + col;
+      const h = rawHeights[i]!;
+      if (h <= -0.78) {
+        colors[i * 3] = cDeepSeabed.r;
+        colors[i * 3 + 1] = cDeepSeabed.g;
+        colors[i * 3 + 2] = cDeepSeabed.b;
+        continue;
+      }
+
+      const gx = posAttr.getX(i);
+      const gy = posAttr.getZ(i);
+
+      // Finite-difference local coastal slope from cached heights
+      const cPrev = Math.max(0, col - 1);
+      const cNext = Math.min(colsVerts - 1, col + 1);
+      const dhdx = (rawHeights[rowOff + cNext]! - rawHeights[rowOff + cPrev]!) / (Math.max(1, cNext - cPrev) * stepX);
+      const dhdz =
+        (rawHeights[rNext * colsVerts + col]! - rawHeights[rPrev * colsVerts + col]!) /
+        (Math.max(1, rNext - rPrev) * stepZ);
+      const slope = Math.hypot(dhdx, dhdz);
+
+      const macro = smoothNoise2D(gx * 0.16, gy * 0.16, seed + 79);
+      const brush = smoothNoise2D(gx * 0.58, gy * 0.58, seed + 31);
+      const fine = smoothNoise2D(gx * 1.85, gy * 1.85, seed + 131);
+
+      // Domain-warped organic elevation so shoreline & bluff edges curve like painted watercolor
+      const hWarp = h + (macro - 0.5) * 0.045 + (brush - 0.5) * 0.025;
+
+      // 1. Underwater seabed, kelp/reef shelf & sunlit sandy shallows
+      const reefMottle = smoothNoise2D(gx * 0.34, gy * 0.34, seed + 191);
+      cA.copy(cReefDark).lerp(cShoalAqua, smoothstep(0.24, 0.78, reefMottle * 0.72 + brush * 0.28));
+      const shelfT = smoothstep(-0.62, -0.2, hWarp);
+      c.copy(cDeepSeabed).lerp(cA, shelfT);
+      const shoalSandT = smoothstep(-0.18, 0.02, hWarp);
+      c.lerp(cSubmergedSand, shoalSandT * 0.75);
+
+      // 2. Naturally graduated beach: wet tide-line sand -> golden mid beach -> dry sunlit dunes
+      const wetT = smoothstep(-0.02, 0.07, hWarp);
+      if (wetT > 0) {
+        const dryT = smoothstep(0.08, 0.22, hWarp);
+        const crestT = smoothstep(0.2, 0.33, hWarp);
+        cB.copy(cWetSand).lerp(cMidSand, dryT).lerp(cDryDune, crestT * (0.62 + brush * 0.38));
+        // Subtle warm ochre/shell variation in beach sand
+        const sandLift = (fine - 0.5) * 0.045 + (macro - 0.5) * 0.03;
+        cB.offsetHSL(sandLift * 0.1, sandLift * 0.2, sandLift);
+        c.lerp(cB, wetT);
+      }
+
+      // 3. Coastal transition & varied organic meadows
+      const landT = smoothstep(0.25, 0.45, hWarp);
+      if (landT > 0) {
+        const forest = sampleGrid(forestGrid, gx, gy);
+        const sandNear = sampleGrid(sandGrid, gx, gy);
+
+        // Four harmonious painterly meadow sub-biomes blended smoothly across the island
+        const cloverPatch = smoothNoise2D(gx * 0.11 + macro * 0.4, gy * 0.11 - macro * 0.4, seed + 263);
+        const heathPatch = smoothNoise2D(gx * 0.21, gy * 0.21, seed + 317);
+
+        cB.copy(cMeadowBase)
+          .lerp(cMeadowLush, smoothstep(0.46, 0.82, cloverPatch))
+          .lerp(cMeadowGolden, smoothstep(0.52, 0.86, macro * 0.65 + brush * 0.35) * (1 - forest * 0.75))
+          .lerp(cMeadowSage, smoothstep(0.56, 0.88, heathPatch) * 0.62);
+
+        // Pale sun-washed marram dune-grass transition along sandy fringes
+        const duneEdge = smoothstep(0.18, 0.62, sandNear) * (1 - smoothstep(0.42, 0.54, hWarp));
+        if (duneEdge > 0.01) {
+          cB.lerp(cDuneGrass, duneEdge * 0.78);
+        }
+
+        // Rich mossy-fern & pine-needle loam woodland floor under forests
+        if (forest > 0.01) {
+          const edgeBlend = smoothstep(0.04, 0.48, forest);
+          const deepBlend = smoothstep(0.45, 0.92, forest);
+          const loamDab = smoothstep(0.32, 0.76, brush * 0.6 + fine * 0.4);
+          cA.copy(cForestEdge).lerp(cForestLoam, deepBlend * (0.35 + loamDab * 0.5));
+          cB.lerp(cA, edgeBlend * 0.9);
+        }
+
+        // Subtle sunlit brushwork & micro-relief lift on meadow swells
+        const meadowVar = (brush - 0.5) * 0.07 + (fine - 0.5) * 0.035;
+        cB.offsetHSL(meadowVar * 0.12, meadowVar * 0.18, meadowVar * 0.42);
+        c.lerp(cB, landT);
+      }
+
+      // 4. Weathered coastal rock / mossy stone bluffs on steeper shore transitions
+      if (h > 0.06 && h < 0.5 && slope > 0.24) {
+        const bluffMask =
+          smoothstep(0.24, 0.56, slope) *
+          smoothstep(0.06, 0.2, h) *
+          (1 - smoothstep(0.4, 0.51, h));
+        if (bluffMask > 0.01) {
+          cA.copy(cBluffRock).lerp(cBluffLight, brush * 0.65 + fine * 0.35);
+          // Slight mossy patina toward upper bluff edge
+          if (h > 0.34) {
+            cA.lerp(cDuneGrass, smoothstep(0.34, 0.48, h) * 0.32);
+          }
+          c.lerp(cA, bluffMask * 0.84);
+        }
+      }
+
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
   }
 
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
 
-  // A seamless field of fine strokes breaks up the large flat meadow patches.
-  // Keep the modulation subtle on pale sand and allow mipmaps to soften it at a distance.
-  const side=256;
-  const pixels=new Uint8Array(side*side*4);
-  for(let i=0;i<side*side;i++){
-    const x=i%side,z=Math.floor(i/side);
-    const dab=hash2D(x>>1,z,seed);
-    const fleck=hash2D(x,z,seed+7);
-    const hue=0.6*dab+0.4*fleck;
-    pixels[i*4]=Math.min(255,178+72*hue+24*dab);
-    pixels[i*4+1]=Math.min(255,181+86*hue);
-    pixels[i*4+2]=Math.min(255,170+96*hue);
-    pixels[i*4+3]=255;
+  // Cull deep-seabed quads tucked entirely beneath seabedMesh (saves ~35% terrain tris on large maps)
+  const keptIndices: number[] = [];
+  for (let r = 0; r < segZ; r++) {
+    const r0 = r * colsVerts;
+    const r1 = (r + 1) * colsVerts;
+    for (let col = 0; col < segX; col++) {
+      const a = r0 + col;
+      const b = r1 + col;
+      const cIdx = r1 + col + 1;
+      const d = r0 + col + 1;
+      if (
+        rawHeights[a]! <= -0.76 &&
+        rawHeights[b]! <= -0.76 &&
+        rawHeights[cIdx]! <= -0.76 &&
+        rawHeights[d]! <= -0.76
+      ) {
+        continue;
+      }
+      keptIndices.push(a, b, d, b, cIdx, d);
+    }
   }
-  const grain=new THREE.DataTexture(pixels,side,side);
-  grain.wrapS=grain.wrapT=THREE.RepeatWrapping;
-  grain.repeat.set(mw/9,mh/9);
-  grain.generateMipmaps=true;
-  grain.minFilter=THREE.LinearMipmapLinearFilter;
-  grain.magFilter=THREE.LinearFilter;
-  grain.needsUpdate=true;
+  geo.setIndex(keptIndices);
+
+  const terrainMap = createPainterlyTerrainMap(seed);
+  terrainMap.repeat.set(mw / 11, mh / 11);
+  const terrainBumpTexture = createTerrainBumpMap(seed);
+  terrainBumpTexture.repeat.set(mw / 8, mh / 8);
+
   const terrainMat = new THREE.MeshStandardMaterial({
-    map:grain,
+    map: terrainMap,
+    bumpMap: terrainBumpTexture,
+    bumpScale: 0.042,
     vertexColors: true,
-    roughness: 0.94,
+    roughness: 0.93,
     metalness: 0.0,
   });
   const terrainMesh = new THREE.Mesh(geo, terrainMat);
   terrainMesh.receiveShadow = true;
   group.add(terrainMesh);
 
-  // Seamless radial-projected circular ocean plane (high density near island, circular horizon at R=265)
-  const gridSegs = 68;
+  // Seamless radial-projected circular ocean plane (high density near island, circular horizon at R=320)
+  const gridSegs = mapSpan <= 56 ? 72 : mapSpan <= 80 ? 78 : mapSpan <= 104 ? 84 : mapSpan <= 136 ? 88 : 92;
   const waterGeo = new THREE.PlaneGeometry(2, 2, gridSegs, gridSegs);
   waterGeo.rotateX(-Math.PI / 2);
 
@@ -602,14 +811,20 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
   const wUv = waterGeo.attributes.uv as THREE.BufferAttribute;
   const waterBaseY = new Float32Array(wPos.count);
   const wColors = new Float32Array(wPos.count * 3);
-  const animatedList: number[] = [];
 
   const innerLimit = 0.72;
-  const halfInner = Math.max(mw, mh) * 0.68;
+  const halfInner = mapSpan * 0.68;
+  const animOuterRadius = Math.min(OCEAN_OUTER_RADIUS * 0.66, Math.max(halfInner * 1.12, 42));
+  const horizonFadeStart = Math.min(OCEAN_OUTER_RADIUS * 0.56, Math.max(85, halfInner * 1.04));
+
   const horizonColor = new THREE.Color(HORIZON_FOG_COLOR);
-  const shallowCol = new THREE.Color().setRGB(0.25, 0.7, 0.74, THREE.SRGBColorSpace);
-  const midCol = new THREE.Color().setRGB(0.14, 0.48, 0.63, THREE.SRGBColorSpace);
-  const deepCol = new THREE.Color().setRGB(0.1, 0.36, 0.54, THREE.SRGBColorSpace);
+  const surfEdgeCol = new THREE.Color().setRGB(0.42, 0.82, 0.8, THREE.SRGBColorSpace);
+  const shallowCol = new THREE.Color().setRGB(0.24, 0.72, 0.74, THREE.SRGBColorSpace);
+  const reefCol = new THREE.Color().setRGB(0.14, 0.55, 0.6, THREE.SRGBColorSpace);
+  const midCol = new THREE.Color().setRGB(0.13, 0.48, 0.64, THREE.SRGBColorSpace);
+  const deepCol = new THREE.Color().setRGB(0.09, 0.35, 0.53, THREE.SRGBColorSpace);
+
+  const animCandidates: Array<{ idx: number; x: number; z: number; dist: number; amp: number }> = [];
 
   for (let i = 0; i < wPos.count; i++) {
     const u = wPos.getX(i); // [-1, 1]
@@ -639,33 +854,47 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
     waterBaseY[i] = WATER_LEVEL;
 
     // Consistent world-space UVs so water ripples never stretch at the horizon
-    wUv.setXY(i, gx / 16, gz / 16);
+    wUv.setXY(i, gx / 14, gz / 14);
 
     const dist = Math.hypot(ox, oz);
-    if (dist <= halfInner * 1.18) {
-      animatedList.push(i);
+    const inMap = gx >= 0 && gx <= mw - 1 && gz >= 0 && gz <= mh - 1;
+    const h = inMap ? sampleHeight(gx, gz) : -0.9;
+
+    // Only animate visible water vertices (skip deep-inland vertices hidden beneath solid terrain)
+    if (dist < animOuterRadius && (!inMap || h < 0.18)) {
+      const outerFade = 1 - smoothstep(animOuterRadius * 0.72, animOuterRadius, dist);
+      // Gentler lapping right along shallow beaches, fuller swell in deeper harbor/sea
+      const shoreDamp = 0.52 + 0.48 * smoothstep(0.08, -0.35, h);
+      const amp = outerFade * shoreDamp;
+      if (amp > 0.02) {
+        animCandidates.push({ idx: i, x: gx, z: gz, dist, amp });
+      }
     }
 
-    const inMap = gx >= 0 && gx <= mw - 1 && gz >= 0 && gz <= mh - 1;
-    const h = inMap ? sampleGrid(hGrid, gx, gz) : -0.9;
-    const currentVar = (smoothNoise2D(gx * 0.12, gz * 0.12, seed + 53) - 0.5) * 0.08;
+    const currentVar = (smoothNoise2D(gx * 0.11, gz * 0.11, seed + 53) - 0.5) * 0.08;
+    const reefPatch = smoothNoise2D(gx * 0.26, gz * 0.26, seed + 173);
 
-    if (h > -0.22) {
-      const k = Math.max(0, Math.min(1, (h + 0.22) / 0.34));
-      c.copy(midCol).lerp(shallowCol, k);
-    } else if (h > -0.78) {
-      const k = Math.max(0, Math.min(1, (h + 0.78) / 0.56));
+    // Rich coastal bathymetry: luminous surf aqua -> reef-mottled turquoise shallows -> mid teal-blue -> deep sea
+    if (h > -0.26) {
+      const k = smoothstep(-0.26, 0.04, h);
+      cA.copy(shallowCol).lerp(reefCol, smoothstep(0.32, 0.76, reefPatch) * 0.55);
+      c.copy(midCol).lerp(cA, smoothstep(-0.26, -0.06, h)).lerp(surfEdgeCol, k * 0.68);
+    } else if (h > -0.76) {
+      const k = smoothstep(-0.76, -0.26, h);
       c.copy(deepCol).lerp(midCol, k);
+      // Subtle submerged shoal/reef sheen near the shelf edge
+      const shelfGlow = smoothstep(-0.52, -0.26, h) * smoothstep(0.45, 0.85, reefPatch);
+      if (shelfGlow > 0.01) c.lerp(reefCol, shelfGlow * 0.45);
     } else {
       c.copy(deepCol);
     }
 
     // Gentle sunlit current tint variation
-    c.offsetHSL(currentVar * 0.14, currentVar * 0.18, currentVar * 0.22);
+    c.offsetHSL(currentVar * 0.12, currentVar * 0.18, currentVar * 0.2);
 
-    // Smooth atmospheric dissolve into coastal horizon mist far from the island
-    if (dist > 85) {
-      const fade = Math.max(0, Math.min(1, (dist - 85) / (OCEAN_OUTER_RADIUS - 85)));
+    // Smooth atmospheric dissolve into coastal horizon mist far beyond the island
+    if (dist > horizonFadeStart) {
+      const fade = Math.max(0, Math.min(1, (dist - horizonFadeStart) / (OCEAN_OUTER_RADIUS - horizonFadeStart)));
       c.lerp(horizonColor, Math.pow(fade, 1.25));
     }
 
@@ -674,30 +903,106 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
     wColors[i * 3 + 2] = c.b;
   }
 
+  // Strictly bound per-frame CPU wave vertices even on watery 160x160 maps, prioritizing coastal/harbor water
+  let finalAnim = animCandidates;
+  if (animCandidates.length > MAX_ANIMATED_WATER_VERTS) {
+    animCandidates.sort((a, b) => a.dist - b.dist);
+    const cutoffDist = animCandidates[MAX_ANIMATED_WATER_VERTS - 1]!.dist;
+    const fadeStart = cutoffDist * 0.75;
+    finalAnim = animCandidates.slice(0, MAX_ANIMATED_WATER_VERTS);
+    for (let i = 0; i < finalAnim.length; i++) {
+      const item = finalAnim[i]!;
+      if (item.dist > fadeStart) {
+        item.amp *= 1 - smoothstep(fadeStart, cutoffDist, item.dist);
+      }
+    }
+  }
+
+  const animCount = finalAnim.length;
+  const waterAnimatedIndices = new Uint32Array(animCount);
+  const waterAnimX = new Float32Array(animCount);
+  const waterAnimZ = new Float32Array(animCount);
+  const waterAnimAmp = new Float32Array(animCount);
+  for (let i = 0; i < animCount; i++) {
+    const item = finalAnim[i]!;
+    waterAnimatedIndices[i] = item.idx;
+    waterAnimX[i] = item.x;
+    waterAnimZ[i] = item.z;
+    waterAnimAmp[i] = item.amp;
+  }
+
   waterGeo.setAttribute("color", new THREE.BufferAttribute(wColors, 3));
   waterGeo.computeVertexNormals();
 
-  const waterTexture = createWaterDetailTexture();
-  if (waterTexture) {
-    waterTexture.repeat.set(1, 1);
-  }
+  const waterTexture = createPainterlyWaterMap(seed);
+  const waterBumpTexture = createWaterRippleBumpMap(seed);
+  waterBumpTexture.repeat.set(1.35, 1.35);
+
   const waterMat = new THREE.MeshStandardMaterial({
     map: waterTexture,
+    bumpMap: waterBumpTexture,
+    bumpScale: 0.052,
     vertexColors: true,
-    roughness: 0.32,
-    metalness: 0.14,
+    roughness: 0.28,
+    metalness: 0.16,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.83,
   });
+  // Resolve the small crests up close. At chart scale their repeating highlights
+  // form bands, so fade to the texture's mean over the painted depth colors.
+  waterMat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", `
+      vec3 calmWater = diffuseColor.rgb * vec3(0.69, 0.81, 0.89);
+      #include <map_fragment>
+      diffuseColor.rgb = mix(diffuseColor.rgb, calmWater, smoothstep(36.0, 115.0, vViewPosition.z));
+    `);
+  };
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.receiveShadow = true;
   waterMesh.renderOrder = 1;
   group.add(waterMesh);
 
-  // Lacy animated coastal shoreline foam ribbon
-  const foam = buildShoreFoamMesh(mw, mh, sampleHeight);
+  // Dual-layer coastal surf: lacy breaking tide-line foam + out-of-phase receding coastal ripples
+  const foamTex = createLacyFoamTexture(seed);
+  const foam = buildShoreContourMesh(mw, mh, seed, hGrid, sampleHeight, {
+    iso: 0.028,
+    landInset: -0.15,
+    seaExtentMin: 0.56,
+    seaExtentMax: 0.86,
+    yShore: WATER_LEVEL + 0.064,
+    ySea: WATER_LEVEL + 0.05,
+    uvScale: 0.4,
+    baseColor: 0xf4fbff,
+    opacity: 0.66,
+    renderOrder: 2,
+    seedOffset: 521,
+    texture: foamTex,
+  });
   if (foam) {
     group.add(foam.mesh);
+  } else {
+    foamTex.dispose();
+  }
+
+  const rippleTex = createCoastalRippleTexture(seed);
+  const ripple = buildShoreContourMesh(mw, mh, seed, hGrid, sampleHeight, {
+    iso: -0.105,
+    landInset: -0.14,
+    seaExtentMin: 0.72,
+    seaExtentMax: 1.08,
+    yShore: WATER_LEVEL + 0.048,
+    ySea: WATER_LEVEL + 0.036,
+    uvScale: 0.32,
+    baseColor: 0xe2f6fc,
+    opacity: 0.42,
+    renderOrder: 2,
+    seedOffset: 563,
+    texture: rippleTex,
+  });
+  if (ripple) {
+    group.add(ripple.mesh);
+  } else {
+    rippleTex.dispose();
   }
 
   // Twinkling sunlit harbor water sparkles (1 draw call)
@@ -709,12 +1014,19 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
     skyMesh: sky.mesh,
     skyDirs: sky.dirs,
     starsMesh,
+    terrainBumpTexture,
     waterMesh,
     waterBaseY,
-    waterAnimatedIndices: Uint32Array.from(animatedList),
+    waterAnimatedIndices,
+    waterAnimX,
+    waterAnimZ,
+    waterAnimAmp,
     waterTexture,
+    waterBumpTexture,
     foamMesh: foam?.mesh,
     foamTexture: foam?.texture,
+    rippleMesh: ripple?.mesh,
+    rippleTexture: ripple?.texture,
     sparkleMesh: sparkles.mesh,
     sparkleSpecs: sparkles.specs,
     sparkleTexture: sparkles.texture,
@@ -724,34 +1036,75 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
 
 export function animateWater(rig: TerrainRig, timeSec: number, foamOpacityScale = 1): void {
   const pos = rig.waterMesh.geometry.attributes.position as THREE.BufferAttribute;
+  const posArr = pos.array as Float32Array;
   const indices = rig.waterAnimatedIndices;
-  for (let idx = 0; idx < indices.length; idx++) {
-    const i = indices[idx]!;
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    const wave =
-      Math.sin(x * 0.44 + timeSec * 1.35) * 0.032 +
-      Math.cos(z * 0.36 + timeSec * 1.05) * 0.024 +
-      Math.sin((x + z) * 0.28 - timeSec * 0.85) * 0.014;
-    pos.setY(i, (rig.waterBaseY[i] ?? 0) + wave);
+  const animX = rig.waterAnimX;
+  const animZ = rig.waterAnimZ;
+  const animAmp = rig.waterAnimAmp;
+  const baseY = rig.waterBaseY;
+
+  const t1 = timeSec * 1.35;
+  const t2 = timeSec * 1.05;
+  const t3 = timeSec * 0.85;
+
+  if (animX && animZ && animAmp) {
+    for (let idx = 0; idx < indices.length; idx++) {
+      const i = indices[idx]!;
+      const x = animX[idx]!;
+      const z = animZ[idx]!;
+      const wave =
+        Math.sin(x * 0.44 + t1) * 0.032 +
+        Math.cos(z * 0.36 + t2) * 0.024 +
+        Math.sin((x + z) * 0.28 - t3) * 0.014;
+      posArr[i * 3 + 1] = (baseY[i] ?? 0) + wave * animAmp[idx]!;
+    }
+  } else {
+    for (let idx = 0; idx < indices.length; idx++) {
+      const i = indices[idx]!;
+      const x = posArr[i * 3]!;
+      const z = posArr[i * 3 + 2]!;
+      const wave =
+        Math.sin(x * 0.44 + t1) * 0.032 +
+        Math.cos(z * 0.36 + t2) * 0.024 +
+        Math.sin((x + z) * 0.28 - t3) * 0.014;
+      posArr[i * 3 + 1] = (baseY[i] ?? 0) + wave;
+    }
   }
   pos.needsUpdate = true;
 
   if (rig.waterTexture) {
     rig.waterTexture.offset.set(
       (timeSec * 0.024) % 1,
-      (Math.sin(timeSec * 0.18) * 0.06 + timeSec * 0.014) % 1,
+      (Math.sin(timeSec * 0.18) * 0.055 + timeSec * 0.014) % 1,
+    );
+  }
+  if (rig.waterBumpTexture) {
+    // Gentle counter-drifting capillary ripples for lively specular shimmer
+    rig.waterBumpTexture.offset.set(
+      (-timeSec * 0.017) % 1,
+      (timeSec * 0.021 + Math.cos(timeSec * 0.15) * 0.04) % 1,
     );
   }
 
+  const lap = Math.sin(timeSec * 1.55);
   if (rig.foamMesh) {
-    const lap = Math.sin(timeSec * 1.55);
     rig.foamMesh.position.y = lap * 0.012;
     const foamMat = rig.foamMesh.material as THREE.MeshBasicMaterial;
-    foamMat.opacity = (0.48 + (lap * 0.5 + 0.5) * 0.24) * foamOpacityScale;
+    foamMat.opacity = (0.5 + (lap * 0.5 + 0.5) * 0.24) * foamOpacityScale;
     if (rig.foamTexture) {
-      rig.foamTexture.offset.x = (timeSec * 0.055) % 1;
-      rig.foamTexture.offset.y = lap * 0.08;
+      rig.foamTexture.offset.x = (timeSec * 0.048) % 1;
+      rig.foamTexture.offset.y = lap * 0.065;
+    }
+  }
+
+  if (rig.rippleMesh) {
+    const outerLap = Math.sin(timeSec * 1.55 - 1.45);
+    rig.rippleMesh.position.y = outerLap * 0.009;
+    const rippleMat = rig.rippleMesh.material as THREE.MeshBasicMaterial;
+    rippleMat.opacity = (0.26 + (outerLap * 0.5 + 0.5) * 0.22) * foamOpacityScale;
+    if (rig.rippleTexture) {
+      rig.rippleTexture.offset.x = (-timeSec * 0.032) % 1;
+      rig.rippleTexture.offset.y = outerLap * 0.075;
     }
   }
 
@@ -759,8 +1112,8 @@ export function animateWater(rig: TerrainRig, timeSec: number, foamOpacityScale 
     for (let i = 0; i < rig.sparkleSpecs.length; i++) {
       const sp = rig.sparkleSpecs[i]!;
       const waveY =
-        Math.sin(sp.x * 0.44 + timeSec * 1.35) * 0.03 +
-        Math.cos(sp.z * 0.36 + timeSec * 1.05) * 0.02;
+        Math.sin(sp.x * 0.44 + t1) * 0.03 +
+        Math.cos(sp.z * 0.36 + t2) * 0.02;
       const glint = Math.pow(0.5 + 0.5 * Math.sin(timeSec * sp.speed + sp.phase), 4);
       const scale = sp.baseScale * (0.06 + glint * 1.15);
       SPARKLE_DUMMY.position.set(
@@ -786,8 +1139,11 @@ export function disposeTerrainRig(rig: TerrainRig): void {
     }
   };
 
+  disposeTex(rig.terrainBumpTexture);
   disposeTex(rig.waterTexture);
+  disposeTex(rig.waterBumpTexture);
   disposeTex(rig.foamTexture);
+  disposeTex(rig.rippleTexture);
   disposeTex(rig.sparkleTexture);
 
   rig.group.traverse((obj) => {
@@ -801,6 +1157,8 @@ export function disposeTerrainRig(rig: TerrainRig): void {
       for (const m of mats) {
         const std = m as THREE.MeshStandardMaterial;
         disposeTex(std.map);
+        disposeTex(std.bumpMap);
+        disposeTex(std.roughnessMap);
         m.dispose();
       }
     }

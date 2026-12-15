@@ -419,7 +419,7 @@ function buildChart(seed: number): CachedChart {
       ${trees.join("")}
       <path d="${routePath}" fill="none" stroke="#5a3f1d" stroke-width="1.15" stroke-dasharray="2.6 2.8" stroke-linecap="round" stroke-opacity="0.72"/>
       ${renderCompassRose()}
-      ${renderScaleBar(width)}
+      ${renderScaleBar(scale)}
     </g>
     <rect x="${FRAME_X}" y="${FRAME_Y}" width="${FRAME_W}" height="${FRAME_H}" rx="5" fill="none" stroke="#6c5230" stroke-width="1.2"/>
     <rect x="${FRAME_X + 2.5}" y="${FRAME_Y + 2.5}" width="${FRAME_W - 5}" height="${FRAME_H - 5}" rx="3.5" fill="none" stroke="#a87b32" stroke-width="0.65" stroke-opacity="0.7"/>
@@ -448,14 +448,26 @@ function renderCompassRose(): string {
     </g>`;
 }
 
-function renderScaleBar(mapWidth: number): string {
-  const label = mapWidth <= 52 ? "1 sm" : mapWidth <= 80 ? "1,5 sm" : "2 sm";
+/** Map tiles per chart sea mile; the scale bar always spans whole sea miles. */
+const TILES_PER_SEA_MILE = 12;
+const SCALE_BAR_MIN = 24;
+const SCALE_BAR_RIGHT = 236;
+
+/**
+ * True scale bar: charts are framed to fit the island, so a larger island draws each
+ * tile smaller and the bar needs more sea miles to stay readable.
+ */
+function renderScaleBar(pxPerTile: number): string {
+  const mile = TILES_PER_SEA_MILE * pxPerTile;
+  const miles = Math.max(1, Math.ceil(SCALE_BAR_MIN / mile));
+  const length = miles * mile;
+  const third = length / 3;
   return `
-    <g transform="translate(200 144)" opacity="0.78">
-      <rect x="0" y="0" width="12" height="3.2" fill="#4e381f"/>
-      <rect x="12" y="0" width="12" height="3.2" fill="#f8efdc" stroke="#4e381f" stroke-width="0.55"/>
-      <rect x="24" y="0" width="12" height="3.2" fill="#4e381f"/>
-      <text x="18" y="-2.2" text-anchor="middle" font-family="Georgia, serif" font-size="5.6" fill="#4e381f">${label}</text>
+    <g transform="translate(${r1(SCALE_BAR_RIGHT - length)} 144)" opacity="0.78">
+      <rect x="0" y="0" width="${r1(third)}" height="3.2" fill="#4e381f"/>
+      <rect x="${r1(third)}" y="0" width="${r1(third)}" height="3.2" fill="#f8efdc" stroke="#4e381f" stroke-width="0.55"/>
+      <rect x="${r1(2 * third)}" y="0" width="${r1(third)}" height="3.2" fill="#4e381f"/>
+      <text x="${r1(length / 2)}" y="-2.2" text-anchor="middle" font-family="Georgia, serif" font-size="5.6" fill="#4e381f">${miles} sm</text>
     </g>`;
 }
 

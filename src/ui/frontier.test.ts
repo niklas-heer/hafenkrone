@@ -5,8 +5,8 @@ import { FRONTIER_DE, FRONTIER_SHAPES, FRONTIER_SIZES, type FrontierShape, type 
 import { getIslandChartMetrics, renderIslandChart } from "./atlasChart.ts";
 import { renderFrontier } from "./frontier.ts";
 
-const ALL_SHAPES: readonly FrontierShape[] = ["fjord", "delta", "lagoon", "lake"];
-const ALL_SIZES: readonly FrontierSize[] = [72, 96];
+const ALL_SHAPES: readonly FrontierShape[] = ["fjord", "delta", "lagoon", "lake", "cape"];
+const ALL_SIZES: readonly FrontierSize[] = [72, 96, 128, 160];
 
 describe("frontier i18n copy", () => {
   it("provides German names, taglines, and scenic descriptions for every shape and size", () => {
@@ -24,7 +24,10 @@ describe("frontier i18n copy", () => {
       expect(copy.dimensions).toContain(String(size));
       expect(copy.areaBadge.length).toBeGreaterThan(3);
       expect(copy.description.length).toBeGreaterThan(20);
+      expect(copy.span).toMatch(/Atlas-Insel/);
     }
+    expect(new Set(ALL_SIZES.map((size) => FRONTIER_SIZES[size].label)).size).toBe(ALL_SIZES.length);
+    expect(FRONTIER_DE.sizeHint).toContain("48 × 48");
 
     // Slot notice makes both rules unmistakable: one free slot + named atlas islands stay safe.
     expect(FRONTIER_DE.slotNoticeBody).toMatch(/genau einen Speicherplatz/i);
@@ -88,6 +91,36 @@ describe("renderFrontier modal", () => {
     expect(html).toContain(FRONTIER_SHAPES.lagoon.description);
     expect(html).toContain("Nr. 77777");
     expect(html).toContain("96 × 96");
+  });
+
+  it("offers the large sizes and the Kapland style with true-to-scale size emblems", () => {
+    const html = renderFrontier({ size: 160, shape: "cape", number: 2026 });
+    expect(html).toMatch(/class="frontier-size-card is-active"[\s\S]*?data-size="160"[\s\S]*?aria-pressed="true"/);
+    expect(html).toMatch(/class="frontier-shape-card is-active"[\s\S]*?data-shape="cape"/);
+    expect(html).toContain("160 × 160");
+    expect(html).toContain(FRONTIER_SHAPES.cape.description);
+    expect(html).toContain(FRONTIER_DE.sizeHint);
+    // Each emblem's solid square grows with the map edge; the dashed atlas square stays fixed.
+    const spans = [...html.matchAll(/class="frontier-size-svg"[\s\S]*?<rect x="[\d.]+" y="[\d.]+" width="([\d.]+)"/g)].map((m) =>
+      Number(m[1]),
+    );
+    expect(spans).toHaveLength(ALL_SIZES.length);
+    ALL_SIZES.forEach((size, i) => expect(spans[i]! / spans[0]!).toBeCloseTo(size / ALL_SIZES[0]!, 5));
+  });
+
+  it("draws a chart scale bar that grows with the island it measures", () => {
+    const bar = (size: FrontierSize): number => {
+      const svg = renderIslandChart(encodeFrontierSeed({ size, shape: "cape", number: 5 }), {
+        lit: false,
+        locked: false,
+        current: true,
+        alt: "Vorschau",
+      });
+      return Number(/>(\d+) sm</.exec(svg)?.[1]);
+    };
+    const miles = ALL_SIZES.map(bar);
+    for (const m of miles) expect(m).toBeGreaterThanOrEqual(1);
+    expect(miles[3]!).toBeGreaterThan(miles[0]!);
   });
 
   it("clamps out-of-range numbers into 1..999999 cleanly", () => {

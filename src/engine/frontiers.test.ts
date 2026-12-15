@@ -105,6 +105,8 @@ interface Signature {
   ragged: number;
   islets: number;
   basins: number;
+  /** Meadow at least three tiles from any water: room for whole town blocks. */
+  openMeadow: number;
 }
 
 function signature(island: GeneratedIsland): Signature {
@@ -115,6 +117,7 @@ function signature(island: GeneratedIsland): Signature {
   let coast = 0;
   let channels = 0;
   let openShallows = 0;
+  let openMeadow = 0;
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
       const terrain = island.tiles[y * n + x]!.terrain;
@@ -124,6 +127,11 @@ function signature(island: GeneratedIsland): Signature {
         if (terrain === "sand") sand++;
         if (terrain === "forest") forest++;
         if (!dry(1, 0) || !dry(-1, 0) || !dry(0, 1) || !dry(0, -1)) coast++;
+        if (terrain === "grass") {
+          let open = true;
+          for (let dy = -3; dy <= 3 && open; dy++) for (let dx = -3; dx <= 3; dx++) if (!dry(dx, dy)) open = false;
+          if (open) openMeadow++;
+        }
         continue;
       }
       if (((dry(-1, 0) || dry(-2, 0)) && (dry(1, 0) || dry(2, 0))) || ((dry(0, -1) || dry(0, -2)) && (dry(0, 1) || dry(0, 2)))) {
@@ -144,8 +152,27 @@ function signature(island: GeneratedIsland): Signature {
     ragged: coast / Math.sqrt(land),
     islets: regions.sizes.length - 1,
     basins: inlandBasins(island),
+    openMeadow: openMeadow / land,
   };
 }
+
+/** FNV-1a over every tile, the Kontor and the final RNG state. */
+function fingerprint(island: GeneratedIsland): string {
+  const code: Record<string, number> = { deep_water: 0, shallow_water: 1, sand: 2, grass: 3, forest: 4 };
+  let h = 0x811c9dc5;
+  const feed = (n: number): void => {
+    h ^= n;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  };
+  for (const t of island.tiles) feed(code[t.terrain]! * 4 + t.variant);
+  feed(island.kontorPos.x);
+  feed(island.kontorPos.y);
+  feed(island.rngState >>> 0);
+  return h.toString(16).padStart(8, "0");
+}
+
+/** Smallest Kontor landmass each map size must offer. */
+const MIN_MAINLAND: Record<FrontierSettings["size"], number> = { 72: 1100, 96: 2000, 128: 3600, 160: 5600 };
 
 function mean(values: number[]): number {
   return values.reduce((a, b) => a + b, 0) / values.length;
@@ -180,8 +207,40 @@ describe("frontier seeds", () => {
     }
     // The digits stay readable: 1, size, shape, then the island number.
     expect(encodeFrontierSeed({ size: 96, shape: "lagoon", number: 42 })).toBe(1_120_000_042);
+    expect(encodeFrontierSeed({ size: 128, shape: "fjord", number: 42 })).toBe(1_200_000_042);
+    expect(encodeFrontierSeed({ size: 160, shape: "cape", number: 42 })).toBe(1_340_000_042);
     const all = FRONTIER_SIZES.flatMap((size) => FRONTIER_SHAPES.map((shape) => seedOf(size, shape, 7)));
-    expect(new Set(all).size).toBe(8);
+    expect(new Set(all).size).toBe(20);
+  });
+
+  it("keeps every size and shape index that saved seeds already use", () => {
+    // New options are appended; reordering would silently re-map existing saves.
+    expect(FRONTIER_SIZES.slice(0, 2)).toEqual([72, 96]);
+    expect(FRONTIER_SHAPES.slice(0, 4)).toEqual(["fjord", "delta", "lagoon", "lake"]);
+    expect(FRONTIER_SIZES).toEqual([72, 96, 128, 160]);
+    expect(FRONTIER_SHAPES).toEqual(["fjord", "delta", "lagoon", "lake", "cape"]);
+  });
+
+  it("still draws the exact islands that existing frontier seeds produced", () => {
+    const golden: [number, string][] = [
+      [1000000001, "a13dc670"],
+      [1000424242, "f99bb838"],
+      [1010000001, "d101bb57"],
+      [1010424242, "6b6b76d9"],
+      [1020000001, "b1da65f9"],
+      [1020424242, "70f8de36"],
+      [1030000001, "b83b2704"],
+      [1030424242, "8a9ee56d"],
+      [1100000001, "8dc6c1b1"],
+      [1100424242, "7ae58845"],
+      [1110000001, "4a6492bc"],
+      [1110424242, "b291e1e9"],
+      [1120000001, "6b35cd02"],
+      [1120424242, "23eb5f65"],
+      [1130000001, "4b1290ca"],
+      [1130424242, "5ec95ffc"],
+    ];
+    for (const [seed, hash] of golden) expect(fingerprint(generateIsland(seed)), String(seed)).toBe(hash);
   });
 
   it("rejects seeds and settings outside the frontier pattern", () => {
@@ -192,8 +251,8 @@ describe("frontier seeds", () => {
       999_999_999,
       1_000_000_000, // island number 0
       1_001_000_000, // island number above 999999
-      1_040_000_001, // no fifth shape
-      1_200_000_001, // no third size
+      1_050_000_001, // no sixth shape
+      1_400_000_001, // no fifth size
       1_999_999_999,
       2_000_000_000,
       -1_100_000_001,
@@ -203,6 +262,7 @@ describe("frontier seeds", () => {
       expect(frontierSettings(seed), String(seed)).toBeNull();
     }
     expect(() => encodeFrontierSeed({ size: 48 as 72, shape: "fjord", number: 1 })).toThrow(RangeError);
+    expect(() => encodeFrontierSeed({ size: 192 as 72, shape: "cape", number: 1 })).toThrow(RangeError);
     expect(() => encodeFrontierSeed({ size: 72, shape: "volcano" as FrontierShape, number: 1 })).toThrow(RangeError);
     for (const number of [0, -3, 1_000_000, 2.5, Number.NaN]) {
       expect(() => encodeFrontierSeed({ size: 72, shape: "lake", number })).toThrow(RangeError);
@@ -289,7 +349,7 @@ describe("frontier islands", () => {
           const regions = landRegions(island, { x: kontor.x + 1, y: kontor.y + 1 });
           expect(regions.atSize, label).toBe(regions.sizes[0]);
           expect(regions.atSize / regions.land, label).toBeGreaterThan(0.88);
-          expect(regions.atSize, label).toBeGreaterThan(size === 72 ? 1100 : 2000);
+          expect(regions.atSize, label).toBeGreaterThan(MIN_MAINLAND[size]);
 
           // Timber, fish and homes are all within reach of the first Kontor.
           const woodcutters = spotsNearKontor(state, "woodcutter");
@@ -319,7 +379,7 @@ describe("frontier islands", () => {
     for (const shape of FRONTIER_SHAPES) {
       signatures[shape] = FRONTIER_SIZES.flatMap((size) => numbers.map((n) => signature(generateIsland(seedOf(size, shape, n)))));
     }
-    const { fjord, delta, lagoon, lake } = signatures;
+    const { fjord, delta, lagoon, lake, cape } = signatures;
     const avg = (shape: FrontierShape, key: keyof Signature): number => mean(signatures[shape].map((s) => s[key]));
     const others = (shape: FrontierShape): FrontierShape[] => FRONTIER_SHAPES.filter((s) => s !== shape);
 
@@ -348,5 +408,24 @@ describe("frontier islands", () => {
     // Lake districts: several separate lakes on every island.
     for (const s of lake) expect(s.basins).toBeGreaterThanOrEqual(2);
     for (const other of others("lake")) expect(avg("lake", "basins")).toBeGreaterThan(avg(other, "basins"));
+    // Kapland: broad open meadows on smooth headlands; at most a narrow-mouthed cove, no lake district.
+    for (const s of cape) {
+      expect(s.openMeadow).toBeGreaterThan(0.35);
+      expect(s.basins).toBeLessThanOrEqual(1);
+      expect(s.forest).toBeGreaterThan(0.1);
+    }
+    for (const other of others("cape")) expect(avg("cape", "openMeadow")).toBeGreaterThan(avg(other, "openMeadow"));
+    for (const other of ["fjord", "delta", "lake"] as const) expect(avg("cape", "ragged")).toBeLessThan(avg(other, "ragged"));
+  });
+
+  it("generates the largest maps quickly and identically on every run", () => {
+    for (const shape of FRONTIER_SHAPES) {
+      const seed = seedOf(160, shape, 8_080);
+      const started = performance.now();
+      const island = generateIsland(seed);
+      // Generous bound for slow CI; a 160-tile island typically takes ~25 ms.
+      expect(performance.now() - started, shape).toBeLessThan(1_000);
+      expect(fingerprint(generateIsland(seed)), shape).toBe(fingerprint(island));
+    }
   });
 });
