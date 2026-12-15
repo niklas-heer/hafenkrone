@@ -24,18 +24,24 @@ import {
   makeMesh,
 } from "./threeModelParts.ts";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
+import {
+  animateCarpenterWork,
+  animateCarrierPush,
+  animateFisherWork,
+  animatePatrolVillager,
+  animateWoodcutterWork,
+  createVillager3D,
+  type PatrolStop,
+  type VillagerOptions,
+  type VillagerRig,
+  type VillagerRole,
+} from "./threeWorkers.ts";
+
+export { createVillager3D, type VillagerOptions, type VillagerRig, type VillagerRole };
 
 export interface AnimatedModel {
   group: THREE.Group;
   animate: (timeSec: number, islandHour?: number) => void;
-}
-
-export interface VillagerRig {
-  group: THREE.Group;
-  leftLeg: THREE.Mesh;
-  rightLeg: THREE.Mesh;
-  leftArm: THREE.Group;
-  rightArm: THREE.Group;
 }
 
 function createSmokeEmitter(originX: number, originY: number, originZ: number): AnimatedModel {
@@ -72,103 +78,6 @@ function createSmokeEmitter(originX: number, originY: number, originZ: number): 
       }
     },
   };
-}
-
-/**
- * Charming, organic medieval townsperson with flared tunic coat, belt, kerchief collar,
- * hip-pivoted booted legs, tapered sleeves with hands, and brimmed felt cap.
- */
-export function createVillager3D(
-  mats: PaintedMaterialBank,
-  tunicColor: number,
-  hatColor = 0x5c3e24,
-): VillagerRig {
-  const group = new THREE.Group();
-  const tunicMat = new THREE.MeshStandardMaterial({ color: tunicColor, roughness: 0.86 });
-  const hatMat = new THREE.MeshStandardMaterial({ color: hatColor, roughness: 0.88 });
-
-  // Hip-pivoted tapered boots/legs so walking swings cleanly from the hip
-  const legGeo = new THREE.CylinderGeometry(0.036, 0.044, 0.19, 6);
-  legGeo.translate(0, -0.095, 0);
-  const leftLeg = makeMesh(legGeo, mats.woodDark, true, false);
-  leftLeg.position.set(-0.052, 0.19, 0);
-  group.add(leftLeg);
-
-  const rightLeg = makeMesh(legGeo, mats.woodDark, true, false);
-  rightLeg.position.set(0.052, 0.19, 0);
-  group.add(rightLeg);
-
-  // Flared medieval belted tunic (Lathe silhouette: broad shoulders, cinched waist, flared hem)
-  const tunicPts = [
-    new THREE.Vector2(0.01, 0.14),
-    new THREE.Vector2(0.125, 0.15),
-    new THREE.Vector2(0.098, 0.25),
-    new THREE.Vector2(0.115, 0.38),
-    new THREE.Vector2(0.092, 0.44),
-    new THREE.Vector2(0.01, 0.44),
-  ];
-  const torso = makeMesh(new THREE.LatheGeometry(tunicPts, 8), tunicMat, true, true);
-  torso.scale.set(1.06, 1, 0.82);
-  group.add(torso);
-
-  // Dark leather waist belt & warm cream collar kerchief
-  const belt = makeMesh(new THREE.CylinderGeometry(0.104, 0.106, 0.035, 8), mats.woodDark, false, false);
-  belt.scale.set(1.06, 1, 0.84);
-  belt.position.y = 0.25;
-  group.add(belt);
-
-  const collar = makeMesh(new THREE.TorusGeometry(0.068, 0.022, 5, 8), mats.pennantCream, false, false);
-  collar.rotation.x = Math.PI / 2;
-  collar.position.y = 0.435;
-  group.add(collar);
-
-  // Sculpted head + warm felt brimmed hat/cap
-  const head = makeMesh(new THREE.SphereGeometry(0.09, 9, 7), mats.skinTone, true, false);
-  head.scale.set(0.96, 1.04, 0.96);
-  head.position.set(0, 0.525, 0);
-  group.add(head);
-
-  const hatBrim = makeMesh(new THREE.CylinderGeometry(0.125, 0.132, 0.02, 8), hatMat, true, false);
-  hatBrim.position.set(0, 0.585, -0.005);
-  hatBrim.rotation.x = -0.1;
-  group.add(hatBrim);
-
-  const hatCrown = makeMesh(new THREE.CylinderGeometry(0.068, 0.095, 0.075, 8), hatMat, true, false);
-  hatCrown.position.set(0, 0.625, -0.012);
-  hatCrown.rotation.x = -0.12;
-  group.add(hatCrown);
-
-  // Tapered sleeves with skin-tone hands
-  const armGeo = new THREE.CylinderGeometry(0.032, 0.028, 0.18, 6);
-  const handGeo = new THREE.SphereGeometry(0.03, 6, 5);
-
-  const leftArm = new THREE.Group();
-  leftArm.position.set(-0.128, 0.4, 0);
-  const leftArmMesh = makeMesh(armGeo, tunicMat, true, false);
-  leftArmMesh.position.y = -0.085;
-  const leftHand = makeMesh(handGeo, mats.skinTone, false, false);
-  leftHand.position.y = -0.185;
-  leftArm.add(leftArmMesh, leftHand);
-  group.add(leftArm);
-
-  const rightArm = new THREE.Group();
-  rightArm.position.set(0.128, 0.4, 0);
-  const rightArmMesh = makeMesh(armGeo, tunicMat, true, false);
-  rightArmMesh.position.y = -0.085;
-  const rightHand = makeMesh(handGeo, mats.skinTone, false, false);
-  rightHand.position.y = -0.185;
-  rightArm.add(rightArmMesh, rightHand);
-  group.add(rightArm);
-
-  return { group, leftLeg, rightLeg, leftArm, rightArm };
-}
-
-function animateWalk(v: VillagerRig, phase: number): void {
-  const s = Math.sin(phase) * 0.62;
-  v.leftLeg.rotation.x = s;
-  v.rightLeg.rotation.x = -s;
-  v.leftArm.rotation.x = -s * 0.68;
-  v.rightArm.rotation.x = s * 0.68;
 }
 
 // --- Building Models (Warm Historic Hanseatic Architecture + Living Workers) ---
@@ -280,7 +189,7 @@ const KONTOR_QUAY_LAYOUTS: Record<Facing, KontorQuayLayout> = {
     ],
     buntingLeft: [-0.56, 2.36, 0.51],
     buntingRight: [0.16, 2.36, 0.51],
-    master: { axis: "x", baseX: 0.25, baseZ: 0.78, span: 0.42 },
+    master: { axis: "x", baseX: 0.85, baseZ: 0.98, span: 0.18 },
   },
   1: {
     pivot: [-0.22, -0.2],
@@ -586,11 +495,53 @@ function buildKontor3D(mats: PaintedMaterialBank, shoreTurn: Facing = 0): Animat
     ),
   );
 
-  // Harbor master checking cargo on the quay
-  const master = createVillager3D(mats, 0x365e8a, 0x3e2816);
+  // Harbor master checking cargo manifests and surveying the quay
+  const master = createVillager3D(mats, 0x2c4e73, 0x223347, {
+    role: "harbormaster",
+    seed: 101 + turn * 7,
+    scale: 1.0,
+  });
   master.group.name = "kontor-master";
   master.group.userData.animated = true;
-  master.group.position.set(layout.master.baseX, 0.45, layout.master.baseZ);
+  const masterStops: PatrolStop[] =
+    layout.master.axis === "x"
+      ? [
+          {
+            x: layout.master.baseX - layout.master.span,
+            z: layout.master.baseZ,
+            dwellSec: 2.9,
+            walkSec: 2.6,
+            faceYaw: -0.35,
+            gesture: "inspect_cargo",
+          },
+          {
+            x: layout.master.baseX + layout.master.span,
+            z: layout.master.baseZ,
+            dwellSec: 2.7,
+            walkSec: 2.6,
+            faceYaw: 0.25,
+            gesture: "survey_harbor",
+          },
+        ]
+      : [
+          {
+            x: layout.master.baseX,
+            z: layout.master.baseZ - layout.master.span,
+            dwellSec: 2.9,
+            walkSec: 2.6,
+            faceYaw: 0.45,
+            gesture: "inspect_cargo",
+          },
+          {
+            x: layout.master.baseX,
+            z: layout.master.baseZ + layout.master.span,
+            dwellSec: 2.7,
+            walkSec: 2.6,
+            faceYaw: 0.3,
+            gesture: "survey_harbor",
+          },
+        ];
+  animatePatrolVillager(master, masterStops, 0.45, 0);
   g.add(master.group);
 
   return {
@@ -609,14 +560,7 @@ function buildKontor3D(mats: PaintedMaterialBank, shoreTurn: Facing = 0): Animat
       skiff.position.y = -0.34 + Math.sin(timeSec * 1.9) * 0.038;
       skiff.rotation.z = Math.cos(timeSec * 1.45) * 0.045;
       skiff.rotation.x = Math.sin(timeSec * 1.25) * 0.035;
-      if (layout.master.axis === "x") {
-        master.group.position.x = layout.master.baseX + Math.sin(timeSec * 0.6) * layout.master.span;
-        master.group.rotation.y = Math.cos(timeSec * 0.6) >= 0 ? Math.PI / 2 : -Math.PI / 2;
-      } else {
-        master.group.position.z = layout.master.baseZ + Math.sin(timeSec * 0.6) * layout.master.span;
-        master.group.rotation.y = Math.cos(timeSec * 0.6) >= 0 ? 0 : Math.PI;
-      }
-      animateWalk(master, timeSec * 4.5);
+      animatePatrolVillager(master, masterStops, 0.45, timeSec);
     },
   };
 }
@@ -1288,25 +1232,50 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     houseBody.add(smoke.group);
   }
 
-  // Resident strolling peacefully beside the house
-  const resident = createVillager3D(
-    mats,
-    tier === 3 ? 0x99352b : tier === 2 ? 0x3f6e99 : 0x5c7d42,
-    tier === 3 ? 0x3b2618 : 0x614428,
-  );
+  // Resident strolling peacefully along the clear front yard, tending garden or greeting street
+  const tierColors: Record<CitizenTier, readonly number[]> = {
+    1: [0x5c7d42, 0x7c5a38, 0x4e7054, 0x8a643b],
+    2: [0x3f6e99, 0xa8553b, 0x4c7c68, 0x6b5882],
+    3: [0x99352b, 0x2d4f78, 0x3b6648, 0x6e3b5c],
+  };
+  const palette = tierColors[tier];
+  const tunicHex = palette[Math.abs(seedId) % palette.length]!;
+  const hatHex = tier === 3 ? 0x3b2618 : tier === 2 ? 0x523b26 : 0x614428;
+  const resident = createVillager3D(mats, tunicHex, hatHex, {
+    role: tier === 3 ? "citizen" : tier === 2 ? "settler" : "pioneer",
+    seed: 200 + tier * 37 + seedId * 13,
+  });
+  resident.group.name = "house-resident";
   resident.group.userData.animated = true;
-  resident.group.position.set(0, 0, 0.92);
+
+  let residentStops: PatrolStop[];
+  if (tier === 1) {
+    const hx = variant === 0 ? 0.08 : -0.06;
+    residentStops = [
+      { x: hx - 0.56, z: 0.94, dwellSec: 3.0, walkSec: 2.5, faceYaw: 0.25, gesture: "relax" },
+      { x: hx - 0.26, z: 0.96, dwellSec: 3.4, walkSec: 2.5, faceYaw: 1.35, gesture: "tend_garden" },
+    ];
+  } else if (tier === 2) {
+    residentStops = [
+      { x: -0.56, z: 0.99, dwellSec: 3.2, walkSec: 2.6, faceYaw: 0.28, gesture: "chat" },
+      { x: -0.1, z: 0.99, dwellSec: 3.0, walkSec: 2.6, faceYaw: -0.22, gesture: "relax" },
+    ];
+  } else {
+    // Stay strictly clear of the twin wall lanterns (z <= 0.90) & boxwood planters (x = ±0.56)
+    residentStops = [
+      { x: -0.24, z: 1.07, dwellSec: 3.4, walkSec: 2.5, faceYaw: 0.3, gesture: "relax" },
+      { x: 0.24, z: 1.07, dwellSec: 3.2, walkSec: 2.5, faceYaw: -0.26, gesture: "chat" },
+    ];
+  }
+  const residentPhase = (seedId * 2.37) % 12;
+  animatePatrolVillager(resident, residentStops, 0, 0, residentPhase);
   g.add(resident.group);
 
   return {
     group: g,
     animate(timeSec: number) {
       if (smoke) smoke.animate(timeSec + seedId);
-      const t = timeSec * 0.7 + seedId * 1.9;
-      resident.group.position.x = Math.sin(t) * 0.52;
-      resident.group.position.z = 0.88 + Math.cos(t * 0.5) * 0.08;
-      resident.group.rotation.y = Math.cos(t) >= 0 ? Math.PI / 2 : -Math.PI / 2;
-      animateWalk(resident, t * 5.2);
+      animatePatrolVillager(resident, residentStops, 0, timeSec, residentPhase);
     },
   };
 }
@@ -1421,37 +1390,42 @@ function buildWoodcutter3D(mats: PaintedMaterialBank, seedId: number): AnimatedM
     g.add(b);
   }
 
-  // Animated lumberjack swinging a bearded woodcutter's axe
-  const worker = createVillager3D(mats, 0x456e38, 0x5c3e24);
+  // Animated lumberjack swinging a bearded woodcutter's axe with weighted strikes & rest beats
+  const worker = createVillager3D(mats, 0x456e38, 0x5c3e24, {
+    role: "woodcutter",
+    seed: 300 + seedId * 11,
+  });
+  worker.group.name = "woodcutter-worker";
   worker.group.userData.animated = true;
-  worker.group.position.set(0.62, 0, 0.08);
-  const axeHandle = makeMesh(new THREE.CylinderGeometry(0.018, 0.022, 0.42, 5), mats.woodPlank, false, false);
-  axeHandle.position.set(0, -0.17, 0.17);
+  worker.group.position.set(0.62, 0, 0.06);
+  const axeHandle = makeMesh(new THREE.CylinderGeometry(0.016, 0.02, 0.42, 5), mats.woodPlank, false, false);
+  axeHandle.position.set(0, -0.194, 0.19);
   axeHandle.rotation.x = Math.PI / 2;
-  const axeHead = makeMesh(new THREE.BoxGeometry(0.036, 0.13, 0.14), mats.stoneDark, true, false);
-  axeHead.position.set(0, -0.17, 0.34);
+  const axeHead = makeMesh(new THREE.BoxGeometry(0.034, 0.125, 0.135), mats.stoneDark, true, false);
+  axeHead.position.set(0, -0.194, 0.36);
   worker.rightArm.add(axeHandle, axeHead);
   g.add(worker.group);
 
   // Flying woodchips on axe impact
   const chip = makeMesh(new THREE.BoxGeometry(0.075, 0.04, 0.065), mats.woodPlank, false, false);
   chip.userData.animated = true;
+  chip.visible = false;
   g.add(chip);
 
   return {
     group: g,
     animate(timeSec: number) {
       smoke.animate(timeSec + seedId);
-      const t = timeSec * 4.2 + seedId;
-      const chop = Math.sin(t);
-      worker.rightArm.rotation.x = -0.8 + chop * 1.1;
-      worker.leftArm.rotation.x = -0.5 + chop * 0.7;
-      if (chop > 0.65) {
-        const p = (chop - 0.65) / 0.35;
+      const chipProgress = animateWoodcutterWork(worker, timeSec, seedId * 1.3);
+      if (chipProgress >= 0) {
         chip.visible = true;
-        chip.position.set(0.62 + p * 0.25, 0.3 + Math.sin(p * Math.PI) * 0.3, 0.45 + p * 0.15);
-        chip.rotation.y = p * 5;
-        chip.rotation.z = p * 4;
+        chip.position.set(
+          0.62 + chipProgress * 0.25,
+          0.3 + Math.sin(chipProgress * Math.PI) * 0.3,
+          0.45 + chipProgress * 0.15,
+        );
+        chip.rotation.y = chipProgress * 5;
+        chip.rotation.z = chipProgress * 4;
       } else {
         chip.visible = false;
       }
@@ -1618,16 +1592,20 @@ function buildFishery3D(
   g.add(boat);
 
   // Animated fisherman casting a tapered fishing rod from the seaward deck edge
-  const fisher = createVillager3D(mats, 0x3b6e8c, 0x8f6b3a);
+  const fisher = createVillager3D(mats, 0x3b6e8c, 0x8f6b3a, {
+    role: "fisher",
+    seed: 400 + seedId * 11,
+    scale: 1.0,
+  });
   fisher.group.name = "fishery-fisher";
   fisher.group.userData.animated = true;
   fisher.group.position.set(-side * 0.46, 0.24, 0.64);
-  const rod = makeMesh(new THREE.CylinderGeometry(0.009, 0.018, 1.02, 5), mats.woodPlank, false, false);
-  rod.position.set(0, -0.04, 0.46);
+  const rod = makeMesh(new THREE.CylinderGeometry(0.008, 0.017, 1.0, 5), mats.woodPlank, false, false);
+  rod.position.set(0, -0.07, 0.44);
   rod.rotation.x = Math.PI / 3;
   fisher.rightArm.add(rod);
-  const line = makeMesh(new THREE.CylinderGeometry(0.005, 0.005, 0.56, 4), mats.ropeHemp, false, false);
-  line.position.set(0, -0.1, 0.9);
+  const line = makeMesh(new THREE.CylinderGeometry(0.005, 0.005, 0.54, 4), mats.ropeHemp, false, false);
+  line.position.set(0, -0.14, 0.87);
   fisher.rightArm.add(line);
   g.add(fisher.group);
 
@@ -1638,7 +1616,7 @@ function buildFishery3D(
       boat.position.y = boatBaseY + Math.sin(t) * 0.03;
       boat.rotation.z = Math.cos(t * 0.8) * 0.06;
       boat.rotation.x = Math.sin(t * 0.65) * 0.03;
-      fisher.rightArm.rotation.x = -0.2 + Math.sin(t * 0.9) * 0.18;
+      animateFisherWork(fisher, timeSec, seedId * 1.7);
     },
   };
 }
@@ -2151,32 +2129,61 @@ function buildMarket3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel
   mLan.rotation.y = Math.PI * 0.25;
   g.add(mPost, mLan);
 
-  // 3 lively villagers strolling around the market square!
-  const v1 = createVillager3D(mats, 0xc24836, 0x4f3520);
-  const v2 = createVillager3D(mats, 0x3b6e9e, 0x6b4b2b);
-  const v3 = createVillager3D(mats, 0x628c42, 0x452d1a);
+  // 3 lively villagers browsing stalls, tending the well, and strolling obstacle-free plaza lanes
+  const v1 = createVillager3D(mats, 0xc24836, 0x4f3520, {
+    role: "market_vendor",
+    garmentStyle: "gown",
+    hatStyle: "coif",
+    seed: 501 + seedId * 7,
+  });
+  const v2 = createVillager3D(mats, 0x3b6e9e, 0x6b4b2b, {
+    role: "townsfolk",
+    garmentStyle: "vest",
+    hatStyle: "flatcap",
+    seed: 502 + seedId * 7,
+  });
+  const v3 = createVillager3D(mats, 0x628c42, 0x452d1a, {
+    role: "townsfolk",
+    garmentStyle: "tunic",
+    hatStyle: "brimmed",
+    seed: 503 + seedId * 7,
+  });
+  v1.group.name = "market-villager-1";
+  v2.group.name = "market-villager-2";
+  v3.group.name = "market-villager-3";
   v1.group.userData.animated = true;
   v2.group.userData.animated = true;
   v3.group.userData.animated = true;
   g.add(v1.group, v2.group, v3.group);
 
+  // North stall aisle shopper: strolls the open northern entry between Produce & Barrel stalls
+  const v1Stops: PatrolStop[] = [
+    { x: 0.0, z: -0.62, dwellSec: 3.4, walkSec: 2.6, faceYaw: -1.05, gesture: "browse_stall" },
+    { x: 0.0, z: -1.04, dwellSec: 3.0, walkSec: 2.6, faceYaw: 1.05, gesture: "browse_stall" },
+  ];
+  // West plaza & well villager: browses Produce Stall -> tends Well -> southwest square
+  const v2Stops: PatrolStop[] = [
+    { x: -0.84, z: 0.04, dwellSec: 3.4, walkSec: 2.2, faceYaw: -2.95, gesture: "browse_stall" },
+    { x: -0.74, z: 0.32, dwellSec: 3.2, walkSec: 2.4, faceYaw: 1.35, gesture: "draw_water" },
+    { x: -0.72, z: 0.78, dwellSec: 2.8, walkSec: 2.4, faceYaw: 0.95, gesture: "chat" },
+    { x: -0.74, z: 0.32, dwellSec: 1.2, walkSec: 2.2, faceYaw: 0.25, gesture: "relax" },
+  ];
+  // South & cloth-stall browser: inspects Cloth Stall -> strolls South promenade
+  const v3Stops: PatrolStop[] = [
+    { x: -0.04, z: 1.0, dwellSec: 3.8, walkSec: 2.6, faceYaw: 1.75, gesture: "browse_stall" },
+    { x: -0.4, z: 1.06, dwellSec: 2.9, walkSec: 2.6, faceYaw: -0.45, gesture: "chat" },
+  ];
+
+  animatePatrolVillager(v1, v1Stops, 0.08, 0, seedId * 1.1);
+  animatePatrolVillager(v2, v2Stops, 0.08, 0, seedId * 1.7 + 3.2);
+  animatePatrolVillager(v3, v3Stops, 0.08, 0, seedId * 2.3 + 1.8);
+
   return {
     group: g,
     animate(timeSec: number) {
-      const t1 = timeSec * 0.8 + seedId;
-      v1.group.position.set(Math.cos(t1) * 0.82, 0.08, Math.sin(t1) * 0.75);
-      v1.group.rotation.y = Math.atan2(Math.cos(t1), -Math.sin(t1));
-      animateWalk(v1, t1 * 6);
-
-      const t2 = -timeSec * 0.65 + seedId + 2.1;
-      v2.group.position.set(-0.4 + Math.sin(t2) * 0.55, 0.08, 0.65 + Math.cos(t2) * 0.35);
-      v2.group.rotation.y = Math.atan2(-Math.sin(t2) * 0.35, Math.cos(t2) * 0.55);
-      animateWalk(v2, t2 * 5.5);
-
-      const t3 = timeSec * 0.55 + seedId + 4.2;
-      v3.group.position.set(0.2 + Math.cos(t3) * 0.45, 0.08, -0.35 + Math.sin(t3) * 0.25);
-      v3.group.rotation.y = Math.atan2(Math.cos(t3) * 0.25, -Math.sin(t3) * 0.45);
-      animateWalk(v3, t3 * 5);
+      animatePatrolVillager(v1, v1Stops, 0.08, timeSec, seedId * 1.1);
+      animatePatrolVillager(v2, v2Stops, 0.08, timeSec, seedId * 1.7 + 3.2);
+      animatePatrolVillager(v3, v3Stops, 0.08, timeSec, seedId * 2.3 + 1.8);
     },
   };
 }
@@ -2675,15 +2682,20 @@ export function buildConstructionSite3D(
   frameGroup.add(scaf);
   g.add(frameGroup);
 
-  // Animated carpenter swinging a wooden-handled iron mallet
-  const builder = createVillager3D(mats, 0x8a5b2b, 0x5c3e24);
+  // Animated carpenter swinging a wooden-handled iron mallet with sighting pauses
+  const builder = createVillager3D(mats, 0x8a5b2b, 0x5c3e24, {
+    role: "carpenter",
+    seed: 600 + footprint * 11,
+  });
+  builder.group.name = "construction-builder";
+  builder.group.userData.animated = true;
   builder.group.position.set(0, 0, half + 0.28);
   builder.group.rotation.y = Math.PI;
-  const malletHandle = makeMesh(new THREE.CylinderGeometry(0.016, 0.018, 0.24, 5), mats.woodPlank, false, false);
-  malletHandle.position.set(0, -0.15, 0.09);
+  const malletHandle = makeMesh(new THREE.CylinderGeometry(0.015, 0.017, 0.24, 5), mats.woodPlank, false, false);
+  malletHandle.position.set(0, -0.194, 0.11);
   malletHandle.rotation.x = Math.PI / 2;
-  const malletHead = makeMesh(new THREE.BoxGeometry(0.09, 0.07, 0.07), mats.stoneDark, false, false);
-  malletHead.position.set(0, -0.15, 0.2);
+  const malletHead = makeMesh(new THREE.BoxGeometry(0.085, 0.065, 0.068), mats.stoneDark, false, false);
+  malletHead.position.set(0, -0.194, 0.22);
   builder.rightArm.add(malletHandle, malletHead);
   g.add(builder.group);
 
@@ -2693,7 +2705,7 @@ export function buildConstructionSite3D(
       frameGroup.scale.y = Math.max(0.2, pct / 100);
     },
     animate(timeSec: number) {
-      builder.rightArm.rotation.x = -0.6 + Math.sin(timeSec * 8) * 0.85;
+      animateCarpenterWork(builder, timeSec, footprint * 0.9);
     },
   };
 }
@@ -2741,13 +2753,13 @@ export function buildCarrier3D(mats: PaintedMaterialBank): Carrier3D {
   frontBoard.position.set(0, 0.265, 0.38);
   g.add(frontBoard);
 
-  // Twin wooden push handles reaching back to the carrier's hands
+  // Twin wooden push handles rising gently back to the carrier's gripping hands
   const handleGeo = new THREE.CylinderGeometry(0.015, 0.018, 0.34, 5);
   handleGeo.rotateX(Math.PI / 2);
   for (const sx of [-0.14, 0.14]) {
     const h = makeMesh(handleGeo, mats.woodPlank, false, false);
     h.position.set(sx, 0.25, -0.18);
-    h.rotation.x = -0.22;
+    h.rotation.x = 0.22;
     g.add(h);
   }
 
@@ -2941,10 +2953,14 @@ export function buildCarrier3D(mats: PaintedMaterialBank): Carrier3D {
   }
 
   // Animated medieval carrier villager pushing the handcart
-  const pusher = createVillager3D(mats, 0x3f6e99, 0x6b4b2b);
-  pusher.group.position.set(0, 0, -0.32);
-  pusher.leftArm.rotation.x = -0.82;
-  pusher.rightArm.rotation.x = -0.82;
+  const pusher = createVillager3D(mats, 0x3f6e99, 0x5c4228, {
+    role: "carrier",
+    seed: 707,
+    scale: 1.0,
+  });
+  pusher.group.name = "carrier-pusher";
+  pusher.group.position.set(0, 0, -0.44);
+  animateCarrierPush(pusher, 0, false);
   g.add(pusher.group);
 
   return {
@@ -2955,12 +2971,10 @@ export function buildCarrier3D(mats: PaintedMaterialBank): Carrier3D {
       }
     },
     animate(timeSec: number, moving: boolean) {
+      animateCarrierPush(pusher, timeSec, moving);
       if (moving) {
-        animateWalk(pusher, timeSec * 11);
-        pusher.leftArm.rotation.x = -0.82;
-        pusher.rightArm.rotation.x = -0.82;
-        wL.rotation.x = timeSec * 8;
-        wR.rotation.x = timeSec * 8;
+        wL.rotation.x = timeSec * 7.2;
+        wR.rotation.x = timeSec * 7.2;
       }
     },
   };
