@@ -138,7 +138,8 @@ function beginSearch(tiles: number): number {
 
 /**
  * Cheapest 4-way walk from any start tile to any goal tile. Streets and open land
- * are walkable; other buildings only as a goal. Costs are in classic units
+ * are walkable; other buildings only as a goal. Optional per-tile penalties
+ * add fine-grid cost on entry. The route budget stays in classic units
  * (Feldweg 1, ground 3, stone street ½); equal-cost ties keep discovery order.
  */
 export function findTilePath(
@@ -146,6 +147,7 @@ export function findTilePath(
   starts: readonly GridPos[],
   goals: readonly GridPos[],
   maxCost = 72,
+  penalties?: Uint8Array,
 ): GridPos[] | null {
   const width = state.mapWidth;
   const height = state.mapHeight;
@@ -193,7 +195,7 @@ export function findTilePath(
           else if (goalMark[n] === gen) step = PATH_COST.dirt;
           else continue;
         }
-        const next = d + step;
+        const next = d + step + (penalties?.[n] ?? 0);
         if (next > limit || (seen[n] === gen && next >= dist[n]!)) continue;
         seen[n] = gen;
         dist[n] = next;

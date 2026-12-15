@@ -86,20 +86,44 @@ function objects(r, state) {
   return {props: new Float32Array(props), fixtures};
 }
 
+// Two stone footways beside the wheel tracks. Leave the mouths of side
+// streets open for turning carts and crossings. Reuse the road chunk lifetime.
+function sidewalks(state,r) {
+  const roads = new Set(state.buildings.filter(b=>b.type==="road" && b.buildProgress>=100)
+    .map(b=>b.y*256+b.x));
+  const vertices = [], indices = [];
+  for (const tile of roads) {
+    const x=tile%256, z=Math.floor(tile/256);
+    for (const [dx,dz] of [[0,1],[0,-1],[1,0],[-1,0]]) {
+      if (roads.has(tile+dx+256*dz)) continue;
+      const base = vertices.length/6;
+      for (const offset of [.305,.465]) {
+        for (const end of [-.49,.49]) {
+          const px=x+dx*offset+dz*end, pz=z+dz*offset-dx*end;
+          const shade=offset<.4 ? .8 : 1;
+          vertices.push(px,r.walkingHeight(px,pz)+.015,pz,.52*shade,.39*shade,.255*shade);
+        }
+      }
+      indices.push(base,base+2,base+1,base+1,base+2,base+3);
+    }
+  }
+  return {verts:new Float32Array(vertices),indices:new Uint32Array(indices)};
+}
+
 // A TownBlocks flush replaces the children of each changed 12x12 district.
 // Keep other buffers alive, even when a construction site becomes a house.
 export function stream(viewer) {
   let chunks = new Map(), layout, forest, fixtures;
   const stats = { draws:0, uploads:0, triangles:0 };
-  function update(r, state, frame) {
+  function update(r, state, frame, district) {
     const start = performance.now();
     const before = stats.uploads;
     const t = r.terrainRig;
     const next = new Map();
-    function sync(key, version, parts) {
+    function sync(key, version, build) {
       let chunk = chunks.get(key);
       if (!chunk || chunk.version !== version) {
-        const {verts, indices} = geometry(parts(), t);
+        const {verts, indices} = build();
         if (indices.length) viewer.upload(key, verts, indices);
         else viewer.remove(key);
         chunk = {version, triangles:indices.length/3};
@@ -107,8 +131,8 @@ export function stream(viewer) {
       }
       next.set(key,chunk);
     }
-    sync(0, t, () => [[t.terrainMesh, t.terrainChunks.fullIndices],
-      [t.waterMesh, t.waterMesh.geometry.index.array]]);
+    sync(0, t, () => geometry([[t.terrainMesh, t.terrainChunks.fullIndices],
+      [t.waterMesh, t.waterMesh.geometry.index.array]],t));
     frame[18] = t.terrainMesh.geometry.attributes.position.count;
     frame[19] = frame[18] + t.waterMesh.geometry.attributes.position.count;
     sync(1, r.roadTopologyVersion, () => {
@@ -121,11 +145,12 @@ export function stream(viewer) {
           parts.push([m, g.index.array.subarray(0,g.drawRange.count)]);
         }
       }
-      return parts;
+      return geometry(parts,t);
     });
+    if (district) sync(0xffffffff,r.roadTopologyVersion,()=>sidewalks(state,r));
     for (const {mesh} of r.blocks.entries()) {
       if (mesh.children.length) sync(mesh.id+2, mesh.children[0],
-        () => mesh.children.map(m => [m,m.geometry.index.array]));
+        () => geometry(mesh.children.map(m => [m,m.geometry.index.array]),t));
     }
     for (const key of chunks.keys()) if (!next.has(key)) viewer.remove(key);
     const changed = before !== stats.uploads || chunks.size !== next.size;

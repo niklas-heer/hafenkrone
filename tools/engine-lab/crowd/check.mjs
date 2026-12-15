@@ -86,6 +86,8 @@ export async function verify({town,input}) {
         const a=frame[k], b=frame[k+1];
         assert.ok(Number.isInteger(a*4+.5) && Number.isInteger(b*4+.5));
         assert.ok(roads.has(Math.round(b)*256+Math.round(a)));
+        assert.ok(Math.abs(a-Math.round(a))===.375 || Math.abs(b-Math.round(b))===.375,
+          "walker left the sidewalk or crossing");
         const cell = b*4096 + a*4;
         assert.ok(!occupied.has(cell),"Two walkers share a segment endpoint");
         occupied.add(cell);

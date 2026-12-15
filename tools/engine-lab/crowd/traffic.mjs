@@ -2,7 +2,7 @@ import { clock, slots } from "./day.mjs";
 
 // The viewer draws axis-aligned bodies. Reserve their swept bounds for each
 // half-minute, including the space between samples, even at turns.
-const cartX = .275, cartZ = .4, walker = .07;
+const halfWidth = .275, halfLength = .4, walker = .07;
 const cell = (x,z) => x + 1024*z;
 function walkers(frame) {
   const cells = new Set();
@@ -25,7 +25,9 @@ function blocked(cells, rect) {
 }
 
 export class Traffic {
-  constructor(day,pauses=new Map()) {
+  constructor(day,pauses=new Map(),network) {
+    this.network = network;
+    this.detours = 0;
     this.pauses = pauses;
     this.day = day;
     this.walkers = new Map();
@@ -43,15 +45,25 @@ export class Traffic {
     const underway = c => c.pathIndex > 0 || c.stepProgress > 0;
     this.moving = [];
     this.waiting = 0;
+    this.detours = 0;
     this.yieldToPeople = 0;
     this.yieldToCarts = 0;
     const order = [...carts].sort((a,b) => Number(underway(b))-Number(underway(a)) || a.id-b.id);
     for (const cart of order) {
       if (!cart.path[cart.pathIndex+1]) continue;
       const probe = {...cart}, trip = [], steps = [], failed = new Set();
-      let pedestrian = false;
+      let pedestrian = false, conflict = -1, furthest = -1;
+      const reject = (t,rect) => {
+        if (this.network && t>furthest) {
+          furthest=t;
+          conflict=Math.round((rect.left+rect.right)/2)+this.network.width*Math.round((rect.top+rect.bottom)/2);
+        }
+        return false;
+      };
       const clear = (step,index) => {
         const {x,z,nx,nz} = step, dx = (nx-x)/2, dz = (nz-z)/2;
+        const cartX = step.horizontal ? halfLength : halfWidth;
+        const cartZ = step.horizontal ? halfWidth : halfLength;
         for (let h=0; h<2; h++) {
           const slot = (first+index+h)%slots;
           let cells = this.walkers.get(slot);
@@ -65,10 +77,10 @@ export class Traffic {
           };
           if (blocked(cells,rect)) {
             pedestrian = true;
-            return false;
+            return reject(index+h,rect);
           }
           if (reserved[index+h]?.some(r => rect.left<=r.right && rect.right>=r.left &&
-              rect.top<=r.bottom && rect.bottom>=r.top)) return false;
+              rect.top<=r.bottom && rect.bottom>=r.top)) return reject(index+h,rect);
           trip[index+h]=rect;
         }
         return true;
@@ -77,7 +89,8 @@ export class Traffic {
         if (!steps[i]) {
           const {x,y:z} = probe;
           const arrived = advance(probe);
-          steps.push({id:cart.id,x,z,nx:probe.x,nz:probe.y,arrived});
+          const horizontal = Math.abs(probe.x-x)>Math.abs(probe.y-z);
+          steps.push({id:cart.id,x,z,nx:probe.x,nz:probe.y,arrived,horizontal});
         }
         return steps[i];
       };
@@ -124,9 +137,24 @@ export class Traffic {
         failed.add(i*16+delay);
         return false;
       };
+      const reroute = () => {
+        if (!this.network || underway(cart) || (tick+cart.id)%4!==0) return false;
+        const path = this.network.detour(cart,conflict);
+        if (!path) return false;
+        // Test the whole alternate leg before committing any change. Never
+        // edit the shared path cached by the game's logistics system.
+        const change = {path,x:path[0].x,y:path[0].y};
+        Object.assign(probe,cart,change);
+        steps.length=trip.length=0;
+        failed.clear();
+        if (!search(0,0)) return false;
+        Object.assign(cart,change);
+        this.detours++;
+        return true;
+      };
       if (!resume()) {
         pauses.length=0;
-        if (!search(0,0)) {
+        if (!search(0,0) && !reroute()) {
           if (pedestrian) this.yieldToPeople++;
           else this.yieldToCarts++;
           // A plan change can invalidate a trip already in progress.

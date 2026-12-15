@@ -55,6 +55,28 @@ fn project(pos:vec3f, color:vec3f) -> Output {
             return project(center + vec3f(unit.x*width+wind, height+.37, unit.z*width),
                            green * shade[i/6u]);
         }
+    } else if item.w >= 6 {
+        // A timber wagon, two axles and the straps over its canvas cover.
+        // Keep the whole assembly inside its .55 by .8 traffic reservation.
+        let shade = array<f32,6>(.68,.94,.76,1.,1.,.55);
+        let side = select(-1.,1.,second);
+        var offset = vec3f(0.);
+        if item.w < 8 {
+            size = select(vec3f(.42,.21,.8),vec3f(.38,.17,.68),second);
+            offset.y = select(.105,.315,second);
+            paint = select(vec3f(.29,.11,.035),vec3f(.9,.67,.34),second);
+        } else if fract(item.w) == .5 {
+            size = vec3f(.39,.18,.04);
+            offset = vec3f(0.,.315,.22*side);
+            paint = vec3f(.36,.17,.065);
+        } else {
+            size = vec3f(.065,.25,.25);
+            offset = vec3f(.241*side,0.,select(-.23,.23,fract(item.w)>.0));
+            paint = vec3f(.078,.04,.018);
+        }
+        let v = offset + (unit + vec3f(0,.5,0))*size;
+        let horizontal = floor(item.w)==6 || floor(item.w)==8;
+        return project(center + select(v,vec3f(v.z,v.y,-v.x),horizontal),paint*shade[(i%36u)/6u]);
     } else if item.w >= 5 {
         // Keep the same coat as a resident crosses intersections and turns.
         let id = u32(fract(item.w) * 256.);

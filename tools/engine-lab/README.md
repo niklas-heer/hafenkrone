@@ -37,7 +37,7 @@ mise run engine-lab -- district
 mise run lab
 ```
 
-Open [the district](http://127.0.0.1:5187/?scenario=district&engine=wgpu&panel=0) and press **1×**. Expand **Wege im Viertel**, enter a person number and tap **Anzeigen** to center the camera. The panel lists the home, workplace, market and arrival times. It also shows how much food households have left and how many carts are waiting.
+Open [the district](http://127.0.0.1:5187/?scenario=district&engine=wgpu&panel=0) and press **1×**. Expand **Wege im Viertel**, enter a person number and tap **Anzeigen** to center the camera. The panel lists the home, workplace, market and arrival times. The panel also shows food at home, waiting carts and today’s detours. Tap **Karren finden** to jump to a moving cart. Tap again to see another.
 
 To see freight first, run `__hk.step(200)` in the console on a fresh district. Advance another 190 ticks for the shopping rush. Each step command pauses the island. Press **1×** to resume. The district uses individual shoppers only with `engine=wgpu`. Other scenarios and the production game keep the ordinary economy.
 
@@ -51,7 +51,11 @@ A basket counts toward household meals only after it arrives home. Every 32 tick
 
 ### How traffic works
 
-Walkers reserve lanes before leaving a building. The [cart dispatcher](crowd/traffic.mjs) projects each trip using the engine's actual speeds. It reserves enough room for the whole cart through turns and crossings. A cart can stop for up to six ticks along a route. If it cannot find a gap, it waits at the depot with its cargo. Walkers have priority, so a busy street can delay freight for hours in game time.
+Pedestrians use the stone paths on the edges of a street. Carts travel down the middle. They can pass walkers in either direction along a straight road. At crossings, walkers have priority. Opposing carts take turns in the same lane.
+
+When several depots can serve a building, the [dispatcher](../../src/engine/simulation.ts) checks which ones have a free cart and compares travel times. The estimate accounts for paved streets, dirt roads and open ground. The [traffic planner](crowd/traffic.mjs) checks the space the cart needs through turns and crossings. A cart can reserve up to six short stops on a trip.
+
+A blocked cart waits with its cargo. Every four ticks it can try a [detour](crowd/freight.mjs) around the conflict, including another entrance to the same building. The new route uses completed streets and must fit around all other traffic before the cart leaves. Carts already on the road keep their route.
 
 Street edits, closures and population changes can move a person's shift or invalidate a cart reservation. If a cart loses its space mid-trip, it waits off the street until it can resume. A worker replans while the clock waits. Explicit console steps run the same Wasm planner synchronously. A lab snapshot preserves checkout receipts, scheduled returns, meals and cart pauses. A new plan leaves completed sales intact. At midnight the town clears receipts and keeps unused meals.
 
@@ -86,3 +90,20 @@ The dispatcher completed 999 cart trips, counting each direction separately. The
 In Chrome, the 95th percentile frame interval was 16.7 ms and the main loop averaged 4.59 ms of CPU time. The 180-frame sample captured the afternoon shopping rush after planning finished. At the end of the sample, all 105 carts were waiting. Use the midday scene for busy freight traffic.
 
 The current graphics comparison cannot justify replacing Three.js. Repeat it with comparable artwork and shadows, longer camera paths and a physical iPad before deciding.
+
+## Cart lanes on 16 December 2026
+
+Choosing a depot by travel time made the biggest difference to deliveries. Each row adds one change to the previous run. All four runs used the same district, seed 1492 and 1,440 game minutes. The first run used the traffic rules from `675c85f`.
+
+| Traffic rules | Completed deliveries | Cart-minutes waiting | Longest queue | Minutes with all carts stopped |
+| --- | ---: | ---: | ---: | ---: |
+| Shared streets | 464 | 47,012 | 107 | 85 |
+| Separate lanes | 697 | 32,804 | 91 | 11 |
+| Lanes and detours | 725 | 28,101 | 86 | 0 |
+| Lanes, detours and depot choice | 1,117 | 13,476 | 56 | 1 |
+
+Each waiting cart adds one minute to the total per tick. A standstill counts only when at least one cart is waiting and none move. The final run took 189 detours. The independent collision check found no overlaps across 20,498 cart movements and 2,240 pauses on the street.
+
+On the starting plan, pedestrians waited about six extra game seconds per person across three daily trips. Native Rust and Wasm agreed on all 814,068 steps. In the live economy all 10,014 shoppers made it home with 284 loaves and 9,730 fish between them. The food balance matched on every tick.
+
+Run `mise run engine-lab -- district` to repeat the final case. In the 180-frame Chrome sample the 95th percentile frame interval was 16.7 ms. The main loop averaged 3.81 ms of CPU time. We have yet to test the lanes on an iPad.

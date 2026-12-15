@@ -56,19 +56,14 @@ fn places(input: &str, count: usize) -> Result<[Vec<Place>; 3], String> {
     Ok(groups)
 }
 
-// Each tile contains a 4x4 grid. The four central cells form a one-way
-// ring. Opposite directions use different lanes, even on a single road.
-const CORNERS: [u16; 4] = [9, 10, 6, 5];
+// Walk the perimeter of each 4x4 road tile. The two middle rows and
+// columns form the cart lane. Walkers only traverse it at the ends of
+// the block, where turns and door access require a crossing.
+const CORNERS: [u16; 4] = [12, 15, 3, 0];
 const DELTA: [i16; 4] = [1, -4, -1, 4];
 
-fn entry(d: Door) -> u16 {
-    (16 * d.tile + CORNERS[d.heading])
-        .checked_add_signed(-DELTA[d.heading])
-        .unwrap()
-}
-
 fn path(roads: &Roads, from: Door, to: Door) -> Vec<u16> {
-    let mut steps = vec![entry(from)];
+    let mut steps = Vec::new();
     let mut tile = from.tile;
     let mut corner = from.heading;
     loop {
@@ -87,21 +82,20 @@ fn path(roads: &Roads, from: Door, to: Door) -> Vec<u16> {
             }
         };
         while corner != (heading + 1) % 4 {
+            let start = tile * 16 + CORNERS[corner];
+            for i in 1..=3 {
+                steps.push(start.checked_add_signed(i * DELTA[corner]).unwrap());
+            }
             corner = (corner + 1) % 4;
-            steps.push(tile * 16 + CORNERS[corner]);
         }
-        steps.push(
-            (tile * 16 + CORNERS[corner])
-                .checked_add_signed(DELTA[heading])
-                .unwrap(),
-        );
         if tile == to.tile {
+            // Adjacent doors can meet at a single corner. Step along the
+            // destination frontage so even this walk has a nonzero duration.
+            if steps.len() == 1 {
+                steps.push(steps[0].checked_add_signed(DELTA[corner]).unwrap());
+            }
             break;
         }
-        steps.push(entry(Door {
-            tile: next,
-            heading,
-        }));
         corner = heading;
         tile = next;
     }

@@ -25,10 +25,13 @@ function verifyMotion(e) {
   const start = clock(e.state.tick-1);
   for (let i=0; i<moving.length; i++) {
     const {x,z,nx,nz} = moving[i], dx=nx-x, dz=nz-z;
+    const width = moving[i].horizontal ? .4 : .275;
+    const depth = moving[i].horizontal ? .275 : .4;
     for (let j=0; j<i; j++) {
       const b = moving[j];
       if (Math.abs(b.x-x)>4 || Math.abs(b.z-z)>4) continue;
-      assert.ok(!overlaps(x-b.x,z-b.z,dx-(b.nx-b.x),dz-(b.nz-b.z),.55,.8),"cart collision");
+      assert.ok(!overlaps(x-b.x,z-b.z,dx-(b.nx-b.x),dz-(b.nz-b.z),
+        width+(b.horizontal ? .4 : .275),depth+(b.horizontal ? .275 : .4)),"cart collision");
     }
     for (let h=0; h<2; h++) {
       const frame = e.day.frames[start+h];
@@ -36,7 +39,7 @@ function verifyMotion(e) {
         const a=frame[j+1], b=frame[j+2];
         if (Math.abs(a-x)>4 || Math.abs(b-z)>4) continue;
         assert.ok(!overlaps(x+h*dx/2-a,z+h*dz/2-b,dx/2-(frame[j+3]-a),
-          dz/2-(frame[j+4]-b),.345,.47),"cart hit walker");
+          dz/2-(frame[j+4]-b),width+.07,depth+.07),"cart hit walker");
       }
     }
   }
@@ -47,6 +50,7 @@ export function verifyEconomy(s,day,District) {
   e.plan(day);
   let key = planKey(s);
   const initial = s.goods.fish+s.goods.bread;
+  let queuedMinutes=0, stalled=0, detours=0, rushSteps=0;
   let pauses=0, peakQueue=0, offStreet=0;
   let demand=0, cartSteps=0, legs=0, pedestrianWaits=0, cartWaits=0, peakCarts=0, last;
   for (let i=0; i<1440; i++) {
@@ -70,6 +74,10 @@ export function verifyEconomy(s,day,District) {
     }
     const stopped=moving.filter(c=>c.stationary).length;
     pauses+=stopped;
+    queuedMinutes+=e.traffic.waiting;
+    if (e.traffic.waiting && moving.length===stopped) stalled++;
+    if (s.tick>=360 && s.tick<480) rushSteps+=moving.length-stopped;
+    detours+=e.traffic.detours;
     peakQueue=Math.max(peakQueue,e.traffic.waiting);
     cartSteps+=moving.length-stopped;
     legs+=moving.filter(c=>c.arrived).length;
@@ -91,7 +99,7 @@ export function verifyEconomy(s,day,District) {
   assert.ok(cartWaits>0 && pedestrianWaits>0 && legs>0);
   assert.ok(last.breadBought>60 && last.fishBought>0 && last.delivered===last.purchases);
   assert.ok(s.stats.breadProduced>0 && s.stats.deliveriesCompleted>0);
-  assert.ok(pauses>0);
-  return {demand,cartSteps,legs,peakCarts,peakQueue,pauses,offStreet,pedestrianWaits,cartWaits,
+  assert.ok(pauses>0 && detours>0 && rushSteps>0);
+  return {queuedMinutes,stalled,detours,rushSteps,demand,cartSteps,legs,peakCarts,peakQueue,pauses,offStreet,pedestrianWaits,cartWaits,
     breadProduced:s.stats.breadProduced,deliveries:s.stats.deliveriesCompleted,last};
 }

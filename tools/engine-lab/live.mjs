@@ -80,7 +80,7 @@ export async function install(host) {
       viewer.resize(canvas.width, canvas.height);
     }
     const state = host.state();
-    const items = update(r, state, frame).slice();
+    const items = update(r, state, frame, __hk.scenario()==="district").slice();
     const active = district.draw(r, state, islandTicks, items, stats);
     if (!active && commute) stats.moving = commute(r, state, frame[16], items);
     if (!active) for (const p of r.pedestrians) {

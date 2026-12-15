@@ -21,18 +21,16 @@ export async function playDistrict(browser,url) {
   const first = await person();
   assert.equal(await page.evaluate(() => engineLab.district.size),10000);
   await page.locator("#district summary").tap();
-  await page.locator("#district button").tap();
+  await page.locator("#district button").first().tap();
   await frames(page);
   await page.evaluate(() => __hk.step(200));
   await ready();
   await population();
-  const freight = await page.evaluate(() => {
-    const carts = districtLab.carts().filter(c => !c.arrived && !c.stationary);
-    const nearby = a => carts.filter(b => Math.hypot(a.x-b.x,a.z-b.z)<5).length;
-    const center = carts.sort((a,b) => nearby(b)-nearby(a))[0];
-    __hk.camera({targetX:center.x,targetZ:center.z,distance:13});
-    return __hk.export();
-  });
+  await page.locator("#find-cart").tap();
+  const freight = await page.evaluate(() => __hk.export());
+  const {camera,district} = JSON.parse(freight).lab;
+  assert.ok(district.detours>0);
+  assert.ok(await page.evaluate(cam=>districtLab.carts().some(c=>c.nx===cam.targetX && c.nz===cam.targetZ),camera));
   assert.ok(JSON.parse(freight).lab.district.pauses.length>0);
   await frames(page);
   await page.screenshot({path:out+"district-freight.png"});
@@ -63,10 +61,10 @@ export async function playDistrict(browser,url) {
     return {samples,stats:engineLab.district,ticks:__hk.state().tick-start};
   });
   assert.ok(ticks>0 && stats.walking>0 && stats.shopping>0 && stats.delivered>0);
-  assert.ok(stats.pantry>0 && stats.carts+stats.waiting>0);
+  assert.ok(stats.pantry>0 && stats.carts>0 && stats.detours>district.detours);
   assert.ok(await page.evaluate(() => __hk.state().stats.breadProduced>0 &&
     __hk.flow("fish").used>0 && __hk.flow("bread").used>0));
-  await page.evaluate(() => __hk.camera({yaw:Math.PI/4,distance:15}));
+  await page.locator("#find-cart").tap();
   await frames(page);
   await page.screenshot({path:out+"district.png"});
 

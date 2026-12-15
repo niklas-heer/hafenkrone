@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { buildDistrict } from "../../../src/dev/city.ts";
+import { stepSimulation } from "../../../src/engine/simulation.ts";
 import { clock, slots, makeDay } from "./day.mjs";
 import { DistrictEconomy } from "./economy.mjs";
+import { FreightNetwork } from "./freight.mjs";
 import { Traffic } from "./traffic.mjs";
 
 const cart = (id,path) => ({id,path,pathIndex:0,stepProgress:0,...path[0]});
@@ -10,6 +13,25 @@ const drive = c => {
   return c.pathIndex===c.path.length-1;
 };
 const empty = () => ({frames:Array.from({length:slots},()=>[])});
+
+test("district dispatch prefers the faster market while ordinary towns keep their order", () => {
+  const town = buildDistrict();
+  // Isolate the mill between two markets on the same street.
+  for (const b of town.buildings) {
+    if (b.type==="road" || b.type==="house") continue;
+    b.paused = !(b.y===62 && ((b.type==="windmill" && b.x===88) ||
+      (b.type==="market" && (b.x===82 || b.x===92))));
+  }
+  const district = structuredClone(town);
+  stepSimulation(town);
+  stepSimulation(district,{staffing:()=>1,shop(){},supplied:()=>true,useMeals:()=>0,routeCarts:()=>new Set()});
+  for (const [state,x] of [[town,82],[district,92]]) {
+    assert.equal(state.carts.length,1);
+    const [c] = state.carts;
+    assert.equal(c.good,"grain");
+    assert.equal(state.buildings.find(b=>b.id===c.homeBuildingId).x,x);
+  }
+});
 
 test("opposing carts and crossing traffic wait at the depot without losing cargo", () => {
   const horizontal = [{x:2,y:3},{x:3,y:3},{x:4,y:3}];
@@ -27,6 +49,52 @@ test("opposing carts and crossing traffic wait at the depot without losing cargo
   }
   assert.equal(west.amount,2);
   assert.ok(carts.every(c=>c.pathIndex===2));
+});
+
+test("carts pass pedestrians on both sidewalks without waiting, on either axis", () => {
+  for (const transpose of [false,true]) {
+    const day = empty();
+    const point = (x,y) => transpose ? [y,x] : [x,y];
+    const c = cart(1,[{x:3,y:3},transpose ? {x:3,y:4} : {x:4,y:3}]);
+    for (const side of [-.375,.375]) {
+      day.frames[clock(0)].push(1,...point(3.125,3+side),...point(3.375,3+side));
+    }
+    const traffic = new Traffic(day);
+    assert.ok(traffic.route(1,[c],drive).has(1));
+    assert.equal(traffic.moving[0].horizontal,!transpose);
+    assert.equal(traffic.waiting,0);
+  }
+});
+
+test("a blocked crossing sends freight around the block without rewriting the cached path", () => {
+  const town = {mapWidth:10,mapHeight:6,
+    tiles:Array.from({length:60},()=>({terrain:"grass",buildingId:null})),
+    buildings:[{id:1,type:"house",x:0,y:1},{id:2,type:"house",x:7,y:1}]};
+  const day = empty();
+  for (let t=0; t<24; t++) day.frames[clock(0)+t]=[0,4.125,1.875,4.125,2.125];
+  const direct = Array.from({length:5},(_,i)=>({x:i+2,y:2}));
+  const c = {...cart(3,direct),state:"to_target",homeBuildingId:1,targetBuildingId:2,amount:2};
+  for (const y of [2,3]) {
+    for (let x=2; x<=6; x++) {
+      const id=town.buildings.length+1;
+      town.buildings.push({id,type:"road",buildProgress:100,x,y});
+      town.tiles[y*10+x].buildingId=id;
+    }
+    const t = new Traffic(day,new Map(),new FreightNetwork(town));
+    const allowed = t.route(1,[c],drive);
+    // Without a bypass, the cart stays put with the full load.
+    assert.equal(allowed.has(c.id),y===3);
+    assert.equal(t.detours,y===3 ? 1 : 0);
+    assert.equal(c.amount,2);
+  }
+  assert.equal(direct.length,5);
+  assert.deepEqual(c.path[0],direct[0]);
+  assert.deepEqual(c.path.at(-1),direct.at(-1));
+  assert.ok(c.path.some(p=>p.y===3));
+  assert.ok(c.path.every(p=>p.x!==4 || p.y!==2));
+  for (let i=1;i<c.path.length;i++) {
+    assert.equal(Math.abs(c.path[i].x-c.path[i-1].x)+Math.abs(c.path[i].y-c.path[i-1].y),1);
+  }
 });
 
 test("a cart pauses for a crossing walker and resumes identically after reload", () => {

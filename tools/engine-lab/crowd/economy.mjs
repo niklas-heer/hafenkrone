@@ -1,6 +1,7 @@
 import { recordFlow } from "../../../src/engine/flows.ts";
 import { buildingById } from "../../../src/engine/pathfinding.ts";
 import { clock, inspect, rate, slots, totals } from "./day.mjs";
+import { FreightNetwork } from "./freight.mjs";
 import { Traffic } from "./traffic.mjs";
 
 const key = (home,resident) => home*32+resident;
@@ -13,6 +14,7 @@ export class DistrictEconomy {
     this.pauses = new Map();
     this.resetDay();
     if (saved?.tick !== state.tick) return;
+    if (Number.isSafeInteger(saved.detours) && saved.detours>=0) this.detours=saved.detours;
     if (Array.isArray(saved.pauses)) for (const row of saved.pauses) {
       if (!Array.isArray(row)) continue;
       const [id,waits] = row;
@@ -35,7 +37,7 @@ export class DistrictEconomy {
   }
 
   save() {
-    return {tick:this.state.tick, pauses:[...(this.traffic?.pauses ?? this.pauses)], pantry:[...this.pantry],
+    return {tick:this.state.tick, detours:this.detours, pauses:[...(this.traffic?.pauses ?? this.pauses)], pantry:[...this.pantry],
       sales:Array.from(this.sales, ([person,{item,due}]) => [person,item,due])};
   }
 
@@ -44,11 +46,12 @@ export class DistrictEconomy {
     this.returns = new Map();
     this.sold = [0,0,0];
     this.delivered = 0;
+    this.detours = 0;
   }
 
   plan(day) {
     this.day = day;
-    this.traffic = new Traffic(day,this.traffic?.pauses ?? this.pauses);
+    this.traffic = new Traffic(day,this.traffic?.pauses ?? this.pauses,new FreightNetwork(this.state));
     this.crews = new Map();
     for (let i=0; i<day.routines.length; i+=10) {
       const job = day.routines[i+1];
@@ -87,6 +90,7 @@ export class DistrictEconomy {
   shop(state) {
     const now = clock(state.tick);
     if (!now) this.resetDay();
+    this.detours+=this.traffic.detours;
     // Process both half-minutes in order. The planner leaves midnight clear.
     for (let slot=now-rate+1; slot<=now; slot++) {
       if (slot<0) continue;
@@ -146,6 +150,6 @@ export class DistrictEconomy {
     const {moving,waiting} = this.traffic;
     return {...totals(this.day,slot), purchases:breadBought+fishBought, breadBought, fishBought,
       soldOut, delivered:this.delivered, bread, fish, pantry:[...this.pantry.values()].reduce((a,b)=>a+b,0),
-      carts:moving.filter(c=>!c.stationary).length, waiting};
+      carts:moving.filter(c=>!c.stationary).length, waiting, detours:this.detours};
   }
 }

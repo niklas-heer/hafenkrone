@@ -587,7 +587,7 @@ export function stepSimulation(state: GameState, services?: TownServices): void 
 
   updateConstruction(state);
   updateProduction(state, services);
-  dispatchCarriers(state, !services);
+  dispatchCarriers(state, !!services);
   updateCarts(state, services);
   services?.shop(state);
   updateHousesAndConsumption(state, services);
@@ -782,7 +782,26 @@ function isActive(b: Building): boolean {
   return b.buildProgress >= 100 && !b.onFire && !b.paused;
 }
 
-function dispatchCarriers(state: GameState, deliverToHouses: boolean): void {
+function cartStep(state: GameState, next: GridPos): number {
+  const id = getTile(state, next.x, next.y)?.buildingId;
+  const road = id == null ? undefined : buildingById(state, id);
+  if (road?.type !== "road") return CART_STEP_OFF_ROAD;
+  return road.roadKind === "stone" ? CART_STEP_PAVED : CART_STEP_ON_ROAD;
+}
+
+// The same route cache supplies both ends of a comparison. Street edits
+// invalidate the cached paths, so the estimate follows the new surface.
+const travelTimes = new WeakMap<GridPos[], number>();
+function travelTime(state: GameState, path: GridPos[]): number {
+  const known = travelTimes.get(path);
+  if (known !== undefined) return known;
+  let time = 0;
+  for (let i = 1; i < path.length; i++) time += 1 / cartStep(state, path[i]!);
+  travelTimes.set(path, time);
+  return time;
+}
+
+function dispatchCarriers(state: GameState, individualTrips: boolean): void {
   const hubs = state.buildings.filter(
     (b) => (b.type === "kontor" || b.type === "market") && isActive(b),
   );
@@ -865,12 +884,27 @@ function dispatchCarriers(state: GameState, deliverToHouses: boolean): void {
   // A hub sends at most one cart per tick, after its own count has been read.
   const cartsFrom = new Map<number, number>();
   for (const c of state.carts) cartsFrom.set(c.homeBuildingId, (cartsFrom.get(c.homeBuildingId) ?? 0) + 1);
-  for (const hub of hubs) {
+  const available = hubs.filter(hub => {
     const maxCarts = (BUILDING_DEFS[hub.type].maxCarts ?? 3) + (hub.type === "kontor" && state.story?.honors.study !== undefined ? 2 : 0) + (hub.type === "kontor" && library ? DISCOVERY_EFFECTS.libraryKontorCarts : 0);
-    if ((cartsFrom.get(hub.id) ?? 0) >= maxCarts) continue;
-
+    return (cartsFrom.get(hub.id) ?? 0) < maxCarts;
+  });
+  for (const [index, hub] of available.entries()) {
     const radius = BUILDING_DEFS[hub.type].serviceRadius ?? 16;
-    const fromHub = (target: Building): GridPos[] | null => cachedPath(state, cache, hub, target);
+    const fromHub = (target: Building): GridPos[] | null => {
+      const path = cachedPath(state, cache, hub, target);
+      if (!path || !individualTrips) return path;
+      const time = travelTime(state, path);
+      // Freight districts share inventory. Let a closer depot with a free
+      // cart serve this stop. Compare reachable paths, including both doors.
+      for (let i = index + 1; i < available.length; i++) {
+        const other = available[i]!;
+        const reach = (BUILDING_DEFS[other.type].serviceRadius ?? 16) + (target.buildProgress < 100 ? 3 : 0);
+        if (!inReach(other, target, reach)) continue;
+        const alt = cachedPath(state, cache, other, target);
+        if (alt && travelTime(state, alt) < time) return null;
+      }
+      return path;
+    };
 
     // 2. Send planks to active Baustellen, nearest first
     const sites = unfinished
@@ -927,7 +961,7 @@ function dispatchCarriers(state: GameState, deliverToHouses: boolean): void {
 
     // 5. Shoppers carry their own baskets in towns with individual trips.
     if (
-      deliverToHouses && state.tick % 24 === 0 &&
+      !individualTrips && state.tick % 24 === 0 &&
       (state.goods.fish > 0 ||
         state.goods.cloth > 0 ||
         state.goods.bread > 0 ||
@@ -986,15 +1020,7 @@ function updateCarts(state: GameState, services?: TownServices): void {
   // Only a real arrival below transfers cargo or reverses a route.
   function advance(cart: Cart): boolean {
     const nextPos = cart.path[cart.pathIndex + 1]!;
-    const nextTile = getTile(state, nextPos.x, nextPos.y);
-    const nextBuilding =
-      nextTile?.buildingId !== null && nextTile?.buildingId !== undefined
-        ? buildingById(state, nextTile.buildingId)
-        : undefined;
-    const onRoad = nextBuilding?.type === "road";
-
-    const speed = !onRoad ? CART_STEP_OFF_ROAD : nextBuilding.roadKind === "stone" ? CART_STEP_PAVED : CART_STEP_ON_ROAD;
-    cart.stepProgress += speed * cartSpeed;
+    cart.stepProgress += cartStep(state, nextPos) * cartSpeed;
 
     while (cart.stepProgress >= 1 && cart.pathIndex < cart.path.length - 1) {
       cart.stepProgress -= 1;

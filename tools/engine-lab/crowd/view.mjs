@@ -22,19 +22,31 @@ export async function districtView(host) {
     <output style="white-space:pre-line;display:block;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid #386063"></output>
     <label>${copy.person} <input min="1" value="1" type="number" style="width:74px;min-height:44px;font:inherit;border:1px solid #649490;border-radius:7px;background:#082e35;color:white;text-align:center"></label>
     <button style="min-height:44px;padding:8px 12px;cursor:pointer;border:none;background:#ffdf9a;color:#142f34;font-weight:bold;border-radius:7px">${copy.focus}</button>
+    <button id="find-cart" style="display:block;width:100%;margin-top:8px;min-height:44px;background:#1a5557;color:#ffdf9a;border:1px solid #649490;border-radius:7px;cursor:pointer;font-weight:bold">${copy.findCart}</button>
     <p style="white-space:pre-line;color:#cee7db"></p>`;
   document.body.append(box);
   const input = box.querySelector("input"), info = box.querySelector("p"), output = box.querySelector("output");
+  const findCart = box.querySelector("#find-cart");
+  let cartId = 0;
+  findCart.onclick = () => {
+    const carts = economy.traffic.moving.filter(c=>!c.arrived && !c.stationary);
+    const cart = carts.find(c=>c.id>cartId) ?? carts[0];
+    if (!cart) return;
+    cartId = cart.id;
+    __hk.camera({targetX:cart.nx,targetZ:cart.nz,distance:12,yaw:.38,pitchOffset:.73});
+  };
   let day, slot, buildings, worker, economy, signature, latest, error, plans=0;
   const selected = () => day && economy.inspect(input.valueAsNumber-1,slot);
   function show() {
     output.textContent = error ? copy.unavailable : copy.planning;
     info.textContent = "";
+    findCart.disabled = !day || !economy.traffic.moving.some(c=>!c.arrived && !c.stationary);
+    findCart.style.opacity = findCart.disabled ? ".55" : "1";
     if (!day || !latest) return;
     const s = latest;
     output.textContent = copy.count(s.atHome,s.working,s.walking,s.shopping) + "\n" +
       copy.shopping(s.purchases,s.delivered,s.unserved)+"\n"+
-      copy.pantry(s.pantry,s.soldOut)+"\n"+copy.carts(s.carts,s.waiting);
+      copy.pantry(s.pantry,s.soldOut)+"\n"+copy.carts(s.carts,s.waiting)+"\n"+copy.detours(s.detours);
     const p = selected();
     if (!p) return;
     const place = id => DE.buildings[buildings.get(id).type].short + " #" + id;
@@ -65,6 +77,7 @@ export async function districtView(host) {
 
   function reset(s,saved) {
     worker?.terminate();
+    cartId = 0;
     worker = day = latest = error = signature = slot = null;
     economy = s ? new DistrictEconomy(s,saved) : null;
     box.hidden = !s;
@@ -155,7 +168,10 @@ export async function districtView(host) {
     for (const c of economy.traffic.moving) {
       if (c.arrived && fraction===1) continue;
       const x = c.x+(c.nx-c.x)*fraction, z = c.z+(c.nz-c.z)*fraction;
-      items.push(x,r.walkingHeight(x,z),z,1);
+      const y = r.walkingHeight(x,z);
+      // The cart body, two pairs of wheels and canvas straps share one draw.
+      const body = c.horizontal ? 6 : 7;
+      items.push(x,y,z,body,x,y,z,body+2,x,y,z,body+2.25,x,y,z,body+2.5);
     }
     return true;
   }
