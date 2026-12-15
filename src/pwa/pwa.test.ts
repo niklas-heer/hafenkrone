@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerServiceWorker } from "./register.ts";
 import {
   CACHE_PREFIX,
+  PRECACHE_CONCURRENCY,
   normalizePrecachePaths,
   renderServiceWorker,
   shouldPrecacheAsset,
@@ -135,6 +137,39 @@ function createSwHarness(
       return { responded, responsePromise };
     },
   };
+}
+
+const ORIGIN = "https://hafenkrone.example/";
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+const urlOf = (input: RequestInfo | URL) =>
+  typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+
+/** A worker for one release whose network serves exactly `files` (precache path -> body). */
+function release(version: string, files: Record<string, string>, caches: FakeCacheStorage) {
+  return createSwHarness(
+    renderServiceWorker({
+      version,
+      precachePaths: Object.keys(files),
+      contentHashes: Object.fromEntries(Object.entries(files).map(([path, body]) => [path, sha256(body)])),
+    }),
+    {
+      caches,
+      fetchImpl: async (input) => {
+        const body = files["./" + urlOf(input).slice(ORIGIN.length)];
+        return body === undefined ? new Response("", { status: 404 }) : new Response(body);
+      },
+    },
+  );
+}
+
+const fetched = (sw: SwHarness) =>
+  sw.fetchMock.mock.calls.map(([input]) => "./" + urlOf(input as RequestInfo).slice(ORIGIN.length)).sort();
+
+async function cachedBodies(caches: FakeCacheStorage, version: string): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const [url, response] of caches.stores.get(CACHE_PREFIX + version)!.entries)
+    out["./" + url.slice(ORIGIN.length)] = await response.clone().text();
+  return out;
 }
 
 describe("PWA precache filtering and Service Worker behavior", () => {
@@ -312,6 +347,13 @@ describe("PWA precache filtering and Service Worker behavior", () => {
     expect(await v2Shell.text()).toBe("v2:https://hafenkrone.example/");
   });
 
+  it("rejects HTML served in place of a missing asset", async () => {
+    const sw = createSwHarness(renderServiceWorker({version:"wrong",precachePaths:["./assets/game.js"]}), {
+      fetchImpl: async () => new Response("<html>", {headers:{"Content-Type":"text/html; charset=utf-8"}})
+    });
+    await expect(sw.dispatchLifecycle("install")).rejects.toThrow(/Missing offline asset/);
+  });
+
   it("cleans up partial cache if precache fails during install", async () => {
     const sharedCaches = new FakeCacheStorage();
     const sw = createSwHarness(
@@ -333,6 +375,108 @@ describe("PWA precache filtering and Service Worker behavior", () => {
 
     await expect(sw.dispatchLifecycle("install")).rejects.toThrow(/Precache fetch failed/);
     expect(sharedCaches.stores.has(`${CACHE_PREFIX}broken01`)).toBe(false);
+  });
+
+  it("bounds install concurrency while still precaching every file", async () => {
+    const paths = ["./", ...Array.from({ length: 30 }, (_, i) => `./sprites/s${i}.webp`)];
+    let active = 0;
+    let peak = 0;
+    const sw = createSwHarness(renderServiceWorker({ version: "many", precachePaths: paths }), {
+      fetchImpl: async () => {
+        peak = Math.max(peak, ++active);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        active--;
+        return new Response("ok");
+      },
+    });
+    await sw.dispatchLifecycle("install");
+    expect(peak).toBe(PRECACHE_CONCURRENCY);
+    expect(sw.caches.stores.get(`${CACHE_PREFIX}many`)!.entries.size).toBe(paths.length);
+  });
+
+  it("stops queued downloads after a failure and settles before cleaning up", async () => {
+    const paths = Array.from({ length: 30 }, (_, i) => `./sprites/s${i}.webp`);
+    const sw = createSwHarness(renderServiceWorker({ version: "halt", precachePaths: paths }), {
+      fetchImpl: async (input) => {
+        if (urlOf(input).endsWith("/s0.webp")) return new Response("", { status: 500 });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return new Response("ok");
+      },
+    });
+    await expect(sw.dispatchLifecycle("install")).rejects.toThrow(/Precache fetch failed/);
+    expect(sw.fetchMock.mock.calls.length).toBe(PRECACHE_CONCURRENCY);
+    expect(sw.caches.stores.size).toBe(0);
+  });
+
+  it("reuses identical files on upgrade, refetches changed ones and the shell, and works offline", async () => {
+    const caches = new FakeCacheStorage();
+    const v1 = release(
+      "one",
+      { "./": "shell", "./voice/a.mp3": "same", "./sprites/b.webp": "old", "./gone.webp": "gone" },
+      caches,
+    );
+    await v1.dispatchLifecycle("install");
+    await v1.dispatchLifecycle("activate");
+
+    const files = { "./": "shell", "./voice/a.mp3": "same", "./sprites/b.webp": "new", "./c.webp": "added" };
+    const v2 = release("two", files, caches);
+    await v2.dispatchLifecycle("install");
+    // The shell always comes from the network: its cached headers carry the CSP.
+    expect(fetched(v2)).toEqual(["./", "./c.webp", "./sprites/b.webp"]);
+    expect((await cachedBodies(caches, "one"))["./sprites/b.webp"]).toBe("old");
+
+    await v2.dispatchLifecycle("activate");
+    expect([...caches.stores.keys()]).toEqual([`${CACHE_PREFIX}two`]);
+    expect(await cachedBodies(caches, "two")).toEqual(files);
+
+    v2.fetchMock.mockRejectedValue(new Error("offline"));
+    const voice = v2.dispatchFetch({ url: `${ORIGIN}voice/a.mp3` });
+    expect(await (await voice.responsePromise!).text()).toBe("same");
+  });
+
+  it("refetches cached files whose bytes do not match, and never reads unrelated caches", async () => {
+    const caches = new FakeCacheStorage();
+    await (await caches.open(`${CACHE_PREFIX}old`)).put(`${ORIGIN}a.webp`, new Response("<html>"));
+    await (await caches.open("unrelated")).put(`${ORIGIN}a.webp`, new Response("good"));
+    const sw = release("new", { "./a.webp": "good" }, caches);
+    await sw.dispatchLifecycle("install");
+    expect(fetched(sw)).toEqual(["./a.webp"]);
+    expect(await cachedBodies(caches, "new")).toEqual({ "./a.webp": "good" });
+  });
+
+  it("keeps the active cache when reinstalling the same release fails after a rollback", async () => {
+    const caches = new FakeCacheStorage();
+    const files = { "./": "shell", "./a.webp": "a" };
+    await release("same", files, caches).dispatchLifecycle("install");
+    const again = release("same", files, caches);
+    again.fetchMock.mockRejectedValue(new Error("offline"));
+    await expect(again.dispatchLifecycle("install")).rejects.toThrow("offline");
+    expect(await cachedBodies(caches, "same")).toEqual(files);
+  });
+
+  it("fails the install if another worker's activation removed its cache meanwhile", async () => {
+    const caches = new FakeCacheStorage();
+    const sw = createSwHarness(renderServiceWorker({ version: "late", precachePaths: ["./"] }), {
+      caches,
+      fetchImpl: async () => {
+        await caches.delete(`${CACHE_PREFIX}late`);
+        return new Response("ok");
+      },
+    });
+    await expect(sw.dispatchLifecycle("install")).rejects.toThrow(/removed during install/);
+  });
+
+  it("never precaches, intercepts or stores API calls", async () => {
+    expect(shouldPrecacheAsset("api/session")).toBe(false);
+    expect(shouldPrecacheAsset("api/data.json")).toBe(false);
+    const caches = new FakeCacheStorage();
+    const sw = release("api", { "./": "shell" }, caches);
+    await sw.dispatchLifecycle("install");
+    for (const path of ["api", "api/session", "api/data.json", "api/voyage?x=1"])
+      for (const mode of ["cors", "navigate"])
+        expect(sw.dispatchFetch({ url: ORIGIN + path, mode }).responded).toBe(false);
+    expect(sw.dispatchFetch({ url: `${ORIGIN}apiary`, mode: "navigate" }).responded).toBe(true);
+    expect(await cachedBodies(caches, "api")).toEqual({ "./": "shell" });
   });
 
   it("registers service worker only in production builds", () => {

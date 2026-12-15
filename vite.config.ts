@@ -41,18 +41,20 @@ function hafenkronePwaPlugin(): Plugin {
       const includedFiles = allFiles.filter(shouldPrecacheAsset).sort((a, b) => a.localeCompare(b));
 
       const precachePaths = normalizePrecachePaths(includedFiles);
-      // Changing only the worker must still install into a fresh cache.
-      const hash = createHash("sha256").update(renderServiceWorker({ version: "", precachePaths }));
+      const contentHashes: Record<string, string> = {};
       for (const relPath of includedFiles) {
+        const [precachePath] = normalizePrecachePaths([relPath]);
         const content = await readFile(path.join(outDir, relPath));
-        hash.update(relPath);
-        hash.update("\0");
-        hash.update(content);
-        hash.update("\0");
+        contentHashes[precachePath] = createHash("sha256").update(content).digest("hex");
       }
 
-      const version = hash.digest("hex").slice(0, 12);
-      const swSource = renderServiceWorker({ version, precachePaths });
+      // Covers every path, every file's content and the worker code itself, so changing
+      // only the worker still installs into a fresh cache.
+      const version = createHash("sha256")
+        .update(renderServiceWorker({ version: "", precachePaths, contentHashes }))
+        .digest("hex")
+        .slice(0, 12);
+      const swSource = renderServiceWorker({ version, precachePaths, contentHashes });
 
       await writeFile(path.join(outDir, "sw.js"), swSource, "utf8");
     },

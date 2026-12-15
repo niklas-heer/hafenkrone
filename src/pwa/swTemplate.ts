@@ -1,5 +1,8 @@
 export const CACHE_PREFIX = "hafenkrone-precache-";
 
+/** Parallel install transfers. Leaves bandwidth and memory for the running game on iPad. */
+export const PRECACHE_CONCURRENCY = 4;
+
 const EXCLUDED_ROOT_FILES = new Set([
   "sw.js",
   "_headers",
@@ -26,6 +29,11 @@ export function shouldPrecacheAsset(relativePath: string): boolean {
   }
 
   if (normalized.endsWith(".map")) {
+    return false;
+  }
+
+  // The Worker answers /api/*; those responses must never be stored.
+  if (segments[0] === "api") {
     return false;
   }
 
@@ -61,6 +69,8 @@ export function normalizePrecachePaths(relativeFiles: readonly string[]): string
 export interface ServiceWorkerTemplateOptions {
   version: string;
   precachePaths: readonly string[];
+  /** SHA-256 hex of each precache path's built bytes. Paths without one are always downloaded. */
+  contentHashes?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -68,6 +78,11 @@ export interface ServiceWorkerTemplateOptions {
  *
  * Design guarantees:
  * - Versioned cache (`hafenkrone-precache-<version>`) built atomically on install.
+ * - At most `PRECACHE_CONCURRENCY` files are in flight during install.
+ * - Files already held by an earlier Hafenkrone cache are copied instead of downloaded,
+ *   but only when the SHA-256 of the cached bytes equals this build's. The app shell is
+ *   always downloaded, because its cached response headers carry the security policy.
+ * - API requests are never intercepted, and nothing is cached outside install.
  * - No automatic `skipWaiting()` during upgrades: an active tab continues using its
  *   consistent build snapshot while the new build installs cleanly into its own cache,
  *   preventing mixed cached builds. Once all tabs close/reopen, the new SW activates
@@ -75,7 +90,11 @@ export interface ServiceWorkerTemplateOptions {
  * - Strictly restricted to same-origin GET requests within `self.registration.scope`
  *   and known precached assets (plus in-scope SPA navigations to the app shell).
  */
-export function renderServiceWorker({ version, precachePaths }: ServiceWorkerTemplateOptions): string {
+export function renderServiceWorker({
+  version,
+  precachePaths,
+  contentHashes = {},
+}: ServiceWorkerTemplateOptions): string {
   const cacheName = `${CACHE_PREFIX}${version}`;
   const serializedPaths = JSON.stringify(precachePaths, null, 2);
 
@@ -83,6 +102,8 @@ export function renderServiceWorker({ version, precachePaths }: ServiceWorkerTem
 const CACHE_PREFIX = ${JSON.stringify(CACHE_PREFIX)};
 const CACHE_NAME = ${JSON.stringify(cacheName)};
 const RELATIVE_PRECACHE_PATHS = ${serializedPaths};
+const CONTENT_HASHES = ${JSON.stringify(contentHashes, null, 2)};
+const PRECACHE_CONCURRENCY = ${PRECACHE_CONCURRENCY};
 
 let cachedContext = null;
 
@@ -96,7 +117,10 @@ function getPrecacheContext() {
   const indexHtmlUrl = new URL("./index.html", scopeUrl).href;
   const precacheUrls = RELATIVE_PRECACHE_PATHS.map((relPath) => new URL(relPath, scopeUrl).href);
   const precacheSet = new Set(precacheUrls);
-  cachedContext = { scopeUrl, shellUrl, indexHtmlUrl, precacheUrls, precacheSet };
+  const hashByUrl = new Map(
+    RELATIVE_PRECACHE_PATHS.map((relPath, i) => [precacheUrls[i], CONTENT_HASHES[relPath]]),
+  );
+  cachedContext = { scopeUrl, shellUrl, indexHtmlUrl, precacheUrls, precacheSet, hashByUrl };
   return cachedContext;
 }
 
@@ -118,6 +142,11 @@ async function fetchClean(url) {
   if (!response.ok) {
     throw new Error("Precache fetch failed for " + url + " (" + response.status + ")");
   }
+  // An SPA host may return its HTML shell with status 200 for a missing asset.
+  if (url !== getPrecacheContext().shellUrl && !url.endsWith(".html") &&
+      response.headers.get("content-type")?.toLowerCase().includes("text/html")) {
+    throw new Error("Missing offline asset: " + url);
+  }
   if (!response.redirected) {
     return response;
   }
@@ -129,20 +158,64 @@ async function fetchClean(url) {
   });
 }
 
+async function sha256Hex(buffer) {
+  const digest = await crypto.subtle.digest("SHA-256", buffer);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+// Trusts the cached bytes, never the URL or the cache name.
+async function findReusable(url, sources) {
+  const { shellUrl, hashByUrl } = getPrecacheContext();
+  const expected = hashByUrl.get(url);
+  if (!expected || url === shellUrl || url.endsWith(".html")) return null;
+  for (const source of sources) {
+    try {
+      const cached = await source.match(url);
+      if (cached && cached.ok && (await sha256Hex(await cached.clone().arrayBuffer())) === expected) {
+        return cached;
+      }
+    } catch {
+      // An unreadable old entry only costs a download.
+    }
+  }
+  return null;
+}
+
+async function precacheAll(cache, sources) {
+  const queue = [...getPrecacheContext().precacheUrls];
+  let failed = false;
+  const worker = async () => {
+    while (!failed && queue.length > 0) {
+      const url = queue.shift();
+      try {
+        await cache.put(url, (await findReusable(url, sources)) || (await fetchClean(url)));
+      } catch (err) {
+        failed = true;
+        throw err;
+      }
+    }
+  };
+  // Settle every worker first so no late write races the failure cleanup.
+  const results = await Promise.allSettled(Array.from({ length: PRECACHE_CONCURRENCY }, worker));
+  const failure = results.find((result) => result.status === "rejected");
+  if (failure) throw failure.reason;
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
-      const { precacheUrls } = getPrecacheContext();
+      const existing = (await caches.keys()).filter((key) => key.startsWith(CACHE_PREFIX));
+      const sources = await Promise.all(existing.map((key) => caches.open(key)));
       const cache = await caches.open(CACHE_NAME);
       try {
-        await Promise.all(
-          precacheUrls.map(async (url) => {
-            const response = await fetchClean(url);
-            await cache.put(url, response);
-          }),
-        );
+        await precacheAll(cache, sources);
+        // A waiting worker may activate during this install and delete every other cache.
+        if (!(await caches.keys()).includes(CACHE_NAME)) {
+          throw new Error("Precache was removed during install");
+        }
       } catch (err) {
-        await caches.delete(CACHE_NAME);
+        // After a rollback the active worker may already be using this release's cache.
+        if (!existing.includes(CACHE_NAME)) await caches.delete(CACHE_NAME);
         throw err;
       }
     })(),
@@ -184,6 +257,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (!url.href.startsWith(scopeUrl)) return;
   if (stripSearchAndHash(url) === stripSearchAndHash(new URL(self.location.href))) return;
+  if ((url.pathname + "/").startsWith("/api/")) return;
 
   const exactUrl = stripHash(url);
   const cleanUrl = stripSearchAndHash(url);
