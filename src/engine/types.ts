@@ -198,6 +198,7 @@ export interface EconomySummary {
 }
 
 export interface GameState {
+  neighborhood?: import("./neighborhood.ts").Neighborhood;
   shipping?: import("./shipping.ts").ShippingState;
   expedition?: import("./campaign.ts").Expedition;
   discoveries?: string[];

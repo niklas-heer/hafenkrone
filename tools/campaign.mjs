@@ -7,11 +7,15 @@ const { fulfillHarborOrder } = await load("engine/harbor");
 const { currentGoal } = await load("ui/advice");
 const { surveySites } = await load("engine/sites");
 const { PORT_IDS, shippingAction, shippingSummary } = await load("engine/shipping");
-const { contribute, currentStage, ready, finishStage, chooseCharter } = await load("engine/campaign");
+const { exhibitionOffers, purchaseForExhibition, contribute, currentStage, ready, finishStage, chooseCharter } =
+  await load("engine/campaign");
 const { DESTINATIONS, CAMPAIGN_BASE, STAGES } = await load("engine/destinations");
 const { encodeArchive, decodeArchive, startArchive, activeTown } = await load("account/archive");
-const shard = Number(process.argv[2] ?? 0),
-  count = Number(process.argv[3] ?? 1);
+const { THREADS, decide, chapter } = await load("engine/neighborhood");
+const council = process.argv.includes("--council");
+const args = process.argv.slice(2).filter((arg) => arg !== "--council");
+const shard = Number(args[0] ?? 0),
+  count = Number(args[1] ?? 1);
 assert(Number.isInteger(count) && Number.isInteger(shard) && shard >= 0 && shard < count);
 let simulatedHours = 0,
   voyages = 0,
@@ -20,6 +24,7 @@ let simulatedHours = 0,
   maps = 0;
 for (let i = shard; i < DESTINATIONS; i += count) {
   let s = createInitialState(CAMPAIGN_BASE + i);
+  if (council) assert(decide(s, "garden", i % 2));
   const bakers = i === 20;
   const shipowners = i === 89;
   const hours = shipowners ? 4 : 1;
@@ -36,6 +41,9 @@ for (let i = shard; i < DESTINATIONS; i += count) {
         build(action.tool, action.tool === "house" ? 6 : currentGoal(s).advice.code === "sparse_wool" ? 2 : 1);
       if (s.trader.phase === "docked") {
         fulfillHarborOrder(s);
+        if (council && bakers && s.gold > 8000) {
+          for (const offer of exhibitionOffers(s)) assert(purchaseForExhibition(s, offer.id));
+        }
         if (shipowners && s.gold > 8000 && currentStage(s)) {
           for (const [good] of currentStage(s).cargo) tradeWithMerchant(s, "buy", good, 12);
           contribute(s, 0);
@@ -104,6 +112,14 @@ for (let i = shard; i < DESTINATIONS; i += count) {
         }
       }
     }
+    if (council && tick % 48 === 0) {
+      for (const thread of THREADS) {
+        const c = chapter(s, thread);
+        if (c === 0) decide(s, thread, 1);
+        else if (s.stats.harborStage === 5 && s.goods.wood > 24 && s.goods.tools > 16 && s.gold > 2000)
+          decide(s, thread, (i + c) % 2);
+      }
+    }
     stepSimulation(s);
     if (s.tick % 4800 === 0) {
       assert(Object.values(s.goods).every((x) => Number.isFinite(x) && x >= 0));
@@ -112,6 +128,7 @@ for (let i = shard; i < DESTINATIONS; i += count) {
       const other = activeTown(decodeArchive(archive));
       assert.equal(other.tick, s.tick);
       assert.deepEqual(other.expedition, s.expedition);
+      assert.deepEqual(other.neighborhood, s.neighborhood);
       assert.deepEqual(other.shipping, s.shipping);
       s = other;
       reloads++;

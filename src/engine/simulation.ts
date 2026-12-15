@@ -1,3 +1,4 @@
+import { bonuses } from "./neighborhood.ts";
 import { contribute, expeditionYield, loadExpedition, routeDividend, sailingGifts } from "./campaign.ts";
 import { shippingSummary, updateShipping } from "./shipping.ts";
 import {
@@ -422,6 +423,10 @@ export function setTaxLevel(state: GameState, level: TaxLevel): void {
   state.taxLevel = level;
 }
 
+export function merchantProceeds(state: GameState, good: GoodType, qty: number): number {
+  return Math.round(qty * TRADER_PRICES[good].sell * (1 + (state.neighborhood ? bonuses(state).tradeIncome : 0)));
+}
+
 export function tradeWithMerchant(
   state: GameState,
   action: "buy" | "sell",
@@ -450,7 +455,7 @@ export function tradeWithMerchant(
   } else {
     if (state.goods[good] < qty) return { ok: false, reason: "not_enough_goods" };
     state.goods[good] -= qty;
-    state.gold += qty * price.sell;
+    state.gold += merchantProceeds(state, good, qty);
     state.trader.stock[good] += qty;
     state.stats.tradesCompleted += 1;
     return { ok: true };
@@ -476,7 +481,8 @@ export function computeEconomySummary(state: GameState): EconomySummary {
   }
 
   const totalPopulation = populationByTier[1] + populationByTier[2] + populationByTier[3];
-  const taxRounded = Math.round(taxIncome * (hasDiscovery(state, "markets") ? DISCOVERY_EFFECTS.marketsTaxRevenue : 1));
+  const taxRounded = Math.round(taxIncome * (hasDiscovery(state, "markets") ? DISCOVERY_EFFECTS.marketsTaxRevenue : 1))
+    + (state.neighborhood ? bonuses(state).taxPerCycle : 0);
   const prosperity = prosperitySummary(state).bonus;
 
   return {
@@ -627,6 +633,7 @@ const PRODUCTION_STATS: Partial<
 };
 
 function updateProduction(state: GameState): void {
+  const extra = state.neighborhood && bonuses(state).production;
   for (const b of state.buildings) {
     if (b.buildProgress < 100) continue;
     const def = BUILDING_DEFS[b.type];
@@ -661,6 +668,7 @@ function updateProduction(state: GameState): void {
     if (b.type === "woodcutter" && hasDiscovery(state, "forestry")) efficiency *= DISCOVERY_EFFECTS.forestryWoodProduction;
     if (def.consumes && hasDiscovery(state, "craft")) efficiency *= DISCOVERY_EFFECTS.craftWorkshopProduction;
     if (state.expedition) efficiency *= expeditionYield(state, def.produces);
+    if (extra) efficiency *= 1 + (extra[def.produces] ?? 0);
     b.efficiency = efficiency;
     b.productionProgress += efficiency;
 
@@ -939,6 +947,8 @@ function updateCarts(state: GameState): void {
   const buildingById = new Map(state.buildings.map((b) => [b.id, b]));
   const cap = getStorageCapacity(state);
   const surviving = [];
+  const cartSpeed = (hasDiscovery(state, "axles") ? DISCOVERY_EFFECTS.axlesCarrierSpeed : 1)
+    * (1 + (state.neighborhood ? bonuses(state).cartSpeed : 0));
 
   for (const cart of state.carts) {
     const currentPos = cart.path[cart.pathIndex];
@@ -953,9 +963,9 @@ function updateCarts(state: GameState): void {
     const onRoad = nextBuilding?.type === "road";
 
     const speed = !onRoad ? CART_STEP_OFF_ROAD : nextBuilding.roadKind === "stone" ? CART_STEP_PAVED : CART_STEP_ON_ROAD;
-    cart.stepProgress += speed * (hasDiscovery(state, "axles") ? DISCOVERY_EFFECTS.axlesCarrierSpeed : 1);
+    cart.stepProgress += speed * cartSpeed;
 
-    if (cart.stepProgress >= 1) {
+    while (cart.stepProgress >= 1 && cart.pathIndex < cart.path.length - 1) {
       cart.stepProgress -= 1;
       cart.pathIndex += 1;
     }
@@ -1036,6 +1046,7 @@ function updateHousesAndConsumption(state: GameState): void {
   const houses = state.buildings.filter((b) => b.type === "house" && b.buildProgress >= 100);
   if (houses.length === 0) return;
 
+  const morale = state.neighborhood ? bonuses(state).satisfaction : 0;
   const consumeNow = state.tick % 32 === 0;
   let totalPop = 0;
   let clothConsumersPop = 0;
@@ -1070,7 +1081,7 @@ function updateHousesAndConsumption(state: GameState): void {
     const hasMarket = isCoveredByMarketOrKontor(state, hc.x, hc.y);
     const hasChapel = isCoveredBy(state, hc.x, hc.y, "chapel");
 
-    let score = 35 + taxMod + streetBonus(access(house));
+    let score = 35 + morale + taxMod + streetBonus(access(house));
     if (isCoveredBy(state, hc.x, hc.y, "school")) score += DISCOVERY_EFFECTS.schoolSatisfaction;
     if (hasMarket) score += 25;
     if (hasFish) score += 25;
@@ -1166,7 +1177,7 @@ function updateProsperity(state: GameState): void {
   ) {
     state.goods.bread -= FESTIVAL_GOODS;
     state.goods.cider -= FESTIVAL_GOODS;
-    const gold = festivalReward(detail.servedHouses);
+    const gold = festivalReward(detail.servedHouses) + (state.neighborhood ? bonuses(state).festivalGold : 0);
     state.gold += gold;
     state.stats.festivals = (state.stats.festivals ?? 0) + 1;
     const host =

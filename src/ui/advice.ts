@@ -13,6 +13,7 @@ import {
 } from "../engine/buildings.ts";
 import { HARBOR_STAGE_COUNT, getHarborStage, harborGoals, harborOrder, traderCountdown } from "../engine/harbor.ts";
 import {
+  merchantProceeds,
   DROUGHT_FARMS,
   getStorageCapacity,
   canPlaceBuilding,
@@ -807,7 +808,7 @@ export function tradeRows(state: GameState): TradeRow[] {
     else if (have >= cap) buy = { qty: 0, amount: 0, ok: false, reason: "storage_full" };
     else if (state.gold < buy.amount) buy = { ...buy, ok: false, reason: "not_enough_gold" };
 
-    let sell: TradeQuote = { qty: TRADE_STEP, amount: TRADE_STEP * price.sell, ok: true };
+    let sell: TradeQuote = { qty: TRADE_STEP, amount: merchantProceeds(state, good, TRADE_STEP), ok: true };
     if (!docked) sell = { ...sell, ok: false, reason: "trader_away" };
     else if (have < TRADE_STEP) sell = { ...sell, ok: false, reason: "not_enough_goods" };
 

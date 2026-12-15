@@ -232,13 +232,13 @@ function renderFleet(state: GameState, s: ShippingState, focus: Ship | undefined
   </section>`;
 }
 
-function stepPort(s: ShippingState, ship: Ship): string {
+function stepPort(state: GameState, s: ShippingState, ship: Ship): string {
   const buttons = PORT_IDS.map((id) => {
     const open = portOpen(s, id);
     const on = ship.route.port === id;
     const need = PORTS[id].opensWith;
     const sub = open
-      ? SHIP.distance(formatVoyage(legTicks(s, ship, id)))
+      ? SHIP.distance(formatVoyage(legTicks(s, ship, id, state)))
       : need
         ? SHIP.closed(portName(need.port), relationLevelName(need.level))
         : "";
@@ -364,7 +364,7 @@ function renderRoute(state: GameState, s: ShippingState, ship: Ship): string {
       </div>
     </header>
     <h3 class="shp-sub">${SHIP.sections.route}</h3>
-    ${stepPort(s, ship)}
+    ${stepPort(state, s, ship)}
     ${stepExport(state, s, ship)}
     ${stepReserve(ship)}
     ${stepBack(state, s, ship)}

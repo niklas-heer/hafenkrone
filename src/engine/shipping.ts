@@ -9,6 +9,7 @@
  * Mulberry32 stream seeded from the island seed, so the main simulation stream is untouched.
  * Goods are never destroyed: cargo stays aboard until the warehouse has room for it.
  */
+import { bonuses } from "./neighborhood.ts";
 import { ALL_GOODS, TRADER_PRICES } from "./buildings.ts";
 import { DAYS_PER_YEAR, DAYS_PER_SEASON, islandTime } from "./calendar.ts";
 import { getStorageCapacity } from "./common.ts";
@@ -468,13 +469,14 @@ export function shipSpeed(ship: Pick<Ship, "kind" | "level">): number {
 }
 
 /** One-way sailing time in ticks. */
-export function legTicks(s: ShippingState, ship: Pick<Ship, "kind" | "level">, port: PortId): number {
+export function legTicks(s: ShippingState, ship: Pick<Ship, "kind" | "level">, port: PortId, state?: GameState): number {
+  const speed = state?.neighborhood ? 1 + bonuses(state).shipSpeed : 1;
   const pilot = hasPerk(s, "pilot") ? PERK_PILOT_SPEED : 1;
-  return Math.max(1, Math.round((PORTS[port].distance / shipSpeed(ship)) * pilot));
+  return Math.max(1, Math.round((PORTS[port].distance / shipSpeed(ship)) * pilot / speed));
 }
 
-export function roundTripTicks(s: ShippingState, ship: Pick<Ship, "kind" | "level">, port: PortId): number {
-  return 2 * legTicks(s, ship, port) + PORT_TICKS;
+export function roundTripTicks(s: ShippingState, ship: Pick<Ship, "kind" | "level">, port: PortId, state?: GameState): number {
+  return 2 * legTicks(s, ship, port, state) + PORT_TICKS;
 }
 
 function discounted(cost: ShipCost, shipwright: boolean): ShipCost {
@@ -559,7 +561,10 @@ export function sellPrice(state: GameState, s: ShippingState, port: PortId, good
   const fair = s.fairs[port] === good ? FAIR_BONUS : 1;
   const bonus = RELATION_PRICE_BONUS[portLevel(s, port)] ?? 1;
   const brokers = hasPerk(s, "brokers") ? PERK_BROKERS : 1;
-  return baseValue(good) * demandOf(port, good) * seasonFactor(port, good, state.tick) * fair * pressureFactor(pressure) * bonus * brokers;
+  const price = baseValue(good) * demandOf(port, good) * seasonFactor(port, good, state.tick) * fair * pressureFactor(pressure) * bonus * brokers;
+  if (!state.neighborhood) return price;
+  // A port never pays more for its own goods than it charges for them.
+  return Math.min(price * (1 + bonuses(state).tradeIncome), buyPrice(state, s, port, good, pressure) ?? Infinity);
 }
 
 /** Gold one unit of an import good costs at the port, or null when the port does not sell it. */
@@ -672,7 +677,7 @@ export function routeForecast(state: GameState, s: ShippingState, ship: Ship): R
     load,
     minLoad: minLoad(s, ship),
     quote: quoteTrade(state, s, ship, ship.route.port, good, qty, ship.route.back),
-    roundTrip: roundTripTicks(s, ship, ship.route.port),
+    roundTrip: roundTripTicks(s, ship, ship.route.port, state),
   };
 }
 
@@ -781,7 +786,7 @@ function depart(state: GameState, s: ShippingState, ship: Ship): void {
   ship.cargo[good] = load;
   ship.status = "outbound";
   ship.voyagePort = route.port;
-  ship.total = ship.ticks = legTicks(s, ship, route.port);
+  ship.total = ship.ticks = legTicks(s, ship, route.port, state);
   log(s, { tick: state.tick, code: "sailed", ship: ship.id, port: route.port, good, amount: load });
 }
 
@@ -803,7 +808,7 @@ function stepShip(state: GameState, s: ShippingState, ship: Ship): void {
     ship.total = ship.ticks = PORT_TICKS;
   } else if (ship.status === "at_port") {
     ship.status = "inbound";
-    ship.total = ship.ticks = legTicks(s, ship, port);
+    ship.total = ship.ticks = legTicks(s, ship, port, state);
   } else {
     ship.status = "docked";
     ship.total = ship.ticks = 0;

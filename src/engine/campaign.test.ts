@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { CAMPAIGN_BASE, DESTINATIONS, STAGES, chartSeed, missionIndex } from "./destinations.ts";
 import {
   chooseCharter,
+  exhibitionOffers,
+  purchaseForExhibition,
   contribute,
   currentStage,
   expeditionYield,
@@ -16,6 +18,33 @@ import { frontierSettings } from "./frontiers.ts";
 import { createShipping } from "./shipping.ts";
 
 describe("exhibition commissions", () => {
+  it("buys only outstanding cargo and rejects expired or unaffordable offers atomically", () => {
+    const s = createInitialState(CAMPAIGN_BASE + 20);
+    const e = s.expedition!;
+    e.stage = 2;
+    e.charter = "work";
+    e.paid = [55,28];
+    expect(exhibitionOffers(s)).toEqual([]);
+    s.trader.phase = "docked";
+    s.trader.stock.grain = 12;
+    const [offer] = exhibitionOffers(s);
+    expect(offer).toMatchObject({ good: "grain", amount: 2 });
+    s.gold = offer!.price - 1;
+    expect(purchaseForExhibition(s,offer!.id)).toBe(false);
+    s.gold++;
+    const stock = { ...s.goods };
+    const trades = s.stats.tradesCompleted;
+    s.trader.stock.grain = 1;
+    expect(purchaseForExhibition(s,offer!.id)).toBe(false);
+    s.trader.stock.grain = 12;
+    expect(purchaseForExhibition(s,offer!.id)).toBe(true);
+    expect(purchaseForExhibition(s,offer!.id)).toBe(false);
+    expect(s.stats.tradesCompleted).toBe(trades+1);
+    expect(e.paid).toEqual([55,30]);
+    expect(s.gold).toBe(0);
+    expect(s.trader.stock.grain).toBe(10);
+    expect(s.goods).toEqual(stock);
+  });
   it("pairs each guild and province on a unique reproducible chart with five funded stages", () => {
     const charts = new Set<number>();
     for (let id = 0; id < DESTINATIONS; id++) {

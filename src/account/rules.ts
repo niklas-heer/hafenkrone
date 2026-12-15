@@ -1,8 +1,8 @@
 /** 1.65 MiB of UTF-8 archive text; D1 caps a single value at 2 MB. */
 export const MAX_ARCHIVE_BYTES = Math.floor(1.65 * 1024 * 1024);
 
-// Older clients cannot retain the fleet, expedition town and medals.
-export const ARCHIVE_VERSION = 5;
+// Older clients cannot retain Hafenrat choices and their economic effects.
+export const ARCHIVE_VERSION = 6;
 export function isArchiveVersion(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= ARCHIVE_VERSION;
 }

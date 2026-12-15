@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createInitialState, stepSimulation } from "../engine/simulation.ts";
+import { decide } from "../engine/neighborhood.ts";
 import { encodeFrontierSeed } from "../engine/frontiers.ts";
 import { CAMPAIGN_BASE } from "../engine/destinations.ts";
 import { shippingAction } from "../engine/shipping.ts";
@@ -8,6 +9,22 @@ import { activeTown, canVisit, decodeArchive, encodeArchive, selectTown, startAr
 import { MAX_ARCHIVE_BYTES } from "./rules.ts";
 
 describe("island archive", () => {
+  it("keeps decisions local when old islands join the council and share an archive", () => {
+    const a = createInitialState(1492);
+    const b = createInitialState(104729);
+    const old = JSON.parse(encodeArchive(selectTown(startArchive(a), b)));
+    old.version = 5;
+    const migrated = decodeArchive(JSON.stringify(old))!;
+    const [first, second] = migrated.towns;
+    expect(first!.neighborhood).toBeUndefined();
+    expect(second!.neighborhood).toBeUndefined();
+    expect(decide(first!, "garden", 0)).toBe(true);
+    expect(decide(second!, "garden", 1)).toBe(true);
+    const loaded = decodeArchive(encodeArchive(migrated))!;
+    expect(loaded.towns.map(t => t.neighborhood?.picks.garden[0]?.option)).toEqual([0, 1]);
+    expect(loaded.towns.map(t => t.goods.wood)).toEqual([a.goods.wood, b.goods.wood - 6]);
+  });
+
   it("keeps all five towns and one replaceable free island in a compact backup", () => {
     let a = startArchive(createInitialState(17));
     for (const { seed } of ISLANDS) {

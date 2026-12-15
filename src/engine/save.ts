@@ -1,3 +1,4 @@
+import { normalizeNeighborhood } from "./neighborhood.ts";
 import { normalizeShipping } from "./shipping.ts";
 import { loadExpedition } from "./campaign.ts";
 import { ALL_GOODS, BUILDING_DEFS } from "./buildings.ts";
@@ -128,7 +129,7 @@ function sanitizeGameState(parsed: unknown): GameState | null {
     b.inputBuffer = num(b.inputBuffer, 0, 0, 64);
     b.outputBuffer = num(b.outputBuffer, 0, 0, 64);
     b.productionProgress = num(b.productionProgress, 0, 0, 1000);
-    b.efficiency = num(b.efficiency, 1, 0, 2.1);
+    b.efficiency = num(b.efficiency, 1, 0, 2.5);
     // Any building but a road may keep a manual facing; older saves only had it on houses.
     if (b.type === "road" || !isInt(b.facing) || b.facing < 0 || b.facing > 3) delete b.facing;
     if (b.type !== "road" || (b.roadKind !== "stone" && b.roadKind !== "dirt")) delete b.roadKind;
@@ -264,6 +265,9 @@ function sanitizeGameState(parsed: unknown): GameState | null {
     stats[key] = isNum(stats[key]) ? Math.max(0, Math.floor(stats[key])) : 0;
   }
 
+  const community = normalizeNeighborhood(parsed.neighborhood);
+  if (community) parsed.neighborhood = community;
+  else delete parsed.neighborhood;
   const shipping = normalizeShipping(parsed.shipping);
   if (shipping) parsed.shipping = shipping;
   else delete parsed.shipping;

@@ -1,3 +1,4 @@
+import { TRADER_PRICES } from "./buildings.ts";
 import type { GameState, GoodType } from "./types.ts";
 import { streetNetwork } from "./streetNetwork.ts";
 import { shippingSummary } from "./shipping.ts";
@@ -320,6 +321,31 @@ export function currentStage(s: GameState) {
   const e = s.expedition;
   if (!e || e.stage >= STAGES) return;
   return stagePlan(s.seed - CAMPAIGN_BASE, e.stage, e.charter);
+}
+
+// The docked trader can deliver directly to the exhibition. This keeps mills
+// from taking scarce grain before it reaches the warehouse.
+export function exhibitionOffers(s: GameState) {
+  const stage = currentStage(s);
+  const e = s.expedition;
+  if (!stage || !e || s.trader.phase !== "docked") return [];
+  return stage.cargo.flatMap(([good, needed], i) => {
+    const amount = Math.min(needed - e.paid[i]!, s.trader.stock[good], 12);
+    if (!(amount > 0)) return [];
+    const price = amount * TRADER_PRICES[good].buy;
+    const id = ["supply", e.stage, good, e.paid[i], amount, price].join("-");
+    return [{ id, i, good, amount, price }];
+  });
+}
+
+export function purchaseForExhibition(s: GameState, id: string): boolean {
+  const offer = exhibitionOffers(s).find(o => o.id === id);
+  if (!offer || !s.expedition || s.gold < offer.price) return false;
+  s.gold -= offer.price;
+  s.trader.stock[offer.good] -= offer.amount;
+  s.expedition.paid[offer.i]! += offer.amount;
+  s.stats.tradesCompleted++;
+  return true;
 }
 
 // The player can divert only surplus, or explicitly contribute the whole available stock.

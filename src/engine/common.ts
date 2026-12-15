@@ -1,3 +1,4 @@
+import { bonuses } from "./neighborhood.ts";
 import { DISCOVERY_EFFECTS, hasDiscovery } from "./discoveries.ts";
 import { BASE_STORAGE_CAPACITY, BUILDING_DEFS } from "./buildings.ts";
 import type { AdvisorNotice, GameState, GridPos, NoticeSeverity } from "./types.ts";
@@ -35,5 +36,5 @@ export function getStorageCapacity(state: GameState): number {
       cap += bonus;
     }
   }
-  return cap;
+  return cap + (state.neighborhood ? bonuses(state).storage : 0);
 }
