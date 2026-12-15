@@ -1,3 +1,5 @@
+import { formatNumber } from "./de.ts";
+
 export const WORK_TEXT = {
   title: "Was wir gemeinsam bauen",
   waiting: "Nach dem ersten Stadtfest kannst du hier drei Orte ausbauen.",
@@ -28,5 +30,37 @@ export const WORK_TEXT = {
   build: "Ausbau bestätigen",
   finished: "Vollendet",
   where: "Ansehen",
+  progress: (n: number, all: number) => `${n} von ${all} Stufen gebaut`,
+  affordable: (name: string) => `Jetzt möglich: ${name}`,
+  saving: (name: string, gold: number) => `Als Nächstes ${name}, es fehlen ${formatNumber(gold)} Taler`,
+  giftReady: (name: string) => `Das nächste Dankeschön für ${name} ist bereit`,
+  later: "Sind alle neun Stufen gebaut, kann die Stadt ihren Familien mit Geschenken danken.",
+  // The first entry is the title. Then one gift for each family, and a second set for their next turn.
+  community: [
+    "Dank an die Nachbarn",
+    "Jette Mohn bekommt eine neue Posttasche. Innen haben alle Nachbarn unterschrieben.",
+    "Pelle Riek bekommt eine eigene Werkbank, genau in der richtigen Höhe.",
+    "Alva Kruse bekommt einen langen Tisch. Heute passt die ganze Straße daran.",
+    "Sönke Seehusen bekommt ein Fernrohr. Alle Kinder dürfen einmal durchsehen.",
+    "Runa Feld bekommt Papier für eine Karte, auf der jedes Haus einen Namen hat.",
+    "Bent Holm bekommt eine Glocke für die Haustür. Sie klingt bis zum Kai.",
+    "Jette Mohn bekommt eine Bank für die Pause auf dem Postweg.",
+    "Pelle Riek bekommt Stoff für neue Wimpel. Die ganze Straße näht mit.",
+    "Alva Kruse bekommt einen Backofen im Hof, den alle benutzen dürfen.",
+    "Sönke Seehusen bekommt ein Ruderboot für Ausflüge mit den Nachbarn.",
+    "Runa Feld bekommt einen Schaukasten für die schönsten Inselkarten.",
+    "Bent Holm bekommt ein Glockenspiel. Jede Familie darf ein Lied aussuchen.",
+  ],
+  giftIntro:
+    "Alle drei Orte sind vollendet. Wenn du magst, dankt die Stadt nun einer Familie nach der anderen.",
+  giftEffect:
+    "Kranke Nachbarn werden sofort gesund und eine Dürre endet. Einen Inseltag lang gibt es keine neuen Brände, Krankheiten oder Dürren.",
+  giftNext: (name: string) => `Als Nächstes: ${name}`,
+  giftBuild: "Geschenk bestätigen",
+  giftVisit: "Familie besuchen",
+  giftCount: (n: number) => (n === 1 ? "1 Geschenk überreicht" : `${formatNumber(n)} Geschenke überreicht`),
+  giftLatest: (name: string, date: string) => `Zuletzt: ${name} · ${date}`,
+  quiet: (date: string) => `Ruhige Zeit bis ${date}. Danach ist das nächste Geschenk möglich.`,
+  noFamily: "Sobald eine der bekannten Familien ein Zuhause hat, kannst du ihr danken.",
   step: (n: number) => `Stufe ${n} von 3`,
 };

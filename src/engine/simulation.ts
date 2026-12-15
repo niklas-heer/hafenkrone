@@ -1,3 +1,4 @@
+import { quietUntil } from "./works.ts";
 import { rememberTown, marketNoon } from "./market.ts";
 import { foundingStock, operatingCosts, householdShare, type Mode } from "./economyMode.ts";
 import { bonuses } from "./neighborhood.ts";
@@ -1298,7 +1299,7 @@ function updateIncidents(state: GameState): void {
   }
 
   if (state.tick < MIN_INCIDENT_GRACE_TICKS) return;
-  if (state.tick - state.lastIncidentTick < MIN_TICKS_BETWEEN_INCIDENTS) return;
+  if (quietUntil(state) || state.tick - state.lastIncidentTick < MIN_TICKS_BETWEEN_INCIDENTS) return;
   if (state.tick % 40 !== 0) return;
 
   if (!canStartIncident(state)) return;

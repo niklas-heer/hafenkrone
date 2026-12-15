@@ -184,3 +184,5 @@
  #hud-root:not(.has-sheet) .dock-item{width:calc((100vw - 100px - var(--safe-left) - var(--safe-right))/11);padding:2px 0}
  #hud-root:not(.has-sheet) .dock-name{font-size:11px}
 }
+section.public-works { padding-block: 12px; }
+.public-works h4 { margin: 0; }

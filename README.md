@@ -85,6 +85,8 @@ In der **Stadtkasse** siehst du den Anteil der Familien. Je höher der laufende 
 
 Nach dem ersten Stadtfest und dem Leuchtturm findest du unter **Hafenbuch → Ziele → Was wir gemeinsam bauen** drei Vorhaben. Am Brunnen wächst ein Blütenhof für die Stadtfeste. Die Seidenbörse am Markt beschleunigt Schiffsreisen. Die Schule der Wegebauer hilft den Karren. Jedes Vorhaben hat drei Stufen. Du kannst alle drei verwirklichen.
 
+Nach der neunten Stufe kannst du unter **Dank an die Nachbarn** einer Familie ein Geschenk machen. Das erste kostet 12.000 Taler, 20 Holz und 20 Brot. Kranke werden gesund und eine Dürre endet. Für einen Inseltag bleibt die Stadt von neuen Bränden, Krankheiten und Dürren verschont. Danach kannst du der nächsten Familie danken.
+
 ## Gärten
 
 Öffne **Gärten**, wähle **Rosen**, **Linde** oder **Brunnen** und tippe auf **Platz zeigen**. Eine Blume über dem Dach zeigt dir, welche Häuser von diesem Platz profitieren. Erst mit **Bauen** gibst du Taler und Material aus.

@@ -26,7 +26,14 @@ export interface Neighbor {
 }
 export const WORKS = ["garden", "quay", "academy"] as const;
 export type Work = (typeof WORKS)[number];
+/** Thanks the town paid for, one counter per household in PROJECTS order. */
+export interface CommunityGifts {
+  tick: number;
+  latest: number;
+  gifts: number[];
+}
 export interface Story {
+  community?: CommunityGifts;
   works?: Partial<Record<Work, number>>;
   stall?: Stall;
   marketDay?: { tick: number; good: import("./types.ts").GoodType; income: number };
@@ -63,6 +70,17 @@ export function readNeighbors(raw: unknown, tick: number): Neighbor[] | undefine
   });
 }
 
+function readCommunity(raw: CommunityGifts | undefined, tick: number): CommunityGifts | undefined {
+  if (!raw || !Array.isArray(raw.gifts)) return;
+  if (!Number.isSafeInteger(raw.tick) || raw.tick < 0 || raw.tick > tick) return;
+  const gifts = PROJECTS.map((_, i) => {
+    const n = raw.gifts[i];
+    return Number.isSafeInteger(n) && n! > 0 ? Math.min(n!, 1e6) : 0;
+  });
+  if (!Number.isInteger(raw.latest) || !gifts[raw.latest]) return;
+  return { tick: raw.tick, latest: raw.latest, gifts };
+}
+
 export function readStory(s: GameState) {
   const raw = s.story;
   const story: Story = { firsts: {}, honors: {} };
@@ -91,6 +109,8 @@ export function readStory(s: GameState) {
     const level = raw?.works?.[key];
     if (level && Number.isInteger(level) && level >= 1 && level <= 3) (story.works ??= {})[key] = level;
   }
+  const community = readCommunity(raw?.community, s.tick);
+  if (community) story.community = community;
   if (raw?.stall && STALLS.includes(raw.stall)) story.stall = raw.stall;
   const sale = raw?.marketDay;
   if (
@@ -104,6 +124,7 @@ export function readStory(s: GameState) {
     story.marketDay = { tick: sale.tick, good: sale.good, income: sale.income };
   if (
     story.works ||
+    story.community ||
     story.stall ||
     story.marketDay ||
     neighbors ||
