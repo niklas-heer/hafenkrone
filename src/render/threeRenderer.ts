@@ -2,6 +2,7 @@ import { chapter, chapterCount, THREADS, type Thread } from "../engine/neighborh
 import { addBoardwalk } from "./threeBoardwalk.ts";
 import { councilQuay } from "./councilQuay.ts";
 import { buildCouncilLandmark } from "./threeCouncil.ts";
+import { colourSeasons } from "./threeSeasons.ts";
 import { LivingBay } from "./threeBay.ts";
 import { createResidents, type ResidentCrowd } from "./threeResidents.ts";
 import { buildExhibition } from "./threeExhibition.ts";
@@ -730,6 +731,7 @@ export class ThreeIslandRenderer {
     this.ensureTerrain(state);
     this.applyDaylight(lightHour);
     this.ensureForest(state);
+    if (this.forestLayer && this.terrainRig) colourSeasons(state.tick, this.terrainRig, this.forestLayer);
     this.ensureGroundDetails(state);
     this.ensureRoads(state);
     this.syncBuildings(state, timeSec, islandHour);

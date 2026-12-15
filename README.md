@@ -17,7 +17,7 @@ Neue Spieler beginnen im Kapland auf 128 × 128 Feldern. Wenn du schon eine Stad
 
 Tippe auf die Uhr oder öffne den **Inselkalender** im Menü. Jede Insel beginnt am Knospentag um 9 Uhr im Jahr 1. Bei einfachem Tempo dauert ein voller Tag sechs Minuten. Nach zwölf Tagen beginnt ein neues Jahr. In der Chronik steht bei jeder Meldung, wann sie auf deiner Insel eintraf.
 
-Im **Menü** kannst du unter **Beleuchtung** zwischen **Immer Tageslicht** und **Tag und Nacht** wechseln. Neue Spieler starten bei gleichbleibendem Licht. Das Gerät merkt sich deine Wahl. Die Uhr am Kontor läuft in beiden Fällen weiter. Mit jeder Jahreszeit wechseln die Markttage in Übersee.
+Im **Menü** kannst du unter **Beleuchtung** zwischen **Immer Tageslicht** und **Tag und Nacht** wechseln. Neue Spieler starten bei gleichbleibendem Licht. Das Gerät merkt sich deine Wahl. Die Uhr am Kontor läuft in beiden Fällen weiter. Im Herbst färben sich Eichen und Buchen, im Winter liegt Reif auf Wiesen und Zweigen. Das siehst du auch bei **Immer Tageslicht**. Mit jeder Jahreszeit wechseln die Markttage in Übersee.
 
 Mit der **Leertaste** hältst du die Insel an und spielst danach im selben Tempo weiter. Auch Wellen, Windmühlen und Karren stehen still. Du kannst in Ruhe die Kamera bewegen und weiterbauen. Mit den Tasten **1**, **2** und **3** wählst du das Tempo für die ganze Insel. **0** pausiert das Spiel. Ein kurzer Klang begleitet jeden Tempowechsel. Musik und Meeresrauschen behalten ihr eigenes Tempo.
 

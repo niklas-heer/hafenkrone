@@ -24,4 +24,6 @@ A player can pause, speed up the game, revisit another island, or open a saved t
 
 At normal speed a full day takes six minutes and a full year takes 72 minutes. The first spring morning starts partway through the day. Existing saves inherit the date of their last simulation tick. Changing the calendar scale later would change historical dates in the chronicle.
 
-The clock on the Kontor, the almanac, the lighting and the harbor sounds use the same island time. A local display setting lets the player keep the island bright at night. The calendar continues to advance. The seasons give the days names and leave production and trade unchanged.
+The clock on the Kontor, the almanac, the lighting and the harbor sounds use the same island time. A local display setting lets the player keep the island bright at night. The calendar continues to advance. The seasons set the market days at overseas ports. They leave local harvests and building times unchanged.
+
+Meadows and tree crowns follow the island calendar even in fixed daylight. Each colour change starts from the original painted colours so a tree looks the same each spring. This costs a copy of the colour buffers while the island is visible. The renderer updates them at most 256 times per season.

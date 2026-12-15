@@ -75,6 +75,7 @@ interface SparkleSpec {
 }
 
 export interface TerrainRig {
+  terrainMesh: THREE.Mesh;
   group: THREE.Group;
   skyMesh?: THREE.Mesh;
   skyDirs?: Float32Array;
@@ -1011,6 +1012,7 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
 
   return {
     group,
+    terrainMesh,
     skyMesh: sky.mesh,
     skyDirs: sky.dirs,
     starsMesh,
