@@ -2,7 +2,7 @@
 export const MAX_ARCHIVE_BYTES = Math.floor(1.65 * 1024 * 1024);
 
 // Older clients cannot retain residents’ homes and letters.
-export const ARCHIVE_VERSION = 9;
+export const ARCHIVE_VERSION = 10;
 export function isArchiveVersion(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= ARCHIVE_VERSION;
 }

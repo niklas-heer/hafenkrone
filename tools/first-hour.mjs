@@ -669,10 +669,11 @@ class Spells {
 function play(game, job) {
   const { createInitialState, stepSimulation, computeEconomySummary, BUILDING_DEFS } = game;
   const profile = PROFILES[job.profile];
-  const s = job.raw ? game.activeTown(game.decodeArchive(job.raw)) : createInitialState(job.seed);
+  const s = job.raw ? game.activeTown(game.decodeArchive(job.raw)) : createInitialState(job.seed, undefined, job.config?.mode);
   const start = s.tick;
   const end = start + job.minutes * MINUTE;
   for (const [key, value] of Object.entries(job.config ?? {})) {
+    if (key === "mode") continue;
     if (key === "gold") s.gold = value;
     else if (key === "tax") game.setTaxLevel(s, value);
     else s.goods[key] = value;
@@ -686,6 +687,7 @@ function play(game, job) {
     gaps = [];
   let lastAction = start;
   const initialGold = s.gold;
+  let operatingGold = 0;
   const log = { mistakes: [] };
   const p = new Player(game, s, profile, log);
   const spells = Object.fromEntries(["wood", "tools", "fish", "cloth", "treasury"].map((k) => [k, new Spells()]));
@@ -752,6 +754,8 @@ function play(game, job) {
       .filter((b) => BUILDING_DEFS[b.type].produces && b.buildProgress >= 100)
       .map((b) => [b, idleReason(b, BUILDING_DEFS[b.type])]);
     stepSimulation(s);
+    if (s.tick % game.TAX_CYCLE_TICKS === 0)
+      operatingGold += computeEconomySummary(s).netPerCycle;
     // Time loaded goods legs only, excluding empty returns and pre-existing trips.
     for (const cart of s.carts) {
       if (cart.amount > 0 && ["collect", "supply"].includes(cart.role)) {
@@ -830,6 +834,8 @@ function play(game, job) {
     ...identity(job),
     startTick: start,
     initialGold,
+    operatingGold,
+    mode: s.mode ?? "legacy",
     goods,
     deliveries: {
       completedLegs: delays.length,
@@ -1086,6 +1092,7 @@ function summarize(result) {
 
 const HELP = `Usage: node tools/first-hour.mjs [options]
 
+  --mode=classic      cozy, classic or challenge (default legacy)
   --full              all players, all maps, 60 minutes, plus the long runs
   --root=DIR          checkout whose src/ is played (default: this repository)
   --profiles=a,b      ${Object.keys(PROFILES).join(", ")} or all
@@ -1108,7 +1115,7 @@ function parseArguments() {
   const options = {};
   for (const arg of process.argv.slice(2)) {
     const [, name, value] = /^--([a-z]+)(?:=(.*))?$/.exec(arg) ?? [];
-    const known = ["full", "root", "profiles", "maps", "minutes", "stress", "out", "trace", "jobs", "list", "help"];
+    const known = ["mode", "full", "root", "profiles", "maps", "minutes", "stress", "out", "trace", "jobs", "list", "help"];
     if (!known.includes(name)) throw new Error(`Unknown option ${arg}. See --help.`);
     options[name] = value ?? true;
   }
@@ -1138,6 +1145,7 @@ async function main() {
     return;
   }
   const root = resolve(options.root ?? join(fileURLToPath(import.meta.url), "../.."));
+  if (options.mode && !["cozy","classic","challenge"].includes(options.mode)) throw Error("Unknown economy mode");
   const profiles = pick(options.profiles, options.full ? Object.keys(PROFILES) : CARD_PROFILES, PROFILES, "profile");
   const maps = pick(options.maps, options.full ? Object.keys(MAPS) : ["kapland"], MAPS, "map");
   const minutes = number(options.minutes, options.full ? 60 : 20, "minutes", 3);
@@ -1149,6 +1157,7 @@ async function main() {
     map,
     seed: MAPS[map]?.seed ?? Number(map),
     minutes: length,
+    config: {mode:options.mode},
     trace: Boolean(options.trace),
   });
   const cross = (players, places, make) => players.flatMap((profile) => places.map((map) => make(map, profile)));

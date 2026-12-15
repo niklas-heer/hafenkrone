@@ -17,6 +17,7 @@ import { TITLE } from "../i18n/title.ts";
 import { escapeHtml } from "./format.ts";
 import { icon, type IconName } from "./icons.ts";
 
+import { TOWN } from "../i18n/town.ts";
 type TitleActionId = "continue" | "tutorial" | "new" | "saves" | "account" | "audio";
 
 interface NavEntry {
@@ -256,7 +257,7 @@ export function renderTitle(
   const secondaryEntries = entries.slice(1);
 
   const islandPlaque = fresh
-    ? ""
+    ? (state.mode ? `<span class="title-mode">${TOWN.modes[state.mode]} · ${TOWN.selectMode}</span>` : "")
     : `<div class="title-island">
         <span class="title-island-name">${icon("anchor")}<strong>${escapeHtml(currentIslandTitle(state.seed))}</strong></span>
         <span class="title-island-pop num">${icon("people")}<span>${escapeHtml(TITLE.residents(computeEconomySummary(state).totalPopulation))}</span></span>

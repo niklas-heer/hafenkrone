@@ -36,7 +36,7 @@ for (const config of [settings.before, settings.after]) {
   assert.ok(config && typeof config === "object" && !Array.isArray(config));
   for (const [key, value] of Object.entries(config)) {
     assert.ok(
-      key === "tax"
+      key === "mode" ? !settings.raw && ["cozy","classic","challenge"].includes(value) : key === "tax"
         ? ["low", "normal", "high"].includes(value)
         : ["wood", "tools", "fish", "gold", "cloth"].includes(key) &&
             Number.isSafeInteger(value) &&

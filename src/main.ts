@@ -30,6 +30,7 @@ import { PLAN } from "./i18n/planning.ts";
 import "./styles/atlas.css";
 import "./styles/account.css";
 import "./styles/frontier.css";
+import "./styles/town.css";
 import "./styles/discoveries.css";
 import "./styles/calendar.css";
 import "./styles/audio.css";
@@ -55,6 +56,7 @@ import { ACCOUNT } from "./i18n/account.ts";
 import { achievementName, islandName, rankName } from "./i18n/atlas.ts";
 import type { AccountAction } from "./ui/account.ts";
 import { SoundEngine } from "./audio/sound.ts";
+import {isMode} from "./engine/economyMode.ts";
 import { BUILDING_DEFS, TICK_MS } from "./engine/buildings.ts";
 import { advanceHarborCharter, fulfillHarborOrder } from "./engine/harbor.ts";
 import { deserializeGameState } from "./engine/save.ts";
@@ -622,7 +624,7 @@ function closeScreen() {
   openModal(atTitle ? "title" : null);
 }
 
-async function handleTitle(action: string, slot?: string, name?: string, guide = false) {
+async function handleTitle(action: string, slot?: string, name?: string, guide = false, mode?: string) {
   if (accountBusy) return;
   if (action === "lesson") {
     const next = tutorialStep(state);
@@ -710,6 +712,7 @@ async function handleTitle(action: string, slot?: string, name?: string, guide =
       libraryView.prompt = undefined;
       libraryView.message = START.removed;
     } else if (prompt) {
+      if (prompt.action === "begin" && isMode(mode)) prompt.mode = mode;
       if (!(await changeGame(profile, library, prompt))) {
         libraryView.error = profile.status === "conflict" ? START.conflict : START.failed;
         return;
@@ -856,7 +859,7 @@ const hud = new HudController(hudRoot, {
       const seed = CAMPAIGN_BASE + id;
       if (missionIndex(seed) === null) return;
       const saved = profile.archive.towns.find(s => s.expedition);
-      const town = command === "resume" ? saved : foundCampaignTown(seed,profile.archive.seals ?? [],guild);
+      const town = command === "resume" ? saved : foundCampaignTown(seed,profile.archive.seals ?? [],guild, state.mode ?? "classic");
       if (!town || town === state || !persist()) return;
       sound.playSail();
       startNewState(town, ACCOUNT.sail(C.name(town.seed - CAMPAIGN_BASE)));
@@ -895,7 +898,7 @@ const hud = new HudController(hudRoot, {
   },
   onSail(seed) {
     if (!canVisit(profile.archive, seed) || state.seed === seed) return;
-    const town = profile.archive.towns.find((s) => s.seed === seed) ?? createInitialState(seed);
+    const town = profile.archive.towns.find((s) => s.seed === seed) ?? createInitialState(seed, undefined, state.mode ?? "classic");
     sound.playSail();
     startNewState(town, ACCOUNT.sail(ISLANDS.some((i) => i.seed === seed) ? islandName(seed) : ACCOUNT.extra));
     void profile.sync();
@@ -1123,7 +1126,7 @@ const hud = new HudController(hudRoot, {
   },
   onNewIsland(seed) {
     sound.playSail();
-    startNewState(createInitialState(seed), DE.toasts.newIsland);
+    startNewState(createInitialState(seed, undefined, state.mode ?? "classic"), DE.toasts.newIsland);
     void profile.sync();
   },
 }, state.tick === 0);

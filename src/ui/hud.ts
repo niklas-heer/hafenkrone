@@ -66,7 +66,7 @@ export interface HudCallbacks {
   onGardenPlan: (home:number,tool:import("../engine/gardens.ts").GardenType)=>void;
   onWalkWith: (home:number)=>void;
   onDream: (kind: Ambition, fund: boolean) => void;
-  onTitle: (action: string, slot?: string, name?: string, guide?: boolean) => void;
+  onTitle: (action: string, slot?: string, name?: string, guide?: boolean, mode?: string) => void;
   onSuggest: () => void;
   onVolume: (channel: AudioChannel, volume: number, commit: boolean) => AudioMix;
   onOpenModal: (modal: ModalKind) => void;
@@ -571,7 +571,8 @@ export class HudController {
         return;
       case "title":
         this.cb.onTitle(d.id ?? "",d.slot,this.root.querySelector<HTMLInputElement>("#save-name")?.value,
-          this.root.querySelector<HTMLInputElement>("#start-guide")?.checked);
+          this.root.querySelector<HTMLInputElement>("#start-guide")?.checked,
+          this.root.querySelector<HTMLInputElement>('[name="economy-mode"]:checked')?.value);
         return;
       case "speed":
         this.cb.onSetSpeed(Number(d.speed) as 0 | 1 | 2 | 3);

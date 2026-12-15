@@ -202,6 +202,7 @@ export interface EconomySummary {
 }
 
 export interface GameState {
+  mode?: import("./economyMode.ts").Mode;
   story?: import("./story.ts").Story;
   neighborhood?: import("./neighborhood.ts").Neighborhood;
   shipping?: import("./shipping.ts").ShippingState;

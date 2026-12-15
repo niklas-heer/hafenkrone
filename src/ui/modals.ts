@@ -1,4 +1,5 @@
 /** Modal dialogs: trade, Hafenbuch, warehouse planner, menu and the lighthouse celebration. */
+import { TOWN } from "../i18n/town.ts";
 import { SHIP } from "../i18n/shipping.ts";
 import { shippingUnlocked } from "../engine/shipping.ts";
 import { renderShipping } from "./shipping.ts";
@@ -213,7 +214,7 @@ function renderTreasuryTab(state: GameState, econ: Economy): string {
       ${econ.residentShare ? `<div><span>${DE.book.share}</span><span class="num">${formatSigned(-econ.residentShare)}</span></div>` : ""}
       <div class="ledger-total"><span>${DE.book.net}</span><span class="num ${econ.netPerCycle >= 0 ? "tone-good" : "tone-bad"}">${formatSigned(econ.netPerCycle)}</span></div>
     </div>
-    <p class="muted small">${DE.book.shareHint}</p>
+    <p class="muted small">${state.mode ? TOWN.modes[state.mode]+" · "+TOWN.ledger : DE.book.shareHint}</p>
     <h3 class="section-title">${DE.book.taxRate}</h3>
     <div class="tax-row">${taxButtons}</div>`;
 }

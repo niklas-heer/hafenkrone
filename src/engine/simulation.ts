@@ -1,3 +1,4 @@
+import { foundingStock, operatingCosts, householdShare, type Mode } from "./economyMode.ts";
 import { bonuses } from "./neighborhood.ts";
 import { contribute, expeditionYield, loadExpedition, routeDividend, sailingGifts } from "./campaign.ts";
 import { settleNeighbors, residentHome } from "./neighbors.ts";
@@ -73,11 +74,13 @@ const MIN_INCIDENT_GRACE_TICKS = 220;
 // At least one real minute between incidents even at triple speed.
 const MIN_TICKS_BETWEEN_INCIDENTS = 720;
 
-export function createInitialState(seed = 1492, size = DEFAULT_MAP_SIZE): GameState {
+export function createInitialState(seed = 1492, size = DEFAULT_MAP_SIZE, mode?: Mode): GameState {
+  const start = foundingStock(mode);
   const island = generateIsland(seed, size);
 
   const state: GameState = {
     version: 3,
+    ...(mode ? {mode} : {}),
     seed,
     rngState: island.rngState,
     tick: 0,
@@ -90,9 +93,9 @@ export function createInitialState(seed = 1492, size = DEFAULT_MAP_SIZE): GameSt
     nextCartId: 1,
     carts: [],
     goods: {
-      wood: 38,
-      tools: 24,
-      fish: 16,
+      wood: start.wood,
+      tools: start.tools,
+      fish: start.fish,
       wool: 0,
       cloth: 0,
       grain: 0,
@@ -102,7 +105,7 @@ export function createInitialState(seed = 1492, size = DEFAULT_MAP_SIZE): GameSt
       apples: 0,
       cider: 0,
     },
-    gold: 2400,
+    gold: start.gold,
     taxLevel: "normal",
     trader: {
       phase: "away",
@@ -156,8 +159,8 @@ export function createInitialState(seed = 1492, size = DEFAULT_MAP_SIZE): GameSt
 }
 
 /** A gift is granted only when founding a new campaign town, never on a resume or reload. */
-export function foundCampaignTown(seed:number, seals:readonly number[], guild:number | null) {
-  const s = createInitialState(seed);
+export function foundCampaignTown(seed:number, seals:readonly number[], guild:number | null, mode?: Mode) {
+  const s = createInitialState(seed, undefined, mode);
   const gift = sailingGifts(seals).find(g=>g.guild===guild);
   if (s.expedition && gift) s.goods[gift.good] = Math.min(getStorageCapacity(s),s.goods[gift.good]+gift.amount);
   return s;
@@ -492,8 +495,9 @@ export function computeEconomySummary(state: GameState): EconomySummary {
   const prosperity = prosperitySummary(state).bonus;
   // Families retain most of a large operating surplus. Never take from
   // savings, trade or gifts, or turn a positive balance into a deficit.
+  upkeep = operatingCosts(state.mode, upkeep);
   const balance = taxRounded + prosperity - upkeep;
-  const residentShare = Math.floor(Math.max(0, balance - 50) * 0.9);
+  const residentShare = householdShare(state.mode, balance);
 
   return {
     taxIncomePerCycle: taxRounded,

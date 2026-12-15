@@ -113,7 +113,7 @@ function store(key: string, value: unknown): boolean {
 
 // A fresh captain starts on a roomy, sheltered cape. Never regenerate an existing town.
 function newCaptain() {
-  return createInitialState(encodeFrontierSeed({ size: 128, shape: "cape", number: 1492 }));
+  return createInitialState(encodeFrontierSeed({ size: 128, shape: "cape", number: 1492 }), undefined, "classic");
 }
 
 export function guestArchive(): Archive {

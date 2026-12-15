@@ -564,8 +564,10 @@ export function sellPrice(state: GameState, s: ShippingState, port: PortId, good
   const fair = s.fairs[port] === good ? FAIR_BONUS : 1;
   const bonus = RELATION_PRICE_BONUS[portLevel(s, port)] ?? 1;
   const brokers = hasPerk(s, "brokers") ? PERK_BROKERS : 1;
-  const price = baseValue(good) * demandOf(port, good) * seasonFactor(port, good, state.tick) * fair * pressureFactor(pressure) * bonus * brokers;
-  if (!state.neighborhood) return price;
+  // A local specialty earns its premium only abroad, in a port that wants it.
+  const specialty = state.mode && PORTS[port].wants[good] !== undefined ? 1.25 : 1;
+  const price = specialty * baseValue(good) * demandOf(port, good) * seasonFactor(port, good, state.tick) * fair * pressureFactor(pressure) * bonus * brokers;
+  if (!state.neighborhood && specialty === 1) return price;
   // A port never pays more for its own goods than it charges for them.
   return Math.min(price * (1 + bonuses(state).tradeIncome), buyPrice(state, s, port, good, pressure) ?? Infinity);
 }

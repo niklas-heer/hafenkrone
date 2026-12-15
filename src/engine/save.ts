@@ -1,3 +1,4 @@
+import { isMode } from "./economyMode.ts";
 import { readStory } from "./story.ts";
 import { normalizeNeighborhood } from "./neighborhood.ts";
 import { normalizeShipping } from "./shipping.ts";
@@ -276,6 +277,7 @@ function sanitizeGameState(parsed: unknown): GameState | null {
   if (expedition) parsed.expedition = expedition;
   else delete parsed.expedition;
   const state = parsed as unknown as GameState;
+  if (!isMode(state.mode)) delete state.mode;
   readStory(state);
   return state;
 }

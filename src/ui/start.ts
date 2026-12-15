@@ -1,3 +1,5 @@
+import {TOWN} from "../i18n/town.ts";
+import {MODES, POLICIES} from "../engine/economyMode.ts";
 import type { SaveEntry } from "../account/saves.ts";
 import { gardenCoverage } from "../engine/gardens.ts";
 import type { GameState } from "../engine/types.ts";
@@ -10,7 +12,7 @@ export type SavePrompt =
   | { action: "remove"; entry: SaveEntry }
   | { action: "load" | "restartCopy"; entry: SaveEntry }
   | { action: "restart" }
-  | { action: "begin"; seed: number };
+  | { action: "begin"; seed: number; mode?: import("../engine/economyMode.ts").Mode };
 
 export interface LibraryView {
   entries: SaveEntry[];
@@ -51,6 +53,10 @@ export function renderLibrary(state: GameState, view: LibraryView, newGame: bool
               ? T.confirmDelete
               : T.confirmNew;
     return `<section class="save-question"><div class="save-card">${"entry" in p ? entryTitle(p.entry) : `<strong>${gameIsland(p.action === "begin" ? p.seed : state.seed)}</strong>`}</div>
+      ${p.action==="begin"?`<fieldset class="economy-choices"><legend>${TOWN.choose}</legend>${MODES.map(m=>{
+        const {gold,wood,tools}=POLICIES[m];
+        return `<label><input type="radio" name="economy-mode" value="${m}" ${m===(p.mode??state.mode??"classic")?"checked":""}><span><strong>${TOWN.modes[m]}</strong><small>${TOWN.start(gold,wood,tools)}</small>${TOWN.describe[m]}</span></label>`;
+      }).join("")}</fieldset>`:""}
       <p>${explanation}</p>${p.action === "remove" ? "" : `<p>${T.keep}</p>`}
       ${p.action === "begin" || p.action === "restartCopy" || p.action === "restart" ? `<label class="save-guide"><input type="checkbox" id="start-guide" ${view.guide ? "checked" : ""}>${T.withGuide}</label>` : ""}
       ${status}</section>`;

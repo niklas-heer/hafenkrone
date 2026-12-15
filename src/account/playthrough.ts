@@ -5,7 +5,7 @@ import type { Profile } from "./profile.ts";
 import type { SaveLibrary } from "./saves.ts";
 
 export type GameChange =
-  | { action: "begin"; seed: number }
+  | { action: "begin"; seed: number; mode?: import("../engine/economyMode.ts").Mode }
   | { action: "restart" }
   | { action: "load" | "restartCopy"; entry: { id: string; backup: boolean } };
 
@@ -14,7 +14,7 @@ export function prepareGame(current: Archive, source: Archive, restart: boolean)
   const town = activeTown(source);
   return {
     active: source.active,
-    towns: restart ? source.towns.map((t) => (t === town ? createInitialState(t.seed, t.mapWidth) : t)) : source.towns,
+    towns: restart ? source.towns.map((t) => (t === town ? createInitialState(t.seed, t.mapWidth, t.mode) : t)) : source.towns,
     progress: mergeProgress(current.progress, source.progress),
     seals: [...new Set([...(current.seals ?? []), ...(source.seals ?? [])])],
   };
@@ -26,7 +26,7 @@ export async function changeGame(profile: Profile, library: SaveLibrary, change:
     "entry" in change
       ? await library.load(change.entry.id)
       : change.action === "begin"
-        ? startArchive(createInitialState(change.seed))
+        ? startArchive(createInitialState(change.seed, undefined, change.mode ?? "classic"))
         : current;
   const next = prepareGame(current, source, change.action === "restart" || change.action === "restartCopy");
   if (profile.status === "conflict" || current !== profile.archive) return false;
