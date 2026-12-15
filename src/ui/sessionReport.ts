@@ -4,16 +4,16 @@ import { islandTime } from "../engine/calendar.ts";
 import { ADMIN } from "../i18n/admin.ts";
 import { DE, formatNumber } from "../i18n/de.ts";
 import { SESSIONS as T } from "../i18n/sessionReport.ts";
+import { TRENDS } from "../i18n/sessionTrends.ts";
 import type { Action, PlayEvent, SessionDetail, SessionReport, SessionRow } from "../recording/types.ts";
 import { escapeHtml } from "./format.ts";
 import { icon, type IconName } from "./icons.ts";
+import { attachTrends, renderTrends, type SessionList } from "./sessionTrends.ts";
+import { DAY, dayOf, FEW, formatDuration, median, MINUTE, REPEATED } from "./sessionTrendsData.ts";
 
-const DAY = 86_400_000;
-const MINUTE = 60_000;
+export { formatDuration, median };
 const ENDED = 10 * MINUTE;
 const QUIET = 2 * MINUTE;
-const FEW = 5;
-const REPEATED = 3;
 const MAX_ROWS = 1500;
 const SEGMENT = 60;
 /** Camera and app bookkeeping happen in nearly every session and say little about what people use. */
@@ -23,7 +23,6 @@ const dateTime = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "shor
 const shortDate = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", timeZone: "UTC" });
 const time = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
 const relative = new Intl.RelativeTimeFormat("de-DE", { numeric: "auto" });
-const dayOf = (ms: number) => Math.floor(ms / DAY);
 const stamp = (ms: number) => `${dateTime.format(ms)} UTC`;
 
 export interface Participant {
@@ -34,29 +33,12 @@ export interface Participant {
   seen: number;
 }
 
-/** 45 s, 3 min 20 s, 25 min, 2 h 5 min */
-export function formatDuration(ms: number): string {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  const minutes = Math.floor(seconds / 60);
-  if (!minutes) return `${seconds} s`;
-  if (minutes < 10) return `${minutes} min${seconds % 60 ? ` ${seconds % 60} s` : ""}`;
-  if (minutes < 60) return `${minutes} min`;
-  return `${formatNumber(Math.floor(minutes / 60))} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
-}
-
 /** Position in the session: 3:07 or 1:02:09 */
 function clock(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   const two = (n: number) => String(n).padStart(2, "0");
   const hours = Math.floor(s / 3600);
   return hours ? `${hours}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
-}
-
-export function median(values: number[]): number | null {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const middle = sorted.length >> 1;
-  return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
 }
 
 export function participants(sessions: SessionRow[]): Participant[] {
@@ -299,6 +281,14 @@ function participant(p: Participant, now: number) {
     ${batches(p.sessions.map((s) => sessionButton(s, now)), 10, "session-list")}</details></li>`;
 }
 
+/** The same session buttons inside the daily trends. */
+const sessionList = (now: number): SessionList => (rows) => batches(rows.map((s) => sessionButton(s, now, displayName(s))), 5, "session-list");
+
+/** Call once after placing `renderSessions` in the panel. Does nothing for a single session. */
+export function bindTrends(panel: HTMLElement, report: SessionReport): void {
+  attachTrends(panel, report, sessionList(report.now));
+}
+
 export function renderSessions(report: SessionReport): string {
   const { sessions, now } = report;
   const people = participants(sessions);
@@ -317,7 +307,9 @@ export function renderSessions(report: SessionReport): string {
   const reached = (action: Action) => people.filter((p) => p.sessions.some((s) => (s.counts[action] ?? 0) > 0)).length;
   const guide = (Object.keys(T.guideRows) as (keyof typeof T.guideRows)[]).map((a): [string, number] => [T.guideRows[a], reached(a)]);
   return `<div class="sessions">${head}${warnings}${people.length < FEW ? hint(T.few) : ""}
-    <section class="session-part"><h3>${T.overview}</h3>${tiles(people, report)}
+    <section class="session-part"><h3>${T.overview}</h3>${tiles(people, report)}</section>
+    ${renderTrends(report, sessionList(now))}
+    <section class="session-part"><h3>${TRENDS.whole}</h3><p class="admin-scope">${TRENDS.wholeNote}</p>
       <div class="admin-charts">${endings(people, report)}
         ${block(T.guide, T.guideNote, shares(guide, people.length))}
         ${comparison(people)}

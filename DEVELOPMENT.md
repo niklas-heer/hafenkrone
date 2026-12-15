@@ -62,6 +62,8 @@ The report covers the 25 captains on the current page. Sharing starts off. A cap
 
 Open **Kapitänskonto → Hafenamt → Spieltests**. Pick a participant and a session. Start with **Stellen zum Nachsehen** and compare the timeline with the player's own description. For a live problem ask the player to use **Aktuelle Insel jetzt senden** while the problem is visible. Refresh the report and choose **Kopie spielen**. The tab opens paused. A later upload can replace the copy, so download it to keep that exact state.
 
+In **Verlauf nach Tagen**, choose 7, 14 or 28 days. Select a day to open its sessions. Compare **Ansicht** or **Spielversion** to find repeated rejections. The charts assign each session to its start day in UTC. They mark incomplete history and show a previous period only when the report covers it. An alias represents a volunteer in one browser profile. A rejected action can also be deliberate. Look at the timeline before treating it as a misclick.
+
 Use **Übersicht als JSON** for the session table, **Sitzung als JSON** for a timeline and **Archiv laden** for a world. The following example uses renamed downloads. You can pass any combination of the three formats. Keep these files private.
 
 ```sh

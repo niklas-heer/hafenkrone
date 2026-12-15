@@ -27,6 +27,7 @@ export function browseRecordings(body: HTMLElement, user: User, denied: (error: 
         : await get<SessionReport>("sessions");
       if (!panel.isConnected || pending !== turn) return;
       panel.innerHTML = "session" in data ? ui.renderSession(data) : ui.renderSessions(data);
+      if ("sessions" in data) ui.bindTrends(panel, data);
       panel.onclick = async (e) => {
         const btn = (e.target as Element).closest("button");
         if (!btn || btn.disabled) return;
@@ -36,6 +37,7 @@ export function browseRecordings(body: HTMLElement, user: User, denied: (error: 
           window.open("/?spielprobe=world-" + encodeURIComponent(d.worldOpen), "_blank", "noopener");
           return;
         }
+        if (!d.worldExport && !d.sessionExport && !("reportExport" in d)) return;
         btn.disabled = true;
         try {
           // Verify the grant again before exporting, including after a withdrawal.

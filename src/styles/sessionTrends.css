@@ -1,0 +1,261 @@
+/* Daily trends and group comparison. Builds on sessionReport.css and the admin container. */
+.session-trends,
+.trend-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.session-trends p {
+  color: var(--ink-soft);
+}
+.trend-options {
+  display: inline-flex;
+  justify-self: start;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: #5b4a351a;
+}
+.trend-options button {
+  min-width: 72px;
+  min-height: var(--tap);
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.trend-options [aria-pressed="true"] {
+  color: var(--parchment-50);
+  background: var(--teal-700);
+}
+.admin-report .trend-tiles {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.trend-tiles > div {
+  overflow-wrap: anywhere;
+}
+.trend-readings {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border-left: 3px solid var(--teal-600);
+  background: var(--parchment-50);
+}
+.trend-readings ul {
+  display: grid;
+  gap: 6px;
+}
+
+/* Charts */
+.trend-charts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 22px;
+}
+.trend-chart {
+  min-width: 0;
+}
+.trend-plot {
+  position: relative;
+  max-width: 560px;
+  padding-top: 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+}
+.trend-plot:focus-visible {
+  outline: 3px solid var(--teal-600);
+  outline-offset: 2px;
+}
+.trend-plot svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.trend-plot text {
+  fill: var(--ink-soft);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.trend-grid line {
+  stroke: #a87b3240;
+}
+.trend-grid line:first-child {
+  stroke: var(--brass-600);
+}
+.trend-band {
+  fill: transparent;
+}
+.trend-band.is-unknown {
+  fill: #5b4a3518;
+}
+.is-hovered .trend-band,
+.is-selected .trend-band {
+  fill: #245f691f;
+}
+.trend-bar {
+  fill: var(--teal-600);
+}
+:is(.is-today, .is-cut) .trend-bar {
+  fill: var(--teal-300);
+  stroke: var(--teal-600);
+}
+.is-selected:not(.is-today, .is-cut) .trend-bar {
+  fill: var(--teal-900);
+}
+.trend-plot .trend-value {
+  display: none;
+  fill: var(--ink);
+  font-weight: 700;
+}
+.trend-plot .is-selected .trend-value {
+  display: block;
+}
+.trend-tip {
+  position: absolute;
+  z-index: 1;
+  bottom: 100%;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--teal-900);
+  color: var(--parchment-50);
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, 18px);
+}
+.trend-tip[hidden] {
+  display: none;
+}
+.trend-tip strong {
+  display: block;
+  font-size: 15px;
+}
+
+/* Selected day */
+.trend-day {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--brass-300);
+  border-radius: var(--radius-sm);
+  background: var(--parchment-50);
+}
+.trend-day > header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+.trend-day > header .btn {
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: 0;
+  justify-content: center;
+}
+.trend-day [aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
+}
+.trend-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+}
+.trend-facts dt {
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+.trend-facts dd {
+  font-weight: 700;
+}
+
+/* Comparison */
+.trend-compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.trend-groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 32px;
+}
+.trend-groups > li {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 14px 0;
+  border-top: 1px solid var(--brass-300);
+}
+.trend-groups header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+.trend-groups h5 {
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.trend-groups .is-stuck b {
+  background: var(--brass-600);
+}
+.trend-groups .btn {
+  justify-self: start;
+  min-height: var(--tap);
+}
+
+@container (min-width: 620px) {
+  .trend-charts,
+  .trend-groups {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .trend-charts {
+    column-gap: 28px;
+  }
+  .trend-facts {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@container (max-width: 460px) {
+  .trend-options {
+    display: flex;
+    justify-self: stretch;
+    width: 100%;
+  }
+  .trend-options button {
+    flex: 1;
+    min-width: 0;
+    padding: 0 6px;
+  }
+  .trend-tiles strong {
+    font-size: 20px;
+  }
+}
+@media (forced-colors: active) {
+  .trend-bar,
+  .trend-groups .is-stuck b {
+    fill: CanvasText;
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+  .trend-plot text {
+    fill: CanvasText;
+  }
+  .is-selected .trend-band {
+    stroke: Highlight;
+    stroke-width: 2;
+  }
+  .trend-options [aria-pressed="true"] {
+    outline: 2px solid Highlight;
+  }
+}
