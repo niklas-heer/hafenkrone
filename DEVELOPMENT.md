@@ -76,3 +76,36 @@ The five specialist profiles are `study`, `garden`, `trade`, `craft` and `island
 - `mise run verify` runs the full project check, driver tests, every scenario, all four layouts and the local release test. Run benchmarks and long balance sweeps separately.
 
 All generated files live under the ignored `.lab/` directory unless you supply a different output path. Delete individual run directories when you no longer need them.
+
+## An evening on the island
+
+Use `?scenario=market&panel=0` in the lab for the first autumn market. It opens at 10 on day eight. Open the clock to pick a stall. The first noon settlement is 120 ticks away. Click the population to read household memories. [Spieltest](SPIELTEST.md) covers the questions for a human player.
+
+The default first-hour run preserves the original economy for comparison. Add `--mode=cozy`, `--mode=classic` or `--mode=challenge` to found new towns. Keep the same seed and player when comparing. The simulation changes its next decision in response to stock and prices. Final cash includes spending.
+
+```sh
+mise run first-hour -- --mode=classic --maps=kapland,fjord,campaign-4 --profiles=beginner,aggressive,trader,cautious,decorator,mistakes --minutes=60 --jobs=3
+mise run first-hour -- --mode=classic --profiles=garden,trade,study,craft,island --minutes=150 --jobs=3
+mise run first-hour -- --mode=classic --profiles=garden --maps=campaign-2 --minutes=150
+mise run first-hour -- --mode=classic --profiles=trade --maps=campaign-4 --minutes=150
+mise run first-hour -- --mode=classic --profiles=craft --maps=campaign-5 --minutes=150
+```
+
+### Balance observations
+
+Kapland, 128 × 128, number 1492. Each cell gives the Taler left after one hour. The starting revision was `e685093`.
+
+| Player | Original | Gemütlich | Klassisch | Herausfordernd |
+| --- | ---: | ---: | ---: | ---: |
+| Beginner | 46,689 | 45,104 | 26,161 | 18,014 |
+| Cautious | 44,925 | 42,883 | 24,479 | 17,218 |
+| Aggressive | 139,184 | 22,175 | 645 | 438 |
+| Decorator | 84,568 | 32,159 | 11,056 | 998 |
+| Trader | 124,946 | 64,507 | 32,725 | 29,188 |
+| Mistakes | 55,087 | 49,114 | 26,205 | 18,518 |
+
+- The original aggressive town kept 426 Taler per five-second tax cycle at the end. Its treasury grew by 4,064 per minute in the last twenty minutes with no voyages. In Klassisch the same strategy grew to 1,386 residents, earned 43,110 from operating cycles over the hour and spent most of it. Its late cash growth was 16 per minute. At 125 minutes it held 61,336. The trader made 20 voyages in the first hour and held 100,430 after 125 minutes.
+- All 54 one-hour towns on Kapland, the fjord and campaign destination 4 lit the lighthouse. The aggressive fjord town on Herausfordernd held its first festival at minute 61. The other 53 celebrated within an hour. Decorators and aggressive builders on Herausfordernd came close to emptying the treasury. Watch whether people find recovery clear.
+- The specialist players earned all five honors across separate Kapland towns. In the first runs the trade player missed short dock stops and stayed at one port. Editing the next trip while sailing solved that. All three trade specialists completed the exchange by 125 minutes. Garden, study, craft and island specialists completed a district by 150 minutes in each mode. A fleet can still accumulate large reserves after construction ends.
+- The 100 commissions share ten guild and ten host sequences. The first three regional trials replace the last three host and guild goal pairs with gardens and weaving, overseas alliances, or letters and harvest festivals. The matching players finished destinations 2, 4 and 5 in Klassisch within 150 minutes. The same rules also apply to 12, 34 and 45. Tests check all plans and cargo limits. The other 94 keep their original goals.
+- Chrome 158 on an Apple M4 at 1180 × 820, pixel ratio 1, 60 frames per view. The 851-building stress scene held about 60 FPS in normal, moving, close, overview and night views. Normal draws averaged 618 before and 618 after rounding. Overview drew about 898 in both runs. Paused scenes submitted no frames. The desktop browser test supplies extra stock and money to check all nine construction steps and reload the finished town. Use the specialist runs to assess affordability. These short desktop measurements cannot establish sustained speed or battery life on an iPad.

@@ -4,6 +4,16 @@
 
 Baue aus einem kleinen Kontor am Meer eine Hafenstadt. Folge den Karren durch die Gassen, schau den Schafen auf der Weide zu und erfülle Aufträge für den freien Händler. Am Markt tragen die Bewohner Körbe, auf dem Heimweg durch die Nacht leuchten ihre Laternen. Du bestimmst das Tempo.
 
+## Welche Insel passt zu dir?
+
+Unter **Neues Spiel** wählst du zuerst die Küste, dann die Spielweise.
+
+- **Gemütlich** gibt dir 4.200 Taler und reichlich Material. Du zahlst 30 Prozent weniger Unterhalt.
+- **Klassisch** startet mit 2.400 Talern. Achte beim Ausbau auf kurze Wege und nutze freie Ladekapazität für den Export. Damit beginnen auch die erste Einführung und das freie Spiel.
+- **Herausfordernd** lässt dir 1.850 Taler und kleinere Vorräte. Jeder Betrieb kostet im Schnitt 20 Prozent mehr Unterhalt.
+
+Deine Wahl gilt auch für neue Reisestädte. Bereits besiedelte Inseln behalten ihre Regeln, selbst wenn du sie neu startest.
+
 ## Deine erste Insel
 
 Wähle im Startmenü **Einführung**. Du baust einen Holzfäller, eine Fischerhütte, ein Wohnhaus und einen Garten. Mit **Platz zeigen** siehst du einen Vorschlag. Du kannst einen anderen Platz antippen, bevor du mit **Bauen** bezahlst. Am Ende kannst du deine Siedlung im Rundflug anschauen.
@@ -27,7 +37,11 @@ Der Händler kommt wieder. Wenn du das Holz gerade selbst brauchst, kannst du se
 
 Tippe auf die Uhr oder öffne den **Inselkalender** im Menü. Jede Insel beginnt am Knospentag um 9 Uhr im Jahr 1. Bei einfachem Tempo dauert ein voller Tag sechs Minuten. Nach zwölf Tagen beginnt ein neues Jahr. In der Chronik steht bei jeder Meldung, wann sie auf deiner Insel eintraf.
 
+Mit dem Auge am rechten Rand blendest du fast alle Anzeigen aus. Du kannst die Kamera weiter frei bewegen. **Zurück zum Spiel** holt die Anzeigen wieder.
+
 Im Kalender siehst du auch, wann die Marktleute ihre Stände aufbauen und wann der nächste Schauer kommt. Tippe auf **Zuschauen**, um direkt zum Wochenmarkt, Blütenfest, zur Sommermusik, zum Erntedank oder zum Laternenzug zu springen. Mit **Inselspaziergang** und **Weiter** kannst du auch an ruhigen Tagen die Höfe und den Kai erkunden. Nach einem Schauer ist kurz ein Regenbogen zu sehen.
+
+Mit einem Marktplatz kannst du im Kalender einen eigenen Stand für Brot, Stoff oder die Ernte der Saison wählen. Am Markttag um zwölf verkauft er acht Stück, wenn danach noch mindestens zwölf im Lager bleiben. Du kannst jederzeit wechseln oder abbestellen. Tippe auf die Einwohnerzahl, um bei deinen Nachbarn zu lesen, woran sie sich erinnern.
 
 Im **Menü** kannst du unter **Beleuchtung** zwischen **Immer Tageslicht** und **Tag und Nacht** wechseln. Neue Spieler starten bei gleichbleibendem Licht. Das Gerät merkt sich deine Wahl. Die Uhr am Kontor läuft in beiden Fällen weiter. Im Herbst färben sich Eichen und Buchen, im Winter liegt Reif auf Wiesen und Zweigen. Das siehst du auch bei **Immer Tageslicht**. Mit jeder Jahreszeit wechseln die Markttage in Übersee.
 
@@ -67,7 +81,9 @@ Unter **Ziele → Inselträume** kannst du dir nach dem Leuchtfeuer ein Ziel aus
 - **Stadt der Gelehrten** bringt dem Kontor zwei weitere Karren.
 - **Aus eigener Kraft** vergrößert das Lager für jede Ware um 50 Stück.
 
-In der **Stadtkasse** siehst du den Anteil der Familien. Die ersten 50 Taler Überschuss je Steuerzyklus behält die Stadt. Vom Betrag darüber gehen 90 Prozent an die Familien zurück. Erspartes, Handelsgewinne und Festgeschenke bleiben dir.
+In der **Stadtkasse** siehst du den Anteil der Familien. Je höher der laufende Überschuss, desto größer wird ihr Anteil. Erspartes, Handelsgewinne und Festgeschenke bleiben dir. Inseln aus älteren Spielständen behalten die bisherige Rechnung mit 50 Talern Freibetrag und 90 Prozent Familienanteil darüber.
+
+Nach dem ersten Stadtfest und dem Leuchtturm findest du unter **Hafenbuch → Ziele → Was wir gemeinsam bauen** drei Vorhaben. Am Brunnen wächst ein Blütenhof für die Stadtfeste. Die Seidenbörse am Markt beschleunigt Schiffsreisen. Die Schule der Wegebauer hilft den Karren. Jedes Vorhaben hat drei Stufen. Du kannst alle drei verwirklichen.
 
 ## Gärten
 
@@ -185,7 +201,7 @@ mise run dev
 
 `mise run check` prüft die TypeScript-Typen, führt die Tests aus und erstellt die Produktionsversion in `dist/`. Mit einer angemeldeten Wrangler-CLI führt `mise run deploy` die Prüfungen aus, wendet die D1-Migrationen an und veröffentlicht den Worker samt Spiel auf der oben verlinkten Domain.
 
-Mit `mise run lab` öffnest du eine getrennte Testwelt für [Spielstände, Browsertests und Messungen](DEVELOPMENT.md). Mit `mise run first-hour` spielst du die ersten 20 Minuten im Kapland nach. `mise run first-hour -- --full` vergleicht 13 Spielweisen auf neun Karten. `mise run dreams` prüft alle fünf Stadtehren auf einer Insel. [Ergebnisse und Grenzen der Spieltests](FIRST-HOUR.md)
+Mit `mise run lab` öffnest du eine getrennte Testwelt für [Spielstände, Browsertests und Messungen](DEVELOPMENT.md). Mit `mise run first-hour` spielst du die ersten 20 Minuten im Kapland nach. `mise run first-hour -- --full` vergleicht 13 Spielweisen auf neun Karten. `mise run dreams` prüft alle fünf Stadtehren auf einer Insel. [Ergebnisse und Grenzen der Spieltests](FIRST-HOUR.md) · [Ein Abend auf der Insel](SPIELTEST.md)
 
 Mit `mise run campaign` läuft auf jeder der 100 Karten mindestens eine simulierte Stunde. Der Test prüft den Weg zum Leuchtturm, lädt jede Stadt mehrmals neu und spielt je einen Auftrag der Bäcker und der Reeder bis zur Eröffnung. Mit `mise run campaign -- --council` trifft der Test zusätzlich Entscheidungen im Hafenrat und prüft nach jedem Laden die Beschlüsse. Die Dauer einer Reise hängt von deinem Spieltempo ab.
 
