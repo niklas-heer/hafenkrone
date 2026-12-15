@@ -254,6 +254,27 @@ async function play(browser, url, layout) {
     await tap(title("confirm"));
     await page.locator("#save-name").waitFor({ state: "detached" });
     assert.deepEqual(await data(), saved);
+    await load("market");
+    await tap(act("observe"));
+    await shot("quiet");
+    await tap(act("observe"));
+    await tap('[data-modal="calendar"]');
+    await tap(act("stall","cloth"));
+    assert.equal(await page.evaluate(()=>__hk.state().story.stall),"cloth");
+    await shot("stalls");
+    await open("harbor");
+    await tap('[data-tab="goals"][data-action="book-tab"]');
+    await tap(".public-works > summary");
+    await tap(".public-works > div:first-of-type summary");
+    await shot("works");
+    await open("menu");
+    await tap(title("new"));
+    await tap(".new-game button:first-of-type");
+    await tap(".economy-choices label:last-of-type");
+    await shot("difficulty");
+    await tap(title("confirm"));
+    await page.waitForFunction(()=>__hk.state().mode==="challenge");
+    assert.equal(await page.evaluate(()=>__hk.state().goods.wood),32);
     clean();
     assert.equal(
       await page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("hafenkrone.voyage."))),

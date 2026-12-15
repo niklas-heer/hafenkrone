@@ -174,3 +174,13 @@
   min-height: 44px;
   white-space: normal;
 }
+
+/* Keep all eleven village tools in view on portrait tablets. */
+@media(min-width:740px) and (max-width:969px) and (min-height:701px){
+ #hud-root:not(.has-sheet) .dock {flex-direction:column;gap:0}
+ #hud-root:not(.has-sheet) .dock-tabs{display:flex;padding:0 2px}
+ #hud-root:not(.has-sheet) .dock-tabs button{flex-direction:row;gap:6px}
+ #hud-root:not(.has-sheet) .dock-scroll{gap:3px}
+ #hud-root:not(.has-sheet) .dock-item{width:calc((100vw - 100px - var(--safe-left) - var(--safe-right))/11);padding:2px 0}
+ #hud-root:not(.has-sheet) .dock-name{font-size:11px}
+}
