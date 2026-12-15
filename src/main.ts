@@ -261,7 +261,7 @@ function checkAwards(): void {
   if (!earned.length && prev.lit.length === next.lit.length) return;
   profile.archive.progress = next;
   persist();
-  if (!earned.length || (state.stats.harborStage ?? 0) < 2) return;
+  if (tutorial || !earned.length || (state.stats.harborStage ?? 0) < 2) return;
   const oldXp = xpFor(prev);
   const xp = xpFor(next);
   const lines = [ACCOUNT.earned(earned.map(achievementName).join(", "), xp - oldXp)];
