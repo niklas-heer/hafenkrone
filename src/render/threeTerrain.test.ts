@@ -171,6 +171,163 @@ describe("Painterly terrain, coastal shallows, tide foam/ripples, and disposal",
     expect(waterBumpSpy).toHaveBeenCalledTimes(1);
     expect(rippleTexSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("sculpts C1 continuous rolling meadows, per-vertex biome masks, chained asynchronous shorelines, and deterministic builds", () => {
+    // 1. sculptedSurfaceY must be strictly monotonic and free of the old 0.36 cliff discontinuity
+    let prevY = sculptedSurfaceY(-0.8);
+    let maxStep = 0;
+    for (let h = -0.795; h <= 0.78; h += 0.005) {
+      const y = sculptedSurfaceY(h);
+      expect(y).toBeGreaterThanOrEqual(prevY);
+      maxStep = Math.max(maxStep, y - prevY);
+      prevY = y;
+    }
+    expect(maxStep).toBeLessThan(0.015);
+    expect(sculptedSurfaceY(0.52)).toBeGreaterThan(LAND_ELEVATION);
+    expect(sculptedSurfaceY(0.59)).toBeLessThan(LAND_ELEVATION + 0.068);
+
+    const state = createInitialState(1492, 64);
+    const rigA = buildThreeTerrain(state);
+    const rigB = buildThreeTerrain(state);
+
+    // 2. Deterministic bit-for-bit identical terrain, masks, and chained shoreline geometry
+    const posA = rigA.terrainMesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const posB = rigB.terrainMesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const maskA = rigA.terrainMesh.geometry.getAttribute("aTerrainMask") as THREE.BufferAttribute;
+    const maskB = rigB.terrainMesh.geometry.getAttribute("aTerrainMask") as THREE.BufferAttribute;
+    const normA = rigA.terrainMesh.geometry.getAttribute("normal") as THREE.BufferAttribute;
+    expect(maskA).toBeDefined();
+    expect(maskA.itemSize).toBe(4);
+    expect(Array.from(posA.array)).toEqual(Array.from(posB.array));
+    expect(Array.from(maskA.array)).toEqual(Array.from(maskB.array));
+
+    // 3. Rolling meadow surface relief & biome masks (wet tide line, dry meadow, sand, bluff rock, woodland)
+    let tideWetSum = 0;
+    let tideWetCount = 0;
+    let meadowWetMax = 0;
+    let sandMaskCount = 0;
+    let rockMaskCount = 0;
+    let forestMaskCount = 0;
+    let meadowYMin = Infinity;
+    let meadowYMax = -Infinity;
+    let tiltedMeadowVerts = 0;
+
+    for (let i = 0; i < posA.count; i++) {
+      const y = posA.getY(i);
+      const wet = maskA.getX(i);
+      const sand = maskA.getY(i);
+      const rock = maskA.getZ(i);
+      const forest = maskA.getW(i);
+      expect(wet).toBeGreaterThanOrEqual(0);
+      expect(wet).toBeLessThanOrEqual(1);
+      if (y > 0.0 && y < 0.09) {
+        tideWetSum += wet;
+        tideWetCount++;
+      }
+      if (y >= LAND_ELEVATION - 0.01 && forest < 0.05 && rock < 0.05 && sand < 0.05) {
+        if (wet > meadowWetMax) meadowWetMax = wet;
+        if (y < meadowYMin) meadowYMin = y;
+        if (y > meadowYMax) meadowYMax = y;
+        if (normA.getY(i) < 0.9992) tiltedMeadowVerts++;
+      }
+      if (sand > 0.5) sandMaskCount++;
+      if (rock > 0.35) rockMaskCount++;
+      if (forest > 0.5) forestMaskCount++;
+    }
+    expect(tideWetCount).toBeGreaterThan(20);
+    expect(tideWetSum / tideWetCount).toBeGreaterThan(0.5);
+    expect(meadowWetMax).toBeLessThan(0.05);
+    expect(sandMaskCount).toBeGreaterThan(30);
+    expect(rockMaskCount).toBeGreaterThan(15);
+    expect(forestMaskCount).toBeGreaterThan(30);
+    expect(meadowYMax - meadowYMin).toBeGreaterThan(0.025);
+    expect(tiltedMeadowVerts).toBeGreaterThan(40);
+
+    // 4. Chained shore ribbons share vertices cleanly (far fewer vertices than detached 4-vert quads)
+    //    and carry spatially varying wave phases and coastal exposure
+    for (const ribbon of [rigA.foamMesh!, rigA.rippleMesh!]) {
+      const rPos = ribbon.geometry.getAttribute("position") as THREE.BufferAttribute;
+      const rPhase = ribbon.geometry.getAttribute("aWavePhase") as THREE.BufferAttribute;
+      const rExp = ribbon.geometry.getAttribute("aCoastExposure") as THREE.BufferAttribute;
+      const tris = triangleCount(ribbon.geometry);
+      expect(rPos.count).toBeLessThan(tris * 1.18);
+      expect(rPhase).toBeDefined();
+      expect(rExp).toBeDefined();
+      let minPhase = Infinity;
+      let maxPhase = -Infinity;
+      let minExp = Infinity;
+      let maxExp = -Infinity;
+      for (let i = 0; i < rPhase.count; i++) {
+        const p = rPhase.getX(i);
+        const e = rExp.getX(i);
+        if (p < minPhase) minPhase = p;
+        if (p > maxPhase) maxPhase = p;
+        if (e < minExp) minExp = e;
+        if (e > maxExp) maxExp = e;
+      }
+      expect(maxPhase - minPhase).toBeGreaterThan(2.5);
+      expect(maxExp - minExp).toBeGreaterThan(0.2);
+    }
+
+    // 5. Foam and ripple textures feather strictly to 0 alpha along both v=0 and v=1 edges
+    for (const tex of [rigA.foamTexture!, rigA.rippleTexture!]) {
+      const img = tex.image as { width: number; height: number; data: Uint8Array };
+      expect(img.width).toBe(512);
+      expect(img.height).toBe(64);
+      for (let x = 0; x < img.width; x++) {
+        expect(img.data[x * 4 + 3]).toBe(0);
+        expect(img.data[((img.height - 1) * img.width + x) * 4 + 3]).toBe(0);
+      }
+    }
+
+    // 6. Shader time uniforms update deterministically in animateWater
+    animateWater(rigA, 4.25, 1.0);
+    expect(rigA.waterTimeUniform?.value).toBe(4.25);
+    expect(rigA.foamTimeUniform?.value).toBe(4.25);
+    expect(rigA.rippleTimeUniform?.value).toBe(4.25);
+
+    // 7. Verify all custom onBeforeCompile shader hooks patch Three.js r187 templates cleanly
+    const mockRenderer = {} as THREE.WebGLRenderer;
+    const terrainShader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    };
+    (rigA.terrainMesh.material as THREE.MeshStandardMaterial).onBeforeCompile(
+      terrainShader as unknown as THREE.WebGLProgramParametersWithUniforms,
+      mockRenderer,
+    );
+    expect(terrainShader.vertexShader).toContain("attribute vec4 aTerrainMask;");
+    expect(terrainShader.fragmentShader).toContain("hkTileMix");
+    expect(terrainShader.fragmentShader).toContain("hkRoughWet");
+
+    const waterShader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    };
+    (rigA.waterMesh.material as THREE.MeshStandardMaterial).onBeforeCompile(
+      waterShader as unknown as THREE.WebGLProgramParametersWithUniforms,
+      mockRenderer,
+    );
+    expect(waterShader.fragmentShader).toContain("uWaterTime");
+    expect(waterShader.fragmentShader).toContain("calmWater");
+
+    const foamShader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.basic.vertexShader,
+      fragmentShader: THREE.ShaderLib.basic.fragmentShader,
+    };
+    (rigA.foamMesh!.material as THREE.MeshBasicMaterial).onBeforeCompile(
+      foamShader as unknown as THREE.WebGLProgramParametersWithUniforms,
+      mockRenderer,
+    );
+    expect(foamShader.vertexShader).toContain("attribute float aWavePhase;");
+    expect(foamShader.fragmentShader).toContain("hkEdgeFade");
+
+    disposeTerrainRig(rigA);
+    disposeTerrainRig(rigB);
+  });
 });
 
 describe("Sculpted painterly botanical & rock geometries", () => {

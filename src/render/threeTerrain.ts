@@ -3,6 +3,16 @@ import type { GameState } from "../engine/types.ts";
 import { SpatialIndexChunks, type SpatialIndexChunk } from "./threeBatch.ts";
 import { createSparkleTexture } from "./threeTextures.ts";
 import {
+  buildChainedShoreContourMesh,
+  computeCoastalFields,
+} from "./threeTerrainCoast.ts";
+import {
+  applyShoreRibbonShader,
+  applyTerrainSurfaceShader,
+  applyWaterSurfaceShader,
+  type ShaderTimeHandle,
+} from "./threeTerrainShaders.ts";
+import {
   createCoastalRippleTexture,
   createLacyFoamTexture,
   createPainterlyTerrainMap,
@@ -14,8 +24,30 @@ import {
 /** Ground elevation height of flat buildable island meadow in 3D world units (1 tile = 1 unit). */
 export const LAND_ELEVATION = 0.52;
 
+/**
+ * Maps raw terrain height onto a smooth C1 sculpted island profile:
+ * - Preserves seabed and wet/dry sandy beaches below 0.28
+ * - Smoothly curves up coastal berms and bluffs across [0.28, 0.45] with zero cliff discontinuity
+ * - Gives meadows gentle continuous rolling relief around LAND_ELEVATION and soft wooded knolls
+ */
 export function sculptedSurfaceY(rawH: number): number {
-  return rawH > 0.36 ? LAND_ELEVATION + Math.max(0, rawH - LAND_ELEVATION) * 0.45 : rawH;
+  if (rawH <= 0.28) return rawH;
+  if (rawH < 0.45) {
+    const span = 0.17;
+    const t = (rawH - 0.28) / span;
+    const t2 = t * t;
+    const t3 = t2 * t;
+    const h00 = 2 * t3 - 3 * t2 + 1;
+    const h10 = t3 - 2 * t2 + t;
+    const h01 = -2 * t3 + 3 * t2;
+    const h11 = t3 - t2;
+    const y1 = LAND_ELEVATION - 0.008;
+    return h00 * 0.28 + h10 * (1.0 * span) + h01 * y1 + h11 * (0.37 * span);
+  }
+  const u = rawH - 0.45;
+  const above = Math.max(0, rawH - 0.56);
+  const forestLift = ((above * above) / (above + 0.06)) * 0.18;
+  return LAND_ELEVATION - 0.008 + u * 0.37 + forestLift;
 }
 
 export const WATER_LEVEL = 0.0;
@@ -91,10 +123,13 @@ export interface TerrainRig {
   waterAnimAmp?: Float32Array;
   waterTexture?: THREE.Texture | null;
   waterBumpTexture?: THREE.Texture | null;
+  waterTimeUniform?: ShaderTimeHandle;
   foamMesh?: THREE.Mesh;
   foamTexture?: THREE.Texture | null;
+  foamTimeUniform?: ShaderTimeHandle;
   rippleMesh?: THREE.Mesh;
   rippleTexture?: THREE.Texture | null;
+  rippleTimeUniform?: ShaderTimeHandle;
   sparkleMesh?: THREE.InstancedMesh;
   sparkleSpecs?: SparkleSpec[];
   sparkleTexture?: THREE.Texture | null;
@@ -102,255 +137,6 @@ export interface TerrainRig {
 }
 
 const SPARKLE_DUMMY = new THREE.Object3D();
-
-interface ShoreRibbonOptions {
-  iso: number;
-  landInset: number;
-  seaExtentMin: number;
-  seaExtentMax: number;
-  yShore: number;
-  ySea: number;
-  uvScale: number;
-  baseColor: number;
-  opacity: number;
-  renderOrder: number;
-  seedOffset: number;
-  texture: THREE.Texture | null;
-}
-
-/**
- * Extracts a smooth, single-draw-call coastal surf/ripple contour ribbon along a target
- * elevation isoline using marching squares with an exact tile-bounds early reject so
- * large 128x128 and 160x160 maps build quickly while preserving crisp shoreline curves.
- */
-function buildShoreContourMesh(
-  mw: number,
-  mh: number,
-  seed: number,
-  hGrid: Float32Array,
-  sampleHeight: (gx: number, gy: number) => number,
-  opts: ShoreRibbonOptions,
-): { mesh: THREE.Mesh; texture: THREE.Texture | null } | null {
-  const step = 0.5;
-  const iso = opts.iso;
-  const cols = Math.floor((mw - 1) / step);
-  const rows = Math.floor((mh - 1) / step);
-  const stride = cols + 1;
-
-  // Exact early-reject mask: organic noise is bounded by +/-0.07, so a tile whose 4 corners
-  // are all strictly below iso-0.09 or strictly above iso+0.09 cannot cross the isoline.
-  const tileActive = new Uint8Array((mw - 1) * (mh - 1));
-  let anyActive = false;
-  for (let ty = 0; ty < mh - 1; ty++) {
-    const r0 = ty * mw;
-    const r1 = (ty + 1) * mw;
-    for (let tx = 0; tx < mw - 1; tx++) {
-      const h00 = hGrid[r0 + tx] ?? -0.9;
-      const h10 = hGrid[r0 + tx + 1] ?? -0.9;
-      const h01 = hGrid[r1 + tx] ?? -0.9;
-      const h11 = hGrid[r1 + tx + 1] ?? -0.9;
-      const lo = Math.min(h00, h10, h01, h11);
-      const hi = Math.max(h00, h10, h01, h11);
-      if (lo <= iso + 0.09 && hi >= iso - 0.09) {
-        tileActive[ty * (mw - 1) + tx] = 1;
-        anyActive = true;
-      }
-    }
-  }
-  if (!anyActive) return null;
-
-  // Lazily sample only grid corners touched by active coastal tiles
-  const samples = new Float32Array((cols + 1) * (rows + 1));
-  samples.fill(Number.NaN);
-  const getSample = (c: number, r: number): number => {
-    const idx = r * stride + c;
-    let v = samples[idx]!;
-    if (Number.isNaN(v)) {
-      v = sampleHeight(c * step, r * step);
-      samples[idx] = v;
-    }
-    return v;
-  };
-
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const colors: number[] = [];
-  const indices: number[] = [];
-  let vertCount = 0;
-  let uAccum = 0;
-
-  const interpEdge = (
-    x0: number,
-    z0: number,
-    h0: number,
-    x1: number,
-    z1: number,
-    h1: number,
-  ): [number, number] => {
-    const denom = h1 - h0;
-    const t = Math.abs(denom) > 1e-5 ? Math.max(0, Math.min(1, (iso - h0) / denom)) : 0.5;
-    return [x0 + (x1 - x0) * t, z0 + (z1 - z0) * t];
-  };
-
-  const addFoamQuad = (ax: number, az: number, bx: number, bz: number): void => {
-    const segLen = Math.hypot(bx - ax, bz - az);
-    if (segLen < 0.04) return;
-
-    const mx = (ax + bx) * 0.5;
-    const mz = (az + bz) * 0.5;
-    const eps = 0.25;
-    const gx = sampleHeight(mx + eps, mz) - sampleHeight(mx - eps, mz);
-    const gz = sampleHeight(mx, mz + eps) - sampleHeight(mx, mz - eps);
-    let nx = -gx;
-    let nz = -gz;
-    const nLen = Math.hypot(nx, nz);
-    if (nLen < 1e-4) {
-      nx = -(bz - az) / segLen;
-      nz = (bx - ax) / segLen;
-    } else {
-      nx /= nLen;
-      nz /= nLen;
-    }
-
-    // Vary foam width and froth intensity naturally along coves vs exposed headlands
-    const surfNoise = smoothNoise2D(mx * 0.28, mz * 0.28, seed + opts.seedOffset);
-    const seaExtent = opts.seaExtentMin + (opts.seaExtentMax - opts.seaExtentMin) * surfNoise;
-    const shoreLuma = 0.86 + surfNoise * 0.14;
-    const seaLuma = 0.76 + surfNoise * 0.18;
-
-    const u0 = uAccum;
-    const u1 = uAccum + segLen * opts.uvScale;
-    uAccum = u1;
-
-    positions.push(
-      ax + nx * opts.landInset,
-      opts.yShore,
-      az + nz * opts.landInset,
-      bx + nx * opts.landInset,
-      opts.yShore,
-      bz + nz * opts.landInset,
-      ax + nx * seaExtent,
-      opts.ySea,
-      az + nz * seaExtent,
-      bx + nx * seaExtent,
-      opts.ySea,
-      bz + nz * seaExtent,
-    );
-    uvs.push(u0, 0, u1, 0, u0, 1, u1, 1);
-    colors.push(
-      shoreLuma,
-      shoreLuma,
-      shoreLuma,
-      shoreLuma,
-      shoreLuma,
-      shoreLuma,
-      seaLuma * 0.94,
-      seaLuma,
-      seaLuma,
-      seaLuma * 0.94,
-      seaLuma,
-      seaLuma,
-    );
-
-    const base = vertCount;
-    indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
-    vertCount += 4;
-  };
-
-  // Edge indices: 0=top(NW-NE), 1=right(NE-SE), 2=bottom(SW-SE), 3=left(NW-SW)
-  const cases: Record<number, Array<[number, number]>> = {
-    1: [[3, 2]],
-    2: [[2, 1]],
-    3: [[3, 1]],
-    4: [[0, 1]],
-    5: [
-      [3, 0],
-      [2, 1],
-    ],
-    6: [[0, 2]],
-    7: [[3, 0]],
-    8: [[0, 3]],
-    9: [[0, 2]],
-    10: [
-      [0, 1],
-      [3, 2],
-    ],
-    11: [[0, 1]],
-    12: [[1, 3]],
-    13: [[1, 2]],
-    14: [[2, 3]],
-  };
-
-  for (let r = 0; r < rows; r++) {
-    const z0 = r * step;
-    const z1 = z0 + step;
-    const ty = Math.min(mh - 2, Math.floor(z0));
-    const tileRowOff = ty * (mw - 1);
-    for (let c = 0; c < cols; c++) {
-      const x0 = c * step;
-      const tx = Math.min(mw - 2, Math.floor(x0));
-      if (!tileActive[tileRowOff + tx]) continue;
-
-      const x1 = x0 + step;
-      const hNW = getSample(c, r);
-      const hNE = getSample(c + 1, r);
-      const hSE = getSample(c + 1, r + 1);
-      const hSW = getSample(c, r + 1);
-
-      let mask = 0;
-      if (hSW > iso) mask |= 1;
-      if (hSE > iso) mask |= 2;
-      if (hNE > iso) mask |= 4;
-      if (hNW > iso) mask |= 8;
-      if (mask === 0 || mask === 15) continue;
-
-      const segs = cases[mask];
-      if (!segs) continue;
-
-      const edgePt = (e: number): [number, number] => {
-        switch (e) {
-          case 0:
-            return interpEdge(x0, z0, hNW, x1, z0, hNE);
-          case 1:
-            return interpEdge(x1, z0, hNE, x1, z1, hSE);
-          case 2:
-            return interpEdge(x0, z1, hSW, x1, z1, hSE);
-          default:
-            return interpEdge(x0, z0, hNW, x0, z1, hSW);
-        }
-      };
-
-      for (const [eA, eB] of segs) {
-        const pA = edgePt(eA);
-        const pB = edgePt(eB);
-        addFoamQuad(pA[0], pA[1], pB[0], pB[1]);
-      }
-    }
-  }
-
-  if (vertCount === 0) return null;
-
-  const foamGeo = new THREE.BufferGeometry();
-  foamGeo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  foamGeo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-  foamGeo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-  foamGeo.setIndex(indices);
-  foamGeo.computeVertexNormals();
-
-  const foamMat = new THREE.MeshBasicMaterial({
-    map: opts.texture,
-    color: opts.baseColor,
-    vertexColors: true,
-    transparent: true,
-    opacity: opts.opacity,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-
-  const mesh = new THREE.Mesh(foamGeo, foamMat);
-  mesh.renderOrder = opts.renderOrder;
-  return { mesh, texture: opts.texture };
-}
 
 /**
  * Builds a single-draw-call instanced layer of gentle sunlit water sparkles over open harbor water.
@@ -541,6 +327,8 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
     sandGrid[i] = t.terrain === "sand" ? 1 : 0;
   }
 
+  const coastalFields = computeCoastalFields(mw, mh, hGrid, forestGrid, seed, hash2D);
+
   const sampleGrid = (grid: Float32Array, gx: number, gy: number): number => {
     const cx = Math.max(0, Math.min(mw - 1.001, gx));
     const cy = Math.max(0, Math.min(mh - 1.001, gy));
@@ -561,10 +349,39 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
     return v00 + (v10 - v00) * sx + (v01 - v00) * sy + (v00 - v10 - v01 + v11) * sx * sy;
   };
 
+  const sampleExposure = (gx: number, gy: number): number =>
+    sampleGrid(coastalFields.exposureGrid, gx, gy);
+
   const sampleHeight = (gx: number, gy: number): number => {
-    const base = sampleGrid(hGrid, gx, gy);
-    const organic = (smoothNoise2D(gx * 0.45, gy * 0.45, seed + 7) - 0.5) * 0.14;
-    return base + organic;
+    const rawBase = sampleGrid(hGrid, gx, gy);
+    if (rawBase <= -0.84) return -0.9;
+
+    // Gentle coastal silhouette warp (bounded <= 0.30 tiles, fading strictly to 0 before grass)
+    // breaks grid-aligned beaches into organic coves, spits, and rocky nooks while keeping
+    // buildable meadow footprints anchored.
+    let base = rawBase;
+    if (rawBase > -0.78 && rawBase < 0.44) {
+      const warpWeight =
+        smoothstep(-0.78, -0.42, rawBase) * (1 - smoothstep(0.32, 0.44, rawBase));
+      if (warpWeight > 0.001) {
+        const wx =
+          (smoothNoise2D(gx * 0.15, gy * 0.15, seed + 19) - 0.5) * 0.42 +
+          (smoothNoise2D(gx * 0.42, gy * 0.42, seed + 37) - 0.5) * 0.18;
+        const wz =
+          (smoothNoise2D(gx * 0.15, gy * 0.15, seed + 59) - 0.5) * 0.42 +
+          (smoothNoise2D(gx * 0.42, gy * 0.42, seed + 73) - 0.5) * 0.18;
+        base = sampleGrid(hGrid, gx + wx * warpWeight, gy + wz * warpWeight);
+      }
+    }
+
+    // Multi-octave rolling relief: broad meadow/woodland swells + medium organic contour + subtle shore crag
+    const swell = (smoothNoise2D(gx * 0.13, gy * 0.13, seed + 41) - 0.5) * 0.088;
+    const organic = (smoothNoise2D(gx * 0.43, gy * 0.43, seed + 7) - 0.5) * 0.072;
+    const coastBand = smoothstep(-0.22, 0.04, base) * (1 - smoothstep(0.36, 0.5, base));
+    const crag =
+      coastBand > 0.01 ? (smoothNoise2D(gx * 0.92, gy * 0.92, seed + 89) - 0.5) * 0.022 * coastBand : 0;
+
+    return base + swell + organic + crag;
   };
 
   const group = new THREE.Group();
@@ -600,45 +417,50 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
   const vertCount = posAttr.count;
   const rawHeights = new Float32Array(vertCount);
   const colors = new Float32Array(vertCount * 3);
+  // Per-vertex biome & surface-sheen mask: (wetness, sandShingle, rockBluff, forestFloor)
+  const terrainMasks = new Float32Array(vertCount * 4);
 
   // Scratch colors for allocation-free multi-biome blending (all authored in sRGB)
   const c = new THREE.Color();
   const cA = new THREE.Color();
   const cB = new THREE.Color();
   const cDeepSeabed = new THREE.Color(DEEP_SEABED_HEX);
-  const cReefDark = new THREE.Color().setRGB(0.11, 0.37, 0.41, THREE.SRGBColorSpace);
-  const cShoalAqua = new THREE.Color().setRGB(0.29, 0.66, 0.65, THREE.SRGBColorSpace);
-  const cSubmergedSand = new THREE.Color().setRGB(0.68, 0.62, 0.43, THREE.SRGBColorSpace);
-  const cWetSand = new THREE.Color().setRGB(0.71, 0.61, 0.41, THREE.SRGBColorSpace);
+  const cReefDark = new THREE.Color().setRGB(0.1, 0.35, 0.4, THREE.SRGBColorSpace);
+  const cReefKelp = new THREE.Color().setRGB(0.14, 0.34, 0.28, THREE.SRGBColorSpace);
+  const cShoalAqua = new THREE.Color().setRGB(0.3, 0.67, 0.65, THREE.SRGBColorSpace);
+  const cSubmergedSand = new THREE.Color().setRGB(0.69, 0.63, 0.44, THREE.SRGBColorSpace);
+  const cWetSand = new THREE.Color().setRGB(0.67, 0.57, 0.38, THREE.SRGBColorSpace);
   const cMidSand = new THREE.Color().setRGB(0.87, 0.78, 0.56, THREE.SRGBColorSpace);
-  const cDryDune = new THREE.Color().setRGB(0.93, 0.86, 0.67, THREE.SRGBColorSpace);
-  const cBluffRock = new THREE.Color().setRGB(0.55, 0.51, 0.43, THREE.SRGBColorSpace);
-  const cBluffLight = new THREE.Color().setRGB(0.67, 0.62, 0.51, THREE.SRGBColorSpace);
-  const cDuneGrass = new THREE.Color().setRGB(0.62, 0.67, 0.4, THREE.SRGBColorSpace);
-  const cMeadowBase = new THREE.Color().setRGB(0.45, 0.64, 0.27, THREE.SRGBColorSpace);
-  const cMeadowLush = new THREE.Color().setRGB(0.34, 0.55, 0.23, THREE.SRGBColorSpace);
-  const cMeadowGolden = new THREE.Color().setRGB(0.61, 0.72, 0.32, THREE.SRGBColorSpace);
-  const cMeadowSage = new THREE.Color().setRGB(0.38, 0.58, 0.33, THREE.SRGBColorSpace);
-  const cForestEdge = new THREE.Color().setRGB(0.3, 0.48, 0.21, THREE.SRGBColorSpace);
-  const cForestLoam = new THREE.Color().setRGB(0.35, 0.36, 0.2, THREE.SRGBColorSpace);
+  const cDryDune = new THREE.Color().setRGB(0.94, 0.87, 0.68, THREE.SRGBColorSpace);
+  const cShingleWet = new THREE.Color().setRGB(0.49, 0.46, 0.4, THREE.SRGBColorSpace);
+  const cShingleDry = new THREE.Color().setRGB(0.71, 0.66, 0.55, THREE.SRGBColorSpace);
+  const cTideWrack = new THREE.Color().setRGB(0.39, 0.41, 0.27, THREE.SRGBColorSpace);
+  const cWetTideRock = new THREE.Color().setRGB(0.35, 0.34, 0.31, THREE.SRGBColorSpace);
+  const cBluffRock = new THREE.Color().setRGB(0.54, 0.5, 0.42, THREE.SRGBColorSpace);
+  const cBluffLight = new THREE.Color().setRGB(0.69, 0.64, 0.53, THREE.SRGBColorSpace);
+  const cDuneGrass = new THREE.Color().setRGB(0.58, 0.66, 0.38, THREE.SRGBColorSpace);
+  const cMeadowBase = new THREE.Color().setRGB(0.44, 0.64, 0.27, THREE.SRGBColorSpace);
+  const cMeadowLush = new THREE.Color().setRGB(0.32, 0.55, 0.22, THREE.SRGBColorSpace);
+  const cMeadowGolden = new THREE.Color().setRGB(0.58, 0.71, 0.3, THREE.SRGBColorSpace);
+  const cMeadowSage = new THREE.Color().setRGB(0.37, 0.58, 0.32, THREE.SRGBColorSpace);
+  const cForestEdge = new THREE.Color().setRGB(0.28, 0.47, 0.2, THREE.SRGBColorSpace);
+  const cForestLoam = new THREE.Color().setRGB(0.33, 0.37, 0.2, THREE.SRGBColorSpace);
 
   const colsVerts = segX + 1;
   const rowsVerts = segZ + 1;
   const stepX = mw / segX;
   const stepZ = mh / segZ;
 
-  // Pass 1: Evaluate heights (fast-skipping deep ocean vertices below seabed disc)
+  // Pass 1: Evaluate sculpted heights using exact sampleHeight (fast-skipping deep ocean vertices)
   for (let i = 0; i < vertCount; i++) {
     const gx = posAttr.getX(i);
     const gy = posAttr.getZ(i);
-    const base = sampleGrid(hGrid, gx, gy);
-    if (base <= -0.83) {
+    const h = sampleHeight(gx, gy);
+    if (h <= -0.86) {
       rawHeights[i] = -0.9;
       posAttr.setY(i, -1.16);
       continue;
     }
-    const organic = (smoothNoise2D(gx * 0.45, gy * 0.45, seed + 7) - 0.5) * 0.14;
-    const h = base + organic;
     rawHeights[i] = h;
 
     const sculptedY = sculptedSurfaceY(h);
@@ -650,7 +472,7 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
     }
   }
 
-  // Pass 2: Smooth slope-aware painterly biome coloring (zero harsh elevation steps)
+  // Pass 2: Smooth slope- and exposure-aware painterly biome coloring + surface material masks
   for (let r = 0; r < rowsVerts; r++) {
     const rPrev = Math.max(0, r - 1);
     const rNext = Math.min(rowsVerts - 1, r + 1);
@@ -658,111 +480,170 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
     for (let col = 0; col < colsVerts; col++) {
       const i = rowOff + col;
       const h = rawHeights[i]!;
+      const mOff = i * 4;
       if (h <= -0.78) {
         colors[i * 3] = cDeepSeabed.r;
         colors[i * 3 + 1] = cDeepSeabed.g;
         colors[i * 3 + 2] = cDeepSeabed.b;
+        terrainMasks[mOff] = 0;
+        terrainMasks[mOff + 1] = 0;
+        terrainMasks[mOff + 2] = 0;
+        terrainMasks[mOff + 3] = 0;
         continue;
       }
 
       const gx = posAttr.getX(i);
       const gy = posAttr.getZ(i);
 
-      // Finite-difference local coastal slope from cached heights
+      // Finite-difference local slope and micro-curvature (hollows vs swells) from cached heights
       const cPrev = Math.max(0, col - 1);
       const cNext = Math.min(colsVerts - 1, col + 1);
-      const dhdx = (rawHeights[rowOff + cNext]! - rawHeights[rowOff + cPrev]!) / (Math.max(1, cNext - cPrev) * stepX);
-      const dhdz =
-        (rawHeights[rNext * colsVerts + col]! - rawHeights[rPrev * colsVerts + col]!) /
-        (Math.max(1, rNext - rPrev) * stepZ);
+      const hL = rawHeights[rowOff + cPrev]!;
+      const hR = rawHeights[rowOff + cNext]!;
+      const hU = rawHeights[rPrev * colsVerts + col]!;
+      const hD = rawHeights[rNext * colsVerts + col]!;
+      const dhdx = (hR - hL) / (Math.max(1, cNext - cPrev) * stepX);
+      const dhdz = (hD - hU) / (Math.max(1, rNext - rPrev) * stepZ);
       const slope = Math.hypot(dhdx, dhdz);
+      const curvature = h - (hL + hR + hU + hD) * 0.25;
 
-      const macro = smoothNoise2D(gx * 0.16, gy * 0.16, seed + 79);
-      const brush = smoothNoise2D(gx * 0.58, gy * 0.58, seed + 31);
+      const macro = smoothNoise2D(gx * 0.14, gy * 0.14, seed + 79);
+      const brush = smoothNoise2D(gx * 0.56, gy * 0.56, seed + 31);
       const fine = smoothNoise2D(gx * 1.85, gy * 1.85, seed + 131);
+      const coastStyle = smoothNoise2D(gx * 0.085, gy * 0.085, seed + 409);
+      const exposure = sampleExposure(gx, gy);
 
       // Domain-warped organic elevation so shoreline & bluff edges curve like painted watercolor
-      const hWarp = h + (macro - 0.5) * 0.045 + (brush - 0.5) * 0.025;
+      const hWarp = h + (macro - 0.5) * 0.048 + (brush - 0.5) * 0.025;
 
-      // 1. Underwater seabed, kelp/reef shelf & sunlit sandy shallows
+      // 1. Underwater seabed, kelp/reef shelf (stronger off headlands) & sunlit sandy coves
       const reefMottle = smoothNoise2D(gx * 0.34, gy * 0.34, seed + 191);
-      cA.copy(cReefDark).lerp(cShoalAqua, smoothstep(0.24, 0.78, reefMottle * 0.72 + brush * 0.28));
-      const shelfT = smoothstep(-0.62, -0.2, hWarp);
+      cA.copy(cReefDark)
+        .lerp(cReefKelp, smoothstep(0.42, 0.84, reefMottle) * (0.28 + exposure * 0.45))
+        .lerp(cShoalAqua, smoothstep(0.24, 0.78, reefMottle * 0.65 + brush * 0.35) * (1 - exposure * 0.28));
+      const shelfT = smoothstep(-0.62, -0.18, hWarp);
       c.copy(cDeepSeabed).lerp(cA, shelfT);
-      const shoalSandT = smoothstep(-0.18, 0.02, hWarp);
-      c.lerp(cSubmergedSand, shoalSandT * 0.75);
+      const shoalSandT = smoothstep(-0.2, 0.02, hWarp) * (0.86 - exposure * 0.34);
+      c.lerp(cSubmergedSand, shoalSandT * 0.8);
 
-      // 2. Naturally graduated beach: wet tide-line sand -> golden mid beach -> dry sunlit dunes
-      const wetT = smoothstep(-0.02, 0.07, hWarp);
+      // 2. Varied graduated beaches: golden coves, coastal shingle strands, and tidal wrack arcs
+      const wetT = smoothstep(-0.025, 0.068, hWarp);
+      const shingleWeight =
+        smoothstep(0.42, 0.78, coastStyle * 0.72 + macro * 0.28) *
+        smoothstep(0.22, 0.68, exposure) *
+        (1 - smoothstep(0.32, 0.44, hWarp));
+
       if (wetT > 0) {
-        const dryT = smoothstep(0.08, 0.22, hWarp);
+        const dryT = smoothstep(0.085, 0.22, hWarp);
         const crestT = smoothstep(0.2, 0.33, hWarp);
-        cB.copy(cWetSand).lerp(cMidSand, dryT).lerp(cDryDune, crestT * (0.62 + brush * 0.38));
-        // Subtle warm ochre/shell variation in beach sand
-        const sandLift = (fine - 0.5) * 0.045 + (macro - 0.5) * 0.03;
-        cB.offsetHSL(sandLift * 0.1, sandLift * 0.2, sandLift);
+        cB.copy(cWetSand).lerp(cMidSand, dryT).lerp(cDryDune, crestT * (0.65 + brush * 0.35));
+
+        if (shingleWeight > 0.01) {
+          cA.copy(cShingleWet).lerp(cShingleDry, dryT * 0.85 + fine * 0.15);
+          cB.lerp(cA, shingleWeight * 0.66);
+        }
+
+        // Organic broken high-tide wrack / drift-kelp band along selected mid-beach coves
+        const wrackBand =
+          Math.exp(-Math.pow((hWarp - 0.105) / 0.026, 2)) *
+          smoothstep(0.56, 0.84, brush * 0.65 + macro * 0.35) *
+          (1 - exposure * 0.45);
+        if (wrackBand > 0.02) {
+          cB.lerp(cTideWrack, wrackBand * 0.48);
+        }
+
+        const sandLift = (fine - 0.5) * 0.05 + (macro - 0.5) * 0.032;
+        cB.offsetHSL(sandLift * 0.08, sandLift * 0.18, sandLift);
         c.lerp(cB, wetT);
       }
 
-      // 3. Coastal transition & varied organic meadows
-      const landT = smoothstep(0.25, 0.45, hWarp);
+      // 3. Coastal transition & varied sculpted organic meadows + woodland floors
+      const landT = smoothstep(0.24, 0.43, hWarp);
+      let forestAmt = 0;
       if (landT > 0) {
         const forest = sampleGrid(forestGrid, gx, gy);
+        const forestDepth = sampleGrid(coastalFields.forestDepthGrid, gx, gy);
         const sandNear = sampleGrid(sandGrid, gx, gy);
+        forestAmt = forest;
 
-        // Four harmonious painterly meadow sub-biomes blended smoothly across the island
-        const cloverPatch = smoothNoise2D(gx * 0.11 + macro * 0.4, gy * 0.11 - macro * 0.4, seed + 263);
-        const heathPatch = smoothNoise2D(gx * 0.21, gy * 0.21, seed + 317);
+        // Five harmonious painterly meadow sub-biomes blended smoothly across rolling terrain
+        const cloverPatch = smoothNoise2D(gx * 0.1 + macro * 0.45, gy * 0.1 - macro * 0.45, seed + 263);
+        const heathPatch = smoothNoise2D(gx * 0.19, gy * 0.19, seed + 317);
+        const swellWarm = smoothstep(-0.015, 0.035, h - LAND_ELEVATION);
 
         cB.copy(cMeadowBase)
-          .lerp(cMeadowLush, smoothstep(0.46, 0.82, cloverPatch))
-          .lerp(cMeadowGolden, smoothstep(0.52, 0.86, macro * 0.65 + brush * 0.35) * (1 - forest * 0.75))
-          .lerp(cMeadowSage, smoothstep(0.56, 0.88, heathPatch) * 0.62);
+          .lerp(cMeadowLush, smoothstep(0.42, 0.8, cloverPatch) * (1 - swellWarm * 0.35))
+          .lerp(
+            cMeadowGolden,
+            smoothstep(0.46, 0.84, macro * 0.58 + brush * 0.28 + swellWarm * 0.22) * (1 - forest * 0.78),
+          )
+          .lerp(cMeadowSage, smoothstep(0.52, 0.86, heathPatch + exposure * 0.18) * 0.64);
 
         // Pale sun-washed marram dune-grass transition along sandy fringes
-        const duneEdge = smoothstep(0.18, 0.62, sandNear) * (1 - smoothstep(0.42, 0.54, hWarp));
+        const duneEdge = smoothstep(0.18, 0.62, sandNear) * (1 - smoothstep(0.4, 0.53, hWarp));
         if (duneEdge > 0.01) {
-          cB.lerp(cDuneGrass, duneEdge * 0.78);
+          cB.lerp(cDuneGrass, duneEdge * 0.76);
         }
 
-        // Rich mossy-fern & pine-needle loam woodland floor under forests
-        if (forest > 0.01) {
-          const edgeBlend = smoothstep(0.04, 0.48, forest);
-          const deepBlend = smoothstep(0.45, 0.92, forest);
-          const loamDab = smoothstep(0.32, 0.76, brush * 0.6 + fine * 0.4);
-          cA.copy(cForestEdge).lerp(cForestLoam, deepBlend * (0.35 + loamDab * 0.5));
+        // Rich mossy-fern & pine-needle loam woodland floor under forests with soft canopy edge grounding
+        if (forest > 0.01 || forestDepth > 0.04) {
+          const edgeBlend = smoothstep(0.03, 0.46, forest * 0.85 + forestDepth * 0.25);
+          const deepBlend = smoothstep(0.38, 0.88, forest * 0.7 + forestDepth * 0.45);
+          const loamDab = smoothstep(0.28, 0.76, brush * 0.58 + fine * 0.42);
+          cA.copy(cForestEdge).lerp(cForestLoam, deepBlend * (0.32 + loamDab * 0.46));
           cB.lerp(cA, edgeBlend * 0.9);
         }
 
-        // Subtle sunlit brushwork & micro-relief lift on meadow swells
-        const meadowVar = (brush - 0.5) * 0.07 + (fine - 0.5) * 0.035;
-        cB.offsetHSL(meadowVar * 0.12, meadowVar * 0.18, meadowVar * 0.42);
+        // Sculpted micro-topography shading: sunlit rises, gently shaded swales, painterly brushwork
+        const curvLift = Math.max(-0.045, Math.min(0.045, curvature * 1.35));
+        const meadowVar = (brush - 0.5) * 0.075 + (fine - 0.5) * 0.038 + curvLift;
+        cB.offsetHSL(meadowVar * 0.1, meadowVar * 0.16, meadowVar * 0.46);
         c.lerp(cB, landT);
       }
 
-      // 4. Weathered coastal rock / mossy stone bluffs on steeper shore transitions
-      if (h > 0.06 && h < 0.5 && slope > 0.24) {
-        const bluffMask =
-          smoothstep(0.24, 0.56, slope) *
-          smoothstep(0.06, 0.2, h) *
-          (1 - smoothstep(0.4, 0.51, h));
-        if (bluffMask > 0.01) {
-          cA.copy(cBluffRock).lerp(cBluffLight, brush * 0.65 + fine * 0.35);
-          // Slight mossy patina toward upper bluff edge
+      // 4. Weathered coastal rock ledges & mossy stone bluffs (steeper coasts + exposed headlands)
+      let rockMask = 0;
+      const headlandRockDrive =
+        smoothstep(0.48, 0.82, exposure) * smoothstep(0.34, 0.74, 1 - coastStyle * 0.55 + macro * 0.45);
+      const rockSlopeThreshold = 0.22 - headlandRockDrive * 0.085;
+      if (h > 0.01 && h < 0.51 && slope > rockSlopeThreshold) {
+        const slopeFactor = smoothstep(rockSlopeThreshold, rockSlopeThreshold + 0.3, slope);
+        const heightFactor = smoothstep(0.01, 0.14, h) * (1 - smoothstep(0.39, 0.51, h));
+        rockMask = slopeFactor * heightFactor * (0.82 + headlandRockDrive * 0.28);
+        if (rockMask > 0.01) {
+          const wetRockT = 1 - smoothstep(0.03, 0.17 + exposure * 0.06, h);
+          cA.copy(cBluffRock)
+            .lerp(cBluffLight, brush * 0.62 + fine * 0.38)
+            .lerp(cWetTideRock, wetRockT * 0.72);
+          // Mossy coastal patina & lichen toward upper bluff rim
           if (h > 0.34) {
-            cA.lerp(cDuneGrass, smoothstep(0.34, 0.48, h) * 0.32);
+            cA.lerp(cDuneGrass, smoothstep(0.34, 0.48, h) * 0.34);
           }
-          c.lerp(cA, bluffMask * 0.84);
+          c.lerp(cA, Math.min(0.92, rockMask * 0.9));
         }
       }
+
+      // Compute per-vertex shader surface masks: (wetness, sandShingle, rockBluff, forestFloor)
+      const tideWet =
+        smoothstep(-0.04, 0.015, hWarp) * (1 - smoothstep(0.085, 0.165 + exposure * 0.055, hWarp));
+      const splashWet = rockMask * (1 - smoothstep(0.05, 0.22, h)) * (0.45 + exposure * 0.55);
+      const wetness = Math.min(1, Math.max(tideWet * 0.95, splashWet));
+      const sandMask = Math.max(0, Math.min(1, wetT * (1 - landT) * (1 - Math.min(1, rockMask * 1.1))));
+      const rockOut = Math.max(0, Math.min(1, rockMask));
+      const forestOut = Math.max(0, Math.min(1, landT * smoothstep(0.05, 0.72, forestAmt)));
 
       colors[i * 3] = c.r;
       colors[i * 3 + 1] = c.g;
       colors[i * 3 + 2] = c.b;
+      terrainMasks[mOff] = wetness;
+      terrainMasks[mOff + 1] = sandMask;
+      terrainMasks[mOff + 2] = rockOut;
+      terrainMasks[mOff + 3] = forestOut;
     }
   }
 
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute("aTerrainMask", new THREE.BufferAttribute(terrainMasks, 4));
   geo.computeVertexNormals();
 
   // Cull deep-seabed quads tucked entirely beneath seabedMesh (saves ~35% terrain tris on large maps)
@@ -844,16 +725,17 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
   const terrainMap = createPainterlyTerrainMap(seed);
   terrainMap.repeat.set(mw / 11, mh / 11);
   const terrainBumpTexture = createTerrainBumpMap(seed);
-  terrainBumpTexture.repeat.set(mw / 8, mh / 8);
+  terrainBumpTexture.repeat.set(mw / 7.5, mh / 7.5);
 
   const terrainMat = new THREE.MeshStandardMaterial({
     map: terrainMap,
     bumpMap: terrainBumpTexture,
-    bumpScale: 0.042,
+    bumpScale: 0.086,
     vertexColors: true,
     roughness: 0.93,
     metalness: 0.0,
   });
+  applyTerrainSurfaceShader(terrainMat, seed);
   const terrainMesh = new THREE.Mesh(geo, terrainMat);
   terrainMesh.receiveShadow = true;
   terrainMesh.frustumCulled = false;
@@ -934,12 +816,16 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
 
     const currentVar = (smoothNoise2D(gx * 0.11, gz * 0.11, seed + 53) - 0.5) * 0.08;
     const reefPatch = smoothNoise2D(gx * 0.26, gz * 0.26, seed + 173);
+    const coastExp = inMap ? sampleExposure(gx, gz) : 0.7;
 
-    // Rich coastal bathymetry: luminous surf aqua -> reef-mottled turquoise shallows -> mid teal-blue -> deep sea
+    // Rich coastal bathymetry: luminous sandy-turquoise coves vs emerald-teal headland reefs -> deep sea
     if (h > -0.26) {
       const k = smoothstep(-0.26, 0.04, h);
-      cA.copy(shallowCol).lerp(reefCol, smoothstep(0.32, 0.76, reefPatch) * 0.55);
-      c.copy(midCol).lerp(cA, smoothstep(-0.26, -0.06, h)).lerp(surfEdgeCol, k * 0.68);
+      const reefMix = smoothstep(0.28, 0.76, reefPatch) * (0.42 + coastExp * 0.3);
+      cA.copy(shallowCol).lerp(reefCol, reefMix);
+      c.copy(midCol)
+        .lerp(cA, smoothstep(-0.26, -0.05, h))
+        .lerp(surfEdgeCol, k * (0.74 - coastExp * 0.16));
     } else if (h > -0.76) {
       const k = smoothstep(-0.76, -0.26, h);
       c.copy(deepCol).lerp(midCol, k);
@@ -1009,58 +895,87 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
     transparent: true,
     opacity: 0.83,
   });
-  // Resolve the small crests up close. At chart scale their repeating highlights
-  // form bands, so fade to the texture's mean over the painted depth colors.
-  waterMat.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", `
-      vec3 calmWater = diffuseColor.rgb * vec3(0.69, 0.81, 0.89);
-      #include <map_fragment>
-      diffuseColor.rgb = mix(diffuseColor.rgb, calmWater, smoothstep(36.0, 115.0, vViewPosition.z));
-    `);
-  };
+  // Resolve rotated anti-tiled crests up close and fade cleanly to painted bathymetry at chart scale.
+  const waterTimeUniform = applyWaterSurfaceShader(waterMat);
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.receiveShadow = true;
   waterMesh.renderOrder = 1;
   group.add(waterMesh);
 
-  // Dual-layer coastal surf: lacy breaking tide-line foam + out-of-phase receding coastal ripples
+  // Dual-layer seamless chained coastal surf: lacy breaking tide-line foam + out-of-phase receding ripples
   const foamTex = createLacyFoamTexture(seed);
-  const foam = buildShoreContourMesh(mw, mh, seed, hGrid, sampleHeight, {
-    iso: 0.028,
-    landInset: -0.15,
-    seaExtentMin: 0.56,
-    seaExtentMax: 0.86,
-    yShore: WATER_LEVEL + 0.064,
-    ySea: WATER_LEVEL + 0.05,
-    uvScale: 0.4,
-    baseColor: 0xf4fbff,
-    opacity: 0.66,
-    renderOrder: 2,
-    seedOffset: 521,
-    texture: foamTex,
-  });
+  const foam = buildChainedShoreContourMesh(
+    mw,
+    mh,
+    seed,
+    hGrid,
+    coastalFields,
+    sampleHeight,
+    sampleExposure,
+    smoothNoise2D,
+    {
+      iso: 0.028,
+      heightMargin: 0.13,
+      landInset: -0.15,
+      seaExtentMin: 0.44,
+      seaExtentMax: 0.96,
+      yShore: WATER_LEVEL + 0.064,
+      ySea: WATER_LEVEL + 0.05,
+      uvScale: 0.16,
+      baseColor: 0xf4fbff,
+      opacity: 0.66,
+      renderOrder: 2,
+      seedOffset: 521,
+      texture: foamTex,
+    },
+  );
+  let foamTimeUniform: ShaderTimeHandle | undefined;
   if (foam) {
+    foamTimeUniform = applyShoreRibbonShader(foam.mesh.material as THREE.MeshBasicMaterial, {
+      waveSpeed: 1.55,
+      swashAmp: 0.085,
+      breakStrength: 0.72,
+      cacheKey: "hk-shore-foam-v1",
+    });
     group.add(foam.mesh);
   } else {
     foamTex.dispose();
   }
 
   const rippleTex = createCoastalRippleTexture(seed);
-  const ripple = buildShoreContourMesh(mw, mh, seed, hGrid, sampleHeight, {
-    iso: -0.105,
-    landInset: -0.14,
-    seaExtentMin: 0.72,
-    seaExtentMax: 1.08,
-    yShore: WATER_LEVEL + 0.048,
-    ySea: WATER_LEVEL + 0.036,
-    uvScale: 0.32,
-    baseColor: 0xe2f6fc,
-    opacity: 0.42,
-    renderOrder: 2,
-    seedOffset: 563,
-    texture: rippleTex,
-  });
+  const ripple = buildChainedShoreContourMesh(
+    mw,
+    mh,
+    seed,
+    hGrid,
+    coastalFields,
+    sampleHeight,
+    sampleExposure,
+    smoothNoise2D,
+    {
+      iso: -0.105,
+      heightMargin: 0.13,
+      landInset: -0.14,
+      seaExtentMin: 0.62,
+      seaExtentMax: 1.18,
+      yShore: WATER_LEVEL + 0.048,
+      ySea: WATER_LEVEL + 0.036,
+      uvScale: 0.13,
+      baseColor: 0xe2f6fc,
+      opacity: 0.42,
+      renderOrder: 2,
+      seedOffset: 563,
+      texture: rippleTex,
+    },
+  );
+  let rippleTimeUniform: ShaderTimeHandle | undefined;
   if (ripple) {
+    rippleTimeUniform = applyShoreRibbonShader(ripple.mesh.material as THREE.MeshBasicMaterial, {
+      waveSpeed: 1.32,
+      swashAmp: 0.095,
+      breakStrength: 0.62,
+      cacheKey: "hk-shore-ripple-v1",
+    });
     group.add(ripple.mesh);
   } else {
     rippleTex.dispose();
@@ -1086,10 +1001,13 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
     waterAnimAmp,
     waterTexture,
     waterBumpTexture,
+    waterTimeUniform,
     foamMesh: foam?.mesh,
     foamTexture: foam?.texture,
+    foamTimeUniform,
     rippleMesh: ripple?.mesh,
     rippleTexture: ripple?.texture,
+    rippleTimeUniform,
     sparkleMesh: sparkles.mesh,
     sparkleSpecs: sparkles.specs,
     sparkleTexture: sparkles.texture,
@@ -1166,14 +1084,24 @@ export function animateWater(rig: TerrainRig, timeSec: number, foamOpacityScale 
     );
   }
 
+  if (rig.waterTimeUniform) {
+    rig.waterTimeUniform.value = timeSec;
+  }
+  if (rig.foamTimeUniform) {
+    rig.foamTimeUniform.value = timeSec;
+  }
+  if (rig.rippleTimeUniform) {
+    rig.rippleTimeUniform.value = timeSec;
+  }
+
   const lap = Math.sin(timeSec * 1.55);
   if (rig.foamMesh) {
     rig.foamMesh.position.y = lap * 0.012;
     const foamMat = rig.foamMesh.material as THREE.MeshBasicMaterial;
     foamMat.opacity = (0.5 + (lap * 0.5 + 0.5) * 0.24) * foamOpacityScale;
     if (rig.foamTexture) {
-      rig.foamTexture.offset.x = (timeSec * 0.048) % 1;
-      rig.foamTexture.offset.y = lap * 0.065;
+      rig.foamTexture.offset.x = (timeSec * 0.022) % 1;
+      rig.foamTexture.offset.y = lap * 0.035;
     }
   }
 
@@ -1183,8 +1111,8 @@ export function animateWater(rig: TerrainRig, timeSec: number, foamOpacityScale 
     const rippleMat = rig.rippleMesh.material as THREE.MeshBasicMaterial;
     rippleMat.opacity = (0.26 + (outerLap * 0.5 + 0.5) * 0.22) * foamOpacityScale;
     if (rig.rippleTexture) {
-      rig.rippleTexture.offset.x = (-timeSec * 0.032) % 1;
-      rig.rippleTexture.offset.y = outerLap * 0.075;
+      rig.rippleTexture.offset.x = (-timeSec * 0.016) % 1;
+      rig.rippleTexture.offset.y = outerLap * 0.04;
     }
   }
 

@@ -48,8 +48,8 @@ function configureSeamlessTexture(
 
 /**
  * Synthesizes a seamless painterly brushwork & botanical micro-detail texture
- * for island meadows, sand dunes, and rocky bluffs. Kept bright and low-contrast
- * so vertex-colored sand and meadow hues stay luminous at close and middle zoom.
+ * for island meadows, sand dunes, shingle coves, and rocky bluffs. Kept luminous
+ * so vertex-colored biome hues stay vibrant while adding rich tactile brushwork.
  */
 export function createPainterlyTerrainMap(seed: number): THREE.DataTexture {
   const size = 256;
@@ -60,22 +60,29 @@ export function createPainterlyTerrainMap(seed: number): THREE.DataTexture {
     const v = y * inv;
     for (let x = 0; x < size; x++) {
       const u = x * inv;
-      // Soft painterly gouache wash
-      const wash = tileableNoise2D(u, v, 6, 6, seed + 11);
-      // Directional grass/sand brush strokes (two crossed gentle sweeps)
-      const strokeA = tileableNoise2D(u + v * 0.25, v, 16, 32, seed + 29);
-      const strokeB = tileableNoise2D(u, v - u * 0.25, 28, 14, seed + 47);
-      // Fine clover/pebble botanical fleck
-      const fine = tileableNoise2D(u, v, 56, 56, seed + 83);
+      // Domain warp (strictly periodic over [0, 1)) breaks grid-aligned brushwork
+      const warpU = (tileableNoise2D(u, v, 5, 5, seed + 5) - 0.5) * 0.09;
+      const warpV = (tileableNoise2D(u, v, 5, 5, seed + 17) - 0.5) * 0.09;
 
-      const tone = 0.34 * wash + 0.3 * strokeA + 0.2 * strokeB + 0.16 * fine;
-      const warmDab = (strokeA - strokeB) * 11;
-      const base = 216 + tone * 39;
+      // Soft painterly gouache wash
+      const wash = tileableNoise2D(u + warpU, v + warpV, 6, 6, seed + 11);
+      // Crossed organic grass/sand brush strokes (0.25 * 16 = 4 and 0.25 * 16 = 4 -> exact tile wrap)
+      const strokeA = tileableNoise2D(u + v * 0.25 + warpU * 0.5, v + warpV * 0.5, 16, 32, seed + 29);
+      const strokeB = tileableNoise2D(u + warpU * 0.4, v - u * 0.25 + warpV * 0.4, 28, 16, seed + 47);
+      // Fine clover/tuft and mineral pebble fleck
+      const tuft = tileableNoise2D(u, v, 48, 48, seed + 71);
+      const fine = tileableNoise2D(u, v, 72, 72, seed + 83);
+
+      const tone = 0.24 * wash + 0.26 * strokeA + 0.2 * strokeB + 0.18 * tuft + 0.12 * fine;
+      const warmDab = (strokeA - strokeB) * 18 + (wash - 0.5) * 10;
+      // Crisp micro-tuft highlight & soft shadow pocket for tactile painterly ground feel
+      const tuftAccent = (tuft - 0.5) * 24 + (fine - 0.5) * 16;
+      const base = 194 + tone * 60 + tuftAccent * 0.58;
 
       const idx = (y * size + x) * 4;
       pixels[idx] = clampByte(base + warmDab + 2);
       pixels[idx + 1] = clampByte(base + warmDab * 0.45 + 3);
-      pixels[idx + 2] = clampByte(base - warmDab * 0.55 - 2);
+      pixels[idx + 2] = clampByte(base - warmDab * 0.65 - 2);
       pixels[idx + 3] = 255;
     }
   }
@@ -84,11 +91,11 @@ export function createPainterlyTerrainMap(seed: number): THREE.DataTexture {
 }
 
 /**
- * Synthesizes a subtle seamless terrain micro-relief bump map so grazing morning
- * and golden-hour light catches delicate meadow tufts, sand ripples, and bluff grit.
+ * Synthesizes a seamless 256x256 terrain micro-relief bump map so grazing morning
+ * and golden-hour light catches meadow tufts, wind-swept sand ripples, and bluff grit.
  */
 export function createTerrainBumpMap(seed: number): THREE.DataTexture {
-  const size = 128;
+  const size = 256;
   const pixels = new Uint8Array(size * size * 4);
   const inv = 1 / size;
 
@@ -96,10 +103,19 @@ export function createTerrainBumpMap(seed: number): THREE.DataTexture {
     const v = y * inv;
     for (let x = 0; x < size; x++) {
       const u = x * inv;
-      const mound = tileableNoise2D(u, v, 8, 8, seed + 137);
-      const ripple = tileableNoise2D(u + v * 0.2, v, 14, 28, seed + 151);
-      const grit = tileableNoise2D(u, v, 36, 36, seed + 173);
-      const h = clampByte((0.42 * mound + 0.36 * ripple + 0.22 * grit) * 255);
+      const warpU = (tileableNoise2D(u, v, 6, 6, seed + 127) - 0.5) * 0.06;
+      const warpV = (tileableNoise2D(u, v, 6, 6, seed + 131) - 0.5) * 0.06;
+
+      const mound = tileableNoise2D(u + warpU, v + warpV, 8, 8, seed + 137);
+      // Crossed organic ripples & tufts (0.25 * 16 = 4 -> exact seamless tile wrap)
+      const ripple = tileableNoise2D(u + v * 0.25 + warpU * 0.5, v, 16, 32, seed + 151);
+      const clod = tileableNoise2D(u, v - u * 0.25, 32, 16, seed + 163);
+      const grit = tileableNoise2D(u, v, 64, 64, seed + 173);
+
+      const rawH = 0.32 * mound + 0.28 * ripple + 0.22 * clod + 0.18 * grit;
+      // Slight S-curve contrast boost so grazing sunlight catches meadow tufts, sand ripples, and bluff grit
+      const contrasted = 0.5 + (rawH - 0.5) * 1.45;
+      const h = clampByte(contrasted * 255);
       const idx = (y * size + x) * 4;
       pixels[idx] = h;
       pixels[idx + 1] = h;
@@ -183,14 +199,14 @@ export function createWaterRippleBumpMap(seed: number): THREE.DataTexture {
 }
 
 /**
- * Synthesizes a delicate, feathery lacy shoreline seafoam texture (seamless along U,
- * cleanly feathered to transparent along both land and sea edges in V).
+ * Synthesizes a wide 512x64 organic lacy shoreline seafoam texture (seamless along U,
+ * feathered strictly to 0 alpha at v=0 and v=1). Uses coprime multi-octave noise warps
+ * so long coastlines show irregular frothy crests and wispy tendrils without periodic scallops.
  */
 export function createLacyFoamTexture(seed: number): THREE.DataTexture {
-  const width = 256;
+  const width = 512;
   const height = 64;
   const pixels = new Uint8Array(width * height * 4);
-  const tau = Math.PI * 2;
 
   for (let y = 0; y < height; y++) {
     // v = 0 is shore/land edge, v = 1 is seaward edge
@@ -198,34 +214,46 @@ export function createLacyFoamTexture(seed: number): THREE.DataTexture {
     for (let x = 0; x < width; x++) {
       const u = x / width;
 
-      // Scalloped wave-front profile undulating smoothly along the shoreline
-      const scallop1 = Math.sin(u * tau * 3 + 0.4) * 0.085 + Math.cos(u * tau * 7 + 1.1) * 0.04;
-      const scallop2 = Math.sin(u * tau * 5 + 2.2) * 0.07 + Math.cos(u * tau * 11) * 0.03;
+      // Irregular multi-octave wave-front profile using coprime periods (5, 13, 29)
+      const wLow = (tileableNoise2D(u, 0.25, 5, 2, seed + 389) - 0.5) * 0.19;
+      const wMid = (tileableNoise2D(u, 0.5, 13, 2, seed + 397) - 0.5) * 0.11;
+      const wFine = (tileableNoise2D(u, 0.75, 29, 2, seed + 409) - 0.5) * 0.055;
+      const frontOffset = wLow + wMid + wFine;
 
-      // Primary bright breaking tide-line ridge near v ~ 0.24
-      const dist1 = Math.abs(v - (0.24 + scallop1));
-      const band1 = Math.exp(-(dist1 * dist1) / 0.014);
+      const trailOffset =
+        (tileableNoise2D(u, 0.35, 7, 2, seed + 421) - 0.5) * 0.16 +
+        (tileableNoise2D(u, 0.65, 19, 2, seed + 433) - 0.5) * 0.09;
 
-      // Secondary feathered backwash lace trailing seaward near v ~ 0.56
-      const dist2 = Math.abs(v - (0.56 + scallop2));
+      // Organic crest thickness & intensity breaks along the shoreline
+      const crestBody = 0.42 + 0.58 * tileableNoise2D(u, 0.4, 9, 2, seed + 439);
+      const bandWidth = 0.0065 + crestBody * 0.0085;
+
+      // Primary crisp breaking tide-line ridge near v ~ 0.24
+      const dist1 = Math.abs(v - (0.24 + frontOffset));
+      const band1 = Math.exp(-(dist1 * dist1) / bandWidth);
+
+      // Secondary feathered backwash lace & wispy tendrils trailing seaward near v ~ 0.56
+      const dist2 = Math.abs(v - (0.56 + trailOffset));
       const band2 = Math.exp(-(dist2 * dist2) / 0.022) * 0.58;
 
-      // Cellular seafoam lace holes so foam reads as airy webbed froth instead of a solid stripe
-      const foamCellA = tileableNoise2D(u, v, 24, 6, seed + 401);
-      const foamCellB = tileableNoise2D(u, v, 44, 12, seed + 419);
-      const lace = 0.52 + 0.48 * Math.min(1, Math.pow(foamCellA * 0.65 + foamCellB * 0.55, 1.35));
+      // Delicate reticulated foam-web holes & frothy bubble flecks
+      const cellA = tileableNoise2D(u, v, 37, 8, seed + 401);
+      const cellB = tileableNoise2D(u, v, 79, 16, seed + 419);
+      const web = Math.min(1, Math.pow(cellA * 0.56 + cellB * 0.64, 1.6));
+      const lace = 0.3 + 0.7 * web;
 
       // Soft edge fade to strictly 0 alpha at v=0 and v=1
-      const landFade = Math.min(1, v / 0.12);
-      const seaFade = Math.min(1, (1 - v) / 0.18);
+      const landFade = Math.min(1, v / 0.11);
+      const seaFade = Math.min(1, (1 - v) / 0.2);
       const edgeMask = landFade * landFade * (3 - 2 * landFade) * seaFade * seaFade * (3 - 2 * seaFade);
 
-      const alpha = Math.max(0, Math.min(1, (band1 * (0.72 + 0.28 * lace) + band2 * lace) * edgeMask));
-      const crestBright = Math.min(1, band1 * 0.45 + 0.55);
+      const rawAlpha = (band1 * (0.58 + 0.42 * lace) * (0.62 + 0.38 * crestBody) + band2 * lace * 0.9) * edgeMask;
+      const alpha = Math.max(0, Math.min(1, rawAlpha));
+      const crestBright = Math.min(1, band1 * 0.6 + web * 0.2 + 0.35);
 
       const idx = (y * width + x) * 4;
-      pixels[idx] = clampByte(234 + crestBright * 21);
-      pixels[idx + 1] = clampByte(246 + crestBright * 9);
+      pixels[idx] = clampByte(232 + crestBright * 23);
+      pixels[idx + 1] = clampByte(245 + crestBright * 10);
       pixels[idx + 2] = 255;
       pixels[idx + 3] = clampByte(alpha * 255);
     }
@@ -239,39 +267,44 @@ export function createLacyFoamTexture(seed: number): THREE.DataTexture {
 }
 
 /**
- * Synthesizes a translucent outer coastal swell-ripple ribbon texture for the
- * secondary receding tide line in shallow bays and coves.
+ * Synthesizes a wide 512x64 translucent outer coastal swell-ripple ribbon texture
+ * with broken organic wave arcs and delicate receding shimmer wisps.
  */
 export function createCoastalRippleTexture(seed: number): THREE.DataTexture {
-  const width = 256;
+  const width = 512;
   const height = 64;
   const pixels = new Uint8Array(width * height * 4);
-  const tau = Math.PI * 2;
 
   for (let y = 0; y < height; y++) {
     const v = y / (height - 1);
     for (let x = 0; x < width; x++) {
       const u = x / width;
-      const sway = Math.sin(u * tau * 2 + 1.3) * 0.08 + Math.cos(u * tau * 6 + 0.5) * 0.035;
-      const dCore = Math.abs(v - (0.44 + sway));
-      const crest = Math.exp(-(dCore * dCore) / 0.011);
-      const dTrail = Math.abs(v - (0.68 + sway * 0.7));
-      const trail = Math.exp(-(dTrail * dTrail) / 0.016) * 0.35;
+      const sway =
+        (tileableNoise2D(u, 0.3, 4, 2, seed + 449) - 0.5) * 0.19 +
+        (tileableNoise2D(u, 0.7, 11, 2, seed + 457) - 0.5) * 0.09;
 
-      const breakMask = 0.45 + 0.55 * tileableNoise2D(u, v, 14, 4, seed + 461);
-      const shimmer = tileableNoise2D(u, v, 32, 8, seed + 479);
+      const dCore = Math.abs(v - (0.42 + sway));
+      const crest = Math.exp(-(dCore * dCore) / 0.01);
+      const dTrail = Math.abs(v - (0.68 + sway * 0.72));
+      const trail = Math.exp(-(dTrail * dTrail) / 0.017) * 0.36;
+
+      // Natural broken swell segments along the coast (coprime 7 & 17)
+      const segA = tileableNoise2D(u, v, 7, 3, seed + 461);
+      const segB = tileableNoise2D(u, v, 17, 5, seed + 467);
+      const breakMask = Math.max(0.18, Math.min(1, (segA * 0.62 + segB * 0.38 - 0.12) * 1.35));
+      const shimmer = tileableNoise2D(u, v, 43, 10, seed + 479);
 
       const fade = Math.sin(v * Math.PI);
       const alpha = Math.max(
         0,
-        Math.min(1, (crest * 0.72 + trail) * breakMask * (0.72 + 0.28 * shimmer) * fade),
+        Math.min(1, (crest * 0.72 + trail) * breakMask * (0.68 + 0.32 * shimmer) * fade),
       );
 
       const idx = (y * width + x) * 4;
       pixels[idx] = 216;
       pixels[idx + 1] = 244;
       pixels[idx + 2] = 252;
-      pixels[idx + 3] = clampByte(alpha * 210);
+      pixels[idx + 3] = clampByte(alpha * 212);
     }
   }
 
