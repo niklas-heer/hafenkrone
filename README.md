@@ -185,9 +185,9 @@ mise run dev
 
 `mise run check` prüft die TypeScript-Typen, führt die Tests aus und erstellt die Produktionsversion in `dist/`. Mit einer angemeldeten Wrangler-CLI führt `mise run deploy` die Prüfungen aus, wendet die D1-Migrationen an und veröffentlicht den Worker samt Spiel auf der oben verlinkten Domain.
 
-Mit `mise exec -- node tools/first-hour.mjs` spielst du die ersten 20 Minuten im Kapland nach. `--full` vergleicht acht Spielweisen auf neun Karten. `mise exec -- node tools/island-dreams.mjs` prüft alle fünf Stadtehren auf einer Insel. [Ergebnisse und Grenzen der Spieltests](FIRST-HOUR.md)
+Mit `mise run lab` öffnest du eine getrennte Testwelt für [Spielstände, Browsertests und Messungen](DEVELOPMENT.md). Mit `mise run first-hour` spielst du die ersten 20 Minuten im Kapland nach. `mise run first-hour -- --full` vergleicht 13 Spielweisen auf neun Karten. `mise run dreams` prüft alle fünf Stadtehren auf einer Insel. [Ergebnisse und Grenzen der Spieltests](FIRST-HOUR.md)
 
-Mit `mise exec -- node tools/campaign.mjs` läuft auf jeder der 100 Karten mindestens eine simulierte Stunde. Der Test prüft den Weg zum Leuchtturm, lädt jede Stadt mehrmals neu und spielt je einen Auftrag der Bäcker und der Reeder bis zur Eröffnung. Mit `mise exec -- node tools/campaign.mjs --council` trifft der Test zusätzlich Entscheidungen im Hafenrat und prüft nach jedem Laden die Beschlüsse. Die Dauer einer Reise hängt von deinem Spieltempo ab.
+Mit `mise run campaign` läuft auf jeder der 100 Karten mindestens eine simulierte Stunde. Der Test prüft den Weg zum Leuchtturm, lädt jede Stadt mehrmals neu und spielt je einen Auftrag der Bäcker und der Reeder bis zur Eröffnung. Mit `mise run campaign -- --council` trifft der Test zusätzlich Entscheidungen im Hafenrat und prüft nach jedem Laden die Beschlüsse. Die Dauer einer Reise hängt von deinem Spieltempo ab.
 
 - [Simulation](src/engine/) berechnet Insel, Produktion, Handel und Bevölkerungsentwicklung mit einem reproduzierbaren Zufallsgenerator.
 - [3D-Ansicht](src/render/threeRenderer.ts) stellt die Insel mit Three.js und WebGL dar.

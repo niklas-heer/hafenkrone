@@ -1,6 +1,13 @@
-# Hafenkrone — Agent & Contributor Guide
+# Hafenkrone contributor guide
 
-Hafenkrone is a peaceful, German-first isometric island city-builder built with TypeScript, Vite, and HTML5 Canvas for desktop browsers and iPad Safari (PWA), deployable to Cloudflare Workers Static Assets.
+Hafenkrone is a peaceful, German-first island city-builder for desktop browsers and iPad Safari. Vite builds the TypeScript game. Three.js draws the island with WebGL. HTML and CSS provide the HUD and dialogs. Canvas 2D draws charts. The offline PWA ships through Cloudflare Workers Static Assets.
+
+## Start a change
+
+- Read [the developer lab guide](DEVELOPMENT.md). Use `mise run lab` and open `http://127.0.0.1:5187/?scenario=town` for a developed island with isolated saves. Use `mise run scenario` to list fixtures. Keep test hooks inside the development-only lab.
+- Use `mise run fast` during edits and `mise run check` before handoff. For UI work run `mise run browser -- --layout=landscape`. Use `mise run verify` for all layouts, scenarios, offline play and upgrades.
+- Compare economies with `mise run balance` and graphics with `mise run bench`. Keep wall-clock thresholds out of correctness tests. Use the same seeds and layouts for both sides. Generated evidence lives in the ignored `.lab/` directory.
+- `mise run release-check` tests the local build. `mise run deployment-check URL` reads an existing deployment. Neither publishes anything.
 
 ## Architecture boundaries
 
@@ -11,16 +18,18 @@ Hafenkrone is a peaceful, German-first isometric island city-builder built with 
 
 ## Commands
 
-Tool versions and common tasks live in `mise.toml`:
+Tool versions and common tasks live in `mise.toml`. Run `mise tasks` to list them.
 
-- `mise run setup` — install dependencies (`pnpm install`)
-- `mise run dev` — start local Vite dev server (accessible on LAN via `--host` for iPad testing)
-- `mise run typecheck` — strict TypeScript check (`tsc --noEmit`)
-- `mise run test` — run Vitest unit and deterministic simulation tests
-- `mise run build` — build production bundle into `dist/`
-- `mise run check` — run `typecheck`, `test`, and `build`
-- `mise run clean` — remove generated output (`dist/`, `.wrangler/`, `coverage/`)
+| Task | Purpose |
+| --- | --- |
+| `mise run setup` | Install dependencies with pnpm |
+| `mise run dev` | Start the regular LAN server for iPad testing |
+| `mise run typecheck` | Run strict TypeScript checks |
+| `mise run test` | Run Vitest and deterministic simulations |
+| `mise run build` | Build production assets in `dist/` |
+| `mise run check` | Run types, tests and build |
+| `mise run clean` | Remove generated build output |
 
 ## Decision records
 
-Lasting technical and design decisions live in `decisions/` in [vrdx](https://github.com/niklas-heer/vrdx) format. Install with `brew install niklas-heer/tap/vrdx`, run `vrdx guide` for writing conventions, `vrdx context "<question>"` to consult accepted decisions, and `vrdx validate` after adding or updating records.
+Keep lasting design choices in `decisions/` using [vrdx](https://github.com/niklas-heer/vrdx). Install it with `brew install niklas-heer/tap/vrdx`. Consult accepted records with `vrdx context "<question>"`. Read `vrdx guide` before writing and run `vrdx validate` after changes.

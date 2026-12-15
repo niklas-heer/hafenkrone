@@ -48,3 +48,67 @@ run = """
 pnpm exec wrangler d1 migrations apply hafenkrone --remote
 pnpm exec wrangler deploy
 """
+
+[tasks.lab]
+description = "Open isolated game lab on localhost:5187 (try ?scenario=town)"
+run = "pnpm exec vite --mode lab --host 127.0.0.1 --port 5187 --strictPort"
+
+[tasks.scenario]
+description = "List scenarios or export one by name, e.g. mise run scenario town"
+run = "node tools/scenario.mjs"
+
+[tasks.fast]
+description = "Check types, scenarios, advisor, goods, tutorial and balance replay"
+run = [
+  "pnpm exec tsc --noEmit",
+  "pnpm exec vitest run src/dev src/ui/advice.test.ts src/ui/start.test.ts src/engine/flows.test.ts",
+  "node --test tools/lab.test.mjs"
+]
+
+[tasks.browser-install]
+description = "Install Playwright Chromium when local Chrome is unavailable"
+run = "pnpm exec playwright install chromium"
+
+[tasks.browser]
+description = "Play through four layouts, or pass --layout=desktop or --against=DIR"
+run = "node tools/browser.mjs"
+
+[tasks.bench]
+description = "Measure real WebGL frames on three islands across six camera and lighting cases"
+run = "node tools/bench.mjs"
+
+[tasks.balance]
+description = "Compare paired economic runs, archive traces and chart results"
+run = "node tools/balance.mjs"
+
+[tasks.first-hour]
+description = "Simulate the first hour players with optional --full, --trace and --maps"
+run = "node tools/first-hour.mjs"
+
+[tasks.dreams]
+description = "Play to all five island honors, checking archive round trips"
+run = "node tools/island-dreams.mjs"
+
+[tasks.campaign]
+description = "Simulate the campaign, optionally by shard with --snapshots"
+run = "node tools/campaign.mjs"
+
+[tasks.release-check]
+description = "Check local production build, migration, worker transition and offline play"
+depends = ["build"]
+run = "node tools/release.mjs"
+
+[tasks.deployment-check]
+description = "Smoke-test an existing HTTPS deployment in an empty browser context"
+usage = 'arg "<url>" help="URL of the deployment"'
+run = 'node tools/release.mjs --url="$usage_url"'
+
+[tasks.verify]
+description = "Run full checks, toolkit tests, all scenarios, four layouts and offline upgrade"
+depends = ["check"]
+run = [
+ "node --test tools/lab.test.mjs",
+ "node tools/scenario.mjs --verify",
+ "node tools/browser.mjs",
+ "node tools/release.mjs"
+]
