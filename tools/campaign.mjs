@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+// Run from the repository root with Node 24. Without arguments, cover all maps.
+// Separate processes may split the run with optional zero-based shard and count.
+const load = (p) => import("../src/" + p + ".ts");
+const { createInitialState, stepSimulation, placeBuilding, tradeWithMerchant } = await load("engine/simulation");
+const { fulfillHarborOrder } = await load("engine/harbor");
+const { currentGoal } = await load("ui/advice");
+const { surveySites } = await load("engine/sites");
+const { PORT_IDS, shippingAction, shippingSummary } = await load("engine/shipping");
+const { contribute, currentStage, ready, finishStage, chooseCharter } = await load("engine/campaign");
+const { DESTINATIONS, CAMPAIGN_BASE, STAGES } = await load("engine/destinations");
+const { encodeArchive, decodeArchive, startArchive, activeTown } = await load("account/archive");
+const shard = Number(process.argv[2] ?? 0),
+  count = Number(process.argv[3] ?? 1);
+assert(Number.isInteger(count) && Number.isInteger(shard) && shard >= 0 && shard < count);
+let simulatedHours = 0,
+  voyages = 0,
+  stages = 0,
+  reloads = 0,
+  maps = 0;
+for (let i = shard; i < DESTINATIONS; i += count) {
+  let s = createInitialState(CAMPAIGN_BASE + i);
+  const bakers = i === 20;
+  const shipowners = i === 89;
+  const hours = shipowners ? 4 : 1;
+  maps++;
+  function build(type, n = 1) {
+    if (s.buildings.filter((b) => b.type === type).length >= n) return;
+    const p = surveySites(s, type).best;
+    if (p) placeBuilding(s, type, p.x, p.y);
+  }
+  for (let tick = 0; tick < hours * 14400; tick++) {
+    if (tick % 32 === 0) {
+      const action = currentGoal(s).advice.action;
+      if (action?.kind === "tool" && tick < 5800)
+        build(action.tool, action.tool === "house" ? 6 : currentGoal(s).advice.code === "sparse_wool" ? 2 : 1);
+      if (s.trader.phase === "docked") {
+        fulfillHarborOrder(s);
+        if (shipowners && s.gold > 8000 && currentStage(s)) {
+          for (const [good] of currentStage(s).cargo) tradeWithMerchant(s, "buy", good, 12);
+          contribute(s, 0);
+        }
+        for (const g of ["tools", "wood"]) if (s.goods[g] < 14 && s.gold > 480) tradeWithMerchant(s, "buy", g, 5);
+      }
+      if ((s.stats.harborStage ?? 0) === 5 && tick % 160 === 0) {
+        if (!s.shipping?.ships.length && shippingAction(s, "build:jolle")) {
+          shippingAction(s, "export:1:wood");
+          shippingAction(s, "auto:1:on");
+        }
+        for (const kind of ["market", "woodcutter", "fishery", "sheep_farm", "weaver"]) build(kind, 2);
+        for (const kind of ["fire_station", "healer", "guildhall"]) build(kind);
+        // Specialize for the bakers' first port and the shipowners' most expensive port.
+        if (s.gold > 500) build("house", shipowners ? 21 : bakers ? 15 : 10);
+        if ((bakers || shipowners) && s.gold > 600) {
+          for (const [kind, n] of Object.entries({
+            iron_mine: 2,
+            smithy: 2,
+            grain_farm: 3,
+            windmill: 3,
+            bakery: 3,
+            tavern: 3,
+            market: 4,
+            fishery: shipowners ? 7 : 4,
+            woodcutter: shipowners ? 5 : 3,
+          }))
+            build(kind, n);
+        }
+        if (shipowners && s.shipping) {
+          if (s.shipping.ships.length < PORT_IDS.length && s.goods.wood >= 45 && s.goods.tools > 12)
+            shippingAction(s, "build:jolle");
+          for (const ship of s.shipping.ships) {
+            const port = PORT_IDS[ship.id - 1];
+            shippingAction(s, "port:" + ship.id + ":" + port);
+            shippingAction(s, "export:" + ship.id + ":wood");
+            shippingAction(s, "auto:" + ship.id + ":on");
+          }
+        }
+        if (currentStage(s)) {
+          const goods = currentStage(s).cargo;
+          for (const [g] of goods) {
+            if (s.goods[g] < 20) {
+              const type = {
+                wood: "woodcutter",
+                tools: "smithy",
+                ore: "iron_mine",
+                fish: "fishery",
+                bread: "bakery",
+                wool: "sheep_farm",
+                cloth: "weaver",
+                grain: "grain_farm",
+                apples: "orchard",
+                cider: "cider_press",
+              }[g];
+              if (s.gold > 700) build(type, 3);
+              if (s.trader.phase === "docked" && s.gold > 900) tradeWithMerchant(s, "buy", g, 5);
+            }
+          }
+          s.expedition.automatic = true;
+        }
+        if (s.expedition.stage === 1) chooseCharter(s, shipowners ? "sail" : "work");
+        if (ready(s)) {
+          finishStage(s);
+          if (s.expedition.stage === STAGES) console.log({ commission: i + 1, finishedAtTick: tick });
+        }
+      }
+    }
+    stepSimulation(s);
+    if (s.tick % 4800 === 0) {
+      assert(Object.values(s.goods).every((x) => Number.isFinite(x) && x >= 0));
+      assert(Number.isFinite(s.gold) && s.gold >= 0);
+      const archive = encodeArchive(startArchive(s));
+      const other = activeTown(decodeArchive(archive));
+      assert.equal(other.tick, s.tick);
+      assert.deepEqual(other.expedition, s.expedition);
+      assert.deepEqual(other.shipping, s.shipping);
+      s = other;
+      reloads++;
+    }
+  }
+  assert.equal(s.stats.harborStage, 5, "lighthouse on mission " + i);
+  if (bakers || shipowners) assert.equal(s.expedition.stage, STAGES, "commission " + i);
+  if (shipowners) assert.equal(shippingSummary(s).ports, 5);
+  simulatedHours += hours;
+  voyages += shippingSummary(s).voyages;
+  stages += s.expedition.stage;
+}
+console.log({ maps, simulatedHours, reloads, voyages, stages });

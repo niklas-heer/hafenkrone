@@ -9,10 +9,11 @@ import type { AudioChannel, AudioMix } from "../audio/sound.ts";
 import { islandTime } from "../engine/calendar.ts";
 import { formatIslandClock } from "../i18n/calendar.ts";
 import { renderTimeBadge } from "./calendar.ts";
+import { missionIndex } from "../engine/destinations.ts";
 import { renderFrontier } from "./frontier.ts";
 import { renderDiscoveries } from "./discoveries.ts";
 import { DISCOVERY_BUILDINGS, discoveryPoints } from "../engine/discoveries.ts";
-import { encodeFrontierSeed, FRONTIER_NUMBER_MAX, type FrontierSettings } from "../engine/frontiers.ts";
+import { encodeFrontierSeed, FRONTIER_SIZES, FRONTIER_NUMBER_MAX, type FrontierSettings } from "../engine/frontiers.ts";
 import type { RoadKind, Facing } from "../engine/types.ts";
 import type { RoadPlan } from "../engine/roads.ts";
 import { renderSurvey } from "./planning.ts";
@@ -69,6 +70,8 @@ export interface HudCallbacks {
   onSaveNow: () => void;
   onExportSave: () => void;
   onImportSave: (json: string) => void;
+  onCampaign: (command: string, id: number, guild: number | null) => void;
+  onShipping: (id: string) => void;
   onNewIsland: (seed:number) => void;
   onResearch: (id:string) => void;
   onRoadKind: (kind:RoadKind) => void;
@@ -79,6 +82,7 @@ export interface HudCallbacks {
 
 export interface HudViewState {
   state: GameState;
+  seals?: readonly number[];
   progress: Progress;
   visited: number[];
   account: AccountView;
@@ -144,7 +148,7 @@ export class HudController {
   private learning = false;
   private clockFace = "";
   private traderPulse: HTMLElement | null = null;
-  private fixedDaylight = readFlag(DAYLIGHT_KEY) ?? false;
+  private fixedDaylight: boolean;
 
   public get daylightOnly(): boolean {
     return this.fixedDaylight;
@@ -156,13 +160,19 @@ export class HudController {
   private atlasTab: "maps" | "medals" = "maps";
   private confirmation: Confirmation | null = null;
   private bookTab: BookTab = "goals";
-  private frontier: FrontierSettings = {shape:"fjord", size:72, number:1 + Date.now() % FRONTIER_NUMBER_MAX};
+  private frontier: FrontierSettings = {shape:"cape", size:128, number:1 + Date.now() % FRONTIER_NUMBER_MAX};
+  private mission = 0;
+  private browse = false;
+  private confirmMission = false;
+  private gift: number | null = null;
   private confirmNewIsland = false;
   private confirmDemolishId: number | null = null;
   private lastModal: ModalKind = null;
   private lastSelectedId: number | null = null;
 
-  constructor(root: HTMLElement, cb: HudCallbacks) {
+  constructor(root: HTMLElement, cb: HudCallbacks, newGame = true) {
+    this.fixedDaylight = readFlag(DAYLIGHT_KEY) ?? newGame;
+    if (newGame && this.fixedDaylight) writeFlag(DAYLIGHT_KEY, true);
     this.root = root;
     this.cb = cb;
     root.innerHTML = REGION_LAYOUT;
@@ -232,6 +242,11 @@ export class HudController {
   /** Clears local confirmation prompts. Returns true if one was open (Escape handling). */
   public cancelLocalPrompt(): boolean {
     if (this.lastView?.account.busy) return true;
+    if (this.confirmMission) {
+      this.confirmMission = false;
+      this.repaint();
+      return true;
+    }
     if (this.confirmation) {
       this.confirmation = null;
       this.repaint();
@@ -256,6 +271,7 @@ export class HudController {
     const { state } = view;
     const econ = computeEconomySummary(state);
 
+    const saved = view.visited.map(missionIndex).find(id => id !== null) ?? null;
     const dialogChanged = view.activeModal !== this.lastModal;
     if (dialogChanged) {
       this.confirmation = null;
@@ -263,6 +279,11 @@ export class HudController {
         if (region !== "modal") el.inert = view.activeModal !== null;
       }
       if (this.lastModal === "frontier") this.confirmNewIsland = false;
+      this.confirmMission = false;
+      if (view.activeModal === "campaign") {
+        this.mission = saved ?? 0;
+        this.browse = missionIndex(state.seed) === null;
+      }
       this.lastModal = view.activeModal;
     }
     if (view.selectedBuildingId !== this.lastSelectedId) {
@@ -273,11 +294,12 @@ export class HudController {
     const selected =
       view.selectedBuildingId !== null ? state.buildings.find((b) => b.id === view.selectedBuildingId) : undefined;
     const ui: ModalUiState = {
+      campaign: { gift:this.gift, id: this.mission, browse: this.browse, confirm: this.confirmMission, saved, seals: view.seals ?? [] },
       daylightOnly: this.fixedDaylight,
       bookTab: this.bookTab,
       confirmNewIsland: this.confirmNewIsland,
       frontier: this.frontier,
-      freeSeed: view.visited.find((seed) => seed !== state.seed && !ISLANDS.some((i) => i.seed === seed)),
+      freeSeed: view.visited.find((seed) => seed !== state.seed && missionIndex(seed) === null && !ISLANDS.some((i) => i.seed === seed)),
     };
 
     const tool = view.selectedTool;
@@ -294,7 +316,7 @@ export class HudController {
     const showToast =
       !view.activeModal ||
       view.toast?.tone === "error" ||
-      (!view.toast?.medal && !["celebration", "atlas", "calendar", "harbor"].includes(view.activeModal));
+      (!view.toast?.medal && !["celebration", "campaign", "shipping", "atlas", "calendar", "harbor"].includes(view.activeModal));
     this.patch("toast", showToast ? renderToast(view.toast) : "");
     if (!view.selectedTool) this.expandedDuringPlacement = false;
     this.patch("goal", renderGoalCard(state, view.selectedTool ? !this.expandedDuringPlacement : this.goalCollapsed));
@@ -414,8 +436,45 @@ export class HudController {
       case "speed":
         this.cb.onSetSpeed(Number(d.speed) as 0 | 1 | 2 | 3);
         return;
+      case "fleet-jump": {
+        const panel = this.root.querySelector<HTMLElement>(".modal-shipping .shp-" + d.id);
+        if (panel) {
+          panel.tabIndex = -1;
+          panel.focus({preventScroll:true});
+          panel.scrollIntoView({block:"start"});
+        }
+        return;
+      }
+      case "shipping":
+        if (d.id) this.cb.onShipping(d.id);
+        return;
+      case "campaign": {
+        const op = d.id ?? "";
+        if (op === "next" || op === "prev") this.mission = (this.mission + (op === "next" ? 10 : 90)) % 100;
+        else if (/^port-\d{1,2}$/.test(op)) this.mission = Number(op.slice(5));
+        else if (op === "begin" || op === "back") {
+          this.confirmMission = op === "begin";
+          this.gift = null;
+        } else if (this.confirmMission && /^gift-\d$/.test(op)) {
+          const guild = Number(op.slice(5));
+          this.gift = guild === this.gift ? null : guild;
+        }
+        else if (op === "browse") this.browse = true;
+        else if (op === "resume" && this.lastView?.state.expedition) this.browse = false;
+        else {
+          if (op === "start" && !this.confirmMission) return;
+          if (op === "resume") this.browse = false;
+          this.cb.onCampaign(op,this.mission,this.gift);
+          return;
+        }
+        this.repaint();
+        if (!op.startsWith("gift-") && !op.startsWith("port-") && op !== "next" && op !== "prev")
+          this.root.querySelector<HTMLElement>(".modal-campaign .modal-body")?.scrollTo({top:0});
+        return;
+      }
+      case "set-daylight":
       case "toggle-daylight":
-        this.fixedDaylight = !this.fixedDaylight;
+        this.fixedDaylight = d.action === "set-daylight" ? d.id === "true" : !this.fixedDaylight;
         writeFlag(DAYLIGHT_KEY, this.fixedDaylight);
         this.repaint();
         return;
@@ -466,7 +525,7 @@ export class HudController {
         if (d.tab === "goals" || d.tab === "treasury" || d.tab === "chronicle") this.bookTab = d.tab;
         else if (m === "harbor") this.bookTab = "goals";
         this.cb.onOpenModal(
-          m === "audio" || m === "calendar" || m === "frontier" || m === "discoveries" || m === "economy" || m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account"
+          m === "campaign" || m === "shipping" || m === "audio" || m === "calendar" || m === "frontier" || m === "discoveries" || m === "economy" || m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account"
             ? m
             : null,
         );
@@ -570,7 +629,7 @@ export class HudController {
         this.repaint();
         return;
       case "frontier-size":
-        this.frontier.size = d.size === "96" ? 96 : 72;
+        this.frontier.size = FRONTIER_SIZES.find(size => size === Number(d.size)) ?? this.frontier.size;
         this.repaint();
         return;
       case "frontier-reroll":

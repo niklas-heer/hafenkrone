@@ -25,6 +25,7 @@ import {
   prosperitySummary,
   woodcutterEfficiency,
 } from "../engine/simulation.ts";
+import { expeditionYield } from "../engine/campaign.ts";
 import { hasPickupRoute } from "../engine/townCare.ts";
 import type {
   Building,
@@ -64,6 +65,7 @@ export type AdviceCode =
   | "weaving"
   | "house_fill"
   | "raise_satisfaction"
+  | "sparse_wool"
   | "need_cloth"
   | "need_good"
   | "need_wood"
@@ -390,6 +392,9 @@ function adviceForGoal(state: GameState, index: number): Advice {
       return { code: "weaving", action: weaver ? focusOf(weaver) : undefined };
     }
     case 3: {
+      // In an ore-rich province one farm cannot keep a full loom supplied.
+      if (expeditionYield(state, "wool") < 1 && ofType(state, "sheep_farm").length === 1 && state.goods.cloth < 2)
+        return {code: "sparse_wool", action: {kind: "tool", tool: "sheep_farm"}};
       const settler = mostPromisingHouse(state, 2);
       if (settler) {
         const list = houseUpgradeChecklist(state, settler);

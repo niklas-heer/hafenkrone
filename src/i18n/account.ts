@@ -43,6 +43,7 @@ export const ACCOUNT = {
     pending: "Änderungen auf diesem Gerät",
     offline: "Offline · auf diesem Gerät",
     expired: "Sitzung abgelaufen",
+    tooLarge: "Spielstand zu groß für die Cloud. Sichere deine Inseln über „Spielstand exportieren“ im Menü.",
     failed: "Cloud-Speicherung fehlgeschlagen",
     conflict: "Zwei unterschiedliche Spielstände",
   },

@@ -1,3 +1,5 @@
+import { missionIndex } from "../engine/destinations.ts";
+import { C } from "../i18n/campaign.ts";
 import { frontierSettings } from "../engine/frontiers.ts";
 import { FRONTIER_SHAPES } from "../i18n/frontier.ts";
 import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
@@ -15,9 +17,10 @@ export const home = "https://hafenkrone.heer.family";
 
 export function renderCompass(seed: number, progress: Progress, account: AccountView, points = 0): string {
   const map = frontierSettings(seed);
-  const title = map ? FRONTIER_SHAPES[map.shape].name : ISLANDS.some((i) => i.seed === seed) ? islandName(seed) : T.extra;
+  const id = missionIndex(seed);
+  const title = id !== null ? C.name(id) : map ? FRONTIER_SHAPES[map.shape].name : ISLANDS.some((i) => i.seed === seed) ? islandName(seed) : T.extra;
   const name = account.user?.name ?? T.guest;
-  const warn = ["conflict", "expired", "failed", "offline"].includes(account.status);
+  const warn = ["conflict", "expired", "failed", "tooLarge", "offline"].includes(account.status);
   return `<nav class="voyage-bar bar" aria-label="${T.maps}">
     <button class="voyage-map" data-action="open-modal" data-modal="atlas" data-tab="maps" title="${T.maps}">
       ${icon("compass")}<span><small>${T.maps}</small><strong>${escapeHtml(title)}</strong></span>
@@ -57,7 +60,7 @@ export function renderAccount(view: AccountView, progress: Progress, confirm: Co
     content = `<div class="account-id">${icon("anchor")}<div><h3>${escapeHtml(user.name)}</h3>
       <span>${rankName(rankFor(progress))} · ${T.xp(xpFor(progress))}</span></div></div>
       <p class="account-status">${T.status[status]}${updatedAt ? `<br><small>${T.online(new Date(updatedAt).toLocaleString("de-DE"))}</small>` : ""}</p>
-      <p>${status === "conflict" ? T.conflict : status === "expired" ? T.expired : T.syncNote}</p>
+      ${status==="tooLarge" ? "" : `<p>${status === "conflict" ? T.conflict : status === "expired" ? T.expired : T.syncNote}</p>`}
       ${controls}${button("logout", T.logout, "ship")}
       ${status !== "expired" ? button("delete", T.remove, "trash", "btn-ghost btn-danger-text") : ""}`;
   } else if (location.origin !== home && location.hostname !== "localhost") {

@@ -1,3 +1,5 @@
+import { campaignLink } from "./campaign.ts";
+import { C } from "../i18n/campaign.ts";
 import { AUDIO } from "../i18n/audio.ts";
 import type { AudioMix } from "../audio/sound.ts";
 import type { RoadPlan } from "../engine/roads.ts";
@@ -154,6 +156,7 @@ export function renderGoalCard(state: GameState, collapsed: boolean): string {
              <div class="goal-progress">${meter(ratio, "meter-brass")}<span class="num">${DE.goals.progress(goal.current, goal.target)}</span></div>
              ${goal.reward ? `<div class="goal-reward"><span class="eyebrow">${DE.goals.reward}</span>${rewardChips(goal.reward)}</div>` : ""}`
       }
+      ${state.expedition ? campaignLink(state) : sandbox ? `<button class="btn btn-teal journey-link" data-action="open-modal" data-modal="campaign">${icon("flag")}${C.title}</button>` : ""}
       <div class="goal-advice">
         <span class="advice-label">${icon("compass")}${sandbox ? DE.economy.prosperityTitle : DE.goals.nextStep}</span>
         <p>${escapeHtml(formatAdvice(advice))}</p>

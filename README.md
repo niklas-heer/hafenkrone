@@ -2,9 +2,11 @@
 
 [Hafenkrone spielen](https://hafenkrone.heer.family/)
 
-Baue aus einem kleinen Kontor am Meer eine Hafenstadt. Folge den Karren durch die Gassen, schau den Schafen auf der Weide zu und erfülle Aufträge für den freien Händler. Du bestimmst das Tempo.
+Baue aus einem kleinen Kontor am Meer eine Hafenstadt. Folge den Karren durch die Gassen, schau den Schafen auf der Weide zu und erfülle Aufträge für den freien Händler. Am Markt tragen die Bewohner Körbe, auf dem Heimweg durch die Nacht leuchten ihre Laternen. Du bestimmst das Tempo.
 
 ## Deine erste Insel
+
+Neue Spieler beginnen im Kapland auf 128 × 128 Feldern. Wenn du schon eine Stadt hast, spielst du dort weiter.
 
 1. Wähle den Holzfäller. Grüne Ringe zeigen gute Standorte, gelbe Rauten brauchbare und rote Dreiecke ungünstige Plätze. Ein Kreuz sperrt den Platz. „Platz zeigen“ schlägt dir einen Standort vor. Die Vorschau zeigt den Holzertrag. Erst „Bauen“ kostet dich etwas.
 2. Setze eine Fischerhütte ans Ufer und baue zwei Wohnhäuser nahe dem Kontor. Feldwege verkürzen die Fahrt der Karren.
@@ -15,7 +17,7 @@ Baue aus einem kleinen Kontor am Meer eine Hafenstadt. Folge den Karren durch di
 
 Tippe auf die Uhr oder öffne den **Inselkalender** im Menü. Jede Insel beginnt am Knospentag um 9 Uhr im Jahr 1. Bei einfachem Tempo dauert ein voller Tag sechs Minuten. Nach zwölf Tagen beginnt ein neues Jahr. In der Chronik steht bei jeder Meldung, wann sie auf deiner Insel eintraf.
 
-Wenn du nachts lieber bei Tageslicht baust, wähle im Kalender **Immer hell**. Die Uhr am Kontor läuft weiter. Ernte und Handel bleiben in allen vier Jahreszeiten gleich.
+Im **Menü** kannst du unter **Beleuchtung** zwischen **Immer Tageslicht** und **Tag und Nacht** wechseln. Neue Spieler starten bei gleichbleibendem Licht. Das Gerät merkt sich deine Wahl. Die Uhr am Kontor läuft in beiden Fällen weiter. Mit jeder Jahreszeit wechseln die Markttage in Übersee.
 
 Mit der **Leertaste** hältst du die Insel an und spielst danach im selben Tempo weiter. Auch Wellen, Windmühlen und Karren stehen still. Du kannst in Ruhe die Kamera bewegen und weiterbauen. Mit den Tasten **1**, **2** und **3** wählst du das Tempo für die ganze Insel. **0** pausiert das Spiel. Ein kurzer Klang begleitet jeden Tempowechsel. Musik und Meeresrauschen behalten ihr eigenes Tempo.
 
@@ -49,9 +51,25 @@ Tippe neben dem Seeatlas auf **Wissen**. Die erste Erkenntnis bekommst du mit de
 
 Im **Seeatlas** kannst du von Anfang an zwischen der Heimatküste und der Silberbucht wechseln. Jede Stadt bleibt erhalten und wartet auf dich. Für den ersten Holzeinschlag, den ersten Fischfang und vierzehn weitere Erfolge bekommst du Ehrenzeichen. Mit jedem wächst dein Ruhm. So steigst du im Rang auf und schaltest drei weitere Inseln frei.
 
-Unter **Freie Insel gestalten** im Seeatlas wählst du Küstenform, Größe und Kartennummer. Die Vorschau zeigt die tatsächliche Insel und den Platz für dein Kontor. Teile alle drei Angaben, damit jemand dieselbe Küste besiedeln kann. Eine Karte mit 96 × 96 Feldern bietet viermal die Fläche der Atlasinseln.
+Unter **Freie Insel gestalten** im Seeatlas wählst du Küstenform, Größe und Kartennummer. Die Vorschau zeigt die tatsächliche Insel und den Platz für dein Kontor. Teile alle drei Angaben, damit jemand dieselbe Küste besiedeln kann. Wähle zwischen Fjordküste, Flussdelta, Lagune, Seenplatte und Kapland. Die Karten sind 72, 96, 128 oder 160 Felder breit. Die größte bietet gut elfmal so viel Fläche wie eine Atlasinsel.
 
 Erst mit **Insel besiedeln** ersetzt du die bisherige freie Insel. Die fünf Städte im Atlas bleiben erhalten. Exportiere deinen Spielstand vorher, wenn du die bisherige freie Insel behalten möchtest.
+
+## Reederei und Seehandel
+
+Sobald Holzfäller und Fischerhütte arbeiten, öffnet die Werft. Unter **Menü → Reederei & Seehandel** baust du deine erste Küstenjolle. Wähle einen Zielhafen und eine Ware. Lege fest, wie viel zu Hause bleiben soll. Als Rückfracht kannst du Taler oder eine Ware bestellen. Starte die Route. Das Schiff legt ab, sobald der Überschuss für mindestens eine halbe Ladung reicht.
+
+Auf der **Seekarte** siehst du, was die fünf Häfen gerade suchen. Wer immer dasselbe liefert, drückt den Preis. Regelmäßige Fahrten bringen dir bessere Konditionen, weitere Liegeplätze und Baupläne für Lastkoggen und Windfleuten.
+
+## Die große Hafenreise
+
+Öffne im **Menü** die **große Hafenreise**. Wähle eine von zehn Gilden und einen von zehn Häfen. Wenn du gern Produktionsketten planst, probiere die Bäcker in Lindenwerder. Für die Reeder lohnt sich eine frühe Flotte.
+
+Jede der 100 Reisen hat eine eigene Karte. Baue eine schwimmende Festhalle in fünf Etappen. **Überschuss liefern** lässt je zwölf Stück im Lager und endet nach jeder Etappe. Mit dem Festhaus entscheidest du dich für den Handwerksrat oder den Reederbund. Der Rat steigert die Produktion, der Bund zahlt für abgeschlossene Fahrten.
+
+Zur Eröffnung erhältst du ein Siegel. Auf der nächsten Reise kannst du eine Ladung von einer Gilde mitnehmen, deren Siegel du schon hast. Weitere Siegel dieser Gilde vergrößern die Ladung.
+
+Du hast einen Platz für eine Reisestadt. **Weiterbauen** bringt dich dorthin zurück. Eine neue Reise ersetzt diese Stadt nach deiner Bestätigung. Deine freie Insel, die fünf Atlasstädte und alle Siegel bleiben erhalten. Wenn du die bisherige Reisestadt behalten willst, exportiere vorher den Spielstand. Beim Import lädst du alle Städte und Siegel gemeinsam.
 
 ## Steuerung
 
@@ -95,6 +113,8 @@ mise run dev
 `mise run dev` startet das Gastspiel. Für Konten und Passkeys startet `mise run accounts` die gebaute Version mit einem lokalen Worker und einer lokalen D1-Datenbank. Öffne dafür `http://localhost:8787`.
 
 `mise run check` prüft die TypeScript-Typen, führt die Tests aus und erstellt die Produktionsversion in `dist/`. Mit einer angemeldeten Wrangler-CLI führt `mise run deploy` die Prüfungen aus, wendet die D1-Migrationen an und veröffentlicht den Worker samt Spiel auf der oben verlinkten Domain.
+
+Mit `mise exec -- node tools/campaign.mjs` läuft auf jeder der 100 Karten mindestens eine simulierte Stunde. Der Test prüft den Weg zum Leuchtturm, lädt jede Stadt mehrmals neu und spielt je einen Auftrag der Bäcker und der Reeder bis zur Eröffnung. Die Dauer einer Reise hängt von deinem Spieltempo ab.
 
 - [Simulation](src/engine/) berechnet Insel, Produktion, Handel und Bevölkerungsentwicklung mit einem reproduzierbaren Zufallsgenerator.
 - [3D-Ansicht](src/render/threeRenderer.ts) stellt die Insel mit Three.js und WebGL dar.

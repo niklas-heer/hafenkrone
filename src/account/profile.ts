@@ -1,6 +1,8 @@
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
+import { MAX_ARCHIVE_BYTES } from "./rules.ts";
 import { loadFromBrowserStorage } from "../engine/save.ts";
 import { createInitialState } from "../engine/simulation.ts";
+import { encodeFrontierSeed } from "../engine/frontiers.ts";
 import { ARCHIVE_VERSION, decodeArchive, encodeArchive, startArchive, type Archive } from "./archive.ts";
 
 export interface User {
@@ -15,7 +17,7 @@ interface Snapshot {
 interface LocalSnapshot extends Snapshot {
   dirty: boolean;
 }
-export type SyncState = "guest" | "ready" | "pending" | "saving" | "offline" | "conflict" | "expired" | "failed";
+export type SyncState = "guest" | "ready" | "pending" | "saving" | "offline" | "conflict" | "expired" | "tooLarge" | "failed";
 export interface AccountView {
   user: User | null;
   status: SyncState;
@@ -58,8 +60,34 @@ const storageKey = (user: User | null, version = ARCHIVE_VERSION) => `hafenkrone
 
 function localSnapshot(user: User | null): LocalSnapshot | null {
   for (let v = ARCHIVE_VERSION; v >= 1; v--) {
-    const snapshot = read<LocalSnapshot>(storageKey(user, v));
-    if (snapshot) return snapshot;
+    const previousKey = storageKey(user, v);
+    let original: string | null;
+    let snapshot: LocalSnapshot;
+    try {
+      original = localStorage.getItem(previousKey);
+      if (!original) continue;
+      snapshot = JSON.parse(original);
+    } catch {
+      continue;
+    }
+    if (!snapshot) continue;
+    // Retire only the exact old slot we migrated. A newer tab, unrelated
+    // account, corrupt backup or a failed local write must keep its copy.
+    if (v !== ARCHIVE_VERSION && snapshot.archive && decodeArchive(snapshot.archive)) {
+      const nextKey = storageKey(user);
+      // Copy the original first, including its revision and any unsynced edits.
+      // The next normal save will encode it with the current archive format.
+      try {
+        if (localStorage.getItem(nextKey) === null && localStorage.getItem(previousKey) === original) {
+          localStorage.setItem(nextKey, original);
+          if (localStorage.getItem(nextKey) === original && localStorage.getItem(previousKey) === original)
+            localStorage.removeItem(previousKey);
+        }
+      } catch {
+        // A full or restricted device can still play from the previous slot.
+      }
+    }
+    return snapshot;
   }
   return null;
 }
@@ -83,10 +111,15 @@ function store(key: string, value: unknown): boolean {
   }
 }
 
+// A fresh captain starts on a roomy, sheltered cape. Never regenerate an existing town.
+function newCaptain() {
+  return createInitialState(encodeFrontierSeed({ size: 128, shape: "cape", number: 1492 }));
+}
+
 export function guestArchive(): Archive {
   const saved = localSnapshot(null);
   return (
-    (saved?.archive && decodeArchive(saved.archive)) || startArchive(loadFromBrowserStorage() ?? createInitialState())
+    (saved?.archive && decodeArchive(saved.archive)) || startArchive(loadFromBrowserStorage() ?? newCaptain())
   );
 }
 
@@ -121,7 +154,7 @@ export class Profile {
   static async open(user: User, offline = false): Promise<Profile> {
     const local = localSnapshot(user);
     const saved = local?.archive && decodeArchive(local.archive);
-    const profile = new Profile(user, saved || startArchive(createInitialState()));
+    const profile = new Profile(user, saved || startArchive(newCaptain()));
     if (saved && local) {
       profile.encoded = encodeArchive(saved);
       profile.revision = local.revision;
@@ -188,6 +221,10 @@ export class Profile {
   }
 
   private handleFailure(error: unknown) {
+    if (error instanceof ApiError && error.status === 413) {
+      this.status = "tooLarge";
+      return;
+    }
     this.status =
       error instanceof ApiError
         ? error.status === 409
@@ -218,8 +255,12 @@ export class Profile {
       return;
     }
     this.lastAttempt = Date.now();
-    this.status = "saving";
     const archive = this.encoded;
+    if (new TextEncoder().encode(archive).byteLength > MAX_ARCHIVE_BYTES) {
+      this.status = "tooLarge";
+      return;
+    }
+    this.status = "saving";
     this.pending = request<Snapshot>("archive", "PUT", { revision: this.revision, archive }, this.user)
       .then(({ revision, updatedAt }) => {
         this.revision = revision;

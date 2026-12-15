@@ -3,7 +3,26 @@ import type { GameState, GridPos, RoadKind } from "./types.ts";
 
 // A cul-de-sac is useful if it reaches a depot. Paving only the last tile
 // earns the same benefit as the weakest stretch on the best available route.
-export function streetNetwork(state: GameState) {
+type Access = (house: GridPos) => RoadKind | null;
+const networks = new WeakMap<GameState, { key: string; access: Access }>();
+
+// Rebuild the map-sized buffers only when a street or a working hub changes.
+// Houses are queried at their current coordinates, including just after a move.
+export function streetNetwork(state: GameState): Access {
+  let key = state.mapWidth + "/" + state.mapHeight;
+  for (const b of state.buildings) {
+    if (b.type === "road") key += (b.roadKind === "stone" ? "s" : "d") + b.x + "," + b.y;
+    else if ((b.type === "market" || b.type === "kontor") && b.buildProgress >= 100 && !b.onFire && !b.paused)
+      key += b.type + b.x + "," + b.y;
+  }
+  const cached = networks.get(state);
+  if (cached?.key === key) return cached.access;
+  const access = buildNetwork(state);
+  networks.set(state, { key, access });
+  return access;
+}
+
+function buildNetwork(state: GameState): Access {
   if (!state.buildings.some((b) => b.type === "road")) return () => null;
   const width = state.mapWidth;
   const grade = new Uint8Array(state.tiles.length);

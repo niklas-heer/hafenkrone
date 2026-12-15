@@ -2,6 +2,8 @@
  * Maritime Atlas & Medals modal: hand-drawn SVG nautical charts for all named islands,
  * captain's rank progression, and illustrated cloisonné achievement medals.
  */
+import { missionIndex } from "../engine/destinations.ts";
+import { C } from "../i18n/campaign.ts";
 import { frontierSettings } from "../engine/frontiers.ts";
 import { FRONTIER_SHAPES, FRONTIER_DE } from "../i18n/frontier.ts";
 import { ACCOUNT } from "../i18n/account.ts";
@@ -231,7 +233,7 @@ export function renderAtlas(
       </button>
     </div>`;
 
-  const free = visited.find(seed => !ISLANDS.some(i => i.seed === seed));
+  const free = visited.find(seed => missionIndex(seed) === null && !ISLANDS.some(i => i.seed === seed));
   const map = free === undefined ? null : frontierSettings(free);
   const title = map ? `${FRONTIER_SHAPES[map.shape].name} · ${FRONTIER_DE.survey.dimensionsValue(map.size,map.size)} · ${FRONTIER_DE.numberBadge(map.number)}` : ACCOUNT.extra;
   const freeIsland = tab !== "maps" || free === undefined ? "" : `<div class="atlas-free">
@@ -257,6 +259,7 @@ export function renderAtlas(
         <div class="modal-body atlas-body" data-scroll-key="modal-atlas-${tab}">
           ${renderRankBanner(xp, rank, litCount, earnedCount)}
           ${tabsHtml}
+          ${tab==="maps" ? `<div class="journey-row"><button class="btn btn-teal" data-action="open-modal" data-modal="campaign">${icon("flag")}${C.title}</button><button class="btn btn-ghost" data-action="open-modal" data-modal="shipping">${icon("ship")}${C.fleet}</button></div>` : ""}
           ${freeIsland}
           <div class="atlas-panel" role="tabpanel">
             ${panelHtml}

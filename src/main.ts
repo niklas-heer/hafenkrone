@@ -1,3 +1,7 @@
+import { C } from "./i18n/campaign.ts";
+import { CAMPAIGN_BASE, missionIndex } from "./engine/destinations.ts";
+import { chooseCharter, contribute, currentStage, finishStage } from "./engine/campaign.ts";
+import { shippingAction } from "./engine/shipping.ts";
 import { parseName } from "./account/rules.ts";
 import "./styles/main.css";
 import "./styles/planning.css";
@@ -11,11 +15,13 @@ import "./styles/frontier.css";
 import "./styles/discoveries.css";
 import "./styles/calendar.css";
 import "./styles/audio.css";
+import "./styles/campaign.css";
+import "./styles/shipping.css";
 import { advanceIslandClock, islandTime } from "./engine/calendar.ts";
 import { buildingFacing, moveHouse, rotateBuilding, turnFacing } from "./engine/housing.ts";
 import { research } from "./engine/discoveries.ts";
 import type { RoadKind, Facing } from "./engine/types.ts";
-import { activeTown, canVisit, decodeArchive, encodeArchive, selectTown } from "./account/archive.ts";
+import { activeTown, recordVictory, canVisit, decodeArchive, encodeArchive, selectTown } from "./account/archive.ts";
 import { ApiError, authenticate, guestArchive, Profile, resumeUser } from "./account/profile.ts";
 import { ISLANDS, rankFor, updateProgress, xpFor } from "./engine/voyages.ts";
 import { ACCOUNT } from "./i18n/account.ts";
@@ -27,6 +33,7 @@ import { advanceHarborCharter, fulfillHarborOrder } from "./engine/harbor.ts";
 import { deserializeGameState } from "./engine/save.ts";
 import {
   createInitialState,
+  foundCampaignTown,
   demolishBuilding,
   extinguishFire,
   getBuildingAt,
@@ -93,14 +100,14 @@ const goalCam: Camera3D = { ...camera };
 
 function clampDistance(d: number): number {
   const aspect = Math.max(0.65, Math.min(1, innerWidth / innerHeight));
-  const limit = state.mapWidth <= 48 ? 40 : Math.min(210, state.mapWidth * 1.65 / aspect);
+  const limit = state.mapWidth <= 48 ? 40 : Math.min(405, state.mapWidth * 1.65 / aspect);
   return Math.max(6.2, Math.min(limit, d));
 }
 
 function clampTarget(x: number, z: number): { x: number; z: number } {
   return {
     x: Math.max(2, Math.min(state.mapWidth - 3, x)),
-    z: Math.max(2, Math.min(state.mapHeight - 3, z)),
+    z: Math.max(2, Math.min(state.mapHeight + (state.expedition?.stage ? 6 : -3), z)),
   };
 }
 
@@ -373,6 +380,52 @@ async function handleAccount(command: AccountAction, name: string) {
 
 const hud = new HudController(hudRoot, {
   onAccount: handleAccount,
+  onShipping(id) {
+    if (activeModal !== "shipping" || !shippingAction(state,id)) return;
+    sound.playTap();
+    persist();
+    refreshHud(true);
+  },
+  onCampaign(command,id,guild) {
+    if (activeModal !== "campaign") return;
+    if (command === "resume" || command === "start") {
+      const seed = CAMPAIGN_BASE + id;
+      if (missionIndex(seed) === null) return;
+      const saved = profile.archive.towns.find(s => s.expedition);
+      const town = command === "resume" ? saved : foundCampaignTown(seed,profile.archive.seals ?? [],guild);
+      if (!town || town === state || !persist()) return;
+      sound.playSail();
+      startNewState(town, ACCOUNT.sail(C.name(town.seed - CAMPAIGN_BASE)));
+      void profile.sync();
+      if (command === "resume") openModal("campaign");
+      return;
+    }
+    const e = state.expedition;
+    if (!e) return;
+    if (command === "view" && e.stage) {
+      openModal(null);
+      const k = getKontor(state)!;
+      goalCam.distance = 14;
+      goalCam.yaw = 0.3;
+      centerOnGrid({ x:k.x+10, y:k.y+16 },true);
+      return;
+    }
+    if (command === "finish") {
+      if (!finishStage(state)) return;
+      recordVictory(profile.archive, state);
+      sound.playUpgrade();
+    } else {
+      if (command === "auto" && currentStage(state)) e.automatic = !e.automatic;
+      else if (command === "deliver") {
+        if (!contribute(state,0)) return;
+      } else if (command === "work" || command === "sail") {
+        if (!chooseCharter(state, command)) return;
+      } else return;
+      sound.playTap();
+    }
+    if (persist() && command === "finish") void profile.sync();
+    refreshHud(true);
+  },
   onSail(seed) {
     if (!canVisit(profile.archive, seed) || state.seed === seed) return;
     const town = profile.archive.towns.find((s) => s.seed === seed) ?? createInitialState(seed);
@@ -579,7 +632,7 @@ const hud = new HudController(hudRoot, {
     startNewState(createInitialState(seed), DE.toasts.newIsland);
     void profile.sync();
   },
-});
+}, state.tick === 0);
 
 function refreshHud(force = false): void {
   sound.setMusicIntensity(Math.min(1, state.stats.peakPopulation / 130));
@@ -587,6 +640,7 @@ function refreshHud(force = false): void {
     {
       state,
       progress: profile.archive.progress,
+      seals: profile.archive.seals,
       visited: profile.archive.towns.map((s) => s.seed),
       account: { user: profile.user, status: profile.status, busy: accountBusy, updatedAt: profile.updatedAt },
       selectedTool,
@@ -1058,7 +1112,7 @@ function loop(nowMs: number): void {
     stepSimulation(state);
     checkAwards();
     const now = islandTime(state.tick);
-    if (previousPhase !== "dusk" && now.phase === "dusk") sound.narrate(["sunset"]);
+    if (!hud.daylightOnly && previousPhase !== "dusk" && now.phase === "dusk") sound.narrate(["sunset"]);
     if (now.year > year) sound.narrate(["new_year"]);
     if ((!toast || toast.tone === "info") && now.year > year) {
       showToast(DE.toasts.newYear(year + 1), "success", 4200);
@@ -1076,7 +1130,7 @@ function loop(nowMs: number): void {
   }
 
   const { hour, phase } = islandTime(islandMs / TICK_MS);
-  sound.setNight(phase === "night");
+  sound.setNight(!hud.daylightOnly && phase === "night");
   renderer.render(
     state, camera,
     { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites, roadKind, movingHouseId, facing },

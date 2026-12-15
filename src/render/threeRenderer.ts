@@ -1,4 +1,7 @@
 import { createResidents, type ResidentCrowd } from "./threeResidents.ts";
+import { buildExhibition } from "./threeExhibition.ts";
+import { MerchantFleet } from "./threeMerchantFleet.ts";
+import { CAMPAIGN_BASE } from "../engine/destinations.ts";
 import { FestivalStreamers } from "./threeFestival.ts";
 import { CarrierFleet } from "./threeFleet.ts";
 import { batchArchitecture, TownBlocks } from "./threeBatch.ts";
@@ -332,7 +335,10 @@ export class ThreeIslandRenderer {
 
   private carrierEntries = new Map<number, CarrierEntry>();
   private readonly crowd: ResidentCrowd;
+  private readonly fleetShips: MerchantFleet;
   private readonly walkingHeight = (x: number, z: number) => this.sampleOverlayY(x,z,0.04);
+  private exhibition: AnimatedModel | null = null;
+  private hallStage = 0;
   private festival = new FestivalStreamers();
   private fleet: CarrierFleet;
 
@@ -383,8 +389,8 @@ export class ThreeIslandRenderer {
     this.scene.background = new THREE.Color(HORIZON_FOG_COLOR);
     this.scene.fog = new THREE.FogExp2(HORIZON_FOG_COLOR, 0.0064);
 
-    // Far plane cleanly encloses the 328-radius sky dome even from zoomed-out corners on 96x96 islands
-    this.camera = new THREE.PerspectiveCamera(42, 1, 0.35, 680);
+    // Far plane cleanly encloses the 328-radius sky dome even from zoomed-out corners on 160x160 islands
+    this.camera = new THREE.PerspectiveCamera(42, 1, 0.35, 920);
 
     // Warm golden afternoon European coastal sunlight (modulated dynamically by lightHour)
     this.hemi = new THREE.HemisphereLight(0xeef7ff, 0x7c914f, 0.96);
@@ -456,7 +462,8 @@ export class ThreeIslandRenderer {
     this.scene.add(this.buildingGroup, this.blocks.group);
     this.raycaster.layers.enable(1);
     this.crowd = createResidents(this.mats);
-    this.scene.add(this.crowd.group);
+    this.fleetShips = new MerchantFleet(this.mats, group => this.clearAndDisposeGroup(group));
+    this.scene.add(this.crowd.group, this.fleetShips.group);
     this.fleet = new CarrierFleet(this.mats);
     this.scene.add(this.fleet.group, this.festival.mesh);
     this.scene.add(this.buildGridGroup);
@@ -653,6 +660,19 @@ export class ThreeIslandRenderer {
     this.festival.update(state, timeSec, worldReset);
     this.crowd.update(state,timeSec,this.walkingHeight,islandHour);
     this.crowd.group.visible = cam.distance < 94;
+    this.fleetShips.update(state,timeSec,worldReset);
+    const stage = state.expedition?.stage ?? 0;
+    if (worldReset || stage !== this.hallStage) {
+      this.removeExhibition();
+      if (stage) {
+        const k = state.buildings.find(b => b.type === "kontor")!;
+        this.exhibition = buildExhibition(this.mats,stage,Math.floor((state.seed-CAMPAIGN_BASE)/10));
+        this.exhibition.group.position.set(k.x+10, WATER_LEVEL, k.y+16);
+        this.scene.add(this.exhibition.group);
+        this.hallStage = stage;
+      }
+    }
+    this.exhibition?.animate(timeSec);
     this.syncKontorBeacon(state, timeSec);
     this.syncCarriers(state, timeSec, dtSec, worldReset);
     this.syncTraderAndBirds(state, timeSec, dtSec, worldReset);
@@ -660,6 +680,8 @@ export class ThreeIslandRenderer {
     this.syncOverlay(state, overlay);
 
     if (this.terrainRig) {
+      const water = this.terrainRig.waterMesh.material as THREE.MeshStandardMaterial;
+      water.bumpScale = 0.052 * (1 - THREE.MathUtils.smoothstep(cam.distance, 36, 115));
       animateWater(this.terrainRig, timeSec, this.daylight.foamOpacityScale);
     }
 
@@ -678,6 +700,14 @@ export class ThreeIslandRenderer {
     this.syncCamera(cam);
     this.facingMarker?.align(this.camera, this.viewportHeight);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  private removeExhibition() {
+    if (!this.exhibition) return;
+    this.scene.remove(this.exhibition.group);
+    disposeObject3D(this.exhibition.group, this.sharedMaterials);
+    this.exhibition=null;
+    this.hallStage=0;
   }
 
   /** Releases all GPU geometries, materials, textures, and renderer resources. */
@@ -701,6 +731,8 @@ export class ThreeIslandRenderer {
     this.kontorBeacon = null;
     this.lastSkyTerrainRig = null;
     this.lastSkyAppliedHour = Number.NaN;
+    this.removeExhibition();
+    this.clearAndDisposeGroup(this.fleetShips.group);
     this.crowd.dispose();
     disposeObject3D(this.fleet.group, this.sharedMaterials);
     disposeObject3D(this.festival.mesh, this.sharedMaterials);

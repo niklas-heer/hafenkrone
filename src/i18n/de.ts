@@ -412,6 +412,7 @@ export const DE = {
       `Ein Haus braucht ${p.target} Bewohner zum Aufstieg (jetzt ${p.current}).`,
     raise_satisfaction: (p: { current: number; target: number }) =>
       `Zufriedenheit ${p.current} %, nötig sind ${p.target} %. Senke die Steuern oder decke alle Bedürfnisse.`,
+    sparse_wool: () => "Die Weiden geben hier 30 % weniger Wolle. Eine zweite Schaffarm versorgt die Weberei.",
     need_cloth: () => "Siedler brauchen Stoff. Halte Schaffarm und Weberei in Gang.",
     need_good: (p: { good: string }) => `${p.good} fehlt im Lager. Unter „Lager & Wirtschaft“ siehst du, wo die Kette hakt.`,
     need_wood: (p: { missing: number }) => `Für den Aufstieg fehlen ${p.missing} Holz im Lager.`,
@@ -633,7 +634,7 @@ export const DE = {
 
   menu: {
     title: "Menü",
-    newIslandQuestion: "Diese Insel besiedeln? Der bisherige Spielstand auf der freien Insel wird ersetzt. Alle fünf Atlasinseln bleiben erhalten.",
+    newIslandQuestion: "Diese Insel besiedeln? Der bisherige Spielstand auf der freien Insel wird ersetzt. Die fünf Atlasinseln und deine Reisestadt bleiben erhalten.",
     newIslandConfirm: "Insel besiedeln",
     controls: "Steuerung",
     economy: "Lager & Wirtschaft",

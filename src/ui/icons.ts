@@ -50,6 +50,7 @@ const PATHS = {
   pin: '<path d="M12 21s-6.5-6.2-6.5-11a6.5 6.5 0 0 1 13 0c0 4.8-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>',
   chevronDown: '<path d="M6 9.5l6 6 6-6"/>',
   chevronUp: '<path d="M6 14.5l6-6 6 6"/>',
+  chevronLeft: '<path d="M14.5 6l-6 6 6 6"/>',
   chevronRight: '<path d="M9.5 6l6 6-6 6"/>',
   save: '<path d="M5 3.5h11.5L20.5 7.5v13H3.5v-17z"/><path d="M7.5 3.5v5h8v-5"/><rect x="7.5" y="13" width="9" height="7.5"/>',
   download: '<path d="M12 3.5v12M7 11l5 5 5-5"/><path d="M4 19.5h16"/>',

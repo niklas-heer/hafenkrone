@@ -55,18 +55,40 @@ describe("device and cloud saves", () => {
     localStorage.setItem("hafenkrone.voyage.v1.guest",snapshot(7));
     const guest = new Profile(null, guestArchive());
     expect(guest.archive.active).toBe(7);
+    expect(localStorage.getItem("hafenkrone.voyage.v1.guest")).toBeNull();
+    expect(localStorage.getItem("hafenkrone.voyage.v5.guest")).toBe(snapshot(7));
     expect(activeTown(guest.archive).goods.bread).toBe(0);
     expect(guest.save()).toBe(true);
     localStorage.setItem("hafenkrone.voyage.v1.guest",snapshot(9));
     expect(guestArchive().active).toBe(7);
-    const latest = JSON.parse(localStorage.getItem("hafenkrone.voyage.v4.guest")!);
-    expect(JSON.parse(latest.archive).version).toBe(4);
+    const latest = JSON.parse(localStorage.getItem("hafenkrone.voyage.v5.guest")!);
+    expect(JSON.parse(latest.archive).version).toBe(5);
 
     localStorage.setItem("hafenkrone.voyage.v1."+user.id,snapshot(8));
     const account = await Profile.open(user, true);
     expect(account.archive.active).toBe(8);
     expect(account.save()).toBe(true);
-    expect(JSON.parse(localStorage.getItem("hafenkrone.voyage.v4."+user.id)!).revision).toBe(3);
+    expect(JSON.parse(localStorage.getItem("hafenkrone.voyage.v5."+user.id)!).revision).toBe(3);
+  });
+
+  it("retains the old slot when there is no space to write the migration",()=>{
+    const key="hafenkrone.voyage.v4.guest";
+    const snap=JSON.stringify({revision:0,archive:encodeArchive(startArchive(createInitialState(17)))});
+    localStorage.setItem(key,snap);
+    localStorage.setItem=()=>{throw new Error("quota");};
+    expect(guestArchive().active).toBe(17);
+    expect(localStorage.getItem(key)).toBe(snap);
+  });
+
+  it("keeps oversized towns on the device and reports the cloud limit before sending", async()=>{
+    const s=createInitialState(8);
+    const profile=new Profile(user,startArchive(s));
+    s.notices[0]!.params={text:"ä".repeat(900000)};
+    expect(profile.save()).toBe(true);
+    await profile.sync();
+    expect(profile.status).toBe("tooLarge");
+    expect(request).not.toHaveBeenCalled();
+    expect(localStorage.getItem("hafenkrone.voyage.v5."+user.id)).toBeTruthy();
   });
 
   it("preserves a turned Kontor when a legacy tab writes to the older slot", () => {

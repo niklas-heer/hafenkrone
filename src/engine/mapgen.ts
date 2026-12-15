@@ -1,3 +1,4 @@
+import { chartSeed, missionIndex } from "./destinations.ts";
 import { frontierSettings, generateFrontierIsland } from "./frontiers.ts";
 import { nextRandom } from "./rng.ts";
 import type { GridPos, TerrainType, Tile } from "./types.ts";
@@ -159,6 +160,8 @@ function oceanMask(tiles: Tile[], size: number): Uint8Array {
  */
 export function generateIsland(seed: number, size = DEFAULT_MAP_SIZE): GeneratedIsland {
   // Frontier seeds carry their own map size and style.
+  const mission = missionIndex(seed);
+  if (mission !== null) seed = chartSeed(mission);
   const frontier = frontierSettings(seed);
   if (frontier) return generateFrontierIsland(seed, frontier);
   const voyage = VOYAGE_PROFILES.get(seed);

@@ -1,3 +1,5 @@
+import { contribute, expeditionYield, loadExpedition, routeDividend, sailingGifts } from "./campaign.ts";
+import { shippingSummary, updateShipping } from "./shipping.ts";
 import {
   ALL_GOODS,
   BUILDING_DEFS,
@@ -132,6 +134,9 @@ export function createInitialState(seed = 1492, size = DEFAULT_MAP_SIZE): GameSt
     },
   };
 
+  const expedition = loadExpedition(seed, null);
+  if (expedition) state.expedition = expedition;
+
   createBuildingInternal(state, "kontor", island.kontorPos.x, island.kontorPos.y, true);
   for (const roadPos of island.starterRoadPositions) {
     createBuildingInternal(state, "road", roadPos.x, roadPos.y, true);
@@ -143,6 +148,14 @@ export function createInitialState(seed = 1492, size = DEFAULT_MAP_SIZE): GameSt
   });
 
   return state;
+}
+
+/** A gift is granted only when founding a new campaign town, never on a resume or reload. */
+export function foundCampaignTown(seed:number, seals:readonly number[], guild:number | null) {
+  const s = createInitialState(seed);
+  const gift = sailingGifts(seals).find(g=>g.guild===guild);
+  if (s.expedition && gift) s.goods[gift.good] = Math.min(getStorageCapacity(s),s.goods[gift.good]+gift.amount);
+  return s;
 }
 
 function createBuildingInternal(
@@ -570,6 +583,12 @@ export function stepSimulation(state: GameState): void {
   updateIncidents(state);
   updateTraderShip(state);
   advanceHarborCharter(state);
+  if (state.shipping) {
+    const voyages = state.expedition?.charter === "sail" ? shippingSummary(state).voyages : 0;
+    updateShipping(state);
+    routeDividend(state, voyages);
+  }
+  if (state.expedition?.automatic && state.tick % 8 === 0) contribute(state, 12);
 
   if (state.tick % TAX_CYCLE_TICKS === 0) {
     const econ = computeEconomySummary(state);
@@ -641,6 +660,7 @@ function updateProduction(state: GameState): void {
 
     if (b.type === "woodcutter" && hasDiscovery(state, "forestry")) efficiency *= DISCOVERY_EFFECTS.forestryWoodProduction;
     if (def.consumes && hasDiscovery(state, "craft")) efficiency *= DISCOVERY_EFFECTS.craftWorkshopProduction;
+    if (state.expedition) efficiency *= expeditionYield(state, def.produces);
     b.efficiency = efficiency;
     b.productionProgress += efficiency;
 

@@ -1,4 +1,9 @@
 /** Modal dialogs: trade, Hafenbuch, warehouse planner, menu and the lighthouse celebration. */
+import { SHIP } from "../i18n/shipping.ts";
+import { shippingUnlocked } from "../engine/shipping.ts";
+import { renderShipping } from "./shipping.ts";
+import { renderCampaign, type CampaignView } from "./campaign.ts";
+import { C } from "../i18n/campaign.ts";
 import { CAL, islandDateTimeLabel } from "../i18n/calendar.ts";
 import { ACCOUNT } from "../i18n/account.ts";
 import { TICK_MS } from "../engine/buildings.ts";
@@ -17,10 +22,11 @@ import type { Economy } from "./panels.ts";
 import type { FrontierSettings } from "../engine/frontiers.ts";
 import { FRONTIER_DE } from "../i18n/frontier.ts";
 
-export type ModalKind = "audio" | "calendar" | "frontier" | "discoveries" | "trader" | "menu" | "harbor" | "economy" | "celebration" | "atlas" | "account" | null;
+export type ModalKind = "shipping" | "campaign" | "audio" | "calendar" | "frontier" | "discoveries" | "trader" | "menu" | "harbor" | "economy" | "celebration" | "atlas" | "account" | null;
 export type BookTab = "goals" | "treasury" | "chronicle";
 
 export interface ModalUiState {
+  campaign?: CampaignView;
   freeSeed?: number;
   bookTab: BookTab;
   confirmNewIsland: boolean;
@@ -127,6 +133,7 @@ function renderTrader(state: GameState): string {
       ${icon(docked ? "anchor" : "ship")}
       <div><strong>${escapeHtml(DE.traderPhases[phase])}</strong><span class="muted">${icon("clock", "inline-icon")}${escapeHtml(countdown)}</span></div>
     </div>
+    <button class="btn btn-ghost" data-action="open-modal" data-modal="shipping">${icon("ship")}${C.fleet}</button>
     ${renderOrder(state)}
     <h3 class="section-title">${DE.trade.goods}</h3>
     ${docked ? "" : `<p class="muted small">${DE.trade.notDocked}</p>`}
@@ -253,21 +260,28 @@ function renderMenu(ui: ModalUiState): string {
     .map(([k, v]) => `<li><strong>${escapeHtml(k)}</strong><span>${escapeHtml(v)}</span></li>`)
     .join("");
   const body = `
+    <section class="light-choice" aria-label="${CAL.daylightTitle}">
+      <strong>${CAL.daylightTitle}</strong>
+      <div>${[true,false].map(fixed => `<button class="btn ${ui.daylightOnly===fixed ? "btn-teal" : "btn-ghost"}" data-action="set-daylight" data-id="${fixed}" aria-pressed="${ui.daylightOnly===fixed}">${ui.daylightOnly===fixed ? icon("check") : ""}${fixed ? CAL.steady : CAL.changing}</button>`).join("")}</div>
+      <small>${CAL.cycleHint}</small>
+    </section>
     <div class="menu-list">
       <button class="btn" data-action="open-modal" data-modal="atlas" data-tab="maps">${icon("compass")}<span>${ACCOUNT.maps}</span></button>
       ${newIsland}
+      <button class="btn btn-teal" data-action="open-modal" data-modal="campaign">${icon("flag")}<span>${C.title}</span></button>
+      <button class="btn" data-action="open-modal" data-modal="shipping">${icon("ship")}<span>${C.fleet}</span></button>
       <button class="btn" data-action="open-modal" data-modal="discoveries">${icon("sparkle")}<span>${DE.ui.discoveries}</span></button>
       ${ui.freeSeed === undefined ? "" : `<button class="btn" data-action="sail" data-seed="${ui.freeSeed}">${icon("ship")}<span>${ACCOUNT.resumeExtra}</span></button>`}
       <button class="btn" data-action="open-modal" data-modal="economy">${icon("warehouse")}<span>${DE.menu.economy}</span></button>
       <button class="btn" data-action="open-modal" data-modal="account">${icon("people")}<span>${ACCOUNT.title}</span></button>
       <button class="btn" data-action="open-modal" data-modal="calendar">${icon("clock")}<span>${CAL.title}</span></button>
       <button class="btn" data-action="open-modal" data-modal="audio">${icon("music")}<span>${escapeHtml(AUDIO.title)}</span></button>
-      <button class="btn btn-teal" data-action="save-now">${icon("save")}<span>${DE.ui.saveNow}</span></button>
+      <button class="btn" data-action="save-now">${icon("save")}<span>${DE.ui.saveNow}</span></button>
       <button class="btn" data-action="export-save">${icon("download")}<span>${DE.ui.exportSave}</span></button>
       <button class="btn" data-action="import-save">${icon("upload")}<span>${DE.ui.importSave}</span></button>
     </div>
-    <h3 class="section-title">${DE.ui.guideTitle}</h3>
-    <ul class="guide">${guide}</ul>`;
+    <details class="quick-guide"><summary>${DE.ui.guideTitle}</summary>
+    <ul class="guide">${guide}</ul></details>`;
   return shell("menu", "menu", DE.menu.title, body);
 }
 
@@ -297,6 +311,10 @@ function renderCelebration(state: GameState, econ: Economy): string {
 
 export function renderModal(state: GameState, econ: Economy, modal: Exclude<ModalKind, null | "atlas" | "account" | "frontier" | "discoveries">, ui: ModalUiState): string {
   switch (modal) {
+    case "campaign":
+      return shell("campaign", "flag", C.title, renderCampaign(state, ui.campaign!), "", "modal-campaign");
+    case "shipping":
+      return shell("shipping", "ship", C.fleet, renderShipping(state), shippingUnlocked(state) ? `<nav class="fleet-jump">${Object.entries(SHIP.jump).map(([id,label])=>`<button class="btn btn-ghost" data-action="fleet-jump" data-id="${id}">${label}</button>`).join("")}</nav>` : "", "modal-shipping");
     case "trader":
       return renderTrader(state);
     case "harbor":
