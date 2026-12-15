@@ -349,6 +349,21 @@ function specialize(p, kind) {
   }
   if (!g.ambitionReady || !g.neighbors)
     throw Error("This revision predates resident projects or ambitions. Use a standard profile.");
+  if(s.expedition && p.left && g.currentStage(s)){
+    p.expedition(kind==="trade"?"sail":"work",8);
+    const order=g.currentStage(s);
+    if(order && p.left){
+      const sites={foresters:"woodcutter",markets:"market",presses:"cider_press",looms:"weaver",smiths:"smithy",schools:"school"};
+      for(const [key,count] of order.goals){
+        if(p.left && sites[key] && p.count(sites[key])<count)p.build(sites[key]);
+        if(p.left && key==="orders" && s.trader.phase==="docked")p.deliver();
+      }
+      if(p.left && s.trader.phase==="docked"){
+        const offer=g.exhibitionOffers(s).find(o=>s.gold>=o.price+400);
+        if(offer)p.book(offer.id,g.purchaseForExhibition(s,offer.id));
+      }
+    }
+  }
   if (s.story?.honors[kind] === undefined && s.story?.focus !== kind && p.left)
     p.book("aim:" + kind, g.followAmbition(s, kind));
   if (p.left && g.ambitionReady(s, kind)) p.book("honor:" + kind, g.endow(s, kind));
@@ -919,6 +934,8 @@ function play(game, job) {
       houseBudgets: Math.floor(s.gold / BUILDING_DEFS.house.cost.gold),
       councilDecisions: p.game.history(s).length,
       commissionStage: s.expedition?.stage ?? null,
+      tasks:s.expedition && game.currentStage(s)?.goals.map(([key,n])=>[key,game.metricValue(s,key),n]),
+      cargo:s.expedition && game.currentStage(s)?.cargo.map(([good,n],i)=>[good,s.expedition.paid[i],n]),
       advice: game.currentGoal(s).advice.code,
     },
     timeline: {

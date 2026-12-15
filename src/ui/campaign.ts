@@ -7,6 +7,7 @@ import {
   PROVINCES,
   ready,
   sailingGifts,
+  commissionTheme,
   stagePlan,
 } from "../engine/campaign.ts";
 import { CAMPAIGN_BASE, chartSeed, missionIndex, STAGES } from "../engine/destinations.ts";
@@ -37,8 +38,9 @@ function objectives(
   step: number,
   town?: GameState,
   charter: Expedition["charter"] = town?.expedition?.charter ?? null,
+  regional = !town || !!town.mode,
 ) {
-  const { goals, cargo, gold } = stagePlan(id, step, charter);
+  const { goals, cargo, gold } = stagePlan(id, step, charter, regional);
   const items = goals
     .map(([key, n]) => {
       const have = town ? metricValue(town, key) : 0;
@@ -55,9 +57,10 @@ function objectives(
     )}<div>${coinIcon()} ${DE.ui.gold} <b>${formatNumber(gold)}</b>${town ? meter(town.gold / gold) + "<small>" + C.treasury(town.gold) + "</small>" : ""}</div></div>`;
 }
 
-function missionHeader(id: number) {
+function missionHeader(id: number,regional=true) {
+  const theme=regional && commissionTheme(id);
   const [a, b] = PROVINCES[id % 10]!;
-  return `<header class="journey-title"><span>${C.island(id)} · ${C.guild(id)}</span><h3>${C.name(id)}</h3><span>${C.bonus(a, b)}</span></header>`;
+  return `<header class="journey-title"><span>${C.island(id)} · ${C.guild(id)}</span><h3>${C.name(id)}</h3><span>${C.bonus(a, b)}</span></header>${theme?`<p><b>${C.themes[theme]}</b></p><p>${C.supplyChoice}</p>`:""}`;
 }
 
 export function renderCampaign(s: GameState, view: CampaignView) {
@@ -85,7 +88,7 @@ export function renderCampaign(s: GameState, view: CampaignView) {
     const tip = needBread && s.buildings.some(b => (b.type === "tavern" || b.type === "guildhall") && b.buildProgress >= 100 && !b.paused && !b.onFire)
       ? C.inn : needsCitizens ? C.citizensHint : C.supply;
     return `<div class="journey"><div class="journey-row">${action("browse", icon("compass") + C.overview)}<b>${C.seals(seals.length)}</b></div>
-      ${missionHeader(current)}
+      ${missionHeader(current,!!s.mode)}
       <div class="journey-track">${C.stages.map((label, i) => `<span class="${i < e.stage ? "built" : i === e.stage ? "building" : ""}">${i < e.stage ? icon("check") : i + 1} ${label}</span>`).join("")}</div>
       ${
         stage
@@ -115,7 +118,7 @@ export function renderCampaign(s: GameState, view: CampaignView) {
           e.stage < 4
             ? `<details><summary>${C.upcoming}</summary>${C.stages
                 .slice(e.stage + 1)
-                .map((label, i) => `<h3>${label}</h3>${objectives(current, e.stage + 1 + i, undefined, e.charter)}`)
+                .map((label, i) => `<h3>${label}</h3>${objectives(current, e.stage + 1 + i, undefined, e.charter,!!s.mode)}`)
                 .join("")}</details>`
             : ""
         }`

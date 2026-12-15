@@ -273,7 +273,7 @@ function sanitizeGameState(parsed: unknown): GameState | null {
   const shipping = normalizeShipping(parsed.shipping);
   if (shipping) parsed.shipping = shipping;
   else delete parsed.shipping;
-  const expedition = loadExpedition(parsed.seed as number, parsed.expedition);
+  const expedition = loadExpedition(parsed.seed as number, parsed.expedition, isMode(parsed.mode));
   if (expedition) parsed.expedition = expedition;
   else delete parsed.expedition;
   const state = parsed as unknown as GameState;

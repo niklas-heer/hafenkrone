@@ -1,3 +1,4 @@
+import { gardenCoverage } from "./gardens.ts";
 import { TRADER_PRICES } from "./buildings.ts";
 import type { GameState, GoodType } from "./types.ts";
 import { streetNetwork } from "./streetNetwork.ts";
@@ -13,14 +14,14 @@ export type Expedition = {
   charter: "sail" | "work" | null;
 };
 
-export function loadExpedition(seed: number, raw: unknown): Expedition | undefined {
+export function loadExpedition(seed: number, raw: unknown, regional=false): Expedition | undefined {
   if (missionIndex(seed) === null) return;
   const e = (raw && typeof raw === "object" ? raw : {}) as Partial<Expedition>;
   const clamp = (n: unknown, max: number) =>
     typeof n === "number" && Number.isInteger(n) && n > 0 ? Math.min(n, max) : 0;
   const stage = clamp(e.stage, STAGES);
   const charter = stage > 0 && (e.charter === "sail" || e.charter === "work") ? e.charter : null;
-  const cargo = stage < STAGES ? stagePlan(seed - CAMPAIGN_BASE, stage, charter).cargo : null;
+  const cargo = stage < STAGES ? stagePlan(seed - CAMPAIGN_BASE, stage, charter,regional).cargo : null;
   return {
     stage,
     paid: [clamp(e.paid?.[0], cargo?.[0]?.[1] ?? 0), clamp(e.paid?.[1], cargo?.[1]?.[1] ?? 0)],
@@ -71,6 +72,9 @@ export function sailingGifts(seals: readonly number[]) {
 }
 
 type Metric =
+  | "flowerHomes"
+  | "allies"
+  | "friends"
   | "people"
   | "settlers"
   | "citizens"
@@ -247,7 +251,26 @@ const hostGoals: Goal[][] = [
   ],
 ];
 
-export function stagePlan(id: number, stage: number, charter: Expedition["charter"]): Stage {
+// The first three host commissions and their matching guild counterparts.
+// Keep legacy cargo identities intact, including partially delivered stages.
+export function commissionTheme(id:number){
+  switch(id){
+    case 2: case 12: return "weavers";
+    case 4: case 34: return "fleet";
+    case 5: case 45: return "orchard";
+  }
+}
+const commissions:Record<NonNullable<ReturnType<typeof commissionTheme>>,{
+  supplies:[GoodType,GoodType]; tests:[Goal,Goal][]
+}>={
+ weavers:{supplies:["wool","cloth"],tests:[
+    [["looms",2],["flowerHomes",2]], [["settlers",5],["flowerHomes",4]], [["looms",3],["flowerHomes",8]]]},
+ fleet:{supplies:["ore","tools"],tests:[
+    [["smiths",1],["ports",2]], [["tools",90],["voyages",15]], [["ports",3],["allies",1]]]},
+ orchard:{supplies:["apples","cider"],tests:[
+    [["presses",1],["friends",1]], [["feasts",3],["friends",2]], [["friends",4],["feasts",6]]]}
+};
+export function stagePlan(id: number, stage: number, charter: Expedition["charter"],regional=false): Stage {
   const guild = Math.floor(id / 10),
     port = id % 10;
   const first = GUILDS[guild]!;
@@ -257,7 +280,17 @@ export function stagePlan(id: number, stage: number, charter: Expedition["charte
     [first, Math.ceil([10, 25, 55, 90, 150][stage]! * scale)],
     [second, Math.ceil([6, 14, 30, 55, 85][stage]! * scale)],
   ];
-  const goals = [guildGoals[guild]![stage]!, hostGoals[port]![stage]!];
+  let goals = [guildGoals[guild]![stage]!, hostGoals[port]![stage]!];
+  const theme=regional && stage>=2 && commissionTheme(id);
+  if(theme){
+    const {supplies,tests}=commissions[theme];
+    goals=tests[stage-2]!.slice();
+    const [local,finished]=supplies;
+    // The sea charter accepts raw local goods. Workshops deliver refined products in smaller lots.
+    const preferred=charter==="sail"?local:finished;
+    const good=preferred===first?(preferred===local?finished:local):preferred;
+    cargo[1]=[good,Math.ceil(cargo[1]![1]*(good === finished ? .55 : 1))];
+  }
   if (stage === 4) goals.push(["lighthouse", 1]);
   if (stage >= 2 && charter)
     goals.push(
@@ -285,6 +318,12 @@ const sites = {
 export function metricValue(s: GameState, key: Metric): number {
   const stat = s.stats;
   switch (key) {
+    case "friends":return s.story?.neighbors?.filter(n=>n.opened!==undefined).length??0;
+    case "allies":return shippingSummary(s).allies;
+    case "flowerHomes":{
+      const coverage=gardenCoverage(s);
+      return s.buildings.filter(b=>b.type==="house" && b.residents>0 && !b.onFire && coverage(b).kinds.length>=2).length;
+    }
     case "people":
       return stat.peakPopulation;
     case "bread":
@@ -320,7 +359,7 @@ export function metricValue(s: GameState, key: Metric): number {
 export function currentStage(s: GameState) {
   const e = s.expedition;
   if (!e || e.stage >= STAGES) return;
-  return stagePlan(s.seed - CAMPAIGN_BASE, e.stage, e.charter);
+  return stagePlan(s.seed - CAMPAIGN_BASE, e.stage, e.charter, !!s.mode);
 }
 
 // The docked trader can deliver directly to the exhibition. This keeps mills

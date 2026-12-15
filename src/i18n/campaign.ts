@@ -112,7 +112,16 @@ export const C = {
   opening: "Festhalle eröffnet",
   view: "Zum Bauplatz",
   inProgress: "Im Bau",
+  themes:{
+    weavers:"Die Weberhöfe · Zwischen den Webstuben wünschen sich acht Familien je zwei verschiedene Gärten.",
+    fleet:"Der Bund der Schmiede · Aus dem Erz der Küste werden Werkzeuge. Erreiche drei Häfen und gewinne einen Verbündeten.",
+    orchard:"Die lange Tafel · Hilf vier Nachbarn mit ihren Briefwünschen und feiere sechs Stadtfeste zwischen den Apfelbäumen."
+  },
+  supplyChoice:"Ab Abschnitt drei bestimmt der gewählte Weg auch die zweite Fracht. Auf See zählt die heimische Ernte oder das Erz, im Handwerk das verarbeitete Gut. Verlangt die Gilde diese Ware schon, ergänzt die andere den Auftrag.",
   goals: {
+    friends:"Gelesene Dankesbriefe aus der Nachbarschaft",
+    allies:"Verbündete Häfen",
+    flowerHomes:"Bewohnte Häuser mit zwei Gartenarten",
     people: "Höchste Einwohnerzahl",
     settlers: "Häuser ab Siedlerstufe",
     citizens: "Bürgerhäuser",

@@ -145,3 +145,21 @@ describe("exhibition commissions", () => {
     expect(finishStage(s)).toBe(false);
   });
 });
+
+it("keeps all 100 original plans and separates the six new regional commissions",()=>{
+  const changed=[];
+  for(let id=0;id<100;id++){
+    if(JSON.stringify(stagePlan(id,4,"work",true))!==JSON.stringify(stagePlan(id,4,"work")))changed.push(id);
+    for(const charter of ["work","sail"] as const)for(let stage=0;stage<5;stage++){
+      const plan=stagePlan(id,stage,charter,true);
+      expect(plan.cargo[0]![0]).not.toBe(plan.cargo[1]![0]);
+      const paid=plan.cargo.map(([,n])=>n);
+      expect(loadExpedition(CAMPAIGN_BASE+id,{charter,stage,paid},true)?.paid).toEqual(paid);
+    }
+  }
+  expect(changed).toEqual([2,4,5,12,34,45]);
+  for(const [id,key] of [[2,"flowerHomes"],[4,"allies"],[5,"friends"]] as const){
+    expect(stagePlan(id,4,"sail",true).goals.some(([goal])=>goal===key)).toBe(true);
+    expect(stagePlan(id,4,"sail",true).cargo[1]![0]).not.toBe(stagePlan(id,4,"work",true).cargo[1]![0]);
+  }
+});
