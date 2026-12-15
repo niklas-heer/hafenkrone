@@ -1,6 +1,8 @@
+import { Recorder } from "./recording/recorder.ts";
+import { previewHouseMove } from "./engine/housing.ts";
 import { openTrial } from "./account/trial.ts";
 import { PLAY } from "./i18n/playtest.ts";
-import { showReport, showPlaytest, trialControls } from "./ui/playtest.ts";
+import { showRecording, showReport, showPlaytest, trialControls } from "./ui/playtest.ts";
 import { sampleStock } from "./engine/flows.ts";
 import { FIRSTS } from "./engine/story.ts";
 import { commission } from "./engine/works.ts";
@@ -69,6 +71,7 @@ import { BUILDING_DEFS, TICK_MS } from "./engine/buildings.ts";
 import { advanceHarborCharter, fulfillHarborOrder } from "./engine/harbor.ts";
 import { deserializeGameState } from "./engine/save.ts";
 import {
+  canPlaceBuilding,
   createInitialState,
   foundCampaignTown,
   demolishBuilding,
@@ -145,6 +148,46 @@ let lastSeenNoticeId = state.notices[0]?.id ?? 0;
 let resumeSpeed: 1 | 2 | 3 = state.speed === 0 ? 1 : state.speed;
 let saveFailed = false;
 
+// Only game actions enter the playtest. Private dialogs and isolated trials
+// have no recording surface. Keep account changes out of a guest session.
+const recorder =
+  trial || lab
+    ? null
+    : new Recorder(() => ({
+        user: profile.user,
+        state,
+        title: atTitle,
+        tutorial,
+        get foreground() {
+          return (
+            !atTitle &&
+            !accountBusy &&
+            profile.status !== "expired" &&
+            activeModal !== "account" &&
+            activeModal !== "saves" &&
+            activeModal !== "newgame" &&
+            !document.querySelector("dialog[open]")
+          );
+        },
+        running: !activeModal && !accountBusy && state.speed !== 0,
+      }));
+if (recorder) {
+  document.body.classList.add("can-record");
+  hudRoot.addEventListener(
+    "click",
+    (event) => {
+      const d = (event.target as Element).closest<HTMLElement>("[data-action]")?.dataset;
+      if (d?.nudge) recorder.event("hint", d.nudge.split("-")[0]);
+      if (d?.action === "nudge-close") recorder.event("dismiss", "advice");
+      if (d?.action === "book-tab") recorder.event("open", d.tab);
+      if (d?.action === "dock-page") recorder.event("open", d.page);
+      if (d?.action === "confirm-placement" && (event.target as Element).closest("[disabled],[aria-disabled=true]"))
+        recorder.event("reject", selectedTool ?? "placement", previewPos ?? undefined);
+    },
+    true,
+  );
+}
+
 // --- Camera -------------------------------------------------------------------------
 
 const camera: Camera3D = {
@@ -184,6 +227,7 @@ function leaveTitle() {
   else centerOnKontor(true);
   returnCamera = undefined;
   openModal(null);
+  recorder?.event("continue", tutorial ? "tutorial" : "play");
 }
 
 function leaveVisit(restore: boolean) {
@@ -300,7 +344,11 @@ function selectTool(tool: Tool | null): void {
 function openModal(modal: ModalKind): void {
   if (trial && modal === "account") return manageTrial();
   if (modal === "neighbors" && toast?.text === PEOPLE.welcome) toast = null;
+  const previous = activeModal;
+  if (previous && !modal && previous !== "title") recorder?.event("close", previous);
   activeModal = modal;
+  recorder?.tick();
+  if (modal) recorder?.event("open", modal);
   keysHeld.clear();
   refreshHud(true);
 }
@@ -310,6 +358,8 @@ function setSpeed(speed: 0 | 1 | 2 | 3): void {
   sound.playSpeedChange(state.speed, speed);
   if (speed !== 0) resumeSpeed = speed;
   state.speed = speed;
+  recorder?.event("speed", undefined, undefined, speed);
+  recorder?.tick();
   refreshHud(true);
 }
 
@@ -429,9 +479,11 @@ function confirmPlacement(): void {
   if (selectedTool === "house" && movingHouseId !== null) {
     const id = movingHouseId;
     if (!moveHouse(state, id, previewPos.x, previewPos.y, facing)) {
+      recorder?.event("reject", "move", previewPos);
       showToast(DE.ui.moveFailed, "error");
       return;
     }
+    recorder?.event("move", "house", previewPos, id);
     sound.playBuild();
     selectTool(null);
     selectedBuildingId = id;
@@ -445,6 +497,7 @@ function confirmPlacement(): void {
       return;
     }
     if (!buildRoad(state, roadPlan)) {
+      recorder?.event("reject", "road", previewPos);
       if (source && state.gold >= roadPlan.gold) {
         returnToBuilding(source);
         showToast(PLAN.changed, "error");
@@ -453,6 +506,7 @@ function confirmPlacement(): void {
       showToast(state.gold < roadPlan.gold ? PLAN.funds : PLAN.blocked, "error");
       return;
     }
+    recorder?.event("road", roadKind, previewPos, roadPlan.gold);
     // A longer lane gets a short cascade of cobbles, capped at four impacts.
     const impacts = Math.min(4, Math.ceil((roadPlan.fresh.length + roadPlan.upgrades.length) / 3));
     for (let i = 0; i < impacts; i++) sound.playRoad();
@@ -470,6 +524,7 @@ function confirmPlacement(): void {
     if (!target || target.type === "kontor") return;
     const res = demolishBuilding(state, target.x, target.y);
     if (res.ok) {
+      recorder?.event("demolish", target.type, target, target.id);
       sound.playDemolish();
       clearPlacement();
       if (selectedBuildingId === target.id) selectedBuildingId = null;
@@ -478,6 +533,7 @@ function confirmPlacement(): void {
   } else {
     const res = placeBuilding(state, selectedTool, previewPos.x, previewPos.y);
     if (res.ok) {
+      recorder?.event("place", res.building.type, previewPos, res.building.id);
       if (facing !== undefined) rotateBuilding(state, res.building.id, facing);
       // The next plot may have a different street or shoreline.
       if (selectedTool === "house" || selectedTool === "fishery") facing = undefined;
@@ -499,6 +555,7 @@ function confirmPlacement(): void {
       }
       persist();
     } else {
+      recorder?.event("reject", res.reason, previewPos);
       showToast(DE.placementErrors[res.reason], "error");
     }
   }
@@ -570,6 +627,10 @@ function manageTrial() {
 async function handleAccount(command: AccountAction, name: string) {
   if (lab || accountBusy) return;
   if (trial) return manageTrial();
+  if (command === "recording" && recorder) {
+    showRecording(recorder, !profile.user);
+    return;
+  }
   if (command === "admin" || command === "playtest") {
     if (!profile.user || activeModal !== "account") return;
     const current = profile;
@@ -605,6 +666,7 @@ async function handleAccount(command: AccountAction, name: string) {
       let failedCleanup = false;
       await profile.signOut(command === "delete");
       if (owner && command === "delete") {
+        recorder?.forgetDeletedAccount(owner);
         setTutorial(false);
         await new SaveLibrary(owner).clear().catch(() => { failedCleanup = true; });
       }
@@ -635,6 +697,7 @@ async function handleAccount(command: AccountAction, name: string) {
     showToast(message, "error", 5000);
   } finally {
     accountBusy = false;
+    recorder?.tick();
     refreshHud(true);
   }
 }
@@ -681,6 +744,7 @@ async function handleTitle(action: string, slot?: string, name?: string, guide =
   if (accountBusy) return;
   if (trial && !["tour", "skip", "lesson", "audio", "cancel"].includes(action)) return manageTrial();
   if (action === "lesson") {
+    recorder?.event("lesson", tutorialStep(state)?.type);
     const next = tutorialStep(state);
     if (!next) return;
     if (next.site) {
@@ -712,6 +776,7 @@ async function handleTitle(action: string, slot?: string, name?: string, guide =
     return leaveTitle();
   }
   if (action === "skip" || action === "tour") {
+    recorder?.event(tutorialStep(state) ? "skip" : "finish", "tutorial");
     setTutorial(false);
     if (action === "tour") startVisit("orbit");
     else refreshHud(true);
@@ -835,6 +900,7 @@ const hud = new HudController(hudRoot, {
   onAccount: handleAccount,
   onLetter(index,home,choice){
     if(activeModal!=="neighbors" || !replyToNeighbor(state,index,home,choice)) return;
+    recorder?.event("letter", "neighbors", undefined, index * 3 + (choice === "open" ? 2 : choice));
     if(choice==="open") {
       const house=findBuilding(home)!;
       const center=buildingCenterOf(house);
@@ -860,6 +926,7 @@ const hud = new HudController(hudRoot, {
     if (activeModal !== "council") return;
     if (option !== null) {
       if (!decide(state,thread,option)) return;
+      recorder?.event("council", thread, undefined, option);
       sound.playUpgrade();
       persist();
     }
@@ -884,6 +951,7 @@ const hud = new HudController(hudRoot, {
     if(b)revealFacing(b,BUILDING_DEFS[b.type].footprint);
   },
   onVisit(mode, home) {
+    recorder?.event("follow", mode);
     if (activeModal === "neighbors" && mode === "life" && home && findBuilding(home)?.type === "house") return startVisit(mode, undefined, home);
     if (activeModal === "chart" || (activeModal === "calendar" && mode === "life")) startVisit(mode);
   },
@@ -904,6 +972,17 @@ const hud = new HudController(hudRoot, {
   },
   onShipping(id) {
     if (activeModal !== "shipping" || !shippingAction(state,id)) return;
+    const [verb, ship, choice] = id.split(":");
+    if (verb === "build") recorder?.event("ship", ship);
+    else if (verb === "port" || verb === "export" || verb === "back")
+      recorder?.event(verb, choice, undefined, Number(ship));
+    else
+      recorder?.event(
+        "ship",
+        verb === "auto" ? choice : verb,
+        undefined,
+        verb === "reserve" ? Number(choice) : Number(ship),
+      );
     sound.playTap();
     persist();
     refreshHud(true);
@@ -916,6 +995,7 @@ const hud = new HudController(hudRoot, {
       const saved = profile.archive.towns.find(s => s.expedition);
       const town = command === "resume" ? saved : foundCampaignTown(seed,profile.archive.seals ?? [],guild, state.mode ?? "classic");
       if (!town || town === state || !persist()) return;
+      recorder?.event("sail", "campaign", undefined, id);
       sound.playSail();
       startNewState(town, ACCOUNT.sail(C.name(town.seed - CAMPAIGN_BASE)));
       void profile.sync();
@@ -948,12 +1028,14 @@ const hud = new HudController(hudRoot, {
       } else return;
       sound.playTap();
     }
+    recorder?.event("campaign", command.startsWith("supply-") ? "supply" : command, undefined, e.stage);
     if (persist() && command === "finish") void profile.sync();
     refreshHud(true);
   },
   onSail(seed) {
     if (!canVisit(profile.archive, seed) || state.seed === seed) return;
     const town = profile.archive.towns.find((s) => s.seed === seed) ?? createInitialState(seed, undefined, state.mode ?? "classic");
+    recorder?.event("sail", "atlas", undefined, seed);
     sound.playSail();
     startNewState(town, ACCOUNT.sail(ISLANDS.some((i) => i.seed === seed) ? islandName(seed) : ACCOUNT.extra));
     void profile.sync();
@@ -979,6 +1061,7 @@ const hud = new HudController(hudRoot, {
     if (activeModal !== "harbor") return;
     const plan = commission(state, id);
     if (!plan?.site) return;
+    recorder?.event("project", plan.kind, plan.site, plan.level + 1);
     const pos = buildingCenterOf(plan.site);
     activeModal = null;
     selectTool(null);
@@ -993,6 +1076,7 @@ const hud = new HudController(hudRoot, {
   },
   onStall(id) {
     if (activeModal !== "calendar" || !bookStall(state, id)) return;
+    recorder?.event("stall", id);
     sound.playTap();
     persist();
     refreshHud(true);
@@ -1001,6 +1085,7 @@ const hud = new HudController(hudRoot, {
     if (activeModal !== "harbor") return;
     if (fund) {
       if (!endow(state,kind)) return;
+      recorder?.event("endow", kind);
       const b = honorSite(state,kind);
       activeModal = null;
       selectTool(null);
@@ -1013,6 +1098,7 @@ const hud = new HudController(hudRoot, {
       sound.playUpgrade();
     } else {
       if (!followAmbition(state,kind)) return;
+      recorder?.event("ambition", kind);
       sound.playTap();
     }
     persist();
@@ -1021,6 +1107,7 @@ const hud = new HudController(hudRoot, {
   onSelectTool(tool, toggle, guided) {
     sound.playTap();
     activeModal = null;
+    recorder?.event(toggle && selectedTool === tool ? "cancel" : "select", tool ?? undefined);
     selectTool(toggle && selectedTool === tool ? null : tool);
     if (guided && selectedTool) {
       guidedPlot = true;
@@ -1044,6 +1131,7 @@ const hud = new HudController(hudRoot, {
   },
   onResearch(id) {
     if (research(state,id)) {
+      recorder?.event("research", id);
       sound.playUpgrade();
       sound.narrate(["discovery"]);
       persist();
@@ -1052,6 +1140,7 @@ const hud = new HudController(hudRoot, {
   },
   onConfirmPlacement: confirmPlacement,
   onCancelPlacement() {
+    recorder?.event("cancel", selectedTool ?? undefined, previewPos ?? undefined);
     sound.playTap();
     const source = connectionSource();
     if (source) return returnToBuilding(source);
@@ -1125,6 +1214,8 @@ const hud = new HudController(hudRoot, {
     refreshHud(true);
   },
   onTogglePauseBuilding(id) {
+    const building = findBuilding(id);
+    if (building) recorder?.event(building.paused ? "resume" : "pause", building.type, building, id);
     sound.playTap();
     toggleBuildingPause(state, id);
     refreshHud(true);
@@ -1140,6 +1231,7 @@ const hud = new HudController(hudRoot, {
     if (!b || b.type === "kontor") return;
     const res = demolishBuilding(state, b.x, b.y);
     if (res.ok) {
+      recorder?.event("demolish", b.type, b, id);
       sound.playDemolish();
       selectedBuildingId = null;
       persist();
@@ -1149,21 +1241,25 @@ const hud = new HudController(hudRoot, {
   onSetTaxLevel(level) {
     sound.playTap();
     setTaxLevel(state, level);
+    recorder?.event("tax", level);
     refreshHud(true);
   },
   onTrade(dir, good, amount) {
     const res = tradeWithMerchant(state, dir, good, amount);
     if (res.ok) {
+      recorder?.event("trade", good, undefined, dir === "buy" ? amount : -amount);
       sound.playCoin();
       checkAwards();
       persist();
     } else if (res.reason) {
+      recorder?.event("reject", res.reason);
       showToast(DE.toasts.tradeFailed[res.reason] ?? DE.toasts.orderFailed, "error");
     }
     refreshHud(true);
   },
   onFulfillOrder() {
     if (fulfillHarborOrder(state)) {
+      recorder?.event("order", "trader");
       // Credit a completed harbor goal now, even though time rests while the dialog is open.
       advanceHarborCharter(state);
       sound.narrate(["order"]);
@@ -1171,6 +1267,7 @@ const hud = new HudController(hudRoot, {
       sound.playCoin();
       persist();
     } else {
+      recorder?.event("reject", "trader");
       showToast(DE.toasts.orderFailed, "error");
     }
     refreshHud(true);
@@ -1213,7 +1310,10 @@ const hud = new HudController(hudRoot, {
 }, state.tick === 0, !!trial);
 
 function refreshHud(force = false): void {
-  if (force) invalidateScene();
+  if (force) {
+    invalidateScene();
+    recorder?.tick();
+  }
   sound.setMusicIntensity(Math.min(1, state.stats.peakPopulation / 130));
   hud.render(
     {
@@ -1282,6 +1382,8 @@ function handleMapTap(clientX: number, clientY: number): void {
     const target = pickBuilding(p);
     demolishTargetId = target?.id ?? null;
     previewPos = target ? { x: target.x, y: target.y } : gridAt(p);
+    recorder?.event("preview", "demolish", previewPos, target?.id);
+    if (!target || target.type === "kontor") recorder?.event("reject", target?.type ?? "empty", previewPos);
     sound.playTap();
     refreshHud(true);
     return;
@@ -1295,11 +1397,15 @@ function handleMapTap(clientX: number, clientY: number): void {
     const building = pickBuilding(p);
     const point = building && building.type !== "road" ? { x: building.x, y: building.y } : grid;
     if (!roadPlan && !roadAccess(state, point).length) {
+      recorder?.event("reject", "road", grid);
       showToast(PLAN.badStart, "error");
       return;
     }
     roadPlan = roadPlan ? planRoad(state, roadPlan.from, point, roadKind) : planRoad(state, point, null, roadKind);
     previewPos = point;
+    recorder?.event("preview", "road", point);
+    if (roadPlan.to && !roadPlan.path.length) recorder?.event("reject", "blocked", point);
+    else if (roadPlan.gold > state.gold) recorder?.event("reject", "not_enough_gold", point);
     justBuilt = false;
     sound.playTap();
     refreshHud(true);
@@ -1309,6 +1415,16 @@ function handleMapTap(clientX: number, clientY: number): void {
     const def = BUILDING_DEFS[selectedTool];
     const grid = gridAt(p);
     previewPos = def.footprint > 1 ? anchorForTap(selectedTool, grid) : grid;
+    if (recorder?.enabled) {
+      recorder.event("preview", selectedTool, previewPos);
+      if (movingHouseId !== null) {
+        const reason = previewHouseMove(state, movingHouseId, previewPos.x, previewPos.y);
+        if (reason) recorder.event("reject", reason, previewPos);
+      } else {
+        const result = canPlaceBuilding(state, selectedTool, previewPos.x, previewPos.y);
+        if (!result.ok) recorder.event("reject", result.reason, previewPos);
+      }
+    }
     justBuilt = false;
     sound.playTap();
     refreshHud(true);
@@ -1339,6 +1455,7 @@ function handleMapTap(clientX: number, clientY: number): void {
   }
 
   const b = modelHit ?? getBuildingAt(state, grid.x, grid.y);
+  recorder?.event(b ? "inspect" : "ground", b?.type ?? "empty", grid, b?.id);
   if (b) {
     sound.playSelect(b.type);
     selectedBuildingId = selectedBuildingId === b.id ? null : b.id;
@@ -1489,6 +1606,18 @@ canvas.addEventListener("pointermove", (ev) => {
 function endPointer(ev: PointerEvent, cancelled: boolean): void {
   if (!activePointers.has(ev.pointerId)) return;
   const wasTap = !cancelled && tapCandidate && activePointers.size === 1 && !dragging;
+  if (!cancelled && pinch && activePointers.size === 2) {
+    recorder?.event(pinch.twisting ? "turn" : "zoom", "map");
+  } else if (
+    !cancelled &&
+    !wasTap &&
+    dragging &&
+    activePointers.size === 1 &&
+    pressStart &&
+    Math.hypot(ev.clientX - pressStart.x, ev.clientY - pressStart.y) > TAP_SLOP_PX
+  ) {
+    recorder?.event(dragMode === "orbit" ? "turn" : "pan", "map");
+  }
   activePointers.delete(ev.pointerId);
 
   if (activePointers.size === 1) {
@@ -1518,6 +1647,7 @@ canvas.addEventListener(
   (ev) => {
     ev.preventDefault();
     if (visit) leaveVisit(false);
+    recorder?.event("zoom", "map");
     const delta = Math.max(-120, Math.min(120, ev.deltaY));
     goalCam.distance = clampDistance(goalCam.distance * Math.exp(delta * 0.0022));
   },

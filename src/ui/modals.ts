@@ -1,3 +1,4 @@
+import { recordingLink } from "./recording.ts";
 /** Modal dialogs: trade, Hafenbuch, warehouse planner, menu and the lighthouse celebration. */
 import { TOWN } from "../i18n/town.ts";
 import { SHIP } from "../i18n/shipping.ts";
@@ -293,6 +294,7 @@ function renderMenu(ui: ModalUiState): string {
       <small>${CAL.cycleHint}</small>
     </section>
     <div class="menu-list">
+      ${recordingLink()}
       <button class="btn" data-action="title" data-id="home">${icon("anchor")}<span>${START.title}</span></button>
       <button class="btn" data-action="title" data-id="saves">${icon("save")}<span>${START.saves}</span></button>
       <button class="btn" data-action="title" data-id="tutorial">${icon("book")}<span>${START.intro}</span></button>

@@ -1,3 +1,4 @@
+import { recordingLink } from "./recording.ts";
 import { PLAY } from "../i18n/playtest.ts";
 import { missionIndex } from "../engine/destinations.ts";
 import { C } from "../i18n/campaign.ts";
@@ -12,7 +13,7 @@ import { DE } from "../i18n/de.ts";
 import { escapeHtml } from "./format.ts";
 import { icon, type IconName } from "./icons.ts";
 
-export type AccountAction = "trial" | "playtest" | "admin" | "login" | "register" | "sync" | "logout" | "delete" | "cloud" | "device";
+export type AccountAction = "recording" | "trial" | "playtest" | "admin" | "login" | "register" | "sync" | "logout" | "delete" | "cloud" | "device";
 export type Confirmation = "delete" | "cloud" | "device";
 export const home = "https://hafenkrone.heer.family";
 
@@ -79,6 +80,6 @@ export function renderAccount(view: AccountView, progress: Progress, confirm: Co
     <div class="modal account-modal" role="dialog" aria-modal="true" aria-labelledby="account-title">
       <header class="modal-head"><span class="modal-emblem">${icon("anchor")}</span><h2 id="account-title">${T.title}</h2>
       <button class="icon-btn icon-btn-light" data-action="open-modal" data-modal="" aria-label="${DE.ui.close}" ${busy ? "disabled" : ""}>${icon("close")}</button></header>
-      <div class="modal-body" data-scroll-key="account">${content}<p class="account-note muted small">${T.privacy}</p></div>
+      <div class="modal-body" data-scroll-key="account">${content}${recordingLink()}<p class="account-note muted small">${T.privacy}</p></div>
     </div></div>`;
 }

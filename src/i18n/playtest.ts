@@ -11,9 +11,9 @@ export const PLAY = {
   removed: "Nachricht gelöscht.",
   privacy: "Spielverlauf teilen",
   sharing: "Du teilst deinen Spielverlauf mit Niklas.",
-  private: "Du teilst deinen Spielverlauf nicht.",
+  private: "Du teilst keine Tagesberichte.",
   details:
-    "Wenn du möchtest, sieht Niklas für die letzten 28 Tage, an welchen Tagen du gespeichert hast und wie sich deine aktive Insel entwickelt hat. Dazu gehören Karte, Spielweise, Inselzeit, Einwohner, Gebäude, Kasse, Engpässe und erreichte Ziele. Beim Einschalten zählt auch der letzte Cloud-Spielstand. Wenn du aufhörst zu teilen, löschen wir den Verlauf. Dein Spiel bleibt erhalten.",
+    "Die Tagesberichte sind unabhängig vom freiwilligen Spieltest. Wenn du möchtest, sieht Niklas für die letzten 28 Tage, an welchen Tagen du gespeichert hast und wie sich deine aktive Insel entwickelt hat. Dazu gehören Karte, Spielweise, Inselzeit, Einwohner, Gebäude, Kasse, Engpässe und erreichte Ziele. Beim Einschalten zählt auch der letzte Cloud-Spielstand. Wenn du aufhörst zu teilen, löschen wir den Verlauf. Dein Spiel bleibt erhalten.",
   enable: "Verlauf mit Niklas teilen",
   disable: "Teilen beenden und Verlauf löschen",
   label: "Testinsel",

@@ -1,3 +1,4 @@
+import { recordingLink } from "./recording.ts";
 /**
  * Title / start screen overlay rendered inside `[data-region="modal"]`.
  * Sits over the live 3D harbor with the Kontor framed to the right; keeps the
@@ -225,6 +226,7 @@ export function renderTitle(
   fresh: boolean,
   userName: string | null,
   tutorial: boolean,
+  recording = false,
 ): string {
   const continueLabel = tutorial
     ? TITLE.resumeTutorial
@@ -288,6 +290,7 @@ export function renderTitle(
           ${renderUtilityButton("account", "people", accountName)}
           ${renderUtilityButton("audio", "music", TITLE.audio)}
         </div>
+        ${recording ? recordingLink() : ""}
       </div>
     </div>
   </div>`;

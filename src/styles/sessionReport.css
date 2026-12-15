@@ -1,0 +1,167 @@
+/* Recorded sessions inside the Hafenamt. Builds on admin.css and its container. */
+.sessions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+}
+.session-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.session-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.session-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sessions h3 {
+  overflow-wrap: anywhere;
+}
+.sessions small {
+  display: block;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+.sessions .admin-charts {
+  padding-top: 0;
+}
+.sessions .session-table table {
+  min-width: 0;
+}
+.sessions .session-table.is-wide table {
+  min-width: 540px;
+}
+.session-table td:last-child {
+  padding-right: 0;
+}
+.session-table tbody th {
+  font-weight: 600;
+  white-space: normal;
+}
+.sessions .admin-facts dd {
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* Participants and sessions */
+.session-people,
+.session-list {
+  border-top: 1px solid var(--brass-300);
+}
+.session-people > li,
+.session-list > li {
+  border-bottom: 1px solid var(--brass-300);
+}
+.admin-report :is(.session-people, .session-segment) summary {
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  color: var(--ink);
+}
+.session-people summary strong {
+  font: 700 18px/1.25 var(--font-display);
+  overflow-wrap: anywhere;
+}
+:is(.session-people, .session-segment) summary > span,
+.session-row > span {
+  min-width: 0;
+}
+.sessions summary small {
+  font-weight: 400;
+}
+.sessions :is(summary, .session-row) > .icon {
+  flex: none;
+  color: var(--teal-700);
+}
+.session-people .session-list {
+  margin-left: 12px;
+}
+.session-people .session-list > li:last-child {
+  border-bottom: 0;
+}
+.session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--tap);
+  padding: 10px 4px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.session-row:hover {
+  background: var(--parchment-50);
+}
+.session-row:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+.session-row .session-tags {
+  color: var(--teal-700);
+  font-weight: 650;
+}
+.session-counts li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid #a87b3240;
+}
+
+/* Timeline */
+.session-segment {
+  border-top: 1px solid var(--brass-300);
+}
+.session-timeline {
+  margin: 0;
+  padding: 0 0 12px;
+  list-style: none;
+}
+.session-timeline li {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid #a87b3240;
+  overflow-wrap: anywhere;
+}
+.session-timeline time {
+  color: var(--ink-soft);
+  text-align: right;
+}
+.session-timeline .is-notable div > span {
+  color: var(--bad);
+  font-weight: 650;
+}
+.session-timeline .session-gap {
+  display: block;
+  padding-left: 72px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  background: #5b4a3512;
+}
+
+@container (min-width: 620px) {
+  .session-tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container (max-width: 420px) {
+  .session-actions .btn {
+    flex: 1 1 auto;
+    padding-inline: 10px;
+  }
+}

@@ -234,3 +234,27 @@
   font: 600 18px/1.5 var(--font-body, system-ui);
 }
 .trial-unavailable p { max-width: 38ch; }
+
+.recording-choice { display: grid; gap: 12px; }
+.recording-choice p { margin: 0; }
+.recording-choice .recording-world {
+  display:flex; align-items:center; gap:12px; font-weight:700; padding:10px;
+  min-height:48px; border-radius:9px; background:var(--parchment-200);
+}
+.playtest-panel .recording-choice .recording-world input {
+  flex:0 0 23px; width:23px; height:23px; min-height:23px; margin:0; accent-color:var(--teal-700);
+}
+body:not(.can-record) .recording-link { display:none; }
+.can-record .recording-link { display:flex; align-items:center; justify-content:center; gap:7px; min-height:44px; }
+.title-panel .recording-link {
+  width:100%; color:var(--parchment-100); background:var(--teal-900);
+  border:1px solid var(--brass-300); font:600 14px var(--font-ui);
+}
+.title-panel .recording-link:hover { background:var(--teal-700); color:white; }
+.recording-link .is-on, .recording .recording-link .is-off { display:none; }
+.recording .recording-link .is-on { display:inline; }
+.recording .recording-link .is-on::before { content:"●"; color:#dd7844; margin-right:6px; }
+.recording .ctl[data-modal="menu"] { position:relative; }
+.recording .ctl[data-modal="menu"]::after { content:""; position:absolute; top:5px; right:4px;
+  width:8px; height:8px; background:#ff9861; border-radius:50%; }
+.recording-choice [role="status"]:empty { display:none; }

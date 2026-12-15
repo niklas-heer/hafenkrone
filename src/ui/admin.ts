@@ -4,6 +4,7 @@ import { examples, type AdminReport, type CaptainReport, type Example, type Play
 import { islandTime } from "../engine/calendar.ts";
 import { ADMIN as T } from "../i18n/admin.ts";
 import { DE, formatNumber } from "../i18n/de.ts";
+import { SESSIONS } from "../i18n/sessionReport.ts";
 import { gameIsland } from "../i18n/start.ts";
 import { escapeHtml } from "./format.ts";
 import { icon, type IconName } from "./icons.ts";
@@ -233,9 +234,10 @@ export function renderAdmin(report: AdminReport, now = Date.now()): string {
     : `<p class="admin-hint">${icon("info")}<span>${report.total ? T.emptyPage : T.empty}</span></p>`;
   // Radio buttons switch views natively with touch and arrow keys.
   return `<div class="admin-report"><div class="admin-views" role="radiogroup" aria-label="${T.views}">
-      ${tab("report", T.report, "chart", "checked")}${tab("islands", T.islands, "flag")}</div>
+      ${tab("report", T.report, "chart", "checked")}${tab("islands", T.islands, "flag")}${tab("sessions", SESSIONS.title, "hourglass")}</div>
     <div class="admin-view admin-view-report">${body}${pager(report)}
       <details class="admin-more"><summary>${T.explain}${icon("chevronDown")}</summary>${patternList(Object.keys(T.pattern) as Pattern[])}</details>
       <section class="admin-limits" aria-labelledby="admin-limits"><h3 id="admin-limits">${T.limits}</h3><ul>${T.limitList.map((t) => `<li>${t}</li>`).join("")}</ul></section></div>
-    <div class="admin-view admin-view-islands">${testIslands()}</div></div>`;
+    <div class="admin-view admin-view-islands">${testIslands()}</div>
+    <div class="admin-view admin-view-sessions"><div id="session-report"></div></div></div>`;
 }

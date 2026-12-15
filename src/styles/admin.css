@@ -38,7 +38,7 @@
 .admin-views {
   position: relative;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
   border-radius: 12px;
@@ -69,8 +69,9 @@
   gap: 28px;
   padding-top: 20px;
 }
-.admin-report:has(#admin-view-report:checked) .admin-view-islands,
-.admin-report:has(#admin-view-islands:checked) .admin-view-report {
+.admin-report:not(:has(#admin-view-report:checked)) .admin-view-report,
+.admin-report:not(:has(#admin-view-islands:checked)) .admin-view-islands,
+.admin-report:not(:has(#admin-view-sessions:checked)) .admin-view-sessions {
   display: none;
 }
 .admin-view > section {
@@ -457,6 +458,11 @@
   }
   .admin-wide {
     grid-column: 1 / -1;
+  }
+}
+@container (max-width: 460px) {
+  .admin-views .icon {
+    display: none;
   }
 }
 @media (forced-colors: active) {

@@ -1,3 +1,7 @@
+import { browseRecordings } from "./recordingBrowser.ts";
+import { recordingSettings } from "./recording.ts";
+import { R } from "../i18n/recording.ts";
+import type { Recorder } from "../recording/recorder.ts";
 import { ApiError, request, type User } from "../account/profile.ts";
 import { examples, type AdminReport, type SharingSettings } from "../account/insights.ts";
 import type { GameState } from "../engine/types.ts";
@@ -25,6 +29,11 @@ function panel(title: string, wide = false) {
   return { box, body: box.querySelector<HTMLElement>(".playtest-scroll")! };
 }
 
+export function showRecording(recorder: Recorder, guest: boolean) {
+  const { box, body } = panel(R.title);
+  recordingSettings(recorder, guest, box, body);
+}
+
 type Denied = (status: number) => void;
 
 function denied(error: unknown, box: HTMLDialogElement, onDenied: Denied) {
@@ -44,6 +53,7 @@ function denied(error: unknown, box: HTMLDialogElement, onDenied: Denied) {
 
 export function showReport(user: User, onDenied: Denied) {
   const { box, body } = panel(T.office, true);
+  browseRecordings(body, user, (error) => denied(error, box, onDenied));
   async function load(offset: number) {
     body.innerHTML = `<p role="status">${T.load}</p>`;
     try {

@@ -474,7 +474,7 @@ export class HudController {
     let modal = "";
     const redrawChart = dialogChanged || this.streets !== this.paintedStreets;
     if (view.activeModal==="chart" && !redrawChart) modal=this.lastHtml.get("modal") ?? "";
-    else if (view.activeModal === "title") modal = renderTitle(state, state.tick === 0 && state.buildings.length <= 5 && view.visited.length === 1, view.account.user?.name ?? null, view.tutorial);
+    else if (view.activeModal === "title") modal = renderTitle(state, state.tick === 0 && state.buildings.length <= 5 && view.visited.length === 1, view.account.user?.name ?? null, view.tutorial, true);
     else if (view.activeModal === "saves" || view.activeModal === "newgame") {
       const fresh = view.activeModal === "newgame";
       modal = shell(view.library.prompt ? "save-confirm" : view.activeModal, fresh ? "island" : "save",

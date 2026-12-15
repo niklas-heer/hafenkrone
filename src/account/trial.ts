@@ -16,8 +16,11 @@ export class Trial extends Profile {
 }
 
 export async function openTrial(user: User | null, id: string): Promise<Trial> {
-  if (!user?.admin || !examples.some((name) => name === id)) throw Error("Unavailable");
-  const data = await request<{ archive: string }>("admin/example?id=" + encodeURIComponent(id), "GET", undefined, user);
+  if (!user?.admin) throw Error("Unavailable");
+  const world = /^world-([0-9a-f-]{36})$/.exec(id)?.[1];
+  if (!world && !examples.some((name) => name === id)) throw Error("Unavailable");
+  const route = world ? "admin/world?id=" + world : "admin/example?id=" + encodeURIComponent(id);
+  const data = await request<{ archive: string }>(route, "GET", undefined, user);
   const archive = decodeArchive(data.archive);
   if (!archive) throw Error("Invalid example");
   activeTown(archive).speed = 0;

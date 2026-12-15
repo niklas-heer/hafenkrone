@@ -200,6 +200,16 @@ Niklas sieht im Hafenamt deinen Kapitänsnamen, wann du das Konto angelegt hast 
 
 Beim Teilen sieht Niklas für bis zu 28 Tage eine Zusammenfassung pro Tag. Dafür zählt jeweils der letzte Online-Spielstand deiner aktiven Insel, auch beim Einschalten. Die Zusammenfassung zeigt zum Beispiel Einwohnerzahl, Baufortschritt und leere Lager. Mit **Teilen beenden und Verlauf löschen** entfernst du den Verlauf. Deine Inseln und deine Nachricht bleiben erhalten.
 
+### Beim Spieltest mitmachen
+
+Als Gast oder mit Kapitänskonto kannst du auf dem Startbildschirm oder im Menü **Beim Spieltest mitmachen** wählen. Erst **Aufzeichnung starten** schaltet die Aufzeichnung für dieses Profil in diesem Browser ein. Die Tagesberichte bleiben davon unabhängig.
+
+Niklas sieht Spielzeiten, Pausen, Bauplätze, Entscheidungen und Fehlversuche. Er sieht auch die Spielversion, die Bildschirmgröße als Kategorie und ob du zum Beispiel mit dem Finger spielst. Gäste erkennt er bei der Rückkehr an einer zufälligen Kennung. Mit Konto sieht er auch deinen Kapitänsnamen. Texteingaben, Passkeys und Bildschirmaufnahmen gehören nicht zum Spieltest.
+
+Mit **Auch meine aktuelle Insel teilen** erlaubst du Niklas, die letzte Kopie deiner aktiven Insel auszuprobieren. Etwa einmal pro Minute ersetzt das Spiel die Kopie. Wenn etwas hakt, kannst du über **Menü → Spieltest läuft → Aktuelle Insel jetzt senden** den Moment festhalten. Niklas kann deinen Spielstand beim Ausprobieren nicht verändern.
+
+Die Sitzungen bleiben bis zu 28 Tage online, die letzte Inselkopie bis zu sieben Tage. Mit **Menü → Spieltest läuft → Beenden und Aufzeichnungen löschen** stoppst du die Aufzeichnung sofort. Zum Löschen braucht das Spiel eine Verbindung. Öffne es bei Bedarf noch einmal online im selben Profil. Niklas kann die Daten herunterladen. Bereits gespeicherte Dateien bleiben beim Löschen erhalten.
+
 ## Entwicklung
 
 Du brauchst Node.js 24 und pnpm. Das Projekt verwendet [mise](https://mise.jdx.dev) für die folgenden Befehle.
