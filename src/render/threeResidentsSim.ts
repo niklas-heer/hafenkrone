@@ -1,9 +1,10 @@
 import { BUILDING_DEFS } from "../engine/buildings.ts";
 import { houseFacing } from "../engine/housing.ts";
 import { buildingById, buildingCenter, isLandTile, roadKindOf } from "../engine/pathfinding.ts";
-import type { Building, BuildingType, CitizenTier, Facing, GameState, GridPos } from "../engine/types.ts";
+import type { Building, BuildingType, Cart, CitizenTier, Facing, GameState, GridPos } from "../engine/types.ts";
 import {
   generateResidentAppearance,
+  RESIDENT_RIG,
   type PropKind,
   type ResidentAppearance,
 } from "./threeResidentsGeo.ts";
@@ -26,8 +27,19 @@ const MAX_ASTAR_COST = 260;
 const PATH_CACHE_LIMIT = 320;
 const FESTIVAL_DURATION_TICKS = 140;
 const FESTIVAL_DURATION_SEC = 32;
-const MAX_STEP_DT = 0.25;
-const MAX_CATCHUP_STEPS = 12;
+const MAX_STEP_DT = 0.0625;
+const MAX_CATCHUP_STEPS = 48;
+const CART_SEG_DURATION = 0.25;
+
+// Gentle crowd & cart avoidance parameters (in tile units, 1 tile = 1.0 world unit)
+const PED_PERSONAL_RADIUS = 0.38;
+const PED_SENSE_RADIUS = 1.05;
+const PED_IDLE_SPACING = 0.46;
+const PED_MAX_WALK_REPEL = 1.08;
+const PED_MAX_IDLE_REPEL = 0.46;
+const CART_CORRIDOR_HALF = 0.62;
+const CART_LOOK_BEHIND = 0.84;
+const CART_MAX_AVOID_SPEED = 1.85;
 
 export type ResidentActivity = "indoors" | "walking" | "pausing" | "dwelling" | "celebrating";
 export type ResidentGesture = "none" | "chat" | "browse" | "cheer";
@@ -173,6 +185,68 @@ const SATCHEL_DESTS = new Set<BuildingType>([
   "woodcutter",
   "iron_mine",
 ]);
+
+interface TrackedCart {
+  id: number;
+  simX: number;
+  simZ: number;
+  fromX: number;
+  fromZ: number;
+  toX: number;
+  toZ: number;
+  x: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  speed: number;
+  /** Upcoming turn segment (if cart turns within the next tile) so corner pedestrians yield early. */
+  hasTurn: boolean;
+  turnX: number;
+  turnZ: number;
+  turnDirX: number;
+  turnDirZ: number;
+  moveElapsed: number;
+  idleSec: number;
+  /** Pre-tick segment finish before switching to the latest tick segment. */
+  pendingFromX: number;
+  pendingFromZ: number;
+  pendingToX: number;
+  pendingToZ: number;
+  pendingDirX: number;
+  pendingDirZ: number;
+  pendingSpeed: number;
+  preTickRemaining: number;
+  segDtScale: number;
+  hasPending: boolean;
+  seen: boolean;
+}
+
+interface AgentSteerState {
+  vx: number;
+  vz: number;
+  yieldCartId: number;
+  yieldSide: -1 | 0 | 1;
+  yieldHoldSec: number;
+  yieldAmount: number;
+  yieldLookX: number;
+  yieldLookZ: number;
+  stallSec: number;
+  lastWaypointDist: number;
+  repickCooldownSec: number;
+}
+
+interface CartAvoidanceResult {
+  steerX: number;
+  steerZ: number;
+  speedCap: number;
+  threat: number;
+}
+
+interface CrowdSteeringResult {
+  steerX: number;
+  steerZ: number;
+  speedCap: number;
+}
 
 const CARDINAL_STEPS: readonly GridPos[] = [
   { x: 0, y: -1 },
@@ -330,6 +404,112 @@ export function isPointOnWalkableSurface(nav: TownNavGrid, x: number, z: number)
   if (dz > EDGE_MARGIN + 0.04 && !isWalkableTile(nav, tx, tz + 1)) return false;
   if (dz < -(EDGE_MARGIN + 0.04) && !isWalkableTile(nav, tx, tz - 1)) return false;
   return true;
+}
+
+/**
+ * Moves continuously from `(curX, curZ)` toward `(nextX, nextZ)` while strictly honoring
+ * walkable tile boundaries, building/water margins, and diagonal corner guards.
+ */
+function moveSafely(
+  nav: TownNavGrid,
+  curX: number,
+  curZ: number,
+  nextX: number,
+  nextZ: number,
+): { x: number; z: number } {
+  const curTx = Math.round(curX);
+  const curTz = Math.round(curZ);
+
+  const tryPoint = (x: number, z: number): { x: number; z: number } | null => {
+    const tx = Math.round(x);
+    const tz = Math.round(z);
+    if (!isWalkableTile(nav, tx, tz)) return null;
+    if (tx !== curTx && tz !== curTz) {
+      if (!isWalkableTile(nav, tx, curTz) || !isWalkableTile(nav, curTx, tz)) {
+        return null;
+      }
+    }
+    const clamped = clampToWalkableCorridor(nav, x, z);
+    if (!isPointOnWalkableSurface(nav, clamped.x, clamped.z)) return null;
+    return clamped;
+  };
+
+  const direct = tryPoint(nextX, nextZ);
+  if (direct) return direct;
+
+  const slideX = nextX !== curX ? tryPoint(nextX, curZ) : null;
+  const slideZ = nextZ !== curZ ? tryPoint(curX, nextZ) : null;
+  if (slideX && slideZ) {
+    const dX = Math.hypot(slideX.x - curX, slideX.z - curZ);
+    const dZ = Math.hypot(slideZ.x - curX, slideZ.z - curZ);
+    return dX >= dZ ? slideX : slideZ;
+  }
+  if (slideX) return slideX;
+  if (slideZ) return slideZ;
+
+  return isWalkableTile(nav, curTx, curTz) ? clampToWalkableCorridor(nav, curX, curZ) : { x: curX, z: curZ };
+}
+
+/** Measures walkable lateral clearance available along unit direction `(dirX, dirZ)` up to `maxProbe`. */
+function availableLateralRoom(
+  nav: TownNavGrid,
+  x: number,
+  z: number,
+  dirX: number,
+  dirZ: number,
+  maxProbe = 0.56,
+): number {
+  let best = 0;
+  for (let s = 1; s <= 4; s++) {
+    const dist = (maxProbe * s) / 4;
+    const safe = moveSafely(nav, x, z, x + dirX * dist, z + dirZ * dist);
+    const achieved = (safe.x - x) * dirX + (safe.z - z) * dirZ;
+    if (achieved > best) best = achieved;
+    if (achieved < dist - 0.05) break;
+  }
+  return best;
+}
+
+function inferCartDirection(cart: Cart): { x: number; z: number; valid: boolean } {
+  const a = cart.path[cart.pathIndex];
+  const b = cart.path[cart.pathIndex + 1];
+  if (a && b) {
+    const dx = b.x - a.x;
+    const dz = b.y - a.y;
+    const len = Math.hypot(dx, dz);
+    if (len > 1e-4) return { x: dx / len, z: dz / len, valid: true };
+  }
+  if (cart.pathIndex > 0) {
+    const p = cart.path[cart.pathIndex - 1];
+    if (p && a) {
+      const dx = a.x - p.x;
+      const dz = a.y - p.y;
+      const len = Math.hypot(dx, dz);
+      if (len > 1e-4) return { x: dx / len, z: dz / len, valid: true };
+    }
+  }
+  return { x: 0, z: 1, valid: false };
+}
+
+function inferCartUpcomingTurn(
+  cart: Cart,
+  curDirX: number,
+  curDirZ: number,
+): { hasTurn: boolean; x: number; z: number; dirX: number; dirZ: number } {
+  for (let k = cart.pathIndex + 1; k < Math.min(cart.path.length - 1, cart.pathIndex + 3); k++) {
+    const p = cart.path[k]!;
+    const q = cart.path[k + 1]!;
+    const dx = q.x - p.x;
+    const dz = q.y - p.y;
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-4) continue;
+    const nx = dx / len;
+    const nz = dz / len;
+    if (nx * curDirX + nz * curDirZ < 0.7) {
+      return { hasTurn: true, x: p.x, z: p.y, dirX: nx, dirZ: nz };
+    }
+  }
+  return { hasTurn: false, x: 0, z: 0, dirX: 0, dirZ: 0 };
 }
 
 function collectWalkablePerimeter(
@@ -685,12 +865,13 @@ export function computeResidentPose(agent: ResidentAgent, out: ResidentPose): Re
   const sinG = Math.sin(g);
   const cosG = Math.cos(g);
 
-  // Natural stride with subtle double-frequency vertical bounce
+  // Grounded stride with stride-synced hip drop so planted boots stay on cobblestones
   const strideAmp = 0.62 * walkBlend;
   out.leftLegX = sinG * strideAmp;
   out.rightLegX = -sinG * strideAmp;
 
-  let bobY = Math.abs(sinG) * 0.028 * walkBlend;
+  const strideDrop = RESIDENT_RIG.hipY * (1 - Math.cos(out.leftLegX)) * 0.72;
+  let bobY = Math.abs(cosG) * 0.012 * walkBlend - strideDrop;
   let torsoPitch = 0.065 * walkBlend;
   let torsoRoll = sinG * 0.042 * walkBlend + Math.sin(t * 1.35 + agent.slot) * 0.018 * idleBlend;
   let torsoYaw = -sinG * 0.085 * walkBlend;
@@ -778,6 +959,12 @@ export class ResidentSimulation {
 
   private readonly astar = new GridAStar();
   private readonly pathCache = new Map<string, GridPos[] | null>();
+  private readonly steer: AgentSteerState[] = [];
+  private readonly cartTrackers = new Map<number, TrackedCart>();
+  private readonly outdoorAgents: ResidentAgent[] = [];
+  private readonly activeCarts: TrackedCart[] = [];
+  private readonly cartAvoidOut: CartAvoidanceResult = { steerX: 0, steerZ: 0, speedCap: 1, threat: 0 };
+  private readonly crowdSteerOut: CrowdSteeringResult = { steerX: 0, steerZ: 0, speedCap: 1 };
   private navVersion = 0;
 
   private lastTilesRef: GameState["tiles"] | null = null;
@@ -799,7 +986,39 @@ export class ResidentSimulation {
   constructor() {
     for (let i = 0; i < MAX_RESIDENTS; i++) {
       this.agents.push(this.createBlankAgent(i));
+      this.steer.push(this.createBlankSteerState());
     }
+  }
+
+  private createBlankSteerState(): AgentSteerState {
+    return {
+      vx: 0,
+      vz: 0,
+      yieldCartId: -1,
+      yieldSide: 0,
+      yieldHoldSec: 0,
+      yieldAmount: 0,
+      yieldLookX: 0,
+      yieldLookZ: 0,
+      stallSec: 0,
+      lastWaypointDist: Infinity,
+      repickCooldownSec: 0,
+    };
+  }
+
+  private resetSteerState(slot: number, keepVelocity = false): void {
+    const st = this.steer[slot]!;
+    if (!keepVelocity) {
+      st.vx = 0;
+      st.vz = 0;
+    }
+    st.yieldCartId = -1;
+    st.yieldSide = 0;
+    st.yieldHoldSec = 0;
+    st.yieldAmount = 0;
+    st.stallSec = 0;
+    st.lastWaypointDist = Infinity;
+    st.repickCooldownSec = 0;
   }
 
   get isFestivalActive(): boolean {
@@ -861,6 +1080,7 @@ export class ResidentSimulation {
     const safeTime = Number.isFinite(timeSec) ? Math.max(0, timeSec) : 0;
     const normHour = normalizeHour(hour);
 
+    const prevTick = this.lastTick;
     const worldReset =
       this.lastTilesRef !== state.tiles ||
       this.lastSeed !== state.seed ||
@@ -879,15 +1099,20 @@ export class ResidentSimulation {
     const hash = computeNavHash(state);
     const navChanged = !this.nav || this.nav.hash !== hash || worldReset;
     if (navChanged) {
-      this.navVersion += 1;
+      this.navVersion = worldReset ? 1 : this.navVersion + 1;
       this.nav = buildTownNavGrid(state, this.navVersion, hash);
       this.pathCache.clear();
     }
 
     const nav = this.nav!;
+    const wasCelebrating = this.festivalActiveNow;
     this.syncFestivalState(state, safeTime, worldReset);
+    // Repainting a paused dusk must not dispatch another group home on every frame.
+    if (!navChanged && safeTime === this.lastTimeSec && normHour === this.lastHour &&
+        prevTick === state.tick && wasCelebrating === this.festivalActiveNow) return;
 
     if (worldReset) {
+      this.syncCartTrackers(state, nav, safeTime, 0, false, true);
       this.resetAllAgents(state, nav, normHour);
       this.lastTimeSec = safeTime;
       this.lastHour = normHour;
@@ -903,17 +1128,23 @@ export class ResidentSimulation {
     const hourJump = Math.abs(shortestAngleDiff((normHour / 24) * Math.PI * 2, (this.lastHour / 24) * Math.PI * 2));
     this.lastHour = normHour;
 
-    this.syncPopulationBounds(state, nav, normHour, hourJump > 0.65);
-
     const rawDt = Math.max(0, safeTime - this.lastTimeSec);
     this.lastTimeSec = safeTime;
 
+    if (rawDt > 0 || navChanged || hourJump > 0.65) {
+      this.syncPopulationBounds(state, nav, normHour, hourJump > 0.65);
+    }
+
     if (rawDt <= 0) return;
 
-    // Step in bounded increments so smooth turning, gait, and corner checks never overshoot
-    let remaining = Math.min(rawDt, MAX_STEP_DT * MAX_CATCHUP_STEPS);
+    // Step in bounded increments so smooth turning, cart avoidance, and corner checks never overshoot
+    const effectiveDt = Math.min(rawDt, MAX_STEP_DT * MAX_CATCHUP_STEPS);
+    this.syncCartTrackers(state, nav, safeTime, effectiveDt, state.tick > prevTick, false);
+
+    let remaining = effectiveDt;
     while (remaining > 1e-6) {
       const dt = Math.min(MAX_STEP_DT, remaining);
+      this.advanceCartTrackers(dt);
       this.stepAgents(nav, dt, normHour);
       remaining -= dt;
     }
@@ -970,9 +1201,29 @@ export class ResidentSimulation {
       const a = this.agents[i]!;
       a.active = false;
       a.activity = "indoors";
+      a.gesture = "none";
+      a.destCategory = "home";
+      a.destBuildingId = null;
+      a.destFaceX = 0;
+      a.destFaceZ = 0;
+      a.prop = "none";
       a.homeHouseId = -1;
-      a.path = [];
+      a.homeTier = 1;
+      a.x = 0;
+      a.z = 0;
+      a.yaw = 0;
+      a.targetYaw = 0;
       a.speed = 0;
+      a.path = [];
+      a.pathIndex = 0;
+      a.waypointX = 0;
+      a.waypointZ = 0;
+      a.pathNavVersion = 0;
+      a.timerSec = 0;
+      a.errandLegs = 0;
+      a.headYaw = 0;
+      a.headPitch = 0;
+      this.resetSteerState(i);
     }
 
     const desired = computeTargetCrowdSize(nav.totalHouseResidents, hour, this.festivalActiveNow);
@@ -984,6 +1235,8 @@ export class ResidentSimulation {
       const agent = this.agents[i]!;
       this.initAgentAtHouse(agent, state.seed, house, nav, hour, true);
     }
+
+    this.relaxInitialCrowd(nav);
   }
 
   /**
@@ -1029,22 +1282,19 @@ export class ResidentSimulation {
     agent.homeTier = house.tier;
     agent.appearance = generateResidentAppearance(seed, house.tier);
     agent.baseSpeed = 0.72 + nextRand(agent) * 0.24; // 0.72..0.96 tiles/sec
-    agent.laneBias = 0.08 + nextRand(agent) * 0.13;
+    agent.laneBias = 0.14 + nextRand(agent) * 0.09;
     agent.gaitPhase = nextRand(agent) * Math.PI * 2;
     agent.idleTime = nextRand(agent) * 10;
     agent.pauseCooldownSec = 4 + nextRand(agent) * 10;
     agent.errandLegs = 0;
     agent.headYaw = 0;
     agent.headPitch = 0;
+    this.resetSteerState(agent.slot);
 
-    const startTile = house.access[agent.slot % house.access.length]!;
-    const clamped = clampToWalkableCorridor(
-      nav,
-      startTile.x + (nextRand(agent) - 0.5) * 0.22,
-      startTile.y + (nextRand(agent) - 0.5) * 0.22,
-    );
-    agent.x = clamped.x;
-    agent.z = clamped.z;
+    const startTile = this.pickLeastCrowdedAccessTile(agent, house);
+    const startSpot = this.pickDistinctIdleSpot(agent, nav, startTile, house);
+    agent.x = startSpot.x;
+    agent.z = startSpot.z;
     agent.yaw = Math.atan2(agent.x - house.centerX, agent.z - house.centerZ);
     agent.targetYaw = agent.yaw;
     agent.speed = 0;
@@ -1063,8 +1313,15 @@ export class ResidentSimulation {
       const prev = agent.path[idx - 1]!;
       const cur = agent.path[idx]!;
       const frac = nextRand(agent);
-      const wx = prev.x + (cur.x - prev.x) * frac;
-      const wz = prev.y + (cur.y - prev.y) * frac;
+      const segDx = cur.x - prev.x;
+      const segDz = cur.y - prev.y;
+      const segLen = Math.hypot(segDx, segDz);
+      let wx = prev.x + segDx * frac;
+      let wz = prev.y + segDz * frac;
+      if (segLen > 1e-4) {
+        wx += (-segDz / segLen) * agent.laneBias;
+        wz += (segDx / segLen) * agent.laneBias;
+      }
       const safe = clampToWalkableCorridor(nav, wx, wz);
       agent.x = safe.x;
       agent.z = safe.z;
@@ -1072,9 +1329,13 @@ export class ResidentSimulation {
       this.refreshCurrentWaypoint(agent, nav);
       const dx = agent.waypointX - agent.x;
       const dz = agent.waypointZ - agent.z;
-      if (dx * dx + dz * dz > 1e-5) {
+      const d = Math.hypot(dx, dz);
+      if (d > 1e-4) {
         agent.yaw = Math.atan2(dx, dz);
         agent.targetYaw = agent.yaw;
+        const st = this.steer[agent.slot]!;
+        st.vx = (dx / d) * agent.baseSpeed;
+        st.vz = (dz / d) * agent.baseSpeed;
       }
       agent.speed = agent.baseSpeed;
     }
@@ -1112,10 +1373,12 @@ export class ResidentSimulation {
           const safePt = clampToWalkableCorridor(nav, safeTile.x, safeTile.y);
           agent.x = safePt.x;
           agent.z = safePt.z;
+          this.resetSteerState(agent.slot);
           this.assignNextErrand(agent, nav, hour, false);
         } else {
           agent.activity = "indoors";
           agent.speed = 0;
+          this.resetSteerState(agent.slot);
         }
         continue;
       }
@@ -1353,6 +1616,513 @@ export class ResidentSimulation {
     return firstValid;
   }
 
+  private syncCartTrackers(
+    state: GameState,
+    nav: TownNavGrid,
+    safeTime: number,
+    effectiveDt: number,
+    tickAdvanced: boolean,
+    worldReset: boolean,
+  ): void {
+    if (worldReset) {
+      this.cartTrackers.clear();
+    }
+    for (const tr of this.cartTrackers.values()) {
+      tr.seen = false;
+    }
+
+    const carts = state.carts;
+    for (let i = 0; i < carts.length; i++) {
+      const cart = carts[i]!;
+      let tr = this.cartTrackers.get(cart.id);
+      if (!tr) {
+        const dir = inferCartDirection(cart);
+        const tx = Math.round(cart.x);
+        const tz = Math.round(cart.y);
+        const cost = isWalkableTile(nav, tx, tz) ? nav.cost[tz * nav.width + tx]! : WALK_COST.dirt;
+        const estSpeed = dir.valid
+          ? cost <= WALK_COST.stone
+            ? 3.2
+            : cost <= WALK_COST.dirt
+              ? 2.72
+              : 1.28
+          : 0;
+        const turn = inferCartUpcomingTurn(cart, dir.x, dir.z);
+        tr = {
+          id: cart.id,
+          simX: cart.x,
+          simZ: cart.y,
+          fromX: cart.x,
+          fromZ: cart.y,
+          toX: cart.x,
+          toZ: cart.y,
+          x: cart.x,
+          z: cart.y,
+          dirX: dir.x,
+          dirZ: dir.z,
+          speed: estSpeed,
+          hasTurn: turn.hasTurn,
+          turnX: turn.x,
+          turnZ: turn.z,
+          turnDirX: turn.dirX,
+          turnDirZ: turn.dirZ,
+          moveElapsed: CART_SEG_DURATION,
+          idleSec: 0,
+          pendingFromX: cart.x,
+          pendingFromZ: cart.y,
+          pendingToX: cart.x,
+          pendingToZ: cart.y,
+          pendingDirX: dir.x,
+          pendingDirZ: dir.z,
+          pendingSpeed: estSpeed,
+          preTickRemaining: 0,
+          segDtScale: 1,
+          hasPending: false,
+          seen: true,
+        };
+        this.cartTrackers.set(cart.id, tr);
+        continue;
+      }
+
+      tr.seen = true;
+      const simChanged = Math.abs(cart.x - tr.simX) > 1e-4 || Math.abs(cart.y - tr.simZ) > 1e-4;
+      const jumpDist = Math.hypot(cart.x - tr.x, cart.y - tr.z);
+
+      if (worldReset || jumpDist > 3.5) {
+        const dir = inferCartDirection(cart);
+        const turn = inferCartUpcomingTurn(cart, dir.x, dir.z);
+        tr.simX = tr.fromX = tr.toX = tr.x = cart.x;
+        tr.simZ = tr.fromZ = tr.toZ = tr.z = cart.y;
+        tr.dirX = dir.x;
+        tr.dirZ = dir.z;
+        tr.hasTurn = turn.hasTurn;
+        tr.turnX = turn.x;
+        tr.turnZ = turn.z;
+        tr.turnDirX = turn.dirX;
+        tr.turnDirZ = turn.dirZ;
+        tr.moveElapsed = CART_SEG_DURATION;
+        tr.idleSec = 0;
+        tr.hasPending = false;
+        tr.preTickRemaining = 0;
+        tr.segDtScale = 1;
+        continue;
+      }
+
+      if (simChanged) {
+        const prevSimX = tr.simX;
+        const prevSimZ = tr.simZ;
+        const dx = cart.x - prevSimX;
+        const dz = cart.y - prevSimZ;
+        const segLen = Math.hypot(dx, dz);
+        const dirX = segLen > 0.002 ? dx / segLen : tr.dirX;
+        const dirZ = segLen > 0.002 ? dz / segLen : tr.dirZ;
+        const nextSpeed = Math.min(5.0, segLen / CART_SEG_DURATION);
+        const turn = inferCartUpcomingTurn(cart, dirX, dirZ);
+        tr.hasTurn = turn.hasTurn;
+        tr.turnX = turn.x;
+        tr.turnZ = turn.z;
+        tr.turnDirX = turn.dirX;
+        tr.turnDirZ = turn.dirZ;
+
+        tr.simX = cart.x;
+        tr.simZ = cart.y;
+
+        if (tickAdvanced && effectiveDt > 1e-6) {
+          // Match ThreeIslandRenderer.segmentDelta so visual cart & avoidance stay synchronized
+          const segDt = Math.min(effectiveDt, Math.max(0, safeTime - state.tick * CART_SEG_DURATION));
+          const preTickDt = Math.max(0, effectiveDt - segDt);
+
+          if (preTickDt > 1e-5 && tr.moveElapsed < CART_SEG_DURATION - 1e-5) {
+            // Finish sweeping the previous segment during preTickDt, then start the new one
+            tr.pendingFromX = prevSimX;
+            tr.pendingFromZ = prevSimZ;
+            tr.pendingToX = cart.x;
+            tr.pendingToZ = cart.y;
+            tr.pendingDirX = dirX;
+            tr.pendingDirZ = dirZ;
+            tr.pendingSpeed = nextSpeed;
+            tr.preTickRemaining = preTickDt;
+            tr.hasPending = true;
+            tr.segDtScale = 1;
+          } else {
+            tr.fromX = prevSimX;
+            tr.fromZ = prevSimZ;
+            tr.toX = cart.x;
+            tr.toZ = cart.y;
+            tr.dirX = dirX;
+            tr.dirZ = dirZ;
+            tr.speed = nextSpeed;
+            tr.moveElapsed = 0;
+            tr.idleSec = 0;
+            tr.hasPending = false;
+            tr.preTickRemaining = 0;
+            tr.segDtScale = segDt / effectiveDt;
+          }
+        } else {
+          tr.fromX = prevSimX;
+          tr.fromZ = prevSimZ;
+          tr.toX = cart.x;
+          tr.toZ = cart.y;
+          tr.dirX = dirX;
+          tr.dirZ = dirZ;
+          tr.speed = nextSpeed;
+          tr.moveElapsed = 0;
+          tr.idleSec = 0;
+          tr.hasPending = false;
+          tr.preTickRemaining = 0;
+          tr.segDtScale = 1;
+        }
+      } else {
+        tr.segDtScale = 1;
+        const dir = inferCartDirection(cart);
+        if (dir.valid && tr.speed <= 0.05) {
+          tr.dirX = dir.x;
+          tr.dirZ = dir.z;
+        }
+      }
+    }
+
+    for (const [id, tr] of this.cartTrackers) {
+      if (!tr.seen) this.cartTrackers.delete(id);
+    }
+  }
+
+  private advanceCartTrackers(dt: number): void {
+    this.activeCarts.length = 0;
+    for (const tr of this.cartTrackers.values()) {
+      if (tr.hasPending) {
+        const consumePre = Math.min(dt, tr.preTickRemaining);
+        tr.moveElapsed = Math.min(CART_SEG_DURATION, tr.moveElapsed + consumePre);
+        const uPre = tr.moveElapsed / CART_SEG_DURATION;
+        tr.x = tr.fromX + (tr.toX - tr.fromX) * uPre;
+        tr.z = tr.fromZ + (tr.toZ - tr.fromZ) * uPre;
+        tr.preTickRemaining -= consumePre;
+
+        if (tr.preTickRemaining <= 1e-6) {
+          tr.fromX = tr.pendingFromX;
+          tr.fromZ = tr.pendingFromZ;
+          tr.toX = tr.pendingToX;
+          tr.toZ = tr.pendingToZ;
+          tr.dirX = tr.pendingDirX;
+          tr.dirZ = tr.pendingDirZ;
+          tr.speed = tr.pendingSpeed;
+          tr.hasPending = false;
+          tr.idleSec = 0;
+
+          const postDt = dt - consumePre;
+          tr.moveElapsed = Math.min(CART_SEG_DURATION, Math.max(0, postDt));
+          const uPost = tr.moveElapsed / CART_SEG_DURATION;
+          tr.x = tr.fromX + (tr.toX - tr.fromX) * uPost;
+          tr.z = tr.fromZ + (tr.toZ - tr.fromZ) * uPost;
+        }
+      } else if (tr.moveElapsed < CART_SEG_DURATION) {
+        tr.moveElapsed = Math.min(CART_SEG_DURATION, tr.moveElapsed + dt * tr.segDtScale);
+        const u = tr.moveElapsed / CART_SEG_DURATION;
+        tr.x = tr.fromX + (tr.toX - tr.fromX) * u;
+        tr.z = tr.fromZ + (tr.toZ - tr.fromZ) * u;
+        tr.idleSec = 0;
+      } else {
+        tr.x = tr.toX;
+        tr.z = tr.toZ;
+        tr.idleSec += dt;
+        if (tr.idleSec > 0.35) {
+          tr.speed = 0;
+        }
+      }
+      this.activeCarts.push(tr);
+    }
+  }
+
+  private relaxInitialCrowd(nav: TownNavGrid): void {
+    this.outdoorAgents.length = 0;
+    for (let i = 0; i < this.agents.length; i++) {
+      const a = this.agents[i]!;
+      if (a.active && a.activity !== "indoors") this.outdoorAgents.push(a);
+    }
+    this.activeCarts.length = 0;
+    for (const tr of this.cartTrackers.values()) {
+      this.activeCarts.push(tr);
+    }
+    const n = this.outdoorAgents.length;
+    if (n === 0) return;
+
+    for (let iter = 0; iter < 5; iter++) {
+      for (let i = 0; i < n; i++) {
+        const a = this.outdoorAgents[i]!;
+        let pushX = 0;
+        let pushZ = 0;
+
+        for (let j = 0; j < n; j++) {
+          if (i === j) continue;
+          const b = this.outdoorAgents[j]!;
+          const dx = a.x - b.x;
+          const dz = a.z - b.z;
+          if (Math.abs(dx) > PED_PERSONAL_RADIUS || Math.abs(dz) > PED_PERSONAL_RADIUS) continue;
+          const dSq = dx * dx + dz * dz;
+          if (dSq >= PED_PERSONAL_RADIUS * PED_PERSONAL_RADIUS) continue;
+          const d = Math.sqrt(dSq);
+          let nx: number;
+          let nz: number;
+          if (d > 1e-4) {
+            nx = dx / d;
+            nz = dz / d;
+          } else {
+            const ang = ((a.slot * 2.39996 + b.slot * 0.7) % (Math.PI * 2));
+            nx = Math.cos(ang);
+            nz = Math.sin(ang);
+          }
+          const overlap = (PED_PERSONAL_RADIUS - d) * 0.52;
+          pushX += nx * overlap;
+          pushZ += nz * overlap;
+        }
+
+        // Clear initial cart footprints on frame 1 as well
+        for (let cIdx = 0; cIdx < this.activeCarts.length; cIdx++) {
+          const c = this.activeCarts[cIdx]!;
+          const relX = a.x - c.x;
+          const relZ = a.z - c.z;
+          const along = relX * c.dirX + relZ * c.dirZ;
+          if (along < -CART_LOOK_BEHIND || along > 1.1) continue;
+          const rx = -c.dirZ;
+          const rz = c.dirX;
+          const across = relX * rx + relZ * rz;
+          if (Math.abs(across) >= CART_CORRIDOR_HALF) continue;
+          const side = across >= 0 ? 1 : -1;
+          const shift = (CART_CORRIDOR_HALF - Math.abs(across)) * 0.65;
+          pushX += side * rx * shift;
+          pushZ += side * rz * shift;
+        }
+
+        const mag = Math.hypot(pushX, pushZ);
+        if (mag > 1e-4) {
+          const step = Math.min(0.14, mag);
+          const safe = moveSafely(nav, a.x, a.z, a.x + (pushX / mag) * step, a.z + (pushZ / mag) * step);
+          a.x = safe.x;
+          a.z = safe.z;
+        }
+      }
+    }
+  }
+
+  private pickLeastCrowdedAccessTile(agent: ResidentAgent, building: BuildingEntryInfo): GridPos {
+    const access = building.access;
+    if (access.length <= 1) return access[0]!;
+    let best = access[0]!;
+    let bestScore = Infinity;
+    for (let i = 0; i < access.length; i++) {
+      const tile = access[i]!;
+      let occ = 0;
+      for (let j = 0; j < this.agents.length; j++) {
+        const other = this.agents[j]!;
+        if (other === agent || !other.active || other.activity === "indoors") continue;
+        if (Math.round(other.x) === tile.x && Math.round(other.z) === tile.y) occ++;
+      }
+      const tie = (hashInt(agent.seed, building.id, i) % 1000) * 0.0005;
+      const score = occ * 2.0 + i * 0.15 + tie;
+      if (score < bestScore) {
+        bestScore = score;
+        best = tile;
+      }
+    }
+    return best;
+  }
+
+  private pickBuildingGoals(agent: ResidentAgent, nav: TownNavGrid, target: BuildingEntryInfo): GridPos[] {
+    const access = target.access;
+    if (access.length <= 1) return access;
+
+    // Count how many active residents already dwell on or head toward each perimeter tile
+    const scored: Array<{ pos: GridPos; score: number; occ: number }> = [];
+    for (let k = 0; k < access.length; k++) {
+      const tile = access[k]!;
+      let occ = 0;
+      for (let i = 0; i < this.agents.length; i++) {
+        const other = this.agents[i]!;
+        if (other === agent || !other.active || other.activity === "indoors") continue;
+        if (other.activity === "walking" && other.path.length > 0) {
+          const last = other.path[other.path.length - 1]!;
+          if (last.x === tile.x && last.y === tile.y) occ++;
+        } else if (other.destBuildingId === target.id) {
+          if (Math.round(other.x) === tile.x && Math.round(other.z) === tile.y) occ++;
+        }
+      }
+      const c = nav.cost[tile.y * nav.width + tile.x]!;
+      const roadPen = c <= WALK_COST.dirt ? 0 : 1.5;
+      const distPen = Math.hypot(tile.x - agent.x, tile.y - agent.z) * 0.07;
+      const tie = (hashInt(agent.seed, target.id, k + agent.errandLegs * 17) % 1000) * 0.0008;
+      scored.push({ pos: tile, score: occ * 1.9 + roadPen + distPen + tie, occ });
+    }
+    scored.sort((a, b) => a.score - b.score);
+
+    const limit = Math.min(3, scored.length);
+    const out: GridPos[] = [];
+    for (let i = 0; i < limit; i++) out.push(scored[i]!.pos);
+    return out;
+  }
+
+  private isTileOccupiedForDestination(agent: ResidentAgent, tile: GridPos, targetId: number): boolean {
+    for (let i = 0; i < this.agents.length; i++) {
+      const other = this.agents[i]!;
+      if (other === agent || !other.active || other.activity === "indoors") continue;
+      if (other.activity === "walking" && other.path.length > 0) {
+        const last = other.path[other.path.length - 1]!;
+        if (last.x === tile.x && last.y === tile.y) return true;
+      } else if (other.destBuildingId === targetId) {
+        if (Math.round(other.x) === tile.x && Math.round(other.z) === tile.y) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Picks a distinct, walkable sub-tile spot around `tile` (preferring building-side stall curbs
+   * away from road centerlines and at least `PED_IDLE_SPACING` from other residents).
+   */
+  private pickDistinctIdleSpot(
+    agent: ResidentAgent,
+    nav: TownNavGrid,
+    tile: GridPos,
+    building: BuildingEntryInfo | null,
+  ): { x: number; z: number } {
+    const tx = tile.x;
+    const tz = tile.y;
+    const isRoad = isWalkableTile(nav, tx, tz) && nav.cost[tz * nav.width + tx]! <= WALK_COST.dirt;
+
+    // Direction toward the destination building face (keeps market browsers off the cart centerline!)
+    let towardX = 0;
+    let towardZ = -1;
+    if (building) {
+      const bx = building.centerX - tx;
+      const bz = building.centerZ - tz;
+      if (Math.abs(bx) >= Math.abs(bz)) {
+        towardX = bx >= 0 ? 1 : -1;
+        towardZ = 0;
+      } else {
+        towardX = 0;
+        towardZ = bz >= 0 ? 1 : -1;
+      }
+    }
+    const tanX = -towardZ;
+    const tanZ = towardX;
+
+    let bestX = tx;
+    let bestZ = tz;
+    let bestScore = -Infinity;
+
+    const evalCandidate = (rawX: number, rawZ: number, curbBonus: number, idx: number): void => {
+      const safe = moveSafely(nav, tx, tz, rawX, rawZ);
+      if (!isPointOnWalkableSurface(nav, safe.x, safe.z)) return;
+
+      let minOtherDist = 1.6;
+      for (let i = 0; i < this.agents.length; i++) {
+        const other = this.agents[i]!;
+        if (other === agent || !other.active || other.activity === "indoors") continue;
+        // Consider both stationary residents and walkers already claiming a final spot nearby
+        const ox =
+          other.activity === "walking" && other.path.length > 0 && other.pathIndex >= other.path.length - 1
+            ? other.waypointX
+            : other.x;
+        const oz =
+          other.activity === "walking" && other.path.length > 0 && other.pathIndex >= other.path.length - 1
+            ? other.waypointZ
+            : other.z;
+        const dx = safe.x - ox;
+        const dz = safe.z - oz;
+        if (Math.abs(dx) > 1.3 || Math.abs(dz) > 1.3) continue;
+        const d = Math.hypot(dx, dz);
+        if (d < minOtherDist) minOtherDist = d;
+      }
+
+      // Discourage settling directly on top of a cart centerline
+      let cartPen = 0;
+      for (const c of this.cartTrackers.values()) {
+        const d = Math.hypot(safe.x - c.x, safe.z - c.z);
+        if (d < 0.85) cartPen += (0.85 - d) * 2.0;
+      }
+
+      // On roads, gently favor standing near the curb rather than dead-center
+      let centerPen = 0;
+      if (isRoad) {
+        const offCenter = Math.abs((safe.x - tx) * towardX + (safe.z - tz) * towardZ);
+        if (offCenter < 0.14) centerPen = 0.28;
+      }
+
+      const tie = (hashInt(agent.seed, agent.errandLegs + 1, idx * 31 + tx * 7 + tz * 13) % 1000) * 0.0001;
+      const clearanceScore = Math.min(minOtherDist, PED_IDLE_SPACING + 0.08) * 6.5;
+      const score = clearanceScore + curbBonus - cartPen - centerPen + tie;
+      if (score > bestScore) {
+        bestScore = score;
+        bestX = safe.x;
+        bestZ = safe.z;
+      }
+    };
+
+    // Primary spots along building-facing curb
+    const primaryTan = [-0.34, -0.14, 0.14, 0.34];
+    for (let i = 0; i < primaryTan.length; i++) {
+      const tOff = primaryTan[i]!;
+      evalCandidate(tx + towardX * 0.25 + tanX * tOff, tz + towardZ * 0.25 + tanZ * tOff, 0.36, i);
+    }
+
+    // Secondary spots along opposite curb & tile flanks
+    const secondaryTan = [-0.28, 0, 0.28];
+    for (let i = 0; i < secondaryTan.length; i++) {
+      const tOff = secondaryTan[i]!;
+      evalCandidate(tx - towardX * 0.24 + tanX * tOff, tz - towardZ * 0.24 + tanZ * tOff, 0.08, 10 + i);
+    }
+    evalCandidate(tx + tanX * 0.36, tz + tanZ * 0.36, 0.12, 20);
+    evalCandidate(tx - tanX * 0.36, tz - tanZ * 0.36, 0.12, 21);
+
+    // If this perimeter tile is already crowded, also offer walkable neighbor perimeter tiles of the same building
+    if (building && building.access.length > 1 && bestScore < PED_IDLE_SPACING * 6.0) {
+      for (let i = 0; i < building.access.length; i++) {
+        const nb = building.access[i]!;
+        const manhattan = Math.abs(nb.x - tx) + Math.abs(nb.y - tz);
+        if (manhattan !== 1) continue;
+        evalCandidate(nb.x + towardX * 0.24, nb.y + towardZ * 0.24, 0.18, 30 + i * 2);
+        evalCandidate(nb.x - towardX * 0.22, nb.y - towardZ * 0.22, 0.04, 31 + i * 2);
+      }
+    }
+
+    return clampToWalkableCorridor(nav, bestX, bestZ);
+  }
+
+  private isSpotCrowded(agent: ResidentAgent, x: number, z: number, minDist: number): boolean {
+    const minSq = minDist * minDist;
+    for (let i = 0; i < this.outdoorAgents.length; i++) {
+      const other = this.outdoorAgents[i]!;
+      if (other === agent) continue;
+      const dx = other.x - x;
+      const dz = other.z - z;
+      if (dx * dx + dz * dz < minSq) return true;
+    }
+    return false;
+  }
+
+  private isNearAnyCart(x: number, z: number, radius: number): boolean {
+    const rSq = radius * radius;
+    for (let i = 0; i < this.activeCarts.length; i++) {
+      const c = this.activeCarts[i]!;
+      const dx = c.x - x;
+      const dz = c.z - z;
+      if (dx * dx + dz * dz <= rSq) return true;
+    }
+    return false;
+  }
+
+  private countNearbyResidents(me: ResidentAgent, radius: number): number {
+    const rSq = radius * radius;
+    let count = 0;
+    for (let i = 0; i < this.outdoorAgents.length; i++) {
+      const other = this.outdoorAgents[i]!;
+      if (other === me) continue;
+      const dx = other.x - me.x;
+      const dz = other.z - me.z;
+      if (dx * dx + dz * dz <= rSq) count++;
+    }
+    return count;
+  }
+
   private assignNextErrand(
     agent: ResidentAgent,
     nav: TownNavGrid,
@@ -1363,6 +2133,7 @@ export class ResidentSimulation {
     if (!startTile) {
       agent.activity = "indoors";
       agent.speed = 0;
+      this.resetSteerState(agent.slot);
       return;
     }
 
@@ -1377,12 +2148,23 @@ export class ResidentSimulation {
 
       if (canUseBuildingCache) {
         const cached = this.getCachedPath(nav, curBuilding.id, [startTile], target.id, target.access);
-        if (cached && cached.length > 0 && Math.abs(cached[0]!.x - startTile.x) + Math.abs(cached[0]!.y - startTile.y) <= 2) {
-          path = cached;
+        if (
+          cached &&
+          cached.length > 0 &&
+          Math.abs(cached[0]!.x - startTile.x) + Math.abs(cached[0]!.y - startTile.y) <= 2
+        ) {
+          const lastTile = cached[cached.length - 1]!;
+          if (target.access.length <= 1 || !this.isTileOccupiedForDestination(agent, lastTile, target.id)) {
+            path = cached;
+          }
         }
       }
       if (!path) {
-        path = this.astar.findPath(nav, [startTile], target.access);
+        const preferredGoals = this.pickBuildingGoals(agent, nav, target);
+        path = this.astar.findPath(nav, [startTile], preferredGoals);
+        if (!path && preferredGoals !== target.access) {
+          path = this.astar.findPath(nav, [startTile], target.access);
+        }
       }
     }
 
@@ -1426,6 +2208,7 @@ export class ResidentSimulation {
     agent.pathNavVersion = nav.version;
     agent.activity = "walking";
     agent.gesture = "none";
+    this.resetSteerState(agent.slot, true);
     this.refreshCurrentWaypoint(agent, nav);
   }
 
@@ -1457,15 +2240,18 @@ export class ResidentSimulation {
     const dx = targetTile.x - prevTile.x;
     const dz = targetTile.y - prevTile.y;
 
+    if (idx === agent.path.length - 1) {
+      const destBuilding =
+        agent.destBuildingId !== null ? nav.buildingsById.get(agent.destBuildingId) ?? null : null;
+      const spot = this.pickDistinctIdleSpot(agent, nav, targetTile, destBuilding);
+      agent.waypointX = spot.x;
+      agent.waypointZ = spot.z;
+      return;
+    }
+
     let wx = targetTile.x;
     let wz = targetTile.y;
-
-    if (idx === agent.path.length - 1) {
-      // Spread out naturally around a destination stall/doorway tile
-      const spreadAngle = hashInt(agent.seed, idx, agent.errandLegs) * 0.001;
-      wx += Math.cos(spreadAngle) * 0.2;
-      wz += Math.sin(spreadAngle) * 0.2;
-    } else if (dx !== 0 || dz !== 0) {
+    if (dx !== 0 || dz !== 0) {
       // Right-hand side lane offset perpendicular to travel direction so oncoming walkers pass cleanly
       const len = Math.hypot(dx, dz);
       const rx = -dz / len;
@@ -1479,30 +2265,407 @@ export class ResidentSimulation {
     agent.waypointZ = clamped.z;
   }
 
+  private computeCartAvoidance(
+    a: ResidentAgent,
+    st: AgentSteerState,
+    nav: TownNavGrid,
+    wishDirX: number,
+    wishDirZ: number,
+    isWalking: boolean,
+    dt: number,
+  ): CartAvoidanceResult {
+    const out = this.cartAvoidOut;
+    out.steerX = 0;
+    out.steerZ = 0;
+    out.speedCap = 1;
+    out.threat = 0;
+
+    if (this.activeCarts.length === 0) {
+      if (st.yieldHoldSec <= 0) {
+        st.yieldCartId = -1;
+        st.yieldSide = 0;
+      }
+      st.yieldAmount *= Math.exp(-dt * 6);
+      return out;
+    }
+
+    let bestThreat = 0;
+    let bestCartId = -1;
+    let bestLookX = 0;
+    let bestLookZ = 0;
+    let bestSide: -1 | 0 | 1 = 0;
+
+    const evalCorridor = (
+      c: TrackedCart,
+      originX: number,
+      originZ: number,
+      dirX: number,
+      dirZ: number,
+      lookAhead: number,
+      lookBehind: number,
+      urgencyScale: number,
+    ): void => {
+      const relX = a.x - originX;
+      const relZ = a.z - originZ;
+      if (Math.abs(relX) > 3.2 || Math.abs(relZ) > 3.2) return;
+
+      const along = relX * dirX + relZ * dirZ;
+      const rx = -dirZ;
+      const rz = dirX;
+      const across = relX * rx + relZ * rz;
+      const absAcross = Math.abs(across);
+
+      if (along < -lookBehind || along > lookAhead) return;
+      if (absAcross > CART_CORRIDOR_HALF + 0.36) return;
+
+      // Longitudinal urgency: 1.0 along the cart+pusher body, smooth ramp ahead and behind
+      let longFactor = 1.0;
+      if (along > 0.72) {
+        longFactor = Math.max(0, 1 - (along - 0.72) / Math.max(0.2, lookAhead - 0.72));
+      } else if (along < -0.68) {
+        longFactor = Math.max(0, 1 - (-0.68 - along) / Math.max(0.12, lookBehind - 0.68));
+      }
+      longFactor *= urgencyScale;
+      if (longFactor <= 0) return;
+
+      // Choose lateral escape side with total corridor-clearance awareness and hysteresis
+      const roomPos = availableLateralRoom(nav, a.x, a.z, rx, rz, 0.58);
+      const roomNeg = availableLateralRoom(nav, a.x, a.z, -rx, -rz, 0.58);
+      const totalClearPos = across + roomPos;
+      const totalClearNeg = -across + roomNeg;
+
+      let side: -1 | 1;
+      if (st.yieldCartId === c.id && st.yieldHoldSec > 0 && st.yieldSide !== 0) {
+        side = st.yieldSide;
+        const myClear = side > 0 ? totalClearPos : totalClearNeg;
+        const oppClear = side > 0 ? totalClearNeg : totalClearPos;
+        if (myClear < 0.34 && oppClear > myClear + 0.16 && along > 0.85) {
+          side = (side === 1 ? -1 : 1) as -1 | 1;
+        }
+      } else if (absAcross > 0.10) {
+        side = across > 0 ? 1 : -1;
+        const myClear = side > 0 ? totalClearPos : totalClearNeg;
+        const oppClear = side > 0 ? totalClearNeg : totalClearPos;
+        if (myClear < 0.36 && oppClear > myClear + 0.14 && along > 0.9) {
+          side = (side === 1 ? -1 : 1) as -1 | 1;
+        }
+      } else if (totalClearPos > totalClearNeg + 0.10) {
+        side = 1;
+      } else if (totalClearNeg > totalClearPos + 0.10) {
+        side = -1;
+      } else if (isWalking) {
+        // Keep to pedestrian's own right-hand side relative to the cart
+        const pedRightDot = -wishDirZ * rx + wishDirX * rz;
+        if (Math.abs(pedRightDot) > 0.25) {
+          side = pedRightDot > 0 ? 1 : -1;
+        } else {
+          side = (a.slot & 1) === 0 ? 1 : -1;
+        }
+      } else {
+        side = (a.slot & 1) === 0 ? 1 : -1;
+      }
+
+      // If walking across the cart's nose, yield politely until it rolls past
+      if (isWalking && absAcross < CART_CORRIDOR_HALF + 0.24 && along > -0.68 && along < Math.min(lookAhead, 1.95)) {
+        const intoSign = absAcross > 0.04 ? Math.sign(across) : side;
+        const wishTowardCenter = -(wishDirX * rx + wishDirZ * rz) * intoSign;
+        if (wishTowardCenter > 0.22 && along < 1.65) {
+          out.speedCap = Math.min(out.speedCap, 0.10);
+        } else if (absAcross < 0.48 && along < 1.2) {
+          out.speedCap = Math.min(out.speedCap, 0.25);
+        }
+      }
+
+      if (absAcross < CART_CORRIDOR_HALF) {
+        const latFactor = (CART_CORRIDOR_HALF - absAcross) / CART_CORRIDOR_HALF;
+        const threat = longFactor * latFactor;
+        const urgentBoost = absAcross < 0.42 && along > -0.68 && along < 0.78 ? 1.48 : 1.0;
+        const pushSpeed = Math.min(CART_MAX_AVOID_SPEED, (0.64 + 1.38 * threat) * urgentBoost);
+        out.steerX += side * rx * pushSpeed;
+        out.steerZ += side * rz * pushSpeed;
+
+        if (threat > bestThreat) {
+          bestThreat = threat;
+          bestCartId = c.id;
+          bestLookX = c.x;
+          bestLookZ = c.z;
+          bestSide = side;
+        }
+      } else if (longFactor > 0.45 && absAcross < CART_CORRIDOR_HALF + 0.16 && st.yieldCartId === c.id) {
+        // Already clear alongside passing cart: maintain gentle look & hold commitment
+        if (0.2 > bestThreat) {
+          bestThreat = 0.2;
+          bestCartId = c.id;
+          bestLookX = c.x;
+          bestLookZ = c.z;
+          bestSide = side;
+        }
+      }
+    };
+
+    for (let i = 0; i < this.activeCarts.length; i++) {
+      const c = this.activeCarts[i]!;
+      const lookAhead = c.speed > 0.12 ? Math.min(2.85, 1.0 + c.speed * 0.58) : 0.78;
+      evalCorridor(c, c.x, c.z, c.dirX, c.dirZ, lookAhead, CART_LOOK_BEHIND, 1.0);
+      if (c.hasTurn && c.speed > 0.15) {
+        const distToTurn = Math.hypot(c.turnX - c.x, c.turnZ - c.z);
+        if (distToTurn < 1.85) {
+          // Anticipate the cart's upcoming turned lane so pedestrians round the corner clear in time
+          const turnScale = Math.max(0.35, 1 - distToTurn / 2.2);
+          evalCorridor(c, c.turnX, c.turnZ, c.turnDirX, c.turnDirZ, 1.65, 0.45, turnScale);
+        }
+      }
+    }
+
+    const mag = Math.hypot(out.steerX, out.steerZ);
+    if (mag > CART_MAX_AVOID_SPEED) {
+      const k = CART_MAX_AVOID_SPEED / mag;
+      out.steerX *= k;
+      out.steerZ *= k;
+    }
+
+    if (bestCartId !== -1 && bestThreat > 0.04) {
+      st.yieldCartId = bestCartId;
+      st.yieldSide = bestSide;
+      st.yieldHoldSec = 0.55;
+      st.yieldAmount = Math.min(1, Math.max(st.yieldAmount * Math.exp(-dt * 4), bestThreat * 1.35));
+      st.yieldLookX = bestLookX;
+      st.yieldLookZ = bestLookZ;
+    } else {
+      if (st.yieldHoldSec <= 0) {
+        st.yieldCartId = -1;
+        st.yieldSide = 0;
+      }
+      st.yieldAmount *= Math.exp(-dt * 6);
+    }
+
+    out.threat = bestThreat;
+    return out;
+  }
+
+  private computeCrowdSteering(
+    a: ResidentAgent,
+    nav: TownNavGrid,
+    wishDirX: number,
+    wishDirZ: number,
+    isWalking: boolean,
+  ): CrowdSteeringResult {
+    const out = this.crowdSteerOut;
+    out.steerX = 0;
+    out.steerZ = 0;
+    out.speedCap = 1;
+
+    const rightX = -wishDirZ;
+    const rightZ = wishDirX;
+    const senseSq = PED_SENSE_RADIUS * PED_SENSE_RADIUS;
+    const personalSq = PED_PERSONAL_RADIUS * PED_PERSONAL_RADIUS;
+
+    // Quick lane occupancy scan for walking agents so overtaking never swings into oncoming walkers
+    let leftLaneBusy = false;
+    let rightLaneBusy = false;
+    if (isWalking) {
+      for (let i = 0; i < this.outdoorAgents.length; i++) {
+        const nb = this.outdoorAgents[i]!;
+        if (nb === a) continue;
+        const dx = nb.x - a.x;
+        const dz = nb.z - a.z;
+        if (Math.abs(dx) > 1.65 || Math.abs(dz) > 1.65) continue;
+        const fwd = dx * wishDirX + dz * wishDirZ;
+        if (fwd < -0.15 || fwd > 1.6) continue;
+        const lat = dx * rightX + dz * rightZ;
+        if (lat < -0.08 && lat > -0.68) leftLaneBusy = true;
+        else if (lat > 0.08 && lat < 0.68) rightLaneBusy = true;
+      }
+    }
+
+    for (let i = 0; i < this.outdoorAgents.length; i++) {
+      const other = this.outdoorAgents[i]!;
+      if (other === a) continue;
+      const rx = other.x - a.x;
+      const rz = other.z - a.z;
+      if (Math.abs(rx) > PED_SENSE_RADIUS || Math.abs(rz) > PED_SENSE_RADIUS) continue;
+      const dSq = rx * rx + rz * rz;
+      if (dSq > senseSq) continue;
+
+      const d = Math.sqrt(dSq);
+      const otherWalking = other.activity === "walking";
+
+      // 1) Gentle personal-space separation (firm when close, smoothly damped by velocity filter)
+      if (dSq < personalSq) {
+        let nx: number;
+        let nz: number;
+        if (d > 1e-4) {
+          nx = -rx / d;
+          nz = -rz / d;
+        } else {
+          const ang = (a.slot * 2.39996 + other.slot * 1.1) % (Math.PI * 2);
+          nx = Math.cos(ang);
+          nz = Math.sin(ang);
+        }
+        const pen = (PED_PERSONAL_RADIUS - d) / PED_PERSONAL_RADIUS;
+        let weight: number;
+        if (isWalking && !otherWalking) {
+          weight = 1.1; // walkers curve cleanly around calm stationary shoppers
+        } else if (!isWalking && otherWalking) {
+          weight = 0.24; // shoppers stay mostly planted while walkers pass
+        } else if (!isWalking && !otherWalking) {
+          weight = 0.6; // overlapping idle residents gently separate to distinct spots
+        } else {
+          weight = 0.88;
+        }
+        const strength = pen * (0.55 + 1.15 * pen) * 1.12 * weight;
+        out.steerX += nx * strength;
+        out.steerZ += nz * strength;
+      }
+
+      // 2) Proactive natural passing for oncoming, slower, or stationary pedestrians ahead
+      if (!isWalking) continue;
+
+      const fwd = rx * wishDirX + rz * wishDirZ;
+      if (fwd <= 0.02 || fwd >= PED_SENSE_RADIUS) continue;
+      const lat = rx * rightX + rz * rightZ;
+      const absLat = Math.abs(lat);
+      if (absLat >= 0.46) continue;
+
+      const otherSt = this.steer[other.slot]!;
+      const otherSpeed = otherWalking ? Math.hypot(otherSt.vx, otherSt.vz) : 0;
+      const dotHeading =
+        otherWalking && otherSpeed > 0.06 ? (otherSt.vx * wishDirX + otherSt.vz * wishDirZ) / otherSpeed : 0;
+      const overtaking = otherWalking && dotHeading > 0.5 && a.baseSpeed > otherSpeed + 0.06;
+
+      let passSide: -1 | 1;
+      if (dotHeading < -0.35) {
+        // Oncoming walker: keep right unless they are already far to our right
+        passSide = lat > 0.16 ? -1 : 1;
+      } else if (overtaking && absLat <= 0.14) {
+        // When overtaking directly behind a slower walker, avoid swinging into an occupied oncoming lane
+        const roomLeft = availableLateralRoom(nav, a.x, a.z, -rightX, -rightZ, 0.45);
+        const roomRight = availableLateralRoom(nav, a.x, a.z, rightX, rightZ, 0.45);
+        if (leftLaneBusy && !rightLaneBusy && roomRight >= 0.22) passSide = 1;
+        else if (rightLaneBusy && !leftLaneBusy && roomLeft >= 0.22) passSide = -1;
+        else if (roomRight > roomLeft + 0.12) passSide = 1;
+        else if (roomLeft > roomRight + 0.12) passSide = -1;
+        else passSide = -1;
+      } else if (lat > 0.06) {
+        passSide = -1;
+      } else if (lat < -0.06) {
+        passSide = 1;
+      } else {
+        const roomLeft = availableLateralRoom(nav, a.x, a.z, -rightX, -rightZ, 0.42);
+        const roomRight = availableLateralRoom(nav, a.x, a.z, rightX, rightZ, 0.42);
+        if (roomLeft > roomRight + 0.08) passSide = -1;
+        else if (roomRight > roomLeft + 0.08) passSide = 1;
+        else passSide = -1;
+      }
+
+      // Flip if preferred passing side hits a wall/water and opposite side is clear
+      const chosenRoom = availableLateralRoom(nav, a.x, a.z, passSide * rightX, passSide * rightZ, 0.42);
+      const altRoom = availableLateralRoom(nav, a.x, a.z, -passSide * rightX, -passSide * rightZ, 0.42);
+      const chosenBusy = passSide < 0 ? leftLaneBusy : rightLaneBusy;
+      const altBusy = passSide < 0 ? rightLaneBusy : leftLaneBusy;
+      if ((chosenRoom < 0.14 || (overtaking && chosenBusy && !altBusy)) && altRoom > 0.20) {
+        passSide = (passSide === 1 ? -1 : 1) as -1 | 1;
+      }
+
+      const finalRoom = availableLateralRoom(nav, a.x, a.z, passSide * rightX, passSide * rightZ, 0.42);
+      const finalBusy = passSide < 0 ? leftLaneBusy : rightLaneBusy;
+      const fwdFade = 1 - fwd / PED_SENSE_RADIUS;
+      const latFade = 1 - absLat / 0.46;
+      const passGain = overtaking ? 0.86 : dotHeading < -0.35 ? 0.72 : 0.56;
+      const passStrength = fwdFade * latFade * passGain;
+      out.steerX += passSide * rightX * passStrength;
+      out.steerZ += passSide * rightZ * passStrength;
+
+      // Gentle courtesy slowdown when pinched ahead, while keeping brisk passing speed when overtaking cleanly
+      if (fwd > 0.06 && fwd < 0.56 && absLat < 0.28) {
+        if (overtaking && finalRoom >= 0.18 && !finalBusy) {
+          out.speedCap = Math.min(out.speedCap, 0.92);
+        } else if (otherWalking && dotHeading > 0.5) {
+          const matchCap = Math.max(0.55, (otherSpeed / Math.max(0.2, a.baseSpeed)) * 0.92);
+          out.speedCap = Math.min(out.speedCap, matchCap);
+        } else {
+          out.speedCap = Math.min(out.speedCap, 0.65);
+        }
+      }
+    }
+
+    const maxRepel = isWalking ? PED_MAX_WALK_REPEL : PED_MAX_IDLE_REPEL;
+    const mag = Math.hypot(out.steerX, out.steerZ);
+    if (mag > maxRepel) {
+      const k = maxRepel / mag;
+      out.steerX *= k;
+      out.steerZ *= k;
+    }
+
+    return out;
+  }
+
   private stepAgents(nav: TownNavGrid, dt: number, hour: number): void {
     const desiredOutdoor = computeTargetCrowdSize(nav.totalHouseResidents, hour, this.festivalActiveNow);
-    let currentOutdoor = this.activeVisibleCount;
 
+    this.outdoorAgents.length = 0;
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i]!;
-      if (!a.active || a.activity === "indoors") continue;
+      if (a.active && a.activity !== "indoors") {
+        this.outdoorAgents.push(a);
+      }
+    }
+    let currentOutdoor = this.outdoorAgents.length;
+
+    for (let i = 0; i < this.outdoorAgents.length; i++) {
+      const a = this.outdoorAgents[i]!;
+      const st = this.steer[a.slot]!;
 
       a.idleTime += dt;
-      if (a.pauseCooldownSec > 0) a.pauseCooldownSec -= dt;
+      if (a.pauseCooldownSec > 0) a.pauseCooldownSec = Math.max(0, a.pauseCooldownSec - dt);
+      if (st.yieldHoldSec > 0) st.yieldHoldSec = Math.max(0, st.yieldHoldSec - dt);
+      if (st.repickCooldownSec > 0) st.repickCooldownSec = Math.max(0, st.repickCooldownSec - dt);
 
       if (a.activity === "walking") {
-        this.stepWalking(a, nav, dt, hour);
+        this.stepWalking(a, st, nav, dt, hour);
       } else if (a.activity === "pausing") {
-        this.stepPausing(a, dt);
+        this.stepPausing(a, st, nav, dt);
       } else {
         // dwelling or celebrating at destination
-        const wentIndoors = this.stepDwelling(a, nav, dt, hour, currentOutdoor > desiredOutdoor);
+        const wentIndoors = this.stepDwelling(a, st, nav, dt, hour, currentOutdoor > desiredOutdoor);
         if (wentIndoors) currentOutdoor--;
       }
     }
   }
 
-  private stepWalking(a: ResidentAgent, nav: TownNavGrid, dt: number, hour: number): void {
+  private arriveAtDestination(a: ResidentAgent, st: AgentSteerState): void {
+    a.activity =
+      this.festivalActiveNow && (a.destCategory === "festival" || a.destCategory === "social" || a.destCategory === "market")
+        ? "celebrating"
+        : "dwelling";
+    a.timerSec =
+      a.activity === "celebrating"
+        ? 7 + nextRand(a) * 6
+        : a.destCategory === "market" || a.destCategory === "social"
+          ? 4.5 + nextRand(a) * 4.5
+          : 2.8 + nextRand(a) * 3.5;
+
+    const neighbor = this.findNearbyResident(a, 1.35);
+    if (a.activity === "celebrating") {
+      a.gesture = "cheer";
+    } else if (neighbor) {
+      a.gesture = "chat";
+    } else if (a.destCategory === "market" || a.destCategory === "civic" || a.destCategory === "social") {
+      a.gesture = "browse";
+    } else {
+      a.gesture = "none";
+    }
+
+    if (neighbor) {
+      a.targetYaw = Math.atan2(neighbor.x - a.x, neighbor.z - a.z);
+    } else {
+      a.targetYaw = Math.atan2(a.destFaceX - a.x, a.destFaceZ - a.z);
+    }
+    st.stallSec = 0;
+    st.lastWaypointDist = Infinity;
+  }
+
+  private stepWalking(a: ResidentAgent, st: AgentSteerState, nav: TownNavGrid, dt: number, hour: number): void {
     // Redirect wandering residents toward the festival when one breaks out
     if (this.festivalActiveNow && a.destCategory !== "festival" && a.timerSec <= 0) {
       a.timerSec = 3; // check once per few seconds
@@ -1514,17 +2677,43 @@ export class ResidentSimulation {
       a.timerSec = Math.max(0, a.timerSec - dt);
     }
 
-    const dx = a.waypointX - a.x;
-    const dz = a.waypointZ - a.z;
-    const dist = Math.hypot(dx, dz);
+    let dx = a.waypointX - a.x;
+    let dz = a.waypointZ - a.z;
+    let dist = Math.hypot(dx, dz);
 
-    if (dist < 0.08) {
-      if (a.pathIndex + 1 < a.path.length) {
+    const isFinalLeg = a.pathIndex + 1 >= a.path.length;
+
+    if (!isFinalLeg) {
+      const targetTile = a.path[a.pathIndex]!;
+      const prevTile = a.path[Math.max(0, a.pathIndex - 1)]!;
+      const segDx = targetTile.x - prevTile.x;
+      const segDz = targetTile.y - prevTile.y;
+      const segLen = Math.hypot(segDx, segDz);
+      const passedWaypoint =
+        dist < 0.42 &&
+        segLen > 1e-4 &&
+        ((a.x - a.waypointX) * segDx + (a.z - a.waypointZ) * segDz) / segLen >= -0.02;
+      const nextTile = a.path[a.pathIndex + 1]!;
+      const closerToNext =
+        dist < 0.56 &&
+        Math.hypot(a.x - nextTile.x, a.z - nextTile.y) < Math.hypot(a.x - targetTile.x, a.z - targetTile.y);
+
+      if (dist < 0.14 || passedWaypoint || closerToNext) {
         a.pathIndex++;
+        st.stallSec = 0;
+        st.lastWaypointDist = Infinity;
         this.refreshCurrentWaypoint(a, nav);
 
         // Occasional natural mid-route pause to greet a neighbor or glance at a crossroad
-        if (a.pauseCooldownSec <= 0 && a.pathIndex > 1 && a.pathIndex < a.path.length - 1) {
+        // (only when clear of carts and not inside a crowded bottleneck)
+        if (
+          a.pauseCooldownSec <= 0 &&
+          a.pathIndex > 1 &&
+          a.pathIndex < a.path.length - 1 &&
+          st.yieldAmount < 0.1 &&
+          !this.isNearAnyCart(a.x, a.z, 2.2) &&
+          this.countNearbyResidents(a, 0.48) === 0
+        ) {
           const neighbor = this.findNearbyResident(a, 0.95);
           if (neighbor || nextRand(a) < 0.045) {
             a.activity = "pausing";
@@ -1537,45 +2726,37 @@ export class ResidentSimulation {
             return;
           }
         }
+
+        dx = a.waypointX - a.x;
+        dz = a.waypointZ - a.z;
+        dist = Math.hypot(dx, dz);
+      }
+    } else {
+      // If another resident settled on our target idle spot while we approached, quietly pick a fresh spot
+      if (dist < 1.35 && st.repickCooldownSec <= 0 && this.isSpotCrowded(a, a.waypointX, a.waypointZ, 0.36)) {
+        const finalTile = a.path[a.path.length - 1]!;
+        const destBuilding = a.destBuildingId !== null ? nav.buildingsById.get(a.destBuildingId) ?? null : null;
+        const spot = this.pickDistinctIdleSpot(a, nav, finalTile, destBuilding);
+        a.waypointX = spot.x;
+        a.waypointZ = spot.z;
+        st.repickCooldownSec = 1.4;
+        dx = a.waypointX - a.x;
+        dz = a.waypointZ - a.z;
+        dist = Math.hypot(dx, dz);
+      }
+
+      if (dist < 0.12 || (dist < 0.56 && st.stallSec > 0.65 && st.yieldAmount < 0.25)) {
+        this.arriveAtDestination(a, st);
         return;
       }
-
-      // Arrived at destination!
-      a.activity =
-        this.festivalActiveNow && (a.destCategory === "festival" || a.destCategory === "social" || a.destCategory === "market")
-          ? "celebrating"
-          : "dwelling";
-      a.timerSec =
-        a.activity === "celebrating"
-          ? 7 + nextRand(a) * 6
-          : a.destCategory === "market" || a.destCategory === "social"
-            ? 4.5 + nextRand(a) * 4.5
-            : 2.8 + nextRand(a) * 3.5;
-
-      const neighbor = this.findNearbyResident(a, 1.35);
-      if (a.activity === "celebrating") {
-        a.gesture = "cheer";
-      } else if (neighbor) {
-        a.gesture = "chat";
-      } else if (a.destCategory === "market" || a.destCategory === "civic" || a.destCategory === "social") {
-        a.gesture = "browse";
-      } else {
-        a.gesture = "none";
-      }
-
-      if (neighbor) {
-        a.targetYaw = Math.atan2(neighbor.x - a.x, neighbor.z - a.z);
-      } else {
-        a.targetYaw = Math.atan2(a.destFaceX - a.x, a.destFaceZ - a.z);
-      }
-      return;
     }
 
-    // Smooth turning toward next waypoint
-    a.targetYaw = Math.atan2(dx, dz);
-    const turnErr = shortestAngleDiff(a.targetYaw, a.yaw);
-    const turnRate = 9.5;
-    a.yaw += turnErr * (1 - Math.exp(-dt * turnRate));
+    const wishDirX = dist > 1e-4 ? dx / dist : Math.sin(a.yaw);
+    const wishDirZ = dist > 1e-4 ? dz / dist : Math.cos(a.yaw);
+
+    // Compute deterministic cart avoidance & gentle crowd steering
+    const cartAvoid = this.computeCartAvoidance(a, st, nav, wishDirX, wishDirZ, true, dt);
+    const crowdSteer = this.computeCrowdSteering(a, nav, wishDirX, wishDirZ, true);
 
     // Surface speed modifier (brisk on dressed stone, unhurried on grass or carrying sack)
     const tx = Math.round(a.x);
@@ -1583,40 +2764,172 @@ export class ResidentSimulation {
     const tileCost = isWalkableTile(nav, tx, tz) ? nav.cost[tz * nav.width + tx]! : WALK_COST.grass;
     const surfaceMul = tileCost <= WALK_COST.stone ? 1.12 : tileCost <= WALK_COST.dirt ? 1.0 : 0.86;
     const loadMul = a.prop === "sack" ? 0.9 : isLanternHour(hour) ? 0.92 : 1.0;
-    // Slow naturally around sharp turns
-    const cornerMul = Math.max(0.45, Math.cos(Math.min(Math.PI * 0.48, Math.abs(turnErr))));
-    const targetSpeed = a.baseSpeed * surfaceMul * loadMul * cornerMul;
 
-    a.speed += (targetSpeed - a.speed) * (1 - Math.exp(-dt * 8));
-    const stepLen = Math.min(dist, a.speed * dt);
-    const nextX = a.x + (dx / dist) * stepLen;
-    const nextZ = a.z + (dz / dist) * stepLen;
+    const waypointYaw = Math.atan2(wishDirX, wishDirZ);
+    const headingErr = shortestAngleDiff(waypointYaw, a.yaw);
+    const cornerMul = Math.max(0.48, Math.cos(Math.min(Math.PI * 0.48, Math.abs(headingErr))));
+    const speedCap = Math.min(cartAvoid.speedCap, crowdSteer.speedCap);
+    const targetSpeed = a.baseSpeed * surfaceMul * loadMul * cornerMul * speedCap;
 
-    // Enforce walkable corridor invariant on every step
-    const safe = clampToWalkableCorridor(nav, nextX, nextZ);
-    if (isWalkableTile(nav, Math.round(safe.x), Math.round(safe.z))) {
-      a.x = safe.x;
-      a.z = safe.z;
+    // Combine waypoint pursuit with gentle passing separation & cart sidestep
+    // Cart safety takes priority: project out any crowd nudge pushing back into an approaching cart
+    let crowdX = crowdSteer.steerX;
+    let crowdZ = crowdSteer.steerZ;
+    const cartMag = Math.hypot(cartAvoid.steerX, cartAvoid.steerZ);
+    if (cartMag > 0.1) {
+      const cnx = cartAvoid.steerX / cartMag;
+      const cnz = cartAvoid.steerZ / cartMag;
+      const oppDot = crowdX * cnx + crowdZ * cnz;
+      if (oppDot < 0) {
+        crowdX -= cnx * oppDot;
+        crowdZ -= cnz * oppDot;
+      }
+    }
+    let desVx = wishDirX * targetSpeed + crowdX + cartAvoid.steerX;
+    let desVz = wishDirZ * targetSpeed + crowdZ + cartAvoid.steerZ;
+
+    // Cap total desired speed so crowds stay calm and cart sidesteps remain believable
+    const maxSpeed = cartAvoid.threat > 0.08 ? Math.max(a.baseSpeed * 1.55, 1.75) : a.baseSpeed * surfaceMul * 1.22;
+    const desMag = Math.hypot(desVx, desVz);
+    if (desMag > maxSpeed) {
+      const k = maxSpeed / desMag;
+      desVx *= k;
+      desVz *= k;
     }
 
-    // Advance stride phase proportional to actual ground speed
+    // Smooth velocity filtering prevents micro-jitter in dense crowds
+    const velRate = cartAvoid.threat > 0.3 ? 17.5 : 9.5;
+    const velBlend = 1 - Math.exp(-dt * velRate);
+    st.vx += (desVx - st.vx) * velBlend;
+    st.vz += (desVz - st.vz) * velBlend;
+
+    // Enforce walkable corridor & obstacle/water clearance on every step
+    const safe = moveSafely(nav, a.x, a.z, a.x + st.vx * dt, a.z + st.vz * dt);
+    const actualDx = safe.x - a.x;
+    const actualDz = safe.z - a.z;
+    const actualDist = Math.hypot(actualDx, actualDz);
+    a.x = safe.x;
+    a.z = safe.z;
+
+    const actualSpeed = dt > 1e-5 ? actualDist / dt : 0;
+    a.speed += (actualSpeed - a.speed) * (1 - Math.exp(-dt * 11));
+    if (a.speed < 0.015 && actualSpeed < 0.015) a.speed = 0;
+
+    // Advance stride phase proportional to actual ground speed (zero foot-sliding when yielding!)
     a.gaitPhase += a.speed * 7.8 * dt;
 
-    // Gentle natural head anticipation toward turns
-    const desiredHeadYaw = Math.max(-0.42, Math.min(0.42, turnErr * 0.45));
+    // Smooth facing toward actual smoothed movement direction (steady when slowed/yielding)
+    if (actualSpeed > 0.14) {
+      a.targetYaw = Math.atan2(actualDx, actualDz);
+    } else if (cartAvoid.threat <= 0.1) {
+      a.targetYaw = waypointYaw;
+    }
+    const turnErr = shortestAngleDiff(a.targetYaw, a.yaw);
+    a.yaw += turnErr * (1 - Math.exp(-dt * 8.8));
+
+    // Gentle head anticipation toward turns or passing carts
+    let desiredHeadYaw = Math.max(-0.42, Math.min(0.42, turnErr * 0.45));
+    if (st.yieldAmount > 0.2) {
+      const lookCartYaw = Math.atan2(st.yieldLookX - a.x, st.yieldLookZ - a.z);
+      const relLook = shortestAngleDiff(lookCartYaw, a.yaw);
+      desiredHeadYaw = Math.max(-0.55, Math.min(0.55, relLook * 0.72));
+    }
     a.headYaw += (desiredHeadYaw - a.headYaw) * (1 - Math.exp(-dt * 6));
     a.headPitch += (0 - a.headPitch) * (1 - Math.exp(-dt * 6));
+
+    // Anti-freeze progress guard (don't penalize temporary cart yielding)
+    const newDist = Math.hypot(a.waypointX - a.x, a.waypointZ - a.z);
+    if (st.yieldAmount > 0.2) {
+      st.stallSec = Math.max(0, st.stallSec - dt * 0.5);
+    } else if (newDist >= st.lastWaypointDist - 0.035 * dt) {
+      st.stallSec += dt;
+      if (st.stallSec > 2.0) {
+        if (a.pathIndex + 1 < a.path.length) {
+          a.pathIndex++;
+          st.stallSec = 0;
+          st.lastWaypointDist = Infinity;
+          this.refreshCurrentWaypoint(a, nav);
+        } else {
+          this.arriveAtDestination(a, st);
+        }
+        return;
+      }
+    } else {
+      st.stallSec = Math.max(0, st.stallSec - dt * 2.0);
+    }
+    st.lastWaypointDist = newDist;
   }
 
-  private stepPausing(a: ResidentAgent, dt: number): void {
-    a.speed *= Math.exp(-dt * 12);
-    if (a.speed < 0.01) a.speed = 0;
+  private stepStationaryAvoidance(a: ResidentAgent, st: AgentSteerState, nav: TownNavGrid, dt: number): void {
+    const faceX = Math.sin(a.yaw);
+    const faceZ = Math.cos(a.yaw);
+    const cartAvoid = this.computeCartAvoidance(a, st, nav, faceX, faceZ, false, dt);
+    const crowdSteer = this.computeCrowdSteering(a, nav, faceX, faceZ, false);
+
+    let crowdX = crowdSteer.steerX;
+    let crowdZ = crowdSteer.steerZ;
+    const cartMag = Math.hypot(cartAvoid.steerX, cartAvoid.steerZ);
+    if (cartMag > 0.1) {
+      const cnx = cartAvoid.steerX / cartMag;
+      const cnz = cartAvoid.steerZ / cartMag;
+      const oppDot = crowdX * cnx + crowdZ * cnz;
+      if (oppDot < 0) {
+        crowdX -= cnx * oppDot;
+        crowdZ -= cnz * oppDot;
+      }
+    }
+    let desVx = crowdX + cartAvoid.steerX;
+    let desVz = crowdZ + cartAvoid.steerZ;
+    const desMag = Math.hypot(desVx, desVz);
+
+    // Deadband tiny forces so idle residents stay rock-steady without micro-drift
+    if (desMag < 0.045) {
+      desVx = 0;
+      desVz = 0;
+    } else {
+      const cap = cartAvoid.threat > 0.08 ? 1.65 : PED_MAX_IDLE_REPEL;
+      if (desMag > cap) {
+        const k = cap / desMag;
+        desVx *= k;
+        desVz *= k;
+      }
+    }
+
+    const blend = 1 - Math.exp(-dt * (cartAvoid.threat > 0.25 ? 16 : 10));
+    st.vx += (desVx - st.vx) * blend;
+    st.vz += (desVz - st.vz) * blend;
+
+    const velMag = Math.hypot(st.vx, st.vz);
+    if (velMag > 0.02) {
+      const safe = moveSafely(nav, a.x, a.z, a.x + st.vx * dt, a.z + st.vz * dt);
+      const actualDist = Math.hypot(safe.x - a.x, safe.z - a.z);
+      a.x = safe.x;
+      a.z = safe.z;
+      const actualSpeed = dt > 1e-5 ? actualDist / dt : 0;
+      a.speed += (actualSpeed - a.speed) * (1 - Math.exp(-dt * 12));
+      if (a.speed < 0.012 && actualSpeed < 0.012) a.speed = 0;
+      a.gaitPhase += a.speed * 7.8 * dt;
+    } else {
+      st.vx = 0;
+      st.vz = 0;
+      a.speed *= Math.exp(-dt * 12);
+      if (a.speed < 0.01) a.speed = 0;
+    }
+  }
+
+  private stepPausing(a: ResidentAgent, st: AgentSteerState, nav: TownNavGrid, dt: number): void {
+    this.stepStationaryAvoidance(a, st, nav, dt);
 
     const turnErr = shortestAngleDiff(a.targetYaw, a.yaw);
     a.yaw += turnErr * (1 - Math.exp(-dt * 6));
 
-    const lookYaw = Math.sin(a.idleTime * 1.45 + a.slot) * 0.34;
-    const lookPitch = a.gesture === "chat" ? Math.sin(a.idleTime * 3.1 + a.slot) * 0.1 : 0.04;
+    let lookYaw = Math.sin(a.idleTime * 1.45 + a.slot) * 0.34;
+    let lookPitch = a.gesture === "chat" ? Math.sin(a.idleTime * 3.1 + a.slot) * 0.1 : 0.04;
+    if (st.yieldAmount > 0.2) {
+      const cartYaw = Math.atan2(st.yieldLookX - a.x, st.yieldLookZ - a.z);
+      lookYaw = Math.max(-0.55, Math.min(0.55, shortestAngleDiff(cartYaw, a.yaw) * 0.72));
+      lookPitch = 0;
+    }
     a.headYaw += (lookYaw - a.headYaw) * (1 - Math.exp(-dt * 5));
     a.headPitch += (lookPitch - a.headPitch) * (1 - Math.exp(-dt * 5));
 
@@ -1624,18 +2937,20 @@ export class ResidentSimulation {
     if (a.timerSec <= 0) {
       a.activity = "walking";
       a.gesture = "none";
+      st.stallSec = 0;
+      st.lastWaypointDist = Infinity;
     }
   }
 
   private stepDwelling(
     a: ResidentAgent,
+    st: AgentSteerState,
     nav: TownNavGrid,
     dt: number,
     hour: number,
     overCrowdTarget: boolean,
   ): boolean {
-    a.speed *= Math.exp(-dt * 11);
-    if (a.speed < 0.01) a.speed = 0;
+    this.stepStationaryAvoidance(a, st, nav, dt);
 
     const turnErr = shortestAngleDiff(a.targetYaw, a.yaw);
     a.yaw += turnErr * (1 - Math.exp(-dt * 5.5));
@@ -1643,7 +2958,10 @@ export class ResidentSimulation {
     // Expressive idle head movement (glancing around stall, nodding in chat, looking up cheering)
     let lookYaw = Math.sin(a.idleTime * 1.15 + a.slot * 1.9) * 0.38;
     let lookPitch = 0;
-    if (a.gesture === "cheer") {
+    if (st.yieldAmount > 0.2) {
+      const cartYaw = Math.atan2(st.yieldLookX - a.x, st.yieldLookZ - a.z);
+      lookYaw = Math.max(-0.55, Math.min(0.55, shortestAngleDiff(cartYaw, a.yaw) * 0.72));
+    } else if (a.gesture === "cheer") {
       lookYaw = Math.sin(a.idleTime * 2.8 + a.slot) * 0.25;
       lookPitch = -0.14 + Math.sin(a.idleTime * 4.5) * 0.06;
     } else if (a.gesture === "chat") {
@@ -1661,6 +2979,7 @@ export class ResidentSimulation {
       if (a.destCategory === "home" && overCrowdTarget) {
         a.activity = "indoors";
         a.speed = 0;
+        this.resetSteerState(a.slot);
         return true;
       }
       this.assignNextErrand(a, nav, hour, overCrowdTarget);
@@ -1670,14 +2989,20 @@ export class ResidentSimulation {
 
   private findNearbyResident(me: ResidentAgent, maxDist: number): ResidentAgent | null {
     const maxSq = maxDist * maxDist;
+    let best: ResidentAgent | null = null;
+    let bestSq = Infinity;
     for (let i = 0; i < this.agents.length; i++) {
       const other = this.agents[i]!;
       if (other === me || !other.active || other.activity === "indoors") continue;
       const dx = other.x - me.x;
       const dz = other.z - me.z;
       const dSq = dx * dx + dz * dz;
-      if (dSq > 0.04 && dSq <= maxSq) return other;
+      // Prefer conversational range (not overlapping inside personal bubble)
+      if (dSq >= 0.11 && dSq <= maxSq && dSq < bestSq) {
+        bestSq = dSq;
+        best = other;
+      }
     }
-    return null;
+    return best;
   }
 }

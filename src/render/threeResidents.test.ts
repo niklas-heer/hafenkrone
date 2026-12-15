@@ -1,14 +1,15 @@
 import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
-import { BUILDING_DEFS } from "../engine/buildings.ts";
+import { BUILDING_DEFS, TICK_MS } from "../engine/buildings.ts";
 import { buildingById, getTile, isLandTile } from "../engine/pathfinding.ts";
-import { createInitialState, pushNotice } from "../engine/simulation.ts";
-import type { Building, BuildingType, CitizenTier, GameState, RoadKind } from "../engine/types.ts";
+import { createInitialState, pushNotice, stepSimulation } from "../engine/simulation.ts";
+import type { Building, BuildingType, Cart, CitizenTier, GameState, RoadKind } from "../engine/types.ts";
 import { createResidents } from "./threeResidents.ts";
 import {
   buildTownNavGrid,
   computeResidentPose,
   findWalkableRoute,
+  isPointOnWalkableSurface,
   MAX_RESIDENTS,
   type ResidentPose,
   ResidentSimulation,
@@ -565,5 +566,784 @@ describe("threeResidents — instanced Hanseatic population", () => {
     crowd.dispose();
     disposeTerrainRig(terrain);
     disposePaintedMaterialBank(mats);
+  });
+
+  it("spreads shoppers around a busy market into distinct idle spots without clumping or jitter", () => {
+    const state = makeTestTown(32, 2026);
+
+    // Central 3x3 market ringed by cobblestones, surrounded by dense housing so dozens converge on it
+    addRoadLine(state, 13, 12, 18, 12, "stone");
+    addRoadLine(state, 13, 16, 18, 16, "stone");
+    addRoadLine(state, 13, 12, 13, 16, "stone");
+    addRoadLine(state, 17, 12, 17, 16, "stone");
+    addRoadLine(state, 7, 14, 13, 14, "stone");
+    addRoadLine(state, 17, 14, 24, 14, "stone");
+    addRoadLine(state, 15, 7, 15, 12, "stone");
+    addRoadLine(state, 15, 16, 15, 22, "stone");
+
+    const market = addTestBuilding(state, "market", 14, 13); // occupies 14..16 x 13..15
+
+    const houseCoords: Array<[number, number]> = [
+      [8, 11],
+      [10, 11],
+      [8, 15],
+      [10, 15],
+      [19, 11],
+      [21, 11],
+      [19, 15],
+      [21, 15],
+      [12, 8],
+      [16, 8],
+      [12, 18],
+      [16, 18],
+    ];
+    for (const [hx, hy] of houseCoords) {
+      addTestBuilding(state, "house", hx, hy, { tier: 2, residents: 16 });
+    }
+
+    const sim = new ResidentSimulation();
+    const dt = 1 / 20;
+    const marketTilesSeen = new Set<string>();
+    let totalStationaryMarketPairs = 0;
+    let tightStationaryMarketOverlaps = 0;
+    let maxStationaryJitter = 0;
+    let stationarySamples = 0;
+
+    const prevPos = new Map<number, { x: number; z: number; wasDwelling: boolean }>();
+    const totalWalked = new Float64Array(MAX_RESIDENTS);
+
+    // Run 45 simulated seconds of midday market traffic
+    for (let step = 0; step <= 900; step++) {
+      sim.update(state, step * dt, 10.5);
+      const nav = sim.nav!;
+
+      const marketDwellers = [];
+      for (const a of sim.agents) {
+        if (!a.active || a.activity === "indoors") continue;
+        expect(isPointOnWalkableSurface(nav, a.x, a.z)).toBe(true);
+
+        const prev = prevPos.get(a.slot);
+        if (prev) {
+          const moved = Math.hypot(a.x - prev.x, a.z - prev.z);
+          totalWalked[a.slot]! += moved;
+          if (prev.wasDwelling && a.activity === "dwelling" && a.speed < 0.02) {
+            stationarySamples++;
+            if (moved > maxStationaryJitter) maxStationaryJitter = moved;
+          }
+        }
+        prevPos.set(a.slot, { x: a.x, z: a.z, wasDwelling: a.activity === "dwelling" });
+
+        if (a.activity === "dwelling" && a.destBuildingId === market.id) {
+          marketDwellers.push(a);
+          marketTilesSeen.add(`${Math.round(a.x)},${Math.round(a.z)}`);
+        }
+      }
+
+      for (let i = 0; i < marketDwellers.length; i++) {
+        for (let j = i + 1; j < marketDwellers.length; j++) {
+          const a = marketDwellers[i]!;
+          const b = marketDwellers[j]!;
+          const d = Math.hypot(a.x - b.x, a.z - b.z);
+          totalStationaryMarketPairs++;
+          if (d < 0.28) tightStationaryMarketOverlaps++;
+        }
+      }
+    }
+
+    // Shoppers should spread around multiple perimeter tiles of the market instead of piling on one
+    expect(marketTilesSeen.size).toBeGreaterThanOrEqual(6);
+    expect(totalStationaryMarketPairs).toBeGreaterThan(100);
+    // Virtually zero overlapping stationary shoppers at the market
+    expect(tightStationaryMarketOverlaps / totalStationaryMarketPairs).toBeLessThan(0.01);
+    // Settled idle shoppers stay steady (no micro-jitter)
+    expect(stationarySamples).toBeGreaterThan(200);
+    expect(maxStationaryJitter).toBeLessThan(0.01);
+
+    // No frozen queues: active residents keep completing errands across the town
+    const activeWalkers = sim.agents.filter((a) => a.active && a.activity !== "indoors");
+    const mobileCount = activeWalkers.filter((a) => totalWalked[a.slot]! > 6.0).length;
+    expect(mobileCount / activeWalkers.length).toBeGreaterThan(0.8);
+  });
+
+  it("lets oncoming walkers and overtaking pedestrians pass naturally without deadlock or overlap", () => {
+    const state = makeTestTown(28, 303);
+    // Single east-west cobblestone street with buildings on north side and open grass curb on south
+    addRoadLine(state, 5, 12, 22, 12, "stone");
+    addTestBuilding(state, "house", 6, 10, { tier: 1, residents: 8 });
+    addTestBuilding(state, "house", 20, 10, { tier: 1, residents: 8 });
+    addTestBuilding(state, "market", 12, 9);
+
+    const sim = new ResidentSimulation();
+    sim.update(state, 0, 11);
+    const nav = sim.nav!;
+
+    // Set up two oncoming walkers on the exact same straight road segment, plus a slower walker to overtake
+    for (const a of sim.agents) {
+      a.active = false;
+      a.activity = "indoors";
+    }
+
+    const eastWalker = sim.agents[0]!;
+    const westWalker = sim.agents[1]!;
+    const slowWalker = sim.agents[2]!;
+
+    const eastPath = Array.from({ length: 13 }, (_, i) => ({ x: 7 + i, y: 12 }));
+    const westPath = [...eastPath].reverse();
+
+    Object.assign(eastWalker, {
+      active: true,
+      activity: "walking",
+      x: 8.0,
+      z: 12.0,
+      yaw: Math.PI / 2,
+      targetYaw: Math.PI / 2,
+      baseSpeed: 0.94,
+      speed: 0.94,
+      laneBias: 0.16,
+      path: eastPath,
+      pathIndex: 2,
+      waypointX: 9.0,
+      waypointZ: 12.16,
+      pathNavVersion: nav.version,
+      pauseCooldownSec: 99,
+      timerSec: 0,
+    });
+    Object.assign(westWalker, {
+      active: true,
+      activity: "walking",
+      x: 15.0,
+      z: 12.0,
+      yaw: -Math.PI / 2,
+      targetYaw: -Math.PI / 2,
+      baseSpeed: 0.9,
+      speed: 0.9,
+      laneBias: 0.16,
+      path: westPath,
+      pathIndex: 5,
+      waypointX: 14.0,
+      waypointZ: 11.84,
+      pathNavVersion: nav.version,
+      pauseCooldownSec: 99,
+      timerSec: 0,
+    });
+    Object.assign(slowWalker, {
+      active: true,
+      activity: "walking",
+      x: 10.2,
+      z: 12.16,
+      yaw: Math.PI / 2,
+      targetYaw: Math.PI / 2,
+      baseSpeed: 0.45,
+      speed: 0.45,
+      laneBias: 0.16,
+      path: eastPath,
+      pathIndex: 4,
+      waypointX: 11.0,
+      waypointZ: 12.16,
+      pathNavVersion: nav.version,
+      pauseCooldownSec: 99,
+      timerSec: 0,
+    });
+
+    let minOncomingDist = Infinity;
+    let minOvertakeDist = Infinity;
+    let eastPassedSlow = false;
+    let eastPassedWest = false;
+
+    const dt = 1 / 30;
+    for (let step = 1; step <= 450; step++) {
+      sim.update(state, step * dt, 11);
+      for (const a of [eastWalker, westWalker, slowWalker]) {
+        expect(isPointOnWalkableSurface(sim.nav!, a.x, a.z)).toBe(true);
+      }
+
+      const dOncoming = Math.hypot(eastWalker.x - westWalker.x, eastWalker.z - westWalker.z);
+      const dOvertake = Math.hypot(eastWalker.x - slowWalker.x, eastWalker.z - slowWalker.z);
+      if (dOncoming < minOncomingDist) minOncomingDist = dOncoming;
+      if (dOvertake < minOvertakeDist) minOvertakeDist = dOvertake;
+
+      if (eastWalker.x > westWalker.x + 0.8) eastPassedWest = true;
+      if (eastWalker.x > slowWalker.x + 0.8) eastPassedSlow = true;
+    }
+
+    expect(eastPassedWest).toBe(true);
+    expect(eastPassedSlow).toBe(true);
+    expect(minOncomingDist).toBeGreaterThanOrEqual(0.28);
+    expect(minOvertakeDist).toBeGreaterThanOrEqual(0.27);
+  });
+
+  it("steers both walking and stationary pedestrians clear of moving carriers and stays grounded", () => {
+    const state = makeTestTown(32, 404);
+    addRoadLine(state, 5, 14, 26, 14, "stone");
+    addTestBuilding(state, "house", 6, 11, { tier: 1, residents: 8 });
+    addTestBuilding(state, "market", 14, 10);
+
+    const cartPath = Array.from({ length: 22 }, (_, i) => ({ x: 5 + i, y: 14 }));
+    const cart: Cart = {
+      id: 77,
+      role: "supply",
+      homeBuildingId: 1,
+      targetBuildingId: 2,
+      good: "bread",
+      amount: 2,
+      state: "to_target",
+      path: cartPath,
+      pathIndex: 1,
+      stepProgress: 0,
+      x: 6.0,
+      y: 14.0,
+    };
+    state.carts = [cart];
+    state.tick = 40;
+
+    const sim = new ResidentSimulation();
+    sim.update(state, state.tick * (TICK_MS / 1000), 11);
+    const nav = sim.nav!;
+
+    for (const a of sim.agents) {
+      a.active = false;
+      a.activity = "indoors";
+    }
+
+    // 1) Oncoming walker dead-center on the cobblestone road
+    const oncoming = sim.agents[0]!;
+    Object.assign(oncoming, {
+      active: true,
+      activity: "walking",
+      x: 15.0,
+      z: 14.0,
+      yaw: -Math.PI / 2,
+      targetYaw: -Math.PI / 2,
+      baseSpeed: 0.85,
+      speed: 0.85,
+      laneBias: 0.14,
+      path: [...cartPath].reverse(),
+      pathIndex: 12,
+      waypointX: 14.0,
+      waypointZ: 14.0,
+      pathNavVersion: nav.version,
+      pauseCooldownSec: 99,
+      timerSec: 0,
+    });
+
+    // 2) Stationary resident pausing right on the road centerline ahead of the cart
+    const stationary = sim.agents[1]!;
+    Object.assign(stationary, {
+      active: true,
+      activity: "pausing",
+      gesture: "browse",
+      x: 11.5,
+      z: 14.0,
+      yaw: 0,
+      targetYaw: 0,
+      baseSpeed: 0.8,
+      speed: 0,
+      path: cartPath,
+      pathIndex: 6,
+      waypointX: 12.0,
+      waypointZ: 14.0,
+      pathNavVersion: nav.version,
+      timerSec: 12,
+      pauseCooldownSec: 99,
+    });
+
+    // Mirror ThreeIslandRenderer.syncCarriers interpolation to verify exact visual clearance
+    let visualCartX = cart.x;
+    let visualCartZ = cart.y;
+    let segFromX = cart.x;
+    let segToX = cart.x;
+    let segElapsed = TICK_MS / 1000;
+
+    const dt = 1 / 60;
+    const startTime = state.tick * (TICK_MS / 1000);
+    let oncomingCoreHits = 0;
+    let stationaryCoreHits = 0;
+    let oncomingMaxAside = 0;
+    let stationaryMaxAside = 0;
+
+    for (let frame = 1; frame <= 360; frame++) {
+      const t = startTime + frame * dt;
+      const targetTick = Math.floor(t / (TICK_MS / 1000));
+      let tickMoved = false;
+      while (state.tick < targetTick) {
+        state.tick += 1;
+        cart.stepProgress += 0.8; // CART_STEP_PAVED
+        while (cart.stepProgress >= 1 && cart.pathIndex < cart.path.length - 1) {
+          cart.stepProgress -= 1;
+          cart.pathIndex += 1;
+        }
+        const pa = cart.path[cart.pathIndex]!;
+        const pb = cart.path[cart.pathIndex + 1];
+        const prevSimX = cart.x;
+        if (pb) {
+          cart.x = pa.x + (pb.x - pa.x) * cart.stepProgress;
+          cart.y = pa.y + (pb.y - pa.y) * cart.stepProgress;
+        }
+        segFromX = prevSimX;
+        segToX = cart.x;
+        segElapsed = Math.min(dt, Math.max(0, t - state.tick * (TICK_MS / 1000)));
+        tickMoved = true;
+      }
+      if (!tickMoved) {
+        segElapsed = Math.min(TICK_MS / 1000, segElapsed + dt);
+      }
+      visualCartX = segFromX + (segToX - segFromX) * Math.min(1, segElapsed / (TICK_MS / 1000));
+      visualCartZ = cart.y;
+
+      sim.update(state, t, 11);
+
+      for (const a of [oncoming, stationary]) {
+        expect(isPointOnWalkableSurface(sim.nav!, a.x, a.z)).toBe(true);
+        const along = a.x - visualCartX;
+        const across = Math.abs(a.z - visualCartZ);
+        // Cart + pusher physical footprint: along in [-0.54, +0.38], half-width ~0.24 (+ person radius ~0.12 -> 0.34)
+        if (along >= -0.54 && along <= 0.38 && across < 0.34) {
+          if (a === oncoming) oncomingCoreHits++;
+          else stationaryCoreHits++;
+        }
+      }
+      oncomingMaxAside = Math.max(oncomingMaxAside, Math.abs(oncoming.z - 14.0));
+      stationaryMaxAside = Math.max(stationaryMaxAside, Math.abs(stationary.z - 14.0));
+    }
+
+    // Both pedestrians visibly step aside and never clip through the moving carrier or handcart
+    expect(oncomingMaxAside).toBeGreaterThan(0.35);
+    expect(stationaryMaxAside).toBeGreaterThan(0.35);
+    expect(oncomingCoreHits).toBe(0);
+    expect(stationaryCoreHits).toBe(0);
+  });
+
+  it("yields cleanly at a cart crossroads and stays off walls in a narrow building canyon", () => {
+    const state = makeTestTown(28, 505);
+    // East-west main road at y = 14 flanked by buildings on BOTH sides (1-tile canyon at x = 9..17)
+    addRoadLine(state, 5, 14, 22, 14, "stone");
+    // North-south crossing lane at x = 14
+    addRoadLine(state, 14, 9, 14, 19, "stone");
+    addTestBuilding(state, "house", 9, 12, { tier: 1, residents: 8 });
+    addTestBuilding(state, "house", 11, 12, { tier: 1, residents: 8 });
+    addTestBuilding(state, "house", 9, 15, { tier: 1, residents: 8 });
+    addTestBuilding(state, "house", 11, 15, { tier: 1, residents: 8 });
+    addTestBuilding(state, "house", 15, 12, { tier: 1, residents: 8 });
+    addTestBuilding(state, "house", 15, 15, { tier: 1, residents: 8 });
+
+    const cartPath = Array.from({ length: 17 }, (_, i) => ({ x: 6 + i, y: 14 }));
+    const cart: Cart = {
+      id: 88,
+      role: "supply",
+      homeBuildingId: 1,
+      targetBuildingId: 2,
+      good: "flour",
+      amount: 2,
+      state: "to_target",
+      path: cartPath,
+      pathIndex: 0,
+      stepProgress: 0,
+      x: 6.0,
+      y: 14.0,
+    };
+    state.carts = [cart];
+    state.tick = 40;
+
+    const sim = new ResidentSimulation();
+    const startTime = state.tick * (TICK_MS / 1000);
+    sim.update(state, startTime, 11);
+    const nav = sim.nav!;
+
+    for (const a of sim.agents) {
+      a.active = false;
+      a.activity = "indoors";
+    }
+
+    // Walker 1: inside narrow 1-tile building canyon (y=14, x=10.5) walking west toward cart
+    const canyonWalker = sim.agents[0]!;
+    Object.assign(canyonWalker, {
+      active: true,
+      activity: "walking",
+      x: 11.2,
+      z: 14.0,
+      yaw: -Math.PI / 2,
+      targetYaw: -Math.PI / 2,
+      baseSpeed: 0.84,
+      speed: 0.84,
+      laneBias: 0.16,
+      path: [...cartPath].reverse(),
+      pathIndex: 11,
+      waypointX: 10.0,
+      waypointZ: 13.84,
+      pathNavVersion: nav.version,
+      pauseCooldownSec: 99,
+      timerSec: 0,
+    });
+
+    // Walker 2: crossing north-to-south at x = 14 right as the cart rolls east across x = 14
+    const crosser = sim.agents[1]!;
+    const crossPath = Array.from({ length: 11 }, (_, i) => ({ x: 14, y: 9 + i }));
+    Object.assign(crosser, {
+      active: true,
+      activity: "walking",
+      x: 14.0,
+      z: 12.1,
+      yaw: 0,
+      targetYaw: 0,
+      baseSpeed: 0.86,
+      speed: 0.86,
+      laneBias: 0.14,
+      path: crossPath,
+      pathIndex: 4,
+      waypointX: 13.86,
+      waypointZ: 13.0,
+      pathNavVersion: nav.version,
+      pauseCooldownSec: 99,
+      timerSec: 0,
+    });
+
+    let visualCartX = cart.x;
+    let segFromX = cart.x;
+    let segToX = cart.x;
+    let segElapsed = TICK_MS / 1000;
+    const dt = 1 / 60;
+    let canyonCurbClear = 0;
+    let crosserCoreHits = 0;
+    let crosserYielded = false;
+    let prevCanyonYaw = canyonWalker.yaw;
+    let prevYawDelta = 0;
+    let yawFlipFlops = 0;
+
+    for (let frame = 1; frame <= 420; frame++) {
+      const t = startTime + frame * dt;
+      const targetTick = Math.floor(t / (TICK_MS / 1000));
+      let moved = false;
+      while (state.tick < targetTick) {
+        state.tick += 1;
+        cart.stepProgress += 0.8;
+        while (cart.stepProgress >= 1 && cart.pathIndex < cart.path.length - 1) {
+          cart.stepProgress -= 1;
+          cart.pathIndex += 1;
+        }
+        const pa = cart.path[cart.pathIndex]!;
+        const pb = cart.path[cart.pathIndex + 1];
+        const prevX = cart.x;
+        if (pb) {
+          cart.x = pa.x + (pb.x - pa.x) * cart.stepProgress;
+          cart.y = pa.y + (pb.y - pa.y) * cart.stepProgress;
+        }
+        segFromX = prevX;
+        segToX = cart.x;
+        segElapsed = Math.min(dt, Math.max(0, t - state.tick * (TICK_MS / 1000)));
+        moved = true;
+      }
+      if (!moved) segElapsed = Math.min(TICK_MS / 1000, segElapsed + dt);
+      visualCartX = segFromX + (segToX - segFromX) * Math.min(1, segElapsed / (TICK_MS / 1000));
+
+      sim.update(state, t, 11);
+
+      expect(isPointOnWalkableSurface(sim.nav!, canyonWalker.x, canyonWalker.z)).toBe(true);
+      expect(isPointOnWalkableSurface(sim.nav!, crosser.x, crosser.z)).toBe(true);
+
+      // In narrow canyon, walker hugs the curb (~0.28) as cart passes alongside
+      if (Math.abs(canyonWalker.x - visualCartX) < 0.4) {
+        canyonCurbClear = Math.max(canyonCurbClear, Math.abs(canyonWalker.z - 14.0));
+      }
+      // Crosser yields instead of walking into the cart's core
+      const cAlong = crosser.x - visualCartX;
+      const cAcross = Math.abs(crosser.z - 14.0);
+      if (cAlong >= -0.52 && cAlong <= 0.38 && cAcross < 0.34) {
+        crosserCoreHits++;
+      }
+      if (Math.abs(visualCartX - 14.0) < 1.8 && crosser.z < 14.0 && crosser.speed < 0.45) {
+        crosserYielded = true;
+      }
+
+      const yd = Math.atan2(Math.sin(canyonWalker.yaw - prevCanyonYaw), Math.cos(canyonWalker.yaw - prevCanyonYaw));
+      if (Math.abs(yd) > 0.08 && Math.abs(prevYawDelta) > 0.08 && Math.sign(yd) !== Math.sign(prevYawDelta)) {
+        yawFlipFlops++;
+      }
+      prevCanyonYaw = canyonWalker.yaw;
+      prevYawDelta = yd;
+    }
+
+    expect(canyonCurbClear).toBeGreaterThanOrEqual(0.24);
+    expect(crosserCoreHits).toBe(0);
+    expect(crosserYielded).toBe(true);
+    expect(yawFlipFlops).toBe(0);
+    // Both walkers resume and finish crossing/passing after the cart clears (no freeze)
+    expect(canyonWalker.x).toBeLessThan(9.5);
+    expect(crosser.z).toBeGreaterThan(15.0);
+  });
+
+  it("keeps dense real-street towns with engine-driven carts clear, smooth, grounded, and synced with follow coordinates", () => {
+    const mats = createPaintedMaterialBank();
+    const state = makeBustlingVillage();
+
+    // Add extra housing, workshops, and a Kontor with goods so stepSimulation spawns active multi-cart traffic
+    addRoadLine(state, 6, 17, 24, 17, "stone");
+    addTestBuilding(state, "kontor", 7, 24);
+    addRoadLine(state, 9, 20, 9, 24, "stone");
+    addTestBuilding(state, "woodcutter", 5, 19);
+    addTestBuilding(state, "grain_farm", 25, 16);
+    addTestBuilding(state, "windmill", 25, 19);
+    addTestBuilding(state, "house", 18, 8, { tier: 2, residents: 16 });
+    addTestBuilding(state, "house", 6, 13, { tier: 2, residents: 14 });
+    addTestBuilding(state, "house", 14, 18, { tier: 2, residents: 14 });
+
+    // Prime buffers so carriers immediately roll between workshops, market, kontor, and houses
+    state.goods.wood = 24;
+    state.goods.fish = 24;
+    state.goods.bread = 16;
+    state.goods.cloth = 12;
+    for (const b of state.buildings) {
+      if (b.type === "woodcutter" || b.type === "grain_farm" || b.type === "bakery" || b.type === "weaver") {
+        b.outputBuffer = 4;
+      }
+    }
+
+    const crowd = createResidents(mats);
+    const shadows = getPool(crowd.group, "residents-shadows");
+    const sampleHeight = (x: number, z: number) => 0.56 + Math.sin(x * 0.15) * 0.03 + Math.cos(z * 0.15) * 0.02;
+
+    // Track visual cart interpolation matching ThreeIslandRenderer.syncCarriers
+    const cartVis = new Map<
+      number,
+      { simX: number; simZ: number; fromX: number; fromZ: number; toX: number; toZ: number; x: number; z: number; dirX: number; dirZ: number; elapsed: number }
+    >();
+
+    const dt = 1 / 20;
+    const startTick = state.tick;
+    const startTime = startTick * (TICK_MS / 1000);
+    let sawActiveCarts = 0;
+    let totalPedPairs = 0;
+    let severePedOverlaps = 0;
+    let totalCartChecks = 0;
+    let cartCorePenetrations = 0;
+    let maxStepSpeed = 0;
+    const prevCoords = new Map<number, { x: number; z: number }>();
+    const distWalked = new Float64Array(MAX_RESIDENTS);
+
+    const t0 = performance.now();
+    // Simulate 35 seconds of live town simulation + pedestrian crowd updates
+    for (let step = 0; step <= 700; step++) {
+      const timeSec = startTime + step * dt;
+      const targetTick = Math.floor(timeSec / (TICK_MS / 1000));
+      while (state.tick < targetTick) {
+        stepSimulation(state);
+      }
+
+      // Sync visual cart tracker matching ThreeIslandRenderer
+      const activeCartIds = new Set<number>();
+      for (const c of state.carts) {
+        activeCartIds.add(c.id);
+        let v = cartVis.get(c.id);
+        if (!v) {
+          const p0 = c.path[c.pathIndex];
+          const p1 = c.path[c.pathIndex + 1];
+          const ddx = p0 && p1 ? p1.x - p0.x : 0;
+          const ddz = p0 && p1 ? p1.y - p0.y : 1;
+          const dl = Math.hypot(ddx, ddz) || 1;
+          v = {
+            simX: c.x,
+            simZ: c.y,
+            fromX: c.x,
+            fromZ: c.y,
+            toX: c.x,
+            toZ: c.y,
+            x: c.x,
+            z: c.y,
+            dirX: ddx / dl,
+            dirZ: ddz / dl,
+            elapsed: TICK_MS / 1000,
+          };
+          cartVis.set(c.id, v);
+        } else {
+          const changed = Math.abs(c.x - v.simX) > 1e-4 || Math.abs(c.y - v.simZ) > 1e-4;
+          if (changed) {
+            const dx = c.x - v.simX;
+            const dz = c.y - v.simZ;
+            const l = Math.hypot(dx, dz);
+            if (l > 0.002) {
+              v.dirX = dx / l;
+              v.dirZ = dz / l;
+            }
+            v.fromX = v.simX;
+            v.fromZ = v.simZ;
+            v.toX = c.x;
+            v.toZ = c.y;
+            v.simX = c.x;
+            v.simZ = c.y;
+            v.elapsed = Math.min(dt, Math.max(0, timeSec - state.tick * (TICK_MS / 1000)));
+          } else {
+            v.elapsed = Math.min(TICK_MS / 1000, v.elapsed + dt);
+          }
+          const u = Math.min(1, v.elapsed / (TICK_MS / 1000));
+          v.x = v.fromX + (v.toX - v.fromX) * u;
+          v.z = v.fromZ + (v.toZ - v.fromZ) * u;
+        }
+      }
+      for (const id of cartVis.keys()) {
+        if (!activeCartIds.has(id)) cartVis.delete(id);
+      }
+      if (state.carts.length > 0) sawActiveCarts = Math.max(sawActiveCarts, state.carts.length);
+
+      crowd.update(state, timeSec, sampleHeight, 11.0);
+
+      // Verify visible follow-subject coordinates match rendered instanced meshes exactly
+      const visibleAgents = crowd.agents.filter((a) => a.active && a.activity !== "indoors");
+      const shadowPositions = extractPositions(shadows);
+      expect(shadowPositions.length).toBe(visibleAgents.length);
+
+      for (let i = 0; i < visibleAgents.length; i++) {
+        const a = visibleAgents[i]!;
+        const sp = shadowPositions[i]!;
+        expect(sp.x).toBeCloseTo(a.x, 5);
+        expect(sp.z).toBeCloseTo(a.z, 5);
+        expect(sp.y).toBeCloseTo(sampleHeight(a.x, a.z), 4);
+
+        const tile = getTile(state, Math.round(a.x), Math.round(a.z));
+        expect(tile).toBeDefined();
+        expect(isLandTile(tile)).toBe(true);
+        if (tile!.buildingId !== null) {
+          expect(buildingById(state, tile!.buildingId)?.type).toBe("road");
+        }
+
+        const prev = prevCoords.get(a.slot);
+        if (prev && step > 0) {
+          const moved = Math.hypot(a.x - prev.x, a.z - prev.z);
+          distWalked[a.slot]! += moved;
+          const speed = moved / dt;
+          if (speed > maxStepSpeed) maxStepSpeed = speed;
+        }
+        prevCoords.set(a.slot, { x: a.x, z: a.z });
+      }
+
+      // Skip initial 0.5s settling window for steady-state overlap & cart metrics
+      if (step >= 10) {
+        for (let i = 0; i < visibleAgents.length; i++) {
+          const a = visibleAgents[i]!;
+          for (let j = i + 1; j < visibleAgents.length; j++) {
+            const b = visibleAgents[j]!;
+            const d = Math.hypot(a.x - b.x, a.z - b.z);
+            totalPedPairs++;
+            if (d < 0.22) severePedOverlaps++;
+          }
+          for (const cv of cartVis.values()) {
+            const relX = a.x - cv.x;
+            const relZ = a.z - cv.z;
+            if (Math.abs(relX) > 1.0 || Math.abs(relZ) > 1.0) continue;
+            const along = relX * cv.dirX + relZ * cv.dirZ;
+            const across = Math.abs(relX * -cv.dirZ + relZ * cv.dirX);
+            if (along >= -0.50 && along <= 0.36) {
+              totalCartChecks++;
+              // Strict core penetration check (narrow 1-tile canyons still clear to +/-0.28)
+              if (across < 0.22) cartCorePenetrations++;
+            }
+          }
+        }
+      }
+    }
+    const elapsedMs = performance.now() - t0;
+
+    expect(sawActiveCarts).toBeGreaterThanOrEqual(2);
+    expect(totalPedPairs).toBeGreaterThan(5000);
+    // Virtually zero severe pedestrian overlaps across 35 seconds of busy town traffic
+    expect(severePedOverlaps / totalPedPairs).toBeLessThan(0.002);
+    // Pedestrians stay clear of carrier/cart cores
+    if (totalCartChecks > 0) {
+      expect(cartCorePenetrations / totalCartChecks).toBeLessThan(0.05);
+    }
+    // Bounded, calm movement speeds (no teleporting/jitter spikes)
+    expect(maxStepSpeed).toBeLessThan(2.5);
+    // No runaway simulation cost (700 frames of dense town should run well under 2 seconds in Node)
+    expect(elapsedMs).toBeLessThan(2000);
+
+    // No frozen queues: vast majority of townspeople steadily complete walks
+    const activeNow = crowd.agents.filter((a) => a.active && a.activity !== "indoors");
+    const progressed = activeNow.filter((a) => distWalked[a.slot]! > 4.0).length;
+    expect(progressed / activeNow.length).toBeGreaterThan(0.75);
+
+    crowd.dispose();
+    disposePaintedMaterialBank(mats);
+  });
+
+  it("does not send more walkers home when a dusk frame is repeated during pause", () => {
+    const town = makeBustlingVillage();
+    const sim = new ResidentSimulation();
+    sim.update(town, 0, 17);
+    sim.update(town, 0.25, 18.5);
+    const paused = JSON.stringify(sim.agents);
+    for (let i = 0; i < 10; i++) sim.update(town, 0.25, 18.5);
+    expect(JSON.stringify(sim.agents) === paused).toBe(true);
+  });
+
+  it("preserves determinism, pause freeze, 1x/2x/3x speed stability, and clean world reset with active carts", () => {
+    const stateA = makeBustlingVillage();
+    const stateB = makeBustlingVillage();
+
+    const makeCart = (): Cart => ({
+      id: 9,
+      role: "collect",
+      homeBuildingId: 1,
+      targetBuildingId: 2,
+      good: "wood",
+      amount: 2,
+      state: "to_home",
+      path: Array.from({ length: 16 }, (_, i) => ({ x: 8 + i, y: 11 })),
+      pathIndex: 1,
+      stepProgress: 0,
+      x: 9,
+      y: 11,
+    });
+    stateA.carts = [makeCart()];
+    stateB.carts = [makeCart()];
+
+    const rngBefore = stateA.rngState;
+    const simA = new ResidentSimulation();
+    const simB = new ResidentSimulation();
+
+    // Exercise 1x, 2x, 3x speeds plus pause ticks
+    const stepDts = [0, 1 / 60, 1 / 60, 2 / 60, 3 / 60, 0, 0, 3 / 60, 2 / 60, 1 / 60];
+    let t = stateA.tick * (TICK_MS / 1000);
+    for (let rep = 0; rep < 12; rep++) {
+      for (const dt of stepDts) {
+        t += dt;
+        const nextTick = Math.floor(t / (TICK_MS / 1000));
+        while (stateA.tick < nextTick) {
+          stateA.tick++;
+          stateB.tick++;
+          for (const st of [stateA, stateB]) {
+            const c = st.carts[0]!;
+            c.x = Math.min(22, c.x + 0.8);
+          }
+        }
+        const beforePause =
+          dt === 0 ? simA.agents.map((a) => ({ x: a.x, z: a.z, yaw: a.yaw, speed: a.speed })) : null;
+        simA.update(stateA, t, 11);
+        simB.update(stateB, t, 11);
+        if (beforePause && rep > 0) {
+          // Pause freezes every single coordinate, yaw, and speed cleanly
+          expect(simA.agents.map((a) => ({ x: a.x, z: a.z, yaw: a.yaw, speed: a.speed }))).toEqual(beforePause);
+        }
+      }
+    }
+
+    // Never mutates engine RNG
+    expect(stateA.rngState).toBe(rngBefore);
+
+    // Bit-for-bit identical between independent instances
+    expect(simA.agents.map((a) => [a.active, a.activity, a.x, a.z, a.yaw, a.speed])).toEqual(
+      simB.agents.map((a) => [a.active, a.activity, a.x, a.z, a.yaw, a.speed]),
+    );
+
+    // World reset (e.g. loading a fresh island) matches a brand-new simulation bit-for-bit
+    const freshState = makeBustlingVillage();
+    freshState.carts = [makeCart()];
+    const freshSim = new ResidentSimulation();
+    const resetTime = freshState.tick * (TICK_MS / 1000);
+    simA.update(freshState, resetTime, 11);
+    freshSim.update(freshState, resetTime, 11);
+    simA.update(freshState, resetTime + 0.5, 11);
+    freshSim.update(freshState, resetTime + 0.5, 11);
+
+    expect(simA.agents.map((a) => [a.active, a.activity, a.x, a.z, a.yaw, a.speed])).toEqual(
+      freshSim.agents.map((a) => [a.active, a.activity, a.x, a.z, a.yaw, a.speed]),
+    );
   });
 });
