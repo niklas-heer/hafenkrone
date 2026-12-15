@@ -9,6 +9,8 @@ import { createShipping } from "../engine/shipping.ts";
 import { moveHouse } from "../engine/housing.ts";
 import { gardenImpact } from "../engine/gardens.ts";
 import type { GameState, BuildingType } from "../engine/types.ts";
+import { FAMILIES, LIFE } from "../i18n/islandLife.ts";
+import { TICKS_PER_DAY } from "../engine/calendar.ts";
 import { LETTERS, PEOPLE } from "../i18n/neighbors.ts";
 import { renderNeighbors, householdLink } from "./neighbors.ts";
 import { renderMemories } from "./story.ts";
@@ -41,6 +43,22 @@ function village(count = 6) {
 const reload = (s: GameState) => activeTown(decodeArchive(encodeArchive(startArchive(s)))!);
 
 describe("letters from the neighborhood", () => {
+  it("keeps all six family albums and their doorstep visits with the right letters on reload", () => {
+    const {s,homes} = village();
+    s.story!.neighbors=homes.map(b=>({home:b.id,opened:0,path:0}));
+    expect(renderNeighbors(s)).toContain(LIFE.first);
+    expect(renderNeighbors(s)).not.toContain(FAMILIES[0][0]);
+    s.tick=37*TICKS_PER_DAY;
+    const restored=reload(s);
+    for (const [i,home] of homes.entries()) {
+      const html=renderNeighbors(restored,i);
+      for(const line of FAMILIES[i]!) expect(html).toContain(line);
+      expect(html).toContain(LIFE.keepsakes[i]);
+      expect(html).toContain(`data-id="life" data-home="${home.id}"`);
+      expect(html).not.toContain(LIFE.later);
+    }
+  });
+
   it("welcomes old towns without affecting the economy, random stream or clock", () => {
     const { s, homes } = village(2);
     delete s.story;

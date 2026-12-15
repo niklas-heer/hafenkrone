@@ -2,6 +2,8 @@
 import { DAYS_PER_SEASON, DAYS_PER_YEAR, SEASONS_PER_YEAR, islandTime, yearProgress, type DayPhase } from "../engine/calendar.ts";
 import type { GameState } from "../engine/types.ts";
 import { CAL, dayName, formatIslandClock, formatIslandDate, seasonName } from "../i18n/calendar.ts";
+import { gathering, islandDay, nextMarket, nextTradition, showerStart, traditionOn } from "../engine/islandLife.ts";
+import { LIFE } from "../i18n/islandLife.ts";
 import { escapeHtml } from "./format.ts";
 
 // --- Small illustrations (24×24 strokes, no ids so many can share a page) ---------------
@@ -115,6 +117,26 @@ function seasonColumn(s: number, today: number): string {
     </section>`;
 }
 
+function calendarOuting(state: GameState, hour: number) {
+  const day = islandDay(state.tick);
+  const fair = nextMarket(day, hour);
+  const date = nextTradition(day, hour);
+  const tradition = traditionOn(date)!;
+  const rain = showerStart(state.seed, day);
+  const live = gathering(day, hour);
+  const entry = (event: "market" | typeof tradition, when: number, start: number, end: number) =>
+    `<p><strong>${LIFE.events[event]}</strong> · ${live === event ? LIFE.now : LIFE.date(when, day)} · ${LIFE.hours(start, end)}</p>`;
+  const market = entry("market", fair, 9, 14);
+  const season = entry(tradition, date, tradition === "lanterns" ? 17 : 16, 21);
+  const forecast = rain === undefined ? LIFE.dry : hour < rain + 1 ? LIFE.shower(rain)
+    : hour < rain + 2 ? LIFE.bow : LIFE.after;
+  return `<section class="cal-life"><div>
+    ${date < fair ? season + market : market + season}
+    <small>${forecast}</small>
+    ${state.speed ? "" : `<small>${LIFE.paused}</small>`}
+  </div><button class="btn btn-teal" data-action="visit" data-id="life">${live ? LIFE.watch : LIFE.outing}</button></section>`;
+}
+
 export function renderCalendar(state: GameState, daylightOnly: boolean): string {
   const time = islandTime(state.tick);
   const season = seasonName(time.season);
@@ -143,6 +165,7 @@ export function renderCalendar(state: GameState, daylightOnly: boolean): string 
           </div>
         </div>
       </div>
+      ${calendarOuting(state, time.hour)}
       <h3 class="cal-heading">${CAL.daysHeading}</h3>
       <div class="cal-seasons">${seasons}</div>
       <aside class="cal-notes">
@@ -159,7 +182,8 @@ export function renderTimeBadge(tick: number, daylightOnly: boolean): string {
   const time = islandTime(tick);
   const clock = formatIslandClock(time.hour);
   const full = `${formatIslandDate(time)} · ${CAL.phases[time.phase]}${daylightOnly ? ` · ${CAL.badgeDaylight}` : ""}`;
-  const label = escapeHtml(CAL.badgeLabel(full));
+  const occasion = gathering(islandDay(tick), time.hour);
+  const label = escapeHtml(CAL.badgeLabel(full) + (occasion ? " · " + LIFE.events[occasion] : ""));
   return `<button type="button" class="time-badge cal-phase-${time.phase}${daylightOnly ? " is-daylight" : ""}" data-action="open-modal" data-modal="calendar" aria-label="${label}" title="${label}">
     ${glyph(PHASE_ICONS[time.phase], "time-badge-icon")}
     <span class="time-badge-text">

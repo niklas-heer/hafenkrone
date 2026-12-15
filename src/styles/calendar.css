@@ -507,3 +507,23 @@
   font-size: 0.68rem;
   font-variant-numeric: tabular-nums;
 }
+
+.cal-life {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  line-height: 1.55;
+  background: #e7e5cd;
+  border: 1px solid #c6b488;
+  border-radius: 12px;
+}
+.cal-life small { display: block; }
+.cal-life .btn { min-height: 44px; flex-grow: 1; }
+.cal-life > div { flex-grow: 4; }
+@media (max-width: 760px) {
+  .cal-life { order: -1; }
+  .cal-wheel-frame { width: min(185px, 42vw); }
+}

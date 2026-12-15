@@ -389,6 +389,11 @@ export class SoundEngine {
     this.sfx("tap");
   }
 
+  public playBuskers(): void {
+    this.unlockFromGesture();
+    this.sfx("buskers", { rate: 1 });
+  }
+
   public playRotate(): void {
     this.unlockFromGesture();
     this.sfx("rotate");

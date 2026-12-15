@@ -1,3 +1,4 @@
+import type { Gathering } from "../engine/islandLife.ts";
 import type { First } from "../engine/story.ts";
 import type { BuildingType } from "../engine/types.ts";
 
@@ -14,6 +15,14 @@ const news: Record<First, Exchange> = {
   sailing: ["Wie lange hast du gewinkt?", "Bis das Segel kleiner war als mein Daumen."],
   festival: ["Wer hat auf dem Tisch getanzt?", "Schau mal, wessen Schuhe da oben stehen."],
 };
+const occasions: Record<Gathering, Exchange> = {
+  market: ["Was hast du für die Äpfel bezahlt?", "Ein Lied. Für die Birnen soll ich lieber zahlen."],
+  blossom: ["Du hast eine Blüte im Haar.", "Die bleibt da. Meine Tochter hat sie mir geschenkt."],
+  music: ["Kennst du den Tanz?", "Den ersten Schritt. Danach folge ich dir."],
+  harvest: ["Wo ist der dicke Kürbis geblieben?", "Wir haben die ganze Gasse zum Essen eingeladen."],
+  lanterns: ["Welche Laterne ist deine?", "Die schiefe da. Mein Enkel trägt sie heute."],
+};
+
 const seasons: Exchange[][] = [
   [["Hörst du die erste Amsel?", "Schon seit fünf. Sie sitzt über meinem Bett."],
    ["Was hast du da in der Tasche?", "Erbsen für die Aussaat. Noch sechs."]],
@@ -90,9 +99,11 @@ export function streetTalk(
   reunited: boolean,
   season?: number,
   latest?: First,
+  occasion?: Gathering,
 ): Exchange {
   if (speaker !== undefined && reunited) return friends[speaker]!;
   if (latest && variant % 5 === 1) return news[latest];
+  if (occasion && variant % 3 === 1) return occasions[occasion];
   if (season !== undefined && variant % 5 === 2) return seasons[season]![variant % 2]!;
   if (speaker !== undefined && variant % 3 === 0) return voices[speaker]!;
   const local = place && places[place];

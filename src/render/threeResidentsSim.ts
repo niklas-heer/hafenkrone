@@ -1,5 +1,6 @@
 import { TICKS_PER_HOUR, islandTime } from "../engine/calendar.ts";
 import { FIRSTS, type First } from "../engine/story.ts";
+import { gathering, islandDay, square, type Gathering } from "../engine/islandLife.ts";
 import { OUTFITS } from "./neighborLooks.ts";
 import { BUILDING_DEFS, TICK_MS } from "../engine/buildings.ts";
 import { neighbors, PROJECTS, type Neighbor } from "../engine/neighbors.ts";
@@ -66,6 +67,7 @@ export function streetNews(state: GameState): First | undefined {
 
 export interface Encounter {
   news?: First;
+  occasion?: Gathering;
   season: number;
   lantern: boolean;
   first: number;
@@ -465,6 +467,16 @@ function moveSafely(
       }
     }
     const clamped = clampToWalkableCorridor(nav, x, z);
+    // When rounding a blocked diagonal, first reach the inside corner.
+    // Switching the clamped axis in one step would cut across the corner.
+    if (tx === curTx && tz === curTz) {
+      if (Math.abs(curX-tx) > EDGE_MARGIN + 1e-6 && clamped.x !== x && Math.abs(clamped.z-tz) > EDGE_MARGIN) {
+        clamped.z = tz + Math.sign(clamped.z-tz) * EDGE_MARGIN;
+      }
+      if (Math.abs(curZ-tz) > EDGE_MARGIN + 1e-6 && clamped.z !== z && Math.abs(clamped.x-tx) > EDGE_MARGIN) {
+        clamped.x = tx + Math.sign(clamped.x-tx) * EDGE_MARGIN;
+      }
+    }
     if (!isPointOnWalkableSurface(nav, clamped.x, clamped.z)) return null;
     return clamped;
   };
@@ -1058,6 +1070,8 @@ export class ResidentSimulation {
   private lastMapW = 0;
   private lastMapH = 0;
   private lastTick = -1;
+  private outing?: number;
+  private occasion?: Gathering;
   private news?: First;
   private lastTimeSec = Number.NaN;
   private lastHour = 10;
@@ -1186,6 +1200,11 @@ export class ResidentSimulation {
 
     const hash = computeNavHash(state);
     const navChanged = !this.nav || this.nav.hash !== hash || worldReset;
+    if (navChanged || prevTick !== state.tick) {
+      const occasion = gathering(islandDay(state.tick), normHour);
+      this.occasion = occasion;
+      this.outing = occasion ? square(state, occasion)?.id : undefined;
+    }
     if (navChanged) {
       this.navVersion = worldReset ? 1 : this.navVersion + 1;
       this.nav = buildTownNavGrid(state, this.navVersion, hash);
@@ -1679,7 +1698,9 @@ export class ResidentSimulation {
           const d = (b.centerX - house.centerX) ** 2 + (b.centerZ - house.centerZ) ** 2;
           if (d < best) { best = d; meeting = b; }
         }
-        if (meeting && meeting.id !== agent.destBuildingId && agent.errandLegs < 2)
+        // A fallback stroll can outlast an errand. Once outside, a
+        // neighbor is free to meet even if the last trip had two legs.
+        if (meeting && meeting.id !== agent.destBuildingId && (agent.destBuildingId === null || agent.errandLegs < 2))
           return { target: meeting, category: "social", rendezvous: true };
       }
     }
@@ -1696,6 +1717,11 @@ export class ResidentSimulation {
        this.households[agent.neighbor]?.opened!==undefined && hour>=7 && hour<20 && nextRand(agent)<.32){
       const target=nav.buildingsById.get(friend.home);
       if(target)return {target,category:"social"};
+    }
+
+    if (this.outing && !awayFromHome && !this.festivalActiveNow && nextRand(agent) < 0.36) {
+      const hub = nav.buildingsById.get(this.outing);
+      if (hub?.access.length) return { target: hub, category: hub.type === "market" ? "market" : "social" };
     }
 
     // A personal project gives some daytime errands a specific destination.
@@ -3011,7 +3037,9 @@ export class ResidentSimulation {
 
     // Smooth facing toward actual smoothed movement direction (steady when slowed/yielding)
     if (actualSpeed > 0.14) {
-      a.targetYaw = Math.atan2(actualDx, actualDz);
+      // Blend in the intended heading so that following two curb edges
+      // doesn't turn the whole body twice within a single stride.
+      a.targetYaw = Math.atan2(actualDx + st.vx*dt*0.45, actualDz + st.vz*dt*0.45);
     } else if (cartAvoid.threat <= 0.1) {
       a.targetYaw = waypointYaw;
     }
@@ -3228,6 +3256,7 @@ export class ResidentSimulation {
       first: me.slot, second: best.slot, elapsed: 0,
       // Freeze the topic at hello, even when dusk or a milestone falls between lines.
       news: this.news,
+      occasion: this.occasion,
       season: islandTime(this.lastTick).season,
       lantern: me.prop === "lantern" || best.prop === "lantern",
       place: nav.buildingsById.get(host?.destBuildingId ?? -1)?.type,

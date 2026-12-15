@@ -46,6 +46,11 @@ export class LanternPools extends THREE.InstancedMesh<THREE.PlaneGeometry, THREE
     this.visible = night > 0.03;
   }
 
+  at(x: number, y: number, z: number): void {
+    if (!this.visible || this.count >= this.instanceMatrix.count) return;
+    this.setMatrixAt(this.count++, this.transform.makeTranslation(x, y, z));
+  }
+
   illuminate({ lanterns, group }: AnimatedModel): void {
     if (!this.visible || !lanterns || this.count + lanterns.length > this.instanceMatrix.count) return;
     group.updateMatrix();

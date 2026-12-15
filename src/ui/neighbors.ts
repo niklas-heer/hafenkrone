@@ -1,3 +1,5 @@
+import { familyChapter } from "../engine/islandLife.ts";
+import { LIFE, FAMILIES } from "../i18n/islandLife.ts";
 import { keepsake } from "./keepsakes.ts";
 import { OUTFITS } from "../render/neighborLooks.ts";
 import type { Building, GameState } from "../engine/types.ts";
@@ -124,6 +126,12 @@ export function renderNeighbors(s: GameState, selected?: number, walking: number
         body += `<p class="folk-aside">${P.meeting(P.people[index ^ 1]!.name.split(" ")[0]!, place)}</p>`;
       }
     }
+    const age = familyChapter(n, s.tick);
+    const notes = FAMILIES[index]!.slice(0, age);
+    body += `<section class="family-notes"><strong>${LIFE.family}</strong>
+      ${notes.map((line, i) => `<p><small>${i ? LIFE.years(i) : LIFE.day}</small>${line}</p>`).join("")}
+      ${age && b && !b.onFire ? `<button class="btn btn-ghost" data-action="visit" data-id="life" data-home="${b.id}">${icon("eye")}${LIFE.show(LIFE.keepsakes[index]!)}</button>${s.speed ? "" : `<small>${LIFE.paused}</small>`}` : ""}
+      ${age < 4 ? `<small>${age ? LIFE.later : LIFE.first}</small>` : ""}</section>`;
   } else if (!b || b.onFire) body = `<p>${b ? P.fire : P.move}</p>`;
   else if (!key)
     body = `<strong>${P.answer}</strong><div class="folk-options">${options}</div><small>${P.note}</small>`;
@@ -134,6 +142,6 @@ export function renderNeighbors(s: GameState, selected?: number, walking: number
    <button class="btn btn-ghost" ${reply(String(1 - n.path!))}>${P.switch} · ${LETTERS[keys[1 - n.path!]!][0]}</button></div></div>`;
   }
   return `<div class="folk-layout"><section class="folk-page" tabindex="-1"><header>${portrait(index)}<div><small>${person.role} · ${person.name}</small><h3>${person.title}</h3></div></header>
- <p class="folk-opening">${person.opening}</p>${body}${location}</section>
+ <p class="folk-opening">${person.opening}</p>${location}${body}</section>
  <aside><div class="folk-roster">${nav}</div><small>${P.letters(cast.filter((n) => n.opened !== undefined).length)} · ${cast.length < PROJECTS.length ? P.more : P.intro}</small></aside></div>`;
 }

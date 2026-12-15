@@ -27,6 +27,8 @@ Der Händler kommt wieder. Wenn du das Holz gerade selbst brauchst, kannst du se
 
 Tippe auf die Uhr oder öffne den **Inselkalender** im Menü. Jede Insel beginnt am Knospentag um 9 Uhr im Jahr 1. Bei einfachem Tempo dauert ein voller Tag sechs Minuten. Nach zwölf Tagen beginnt ein neues Jahr. In der Chronik steht bei jeder Meldung, wann sie auf deiner Insel eintraf.
 
+Im Kalender siehst du auch, wann die Marktleute ihre Stände aufbauen und wann der nächste Schauer kommt. Tippe auf **Zuschauen**, um direkt zum Wochenmarkt, Blütenfest, zur Sommermusik, zum Erntedank oder zum Laternenzug zu springen. Mit **Inselspaziergang** und **Weiter** kannst du auch an ruhigen Tagen die Höfe und den Kai erkunden. Nach einem Schauer ist kurz ein Regenbogen zu sehen.
+
 Im **Menü** kannst du unter **Beleuchtung** zwischen **Immer Tageslicht** und **Tag und Nacht** wechseln. Neue Spieler starten bei gleichbleibendem Licht. Das Gerät merkt sich deine Wahl. Die Uhr am Kontor läuft in beiden Fällen weiter. Im Herbst färben sich Eichen und Buchen, im Winter liegt Reif auf Wiesen und Zweigen. Das siehst du auch bei **Immer Tageslicht**. Mit jeder Jahreszeit wechseln die Markttage in Übersee.
 
 Mit der **Leertaste** hältst du die Insel an und spielst danach im selben Tempo weiter. Auch Wellen, Windmühlen und Karren stehen still. Du kannst in Ruhe die Kamera bewegen und weiterbauen. Mit den Tasten **1**, **2** und **3** wählst du das Tempo für die ganze Insel. **0** pausiert das Spiel. Ein kurzer Klang begleitet jeden Tempowechsel. Musik und Meeresrauschen behalten ihr eigenes Tempo.
@@ -88,6 +90,8 @@ Tippe neben dem Seeatlas auf **Wissen**. Die erste Erkenntnis bekommst du mit de
 Tippe auf die **Einwohnerzahl** oder besuche ein bewohntes Haus. In den ersten sechs Häusern lernst du Jette, Pelle, Alva, Sönke, Runa und Bent kennen. Wenn jemand draußen unterwegs ist, kannst du über **Mitgehen** einen Spaziergang starten. Das Porträt unten führt dich zurück zur Geschichte.
 
 Gegen Abend gehen manche Nachbarn zur Dorflinde, zum Rosengarten oder zum Brunnen. Treffen sich zwei, bleiben sie manchmal für einen Plausch stehen. Über **Inselkarte** und **Bewohner begleiten** kannst du ihnen zuhören. Tippe unter dem Gespräch auf **Mit … weitergehen**, um dem anderen Nachbarn zu folgen. Wenn du beide Briefe eines Freundespaars gelesen hast, findest du im Album ihren Treffpunkt. Schau zwischen 16 und 18 Uhr vorbei. Am Kai winken die Leute dem Händler zu.
+
+Einen Inseltag nach dem Öffnen eines Briefs findest du darunter den ersten Eintrag im **Familienalbum**. Tippe etwa auf **Idas Posttasche ansehen**, um sie vor Jettes Haus zu entdecken. Drei Jahre lang kommt zu jedem Jahrestag ein weiterer Eintrag dazu. Die Geschichte bleibt der Familie auch nach einem Umzug erhalten.
 
 Jette hat einen Brief ohne Hausnummer. Rätst du ihr zu Rosen oder zu einer Bank unter der Dorflinde? **Am Haus planen** schlägt einen Platz vor, der bis zu ihrem Haus reicht. Erst wenn du den Bau bestätigst, gibst du dafür etwas aus. Ein kleiner Umschlag an der Einwohnerzahl zeigt dir, wann Post da ist.
 

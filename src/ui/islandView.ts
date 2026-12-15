@@ -5,12 +5,13 @@ import { BUILDING_DEFS } from "../engine/buildings.ts";
 import { DE } from "../i18n/de.ts";
 import { portrait } from "./neighbors.ts";
 import { PEOPLE } from "../i18n/neighbors.ts";
+import { LIFE } from "../i18n/islandLife.ts";
 import { VIEW } from "../i18n/islandView.ts";
 import { icon } from "./icons.ts";
 import { buildingCenterOf, productionStatus, statusTone } from "./advice.ts";
 import { productionStatusText } from "./format.ts";
 
-export type Visit = "walk" | "cart" | "orbit" | "bay";
+export type Visit = "walk" | "cart" | "orbit" | "bay" | "life";
 export interface VisitView {
   title: string;
   person?: number;
@@ -66,7 +67,7 @@ export function renderIslandView(state: GameState, point: ViewPoint, streets = f
     label: string,
     available: boolean,
     hint: string,
-    art: "people" | "eye" | "handcart" | "fish",
+    art: "people" | "eye" | "handcart" | "fish" | "clock",
   ) =>
     `<button class="btn ${id === "orbit" ? "btn-teal" : ""}" data-action="visit" data-id="${id}" ${available ? "" : "disabled"}>${icon(art)}${label}</button>${available ? "" : `<small>${hint}</small>`}`;
   return `<div class="island-grid"><div class="island-paper">
@@ -83,6 +84,7 @@ export function renderIslandView(state: GameState, point: ViewPoint, streets = f
      ? streetGuide(state)
      : `<section class="island-tours"><h3>${VIEW.watch}</h3>${state.speed === 0 ? `<small class="visit-resume">${VIEW.restart}</small>` : ""}
  ${tour("orbit", VIEW.tour, true, "", "eye")}
+ ${tour("life", LIFE.outing, true, "", "clock")}
  ${tour("bay", VIEW.whales, true, "", "fish")}
  ${tour("walk", VIEW.wander, point.pedestrians, VIEW.wait, "people")}${point.conversation ? `<small>${VIEW.listen}</small>` : ""}
  ${tour("cart", VIEW.ride, state.carts.length > 0, VIEW.noCart, "handcart")}

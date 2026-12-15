@@ -43,6 +43,7 @@ import { SaveLibrary, SaveError } from "./account/saves.ts";
 import { encodeFrontierSeed, FRONTIER_NUMBER_MAX } from "./engine/frontiers.ts";
 import { tutorialStep, type LibraryView } from "./ui/start.ts";
 import { START, gameIsland } from "./i18n/start.ts";
+import { gathering, islandDay } from "./engine/islandLife.ts";
 import { advanceIslandClock, islandTime } from "./engine/calendar.ts";
 import { buildingFacing, moveHouse, rotateBuilding, turnFacing } from "./engine/housing.ts";
 import { research } from "./engine/discoveries.ts";
@@ -277,6 +278,7 @@ function selectTool(tool: Tool | null): void {
 }
 
 function openModal(modal: ModalKind): void {
+  if (modal === "neighbors" && toast?.text === PEOPLE.welcome) toast = null;
   activeModal = modal;
   keysHeld.clear();
   refreshHud(true);
@@ -752,16 +754,20 @@ function suggestSite(gardenHome?:number) {
   }
 }
 
-function startVisit(mode: ConstructorParameters<typeof TownVisit>[0], slot?:number) {
+function startVisit(mode: ConstructorParameters<typeof TownVisit>[0], slot?:number, home?:number) {
   selectTool(null);
   if (state.speed === 0) setSpeed(1);
-  else sound.playTap();
+  else if (mode === "life" && home === undefined) {
+    const event = gathering(islandDay(state.tick), islandTime(state.tick).hour);
+    if (event && event !== "lanterns") sound.playBuskers();
+    else sound.playTap();
+  } else sound.playTap();
   // A walk from the map opens on a conversation when one has just
   // started. A walk from a letter always follows the requested person.
   if (mode === "walk" && slot === undefined) {
     slot = streetMeeting(renderer.pedestrians)?.slot;
   }
-  visit = new TownVisit(mode, state, goalCam, matchMedia("(prefers-reduced-motion: reduce)").matches,slot);
+  visit = new TownVisit(mode, state, goalCam, matchMedia("(prefers-reduced-motion: reduce)").matches,slot,home);
   visit.update(state, renderer, goalCam, (state.tick * TICK_MS + simAccumulator) / 1000);
   openModal(null);
 }
@@ -818,8 +824,9 @@ const hud = new HudController(hudRoot, {
     openModal(null);
     if(b)revealFacing(b,BUILDING_DEFS[b.type].footprint);
   },
-  onVisit(mode) {
-    if (activeModal === "chart") startVisit(mode);
+  onVisit(mode, home) {
+    if (activeModal === "neighbors" && mode === "life" && home && findBuilding(home)?.type === "house") return startVisit(mode, undefined, home);
+    if (activeModal === "chart" || (activeModal === "calendar" && mode === "life")) startVisit(mode);
   },
   onVisitControl(command) {
     if(!visit)return;

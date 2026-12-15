@@ -1,5 +1,10 @@
 import type { GameState } from "../engine/types.ts";
 import { buildingCenter, buildingById, getTile } from "../engine/pathfinding.ts";
+import { buildingFacing } from "../engine/housing.ts";
+import { gathering, firstHome, islandDay, square, weather } from "../engine/islandLife.ts";
+import { islandTime } from "../engine/calendar.ts";
+import { LIFE } from "../i18n/islandLife.ts";
+import { places } from "./lifePlaces.ts";
 import { PROJECTS } from "../engine/neighbors.ts";
 import { SPEAK_SECONDS, type ResidentAgent } from "./threeResidentsSim.ts";
 import { streetTalk } from "../i18n/streetTalk.ts";
@@ -31,7 +36,7 @@ function conversation(s: GameState, people: Guide["pedestrians"], walker: Reside
   const letters = s.story?.neighbors;
   const reunited =
     i !== undefined && j === (i ^ 1) && letters?.[i]?.opened !== undefined && letters[j]?.opened !== undefined;
-  const lines = streetTalk(pair.place, pair.variant, pair.lantern, i, reunited, pair.season, pair.news);
+  const lines = streetTalk(pair.place, pair.variant, pair.lantern, i, reunited, pair.season, pair.news, pair.occasion);
   const first = firstName(s.seed, a);
   const second = firstName(s.seed, b);
   const partner = walker.slot === pair.first ? b : a;
@@ -48,6 +53,45 @@ function conversation(s: GameState, people: Guide["pedestrians"], walker: Reside
 /** Freeze the map hint and the selected walk on the same pair. */
 export function streetMeeting(people: Guide["pedestrians"]) {
   return people.find((p) => p.encounter && p.encounter.elapsed < SPEAK_SECONDS && p.active && p.activity !== "indoors");
+}
+
+function neighborhoodStops(s: GameState, homeId?: number) {
+  const hour = islandTime(s.tick).hour;
+  const day = islandDay(s.tick);
+  const event = gathering(day, hour);
+  const stops: (Scene & {yaw:number; pitch:number; key:string})[] = [];
+  const port = s.buildings.find(b => b.type === "kontor");
+  const sky=weather(s.seed,day,hour);
+  if(sky.rain && port) stops.push({...buildingCenter(port),key:"rain",name:LIFE.rain,yaw:0.55,distance:11,pitch:0.18});
+  if (sky.rainbow && port)
+    stops.push({...buildingCenter(port), key:"bow",name:LIFE.bow, yaw: Math.PI, distance:11, pitch:-0.23});
+  const venue = event && square(s,event);
+  if (venue && event) {
+    const {stage, stall, lane, yaw} = places(s,venue);
+    const focus = event === "lanterns" ? lane[Math.floor(lane.length/2)] : event === "market" || event === "harvest" ? stall : undefined;
+    if(lane.length) stops.push({
+      x:focus ? event==="lanterns" ? focus.x : (focus.x+stage.x)/2 : stage.x, y:focus ? event==="lanterns" ? focus.y : (focus.y+stage.y)/2 : stage.y,
+      key:event,name:LIFE.events[event], distance: event === "lanterns" ? 11 : 5,
+      yaw:yaw + 0.1, pitch:event === "lanterns" ? 0.56 : 0.15
+    });
+  }
+  const specific=homeId && buildingById(s,homeId);
+  const house=specific && !specific.onFire ? specific : firstHome(s);
+  if (house) {
+    const yaw=buildingFacing(s,house.type,house,house.facing)*Math.PI/2;
+    const c=buildingCenter(house);
+    const index=s.story?.neighbors?.findIndex(n=>n.home===homeId)??-1;
+    const label=LIFE.keepsakes[index];
+    stops.push({x:c.x+0.78*Math.sin(yaw),y:c.y+0.78*Math.cos(yaw),
+      key:"home",name:label??LIFE.home, distance:label ? 3.3:4.4,yaw:yaw-0.15,pitch:streetPitch(s, {targetX:c.x+0.97*Math.sin(yaw),targetZ:c.y+0.97*Math.cos(yaw)},yaw)});
+  }
+  if(port){
+    const {lane}=places(s,port);
+    const children=house && hour>=8 && hour<18 && sky.rain<0.2 && lane.length>=3 && event!=="lanterns";
+    stops.push({...(children ? lane[Math.floor(lane.length/2)]! : buildingCenter(port)),
+      key:children?"quay":"port",name:children ? LIFE.quay : DE.buildings.kontor.name,distance:children ? 9:8, yaw:children ? Math.PI : 0.2,pitch:0.28});
+  }
+  return stops;
 }
 
 function viewpoints(state: GameState) {
@@ -71,7 +115,7 @@ function viewpoints(state: GameState) {
 
 // Look down the street on entry. If a roof then passes between the camera
 // and the traveller, rise above it instead of spinning around the traveller.
-function streetPitch(s: GameState, cam: Camera3D, yaw: number) {
+function streetPitch(s: GameState, cam: Pick<Camera3D,"targetX"|"targetZ">, yaw: number) {
   const dx = Math.sin(yaw),
     dz = Math.cos(yaw);
   for (let d = 0.28; d < 2.45; d += 0.22) {
@@ -88,6 +132,8 @@ export class TownVisit {
   readonly origin: Camera3D;
   private stops: Scene[];
   private id = -1;
+  private lifeStop?:string;
+  private lifeStamp = "";
   private title = "";
   private person?: number;
   private aside?: string;
@@ -108,6 +154,7 @@ export class TownVisit {
     origin: Camera3D,
     reduced = false,
     preferredSlot?: number,
+    private homeId?: number,
   ) {
     if (preferredSlot !== undefined && mode === "walk") this.id = preferredSlot - 1;
     this.origin = { ...origin };
@@ -132,6 +179,33 @@ export class TownVisit {
   update(s: GameState, guide: Guide, cam: Camera3D, time: number) {
     const wasTalking = this.chat !== undefined;
     this.chat = undefined;
+    if (this.mode === "life") {
+      // Only find paths on entry, a manual cut or a change of scene.
+      if (this.selected && this.lastStep === s.tick) return;
+      this.lastStep = s.tick;
+      const day = islandDay(s.tick), hour = islandTime(s.tick).hour;
+      const sky=weather(s.seed,day,hour);
+      const stamp=[gathering(day,hour),sky.rain>0,sky.rain>=0.2,sky.rainbow>0,hour>=8 && hour<18].join("/");
+      if(this.selected && stamp===this.lifeStamp)return;
+      this.lifeStamp=stamp;
+      const stops = neighborhoodStops(s,this.homeId);
+      if (!stops.length) return;
+      const prev = stops.findIndex(v => v.key === this.lifeStop);
+      // Let the shower lead into the rainbow. Keep manual visits at their
+      // chosen stop until the subject is gone or the player taps Weiter.
+      if (this.selected && prev>=0 && !(this.lifeStop==="rain" && sky.rainbow>0))return;
+      const initial=this.homeId && !this.lifeStop ? stops.find(v=>v.key==="home"):undefined;
+      const stop=initial ?? stops[(prev+1) % stops.length]!;
+      this.lifeStop=stop.key;
+      this.selected = true;
+      this.title = stop.name;
+      cam.yaw += Math.atan2(Math.sin(stop.yaw-cam.yaw), Math.cos(stop.yaw-cam.yaw));
+      cam.targetX = stop.x;
+      cam.targetZ = stop.y;
+      cam.distance = stop.distance;
+      cam.pitchOffset = stop.pitch;
+      return;
+    }
     if (this.mode === "bay") {
       if (!this.selected) {
         this.id = (this.id + 1) % 3;

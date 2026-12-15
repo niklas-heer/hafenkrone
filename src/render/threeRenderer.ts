@@ -36,6 +36,7 @@ import type { RoadPlan } from "../engine/roads.ts";
 import { deliveryTrail, gardenPins, siteMarkers, previewRoad, FacingMarker } from "./threePlanning.ts";
 import { buildIndustry3D } from "./threeIndustries.ts";
 import * as THREE from "three";
+import { IslandLife } from "./threeIslandLife.ts";
 import { Flock } from "./threeFlock.ts";
 import { BUILDING_DEFS, TICK_MS } from "../engine/buildings.ts";
 import { getHarborStage, HARBOR_STAGE_COUNT } from "../engine/harbor.ts";
@@ -375,6 +376,7 @@ export class ThreeIslandRenderer {
   private buildingEntries = new Map<number, BuildingEntry>();
   private blocks = new TownBlocks();
   private mergedTown = new MergedTownLayer();
+  private life = new IslandLife();
   private flock = new Flock();
   private smokePool = new SmokePool();
   private villagerBatch: VillagerBatch;
@@ -550,7 +552,7 @@ export class ThreeIslandRenderer {
       this.mergedTown.group,
       this.villagerBatch.group,
       this.smokePool.group,
-      this.flock,
+      this.flock, this.life,
       this.lanterns,
     );
     this.raycaster.layers.enable(1);
@@ -923,7 +925,12 @@ export class ThreeIslandRenderer {
       cullTerrainToFrustum(this.terrainRig, this.camFrustum);
     }
 
-    this.syncBuildings(state, timeSec, islandHour);
+    this.lanterns.begin(this.daylight.nightFactor);
+    const rain = this.life.begin(state, timeSec, cam, this.camera, this.walkingHeight, layoutChanged, this.lanterns);
+    this.sun.intensity = this.daylight.keyIntensity * (1 - 0.42 * rain);
+    this.renderer.toneMappingExposure = this.daylight.exposure * (1 - 0.09 * rain);
+    this.syncBuildings(state, timeSec, islandHour, cam);
+    this.life.finish();
     this.festival.update(state, timeSec, worldReset);
     let mask = 0;
     for (let i = 0; i < AMBITIONS.length; i++) {
@@ -1027,6 +1034,8 @@ export class ThreeIslandRenderer {
     this.mergedTown.clear();
     this.villagerBatch.dispose();
     this.smokePool.dispose();
+    this.life.dispose();
+    this.scene.remove(this.life);
     this.flock.dispose();
     this.scene.remove(this.flock);
     this.scene.remove(this.mergedTown.group, this.villagerBatch.group, this.smokePool.group);
@@ -1381,9 +1390,8 @@ export class ThreeIslandRenderer {
     return specs;
   }
 
-  private syncBuildings(state: GameState, timeSec: number, islandHour: number): void {
+  private syncBuildings(state: GameState, timeSec: number, islandHour: number, cam: Camera3D): void {
     this.flock.begin();
-    this.lanterns.begin(this.daylight.nightFactor);
     this.smokePool.begin();
     const frame = this.frameId;
     const buildings = state.buildings;
@@ -1543,6 +1551,7 @@ export class ThreeIslandRenderer {
           if (!piece.userData.architecture) piece.updateMatrixWorld(true);
         }
         if (b.type === "sheep_farm" && !entry.isSite) this.flock.submit(root);
+        if (inView && b.type === "house") this.life.yard(b, entry.groundY, root.rotation.y, cam);
         if (inView && working) {
           this.lanterns.illuminate(entry.model);
           for (const emitter of entry.smokeEmitters) this.smokePool.emit(emitter, timeSec);

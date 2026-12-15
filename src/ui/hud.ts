@@ -90,7 +90,7 @@ export interface HudCallbacks {
   onShipping: (id: string) => void;
   onCouncil: (thread: Thread, option: Choice | null) => void;
   onJump: (pos: GridPos, id?: number) => void;
-  onVisit: (mode: Visit) => void;
+  onVisit: (mode: Visit, home?: number) => void;
   onVisitControl: (command: string) => void;
   onNewIsland: (seed:number) => void;
   onResearch: (id:string) => void;
@@ -592,7 +592,7 @@ export class HudController {
           this.cb.onCouncil(this.council.thread,this.council.choice);
         return;
       case "visit":
-        if(d.id === "orbit" || d.id === "cart" || d.id === "walk" || d.id === "bay")this.cb.onVisit(d.id);
+        if(d.id === "orbit" || d.id === "cart" || d.id === "walk" || d.id === "bay" || d.id === "life")this.cb.onVisit(d.id, d.home ? Number(d.home) : undefined);
         return;
       case "visit-control":
         this.cb.onVisitControl(d.id??"");

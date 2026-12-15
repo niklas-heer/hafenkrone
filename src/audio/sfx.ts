@@ -56,6 +56,7 @@ export type SelectSfx =
 
 export type SfxName =
   | "tap"
+  | "buskers"
   | "rotate"
   | "build"
   | "road"
@@ -658,6 +659,17 @@ const RECIPES: Record<SfxName, Recipe> = {
       // Soft wooden counter seat and final tiny coin settle.
       woodKnock(out, sr, rng, t3 + 0.035, 0.92, 0.24, 0.6);
       metal(out, sr, t3 + 0.072, base * 1.04, 0.18, COIN, 0.42, 1.4);
+    },
+  },
+  buskers: {
+    seconds: 2.95,
+    level: 0.37,
+    build(out, sr, rng) {
+      strum(out, sr, 0, [50, 57, 66], 0.31, 0.085, 1.65);
+      strum(out, sr, 1.29, [55, 62, 71], 0.22, 0.09, 1.2);
+      for (const [i, pitch] of [69, 74, 73, 71, 69, 67, 66].entries()) {
+        mix(out, sr, note("flute", pitch, sr), 0.16 + i * 0.31, rng.range(0.13, 0.2), i === 6 ? 0.78 : 0.33, 0.13);
+      }
     },
   },
   upgrade: {
