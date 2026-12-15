@@ -13,7 +13,7 @@ const colours = {
 } as const;
 
 type Surface = keyof typeof colours;
-const STEPS_PER_SEASON = 256;
+const STEPS_PER_SEASON = 96;
 const originals = new WeakMap<THREE.BufferAttribute, { rgb: Float32Array; step: number }>();
 
 function paint(mesh: THREE.Mesh, surface: Surface, step: number) {
@@ -51,7 +51,7 @@ function paint(mesh: THREE.Mesh, surface: Surface, step: number) {
   attr.needsUpdate = true;
 }
 
-/** One buffer update per four simulated seconds. Always tint from the painted original. */
+/** At most one buffer update per 11 simulated seconds. Always tint from the painted original. */
 export function colourSeasons(tick: number, ground: TerrainRig, trees: InstancedForestLayer) {
   const step = Math.floor((tick + START_HOUR * TICKS_PER_HOUR) * STEPS_PER_SEASON / (DAYS_PER_SEASON * TICKS_PER_DAY))
     % (SEASONS_PER_YEAR * STEPS_PER_SEASON);

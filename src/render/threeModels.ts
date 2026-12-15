@@ -5,6 +5,7 @@ import type { BuildingType, CitizenTier, Facing, GoodType } from "../engine/type
 import { buildGarden3D } from "./threeGardens.ts";
 import { buildDiscovery3D } from "./threeDiscoveries.ts";
 import { StaticMeshBuilder } from "./threeIndustryGeo.ts";
+import { createShowGable, houseLook, mirrorPlan, tint } from "./threeHouseLooks.ts";
 import {
   createArchedPortal,
   createBellSpire,
@@ -83,6 +84,12 @@ function createSmokeEmitter(
     group.add(m);
     puffs.push(m);
   }
+  group.userData.releaseSmoke = () => {
+    geo.dispose();
+    for (const p of puffs) (p.material as THREE.Material).dispose();
+    group.clear();
+    puffs.length = 0;
+  };
   return {
     group,
     animate(timeSec: number) {
@@ -868,34 +875,46 @@ export function buildKontorBeaconCauseway(mats: PaintedMaterialBank): THREE.Grou
 
 /**
  * Tiered, varied residential houses (2x2 footprint):
- * - Tier 1: Pioneer cottages (shingle bell-cast gable or hipped L-homestead + veggie garden & woodpile)
- * - Tier 2: Settler half-timbered houses (jettied Fachwerk, terracotta curved gable/hipped roofs, dormers, vines)
- * - Tier 3: Citizen patrician townhouses (tall arched portals, glazed crimson roofs, dormers or oriel copper turret, lanterns)
+ * - Tier 1: Pioneer cottages under shingle (gable, hipped with wood-shed, street gable, log cabin)
+ * - Tier 2: Settler half-timbered houses under terracotta (gable, hipped, street gable with hoist, cross-gable)
+ * - Tier 3: Citizen townhouses under crimson (twin dormers, corner oriel, stepped gable, curved gable)
+ * `houseLook` picks the silhouette, floor plan side and paint from the building ID.
  */
 function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: number): AnimatedModel {
   const g = new THREE.Group();
-  // Preserve deterministic architectural variant (gable vs hipped/oriel) independent of facing.
+  // The look depends on the ID alone, never on facing, so houses keep it when they turn or move.
   // The front door and entrance walk always face local +Z (Facing 0 = south/+z); callers rotate
   // `model.group.rotation.y = facingToYaw(facing)` to orient the house toward its street.
-  const variant = Math.floor(seedId / 4) % 2;
+  const look = houseLook(tier, seedId);
+  const { form } = look;
+  const roofMat = tier === 1 ? mats.roofShingle : tier === 2 ? mats.roofTerracotta : mats.roofCrimson;
+  const bloomMat = mats[look.bloom];
+  // Cream woodwork takes any paint, so all shutters and doors share one material.
+  const paint = mats.pennantCream;
   const doorstep = new THREE.Vector3(0, 0.095, 0.84);
   const houseBody = new THREE.Group();
   g.add(houseBody);
+  // Roof, dormers, chimney and side shed. Laundry and children keep to the garden
+  // side of the door, so cottages and settler houses mirror only these parts.
+  const crown = new THREE.Group();
+  houseBody.add(crown);
+  let crownX = 0;
 
-  let smoke: AnimatedModel | null = null;
+  let smokeAt: readonly [x: number, y: number, z: number] | null = null;
 
   if (tier === 1) {
     // --- TIER 1: Cozy Pioneer Cottage ---
-    const hx = variant === 0 ? 0.08 : -0.06;
+    const hx = form === 1 ? -0.06 : 0.08;
     const hz = -0.1;
     const doorX = hx - 0.26;
+    crownX = hx;
     doorstep.x = doorX;
 
     const plinth = makeMesh(new THREE.BoxGeometry(1.38, 0.22, 1.22), mats.stoneMasonry, true, true);
     plinth.position.set(hx, 0.11, hz);
     houseBody.add(plinth);
 
-    const wall = makeMesh(new THREE.BoxGeometry(1.32, 0.66, 1.16), mats.plasterFachwerk, true, true);
+    const wall = makeMesh(new THREE.BoxGeometry(1.32, 0.66, 1.16), form === 3 ? mats.timberLog : mats.plasterFachwerk, true, true);
     wall.position.set(hx, 0.55, hz);
     houseBody.add(wall);
 
@@ -904,11 +923,12 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     houseBody.add(trim);
 
     // Arched cottage doorway with pitched shingle hood
-    const door = createArchedPortal(0.28, 0.46, mats.woodDark, mats.woodPlank, mats.stoneDark, {
+    const door = createArchedPortal(0.28, 0.46, mats.woodDark, paint, mats.stoneDark, {
       roofMat: mats.roofShingle,
       trimMat: mats.woodDark,
     });
     door.name = "house-door";
+    tint(door, paint, look.door);
     door.position.set(doorX, 0.22, hz + 0.58);
     houseBody.add(door);
 
@@ -929,9 +949,10 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
 
     // Sunlit shuttered windows
     const frontWin = createFramedWindow(0.26, 0.26, mats.woodDark, mats.windowGlow, {
-      shutterMat: mats.woodPlank,
-      flowerBox: { boxMat: mats.woodDark, foliageMat: mats.foliageOak, bloomMat: mats.pennantOchre },
+      shutterMat: paint,
+      flowerBox: { boxMat: mats.woodDark, foliageMat: mats.foliageOak, bloomMat },
     });
+    tint(frontWin, paint, look.shutter);
     frontWin.position.set(hx + 0.28, 0.56, hz + 0.585);
     houseBody.add(frontWin);
 
@@ -942,7 +963,7 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
       houseBody.add(sWin);
     }
 
-    if (variant === 0) {
+    if (form === 0) {
       // Sweeping bell-cast shingle gable roof + stepped chimney
       const roof = createCurvedGableRoof(1.36, 1.2, 0.74, mats.roofShingle, mats.plasterPlain, mats.woodDark, {
         eaveOut: 0.14,
@@ -950,19 +971,19 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
         rafterTails: true,
       });
       roof.position.set(hx, 0.88, hz);
-      houseBody.add(roof);
-      houseBody.add(
+      crown.add(roof);
+      crown.add(
         createSteppedChimney(mats.stoneMasonry, mats.stoneDark, mats.roofTerracotta, hx - 0.34, 1.18, hz - 0.22, 0.52, 1),
       );
-    } else {
+    } else if (form === 1) {
       // Cozy hipped shingle cottage + side wood-shed lean-to
       const roof = createHippedRoof(1.36, 1.2, 0.72, mats.roofShingle, mats.woodDark, {
         eaveOut: 0.15,
         finials: true,
       });
       roof.position.set(hx, 0.88, hz);
-      houseBody.add(roof);
-      houseBody.add(
+      crown.add(roof);
+      crown.add(
         createSteppedChimney(mats.stoneMasonry, mats.stoneDark, mats.roofTerracotta, hx + 0.26, 1.22, hz - 0.18, 0.5, 1),
       );
 
@@ -970,14 +991,52 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
       const shedRoof = makeMesh(new THREE.BoxGeometry(0.36, 0.05, 0.78), mats.roofShingle, true, false);
       shedRoof.position.set(hx + 0.8, 0.58, hz);
       shedRoof.rotation.z = -0.38;
-      houseBody.add(shedRoof);
+      crown.add(shedRoof);
       const logGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.52, 6);
       logGeo.rotateX(Math.PI / 2);
       for (let i = 0; i < 3; i++) {
         const l = makeMesh(logGeo, mats.bark, true, false);
         l.position.set(hx + 0.78 + (i % 2) * 0.08, 0.12 + Math.floor(i / 2) * 0.1, hz);
-        houseBody.add(l);
+        crown.add(l);
       }
+    } else if (form === 2) {
+      // Steep fisher cottage with a planked gable and loft hatch toward the street
+      const roof = createCurvedGableRoof(1.22, 1.36, 0.92, mats.roofShingle, mats.woodPlank, mats.woodDark, {
+        eaveOut: 0.13,
+        gableOut: 0.12,
+        finials: true,
+      });
+      roof.position.set(hx, 0.88, hz);
+      roof.rotation.y = Math.PI / 2;
+      crown.add(roof);
+      const loft = createFramedWindow(0.22, 0.24, mats.woodDark, mats.windowGlow, { shutterMat: paint });
+      tint(loft, paint, look.shutter);
+      loft.position.set(hx, 1.13, hz + 0.595);
+      crown.add(loft);
+      crown.add(
+        createSteppedChimney(mats.stoneMasonry, mats.stoneDark, mats.roofTerracotta, hx + 0.28, 1.2, hz - 0.28, 0.6, 1),
+      );
+    } else {
+      // Low log cabin with a fieldstone hearth on its gable end and an eyebrow dormer
+      const roof = createCurvedGableRoof(1.34, 1.2, 0.62, mats.roofShingle, mats.woodPlank, mats.woodDark, {
+        eaveOut: 0.17,
+        gableOut: 0.1,
+        rafterTails: true,
+      });
+      roof.position.set(hx, 0.88, hz);
+      crown.add(roof);
+      const dormer = createDormer(0.36, 0.24, 0.44, mats.woodPlank, mats.roofShingle, mats.woodDark, mats.windowGlow);
+      dormer.position.set(hx + 0.16, 1.06, hz + 0.3);
+      crown.add(dormer);
+      const hearth = makeMesh(new THREE.BoxGeometry(0.3, 0.92, 0.44), mats.stoneMasonry, true, true);
+      hearth.position.set(hx + 0.76, 0.46, hz - 0.34);
+      const shoulder = makeMesh(new THREE.BoxGeometry(0.34, 0.06, 0.48), mats.stoneDark, true, false);
+      shoulder.position.set(hx + 0.76, 0.93, hz - 0.34);
+      crown.add(
+        hearth,
+        shoulder,
+        createSteppedChimney(mats.stoneMasonry, mats.stoneDark, mats.roofTerracotta, hx + 0.77, 0.95, hz - 0.34, 0.7, 1),
+      );
     }
 
     // Raised timber veggie garden patch beside the window (clear of doorway walk) + rain barrel + climbing vine
@@ -988,17 +1047,26 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     const patchSoil = makeMesh(new THREE.BoxGeometry(0.52, 0.09, 0.3), mats.bark, false, true);
     patchSoil.position.set(patchX, 0.045, patchZ);
     houseBody.add(patchFrame, patchSoil);
+    // Cabbages, a flower bed or bean poles
     const cabGeo = new THREE.DodecahedronGeometry(0.072, 0);
+    const budGeo = new THREE.DodecahedronGeometry(0.042, 0);
+    const poleGeo = new THREE.ConeGeometry(0.075, 0.36, 5);
     for (let i = 0; i < 3; i++) {
-      const veg = makeMesh(cabGeo, i === 1 ? mats.foliageOakSun : mats.foliageOak, false, false);
-      veg.position.set(patchX - 0.15 + i * 0.15, 0.12, patchZ);
+      const x = patchX - 0.15 + i * 0.15;
+      const veg = makeMesh(look.yard === 2 ? poleGeo : cabGeo, i === 1 ? mats.foliageOakSun : mats.foliageOak, false, false);
+      veg.position.set(x, look.yard === 2 ? 0.27 : 0.12, patchZ);
       houseBody.add(veg);
+      if (look.yard === 1) {
+        const bud = makeMesh(budGeo, i === 1 ? mats.pennantCream : bloomMat, false, false);
+        bud.position.set(x, 0.2, patchZ + 0.03);
+        houseBody.add(bud);
+      }
     }
     const barrel = createStavedBarrel(mats.woodPlank, mats.woodDark, 0.09, 0.22);
     barrel.position.set(hx - 0.64, 0.0, hz + 0.54);
     houseBody.add(barrel);
 
-    const vine = createClimbingVine(mats, 0.64, 0.16, variant === 1);
+    const vine = createClimbingVine(mats, 0.64, 0.16, look.yard === 1);
     vine.position.set(hx - 0.66, 0.18, hz + 0.42);
     vine.rotation.y = -Math.PI / 2;
     houseBody.add(vine);
@@ -1009,8 +1077,9 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     houseBody.add(base);
 
     // Recessed arched doorway with doorstep
-    const door = createArchedPortal(0.32, 0.44, mats.stoneDark, mats.woodDark, mats.stoneDark);
+    const door = createArchedPortal(0.32, 0.44, mats.stoneDark, paint, mats.stoneDark);
     door.name = "house-door";
+    tint(door, paint, look.door);
     door.position.set(-0.32, 0.0, 0.63);
     doorstep.x = door.position.x;
     houseBody.add(door);
@@ -1026,8 +1095,9 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     }
 
     const groundWin = createFramedWindow(0.28, 0.24, mats.woodDark, mats.windowGlow, {
-      shutterMat: mats.woodPlank,
+      shutterMat: paint,
     });
+    tint(groundWin, paint, look.shutter);
     groundWin.position.set(0.32, 0.28, 0.635);
     houseBody.add(groundWin);
 
@@ -1043,9 +1113,10 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     // Upper floor sunlit shuttered windows with flowerboxes
     for (const wx of [-0.42, 0.42]) {
       const win = createFramedWindow(0.26, 0.3, mats.woodDark, mats.windowGlow, {
-        shutterMat: mats.pennantBlue,
-        flowerBox: { boxMat: mats.woodDark, foliageMat: mats.foliageOak, bloomMat: mats.pennantRed },
+        shutterMat: paint,
+        flowerBox: { boxMat: mats.woodDark, foliageMat: mats.foliageOak, bloomMat },
       });
+      tint(win, paint, look.shutter);
       win.position.set(wx, 0.89, 0.705);
       houseBody.add(win);
 
@@ -1056,14 +1127,15 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     }
     for (const sx of [-1, 1]) {
       const sWin = createFramedWindow(0.26, 0.3, mats.woodDark, mats.windowGlow, {
-        shutterMat: mats.woodPlank,
+        shutterMat: paint,
       });
+      tint(sWin, paint, look.shutter);
       sWin.position.set(sx * 0.815, 0.89, -0.04);
       sWin.rotation.y = sx * (Math.PI / 2);
       houseBody.add(sWin);
     }
 
-    if (variant === 0) {
+    if (form === 0) {
       // Sweeping terracotta curved gable roof + charming dormer
       const roof = createCurvedGableRoof(1.66, 1.52, 0.88, mats.roofTerracotta, mats.plasterFachwerk, mats.woodDark, {
         eaveOut: 0.15,
@@ -1072,12 +1144,12 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
         finials: true,
       });
       roof.position.set(0, 1.26, -0.04);
-      houseBody.add(roof);
+      crown.add(roof);
 
       const dormer = createDormer(0.4, 0.34, 0.42, mats.plasterPlain, mats.roofTerracotta, mats.woodDark, mats.windowGlow);
       dormer.position.set(0.12, 1.46, 0.42);
-      houseBody.add(dormer);
-    } else {
+      crown.add(dormer);
+    } else if (form === 1) {
       // Broad curved hipped terracotta roof + central gable dormer
       const roof = createHippedRoof(1.68, 1.54, 0.9, mats.roofTerracotta, mats.woodDark, {
         eaveOut: 0.16,
@@ -1085,28 +1157,80 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
         finials: true,
       });
       roof.position.set(0, 1.26, -0.04);
-      houseBody.add(roof);
+      crown.add(roof);
 
       const dormer = createDormer(0.44, 0.36, 0.44, mats.plasterFachwerk, mats.roofTerracotta, mats.woodDark, mats.windowGlow);
       dormer.position.set(0, 1.46, 0.46);
-      houseBody.add(dormer);
+      crown.add(dormer);
+    } else if (form === 2) {
+      // Merchant's gable toward the street, with a loft door under the hoist beam
+      const roof = createCurvedGableRoof(1.5, 1.64, 1.02, mats.roofTerracotta, mats.plasterFachwerk, mats.woodDark, {
+        eaveOut: 0.13,
+        gableOut: 0.14,
+        finials: true,
+      });
+      roof.position.set(0, 1.26, -0.04);
+      roof.rotation.y = Math.PI / 2;
+      crown.add(roof);
+      const loft = createFramedWindow(0.26, 0.32, mats.woodDark, mats.windowGlow, { shutterMat: paint });
+      tint(loft, paint, look.shutter);
+      loft.position.set(0, 1.5, 0.695);
+      const beam = makeMesh(new THREE.BoxGeometry(0.06, 0.06, 0.36), mats.woodDark, true, false);
+      beam.position.set(0, 1.84, 0.82);
+      const rope = makeMesh(new THREE.CylinderGeometry(0.012, 0.012, 0.26, 5), mats.ropeHemp, false, false);
+      rope.position.set(0, 1.7, 0.95);
+      const sack = makeMesh(new THREE.DodecahedronGeometry(0.065, 0), mats.ropeHemp, true, false);
+      sack.position.set(0, 1.54, 0.95);
+      crown.add(loft, beam, rope, sack);
+    } else {
+      // Broad cross-gable rising flush from the facade
+      const roof = createCurvedGableRoof(1.66, 1.52, 0.86, mats.roofTerracotta, mats.plasterFachwerk, mats.woodDark, {
+        eaveOut: 0.08,
+        gableOut: 0.13,
+        rafterTails: true,
+      });
+      roof.position.set(0, 1.26, -0.04);
+      const cross = createDormer(0.78, 0.5, 0.92, mats.plasterFachwerk, mats.roofTerracotta, mats.woodDark, mats.windowGlow);
+      cross.position.set(-0.14, 1.24, 0.35);
+      crown.add(roof, cross);
     }
 
     // Stepped chimney with twin pots & lazy hearth smoke
-    houseBody.add(
+    crown.add(
       createSteppedChimney(mats.stoneMasonry, mats.stoneDark, mats.roofTerracotta, 0.44, 1.66, -0.26, 0.56, 2),
     );
-    smoke = createSmokeEmitter(0.44, 2.34, -0.26, seedId);
-    houseBody.add(smoke.group);
+    smokeAt = [0.44, 2.34, -0.26];
 
     // Yard details: climbing vine, bench, rain barrel
     const vine = createClimbingVine(mats, 0.98, 0.2, true);
     vine.position.set(0.75, 0.02, 0.63);
     houseBody.add(vine);
 
-    const bench = makeMesh(new THREE.BoxGeometry(0.42, 0.06, 0.16), mats.woodPlank, true, false);
-    bench.position.set(0.32, 0.12, 0.78);
-    houseBody.add(bench);
+    if (look.yard === 0) {
+      const bench = makeMesh(new THREE.BoxGeometry(0.42, 0.06, 0.16), mats.woodPlank, true, false);
+      bench.position.set(0.32, 0.12, 0.78);
+      houseBody.add(bench);
+    } else if (look.yard === 1) {
+      const barrel = createStavedBarrel(mats.woodPlank, mats.woodDark, 0.09, 0.24);
+      barrel.position.set(0.2, 0, 0.77);
+      const crate = createBracedCrate(mats.woodPlank, mats.woodDark, 0.18);
+      crate.position.set(0.44, 0, 0.78);
+      crate.rotation.y = 0.2;
+      houseBody.add(barrel, crate);
+    } else {
+      const trough = makeMesh(new THREE.BoxGeometry(0.48, 0.1, 0.15), mats.woodDark, true, true);
+      trough.position.set(0.32, 0.05, 0.78);
+      houseBody.add(trough);
+      const bushGeo = new THREE.DodecahedronGeometry(0.075, 0);
+      const budGeo = new THREE.DodecahedronGeometry(0.036, 0);
+      for (let i = 0; i < 3; i++) {
+        const bush = makeMesh(bushGeo, mats.foliageOak, false, false);
+        bush.position.set(0.17 + i * 0.15, 0.13, 0.78);
+        const bud = makeMesh(budGeo, bloomMat, false, false);
+        bud.position.set(0.17 + i * 0.15, 0.2, 0.8);
+        houseBody.add(bush, bud);
+      }
+    }
   } else {
     // --- TIER 3: Stately Hanseatic Patrician Townhouse ---
     const base = makeMesh(new THREE.BoxGeometry(1.6, 0.6, 1.46), mats.stoneMasonry, true, true);
@@ -1119,8 +1243,9 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     houseBody.add(belt);
 
     // Grand arched entrance portal flanked by scrolled glowing wall lanterns
-    const portal = createArchedPortal(0.4, 0.54, mats.stoneDark, mats.woodDark, mats.stoneDark);
+    const portal = createArchedPortal(0.4, 0.54, mats.stoneDark, paint, mats.stoneDark);
     portal.name = "house-door";
+    tint(portal, paint, look.door);
     portal.position.set(0, 0.0, 0.71);
     houseBody.add(portal);
 
@@ -1154,12 +1279,13 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     // Tall leaded sunlit windows with flowerboxes on front & back
     for (const wx of [-0.48, 0.0, 0.48]) {
       const fWin = createFramedWindow(0.26, 0.38, mats.woodDark, mats.windowGlow, {
-        shutterMat: mats.pennantRed,
+        shutterMat: paint,
         flowerBox:
           wx !== 0
-            ? { boxMat: mats.woodDark, foliageMat: mats.foliageOakSun, bloomMat: mats.pennantOchre }
+            ? { boxMat: mats.woodDark, foliageMat: mats.foliageOakSun, bloomMat }
             : undefined,
       });
+      tint(fWin, paint, look.shutter);
       fWin.position.set(wx, 1.16, 0.785);
       houseBody.add(fWin);
     }
@@ -1172,15 +1298,16 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     for (const sx of [-1, 1]) {
       for (const sz of [-0.34, 0.32]) {
         const sWin = createFramedWindow(0.24, 0.36, mats.woodDark, mats.windowGlow, {
-          shutterMat: mats.woodPlank,
+          shutterMat: paint,
         });
+        tint(sWin, paint, look.shutter);
         sWin.position.set(sx * 0.875, 1.16, sz);
         sWin.rotation.y = sx * (Math.PI / 2);
         houseBody.add(sWin);
       }
     }
 
-    if (variant === 0) {
+    if (form === 0) {
       // Grand crimson bell-cast gable roof with twin dormers & copper ridge finials
       const roof = createCurvedGableRoof(1.78, 1.64, 1.08, mats.roofCrimson, mats.plasterFachwerk, mats.woodDark, {
         eaveOut: 0.16,
@@ -1204,7 +1331,7 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
         dormer.position.set(dx, 1.88, 0.46);
         houseBody.add(dormer);
       }
-    } else {
+    } else if (form === 1) {
       // Patrician Hipped Manor with projecting corner bay oriel (Erker) & verdigris copper turret cap
       const roof = createHippedRoof(1.8, 1.66, 1.04, mats.roofCrimson, mats.woodDark, {
         eaveOut: 0.16,
@@ -1236,14 +1363,55 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
       const orielFin = makeMesh(new THREE.SphereGeometry(0.042, 6, 5), mats.gold, false, false);
       orielFin.position.set(0.76, 2.38, 0.66);
       houseBody.add(orielBase, orielBody, orielCap, orielFin);
+    } else if (form === 2) {
+      // Stepped brick-trade gables at both ends of a steep street-facing roof
+      const roof = createCurvedGableRoof(1.5, 1.74, 1.08, mats.roofCrimson, mats.plasterPlain, mats.woodDark, {
+        eaveOut: 0.12,
+        gableOut: 0,
+        curvePower: 1.16,
+      });
+      roof.position.set(0, 1.62, -0.02);
+      roof.rotation.y = Math.PI / 2;
+      houseBody.add(roof);
+      for (const end of [0, Math.PI]) {
+        const gable = createShowGable("stepped", 0.88, 1.32, mats);
+        gable.rotation.y = end;
+        gable.position.set(0, 1.62, -0.02 + Math.cos(end) * 0.69);
+        houseBody.add(gable);
+      }
+    } else {
+      // Hipped manor whose curved central gable carries a gilded ball
+      const roof = createHippedRoof(1.8, 1.66, 1.04, mats.roofCrimson, mats.woodDark, {
+        eaveOut: 0.16,
+        ridgeLength: 0.9,
+        finials: true,
+      });
+      roof.position.set(0, 1.62, -0.02);
+      const wing = createCurvedGableRoof(0.82, 0.84, 0.7, mats.roofCrimson, mats.plasterPlain, mats.woodDark, {
+        eaveOut: 0.04,
+        gableOut: 0,
+        eaveDrop: 0.02,
+      });
+      wing.rotation.y = Math.PI / 2;
+      wing.position.set(0, 1.64, 0.36);
+      const gable = createShowGable("curved", 0.52, 0.92, mats);
+      gable.position.set(0, 1.6, 0.72);
+      const ball = makeMesh(new THREE.SphereGeometry(0.05, 7, 5), mats.gold, false, false);
+      ball.position.set(0, 2.6, 0.78);
+      houseBody.add(roof, wing, gable, ball);
     }
 
     // Manicured boxwood planters flanking the stoop & climbing vine
     for (const px of [-0.56, 0.56]) {
       const pot = makeMesh(new THREE.CylinderGeometry(0.11, 0.08, 0.14, 7), mats.roofTerracotta, true, false);
       pot.position.set(px, 0.07, 0.84);
-      const bush = makeMesh(new THREE.DodecahedronGeometry(0.11, 0), mats.foliagePineLight, true, false);
-      bush.position.set(px, 0.2, 0.84);
+      const bush = makeMesh(
+        look.yard === 1 ? new THREE.ConeGeometry(0.1, 0.34, 7) : new THREE.DodecahedronGeometry(0.11, 0),
+        look.yard === 2 ? mats.foliageOakSun : mats.foliagePineLight,
+        true,
+        false,
+      );
+      bush.position.set(px, look.yard === 1 ? 0.3 : 0.2, 0.84);
       houseBody.add(pot, bush);
     }
     const vine = createClimbingVine(mats, 1.15, 0.22, true);
@@ -1253,9 +1421,19 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     houseBody.add(
       createSteppedChimney(mats.stoneMasonry, mats.stoneDark, mats.roofTerracotta, 0.48, 2.08, -0.26, 0.62, 2),
     );
-    smoke = createSmokeEmitter(0.48, 2.82, -0.26, seedId);
-    houseBody.add(smoke.group);
+    smokeAt = [0.48, 2.82, -0.26];
   }
+
+  tint(houseBody, mats.plasterFachwerk, look.wall);
+  tint(houseBody, mats.plasterPlain, look.wall);
+  tint(houseBody, roofMat, look.roof);
+  if (look.mirrored) {
+    mirrorPlan(tier === 3 ? houseBody : crown);
+    crown.position.x = 2 * crownX;
+  }
+  const smoke =
+    smokeAt && createSmokeEmitter(look.mirrored ? -smokeAt[0] : smokeAt[0], smokeAt[1], smokeAt[2], seedId);
+  if (smoke) houseBody.add(smoke.group);
 
   // Resident strolling peacefully along the clear front yard, tending garden or greeting street
   const tierColors: Record<CitizenTier, readonly number[]> = {
@@ -1275,10 +1453,10 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
 
   let residentStops: PatrolStop[];
   if (tier === 1) {
-    const hx = variant === 0 ? 0.08 : -0.06;
+    const hx = form === 1 ? -0.06 : 0.08;
     residentStops = [
-      { x: hx - 0.56, z: 0.94, dwellSec: 3.0, walkSec: 2.5, faceYaw: 0.25, gesture: "relax" },
-      { x: hx - 0.26, z: 0.96, dwellSec: 3.4, walkSec: 2.5, faceYaw: 1.35, gesture: "tend_garden" },
+      { x: hx - 0.56, z: 0.98, dwellSec: 3.0, walkSec: 2.5, faceYaw: 0.25, gesture: "relax" },
+      { x: hx - 0.26, z: 1.0, dwellSec: 3.4, walkSec: 2.5, faceYaw: 1.35, gesture: "tend_garden" },
     ];
   } else if (tier === 2) {
     residentStops = [

@@ -120,6 +120,8 @@ function measureRenderWorkload(renderer: ThreeIslandRenderer) {
         const s = new THREE.Sphere();
         let mainBatchedTris = 0;
         let shadowBatchedTris = 0;
+        let mainLimbs = 0;
+        let shadowLimbs = 0;
         for (let k = 0; k < count; k++) {
           if (!obj.getVisibleAt(k)) continue;
           const gid = obj.getGeometryIdAt(k);
@@ -130,24 +132,29 @@ function measureRenderWorkload(renderer: ThreeIslandRenderer) {
             obj.getMatrixAt(k, m);
             obj.getBoundingSphereAt(gid, s);
             s.applyMatrix4(m);
-            if (camFrustum.intersectsSphere(s)) mainBatchedTris += instTris;
-            if (obj.castShadow && shadowFrustum.intersectsSphere(s)) shadowBatchedTris += instTris;
+            if (!camFrustum.intersectsSphere(s)) mainLimbs--;
+            else mainBatchedTris += instTris;
+            if (!obj.castShadow || !shadowFrustum.intersectsSphere(s)) shadowLimbs--;
+            else shadowBatchedTris += instTris;
           } else {
             mainBatchedTris += instTris;
             if (obj.castShadow) shadowBatchedTris += instTris;
           }
+          mainLimbs++;
+          shadowLimbs++;
         }
         const b = ensure(label);
         if (mainBatchedTris > 0) {
-          mainDraws++;
+          // The mock renderer has no WEBGL_multi_draw, so Three issues one draw per object.
+          mainDraws += mainLimbs;
           mainTris += mainBatchedTris;
-          b.draws++;
+          b.draws += mainLimbs;
           b.tris += mainBatchedTris;
         }
         if (shadowBatchedTris > 0) {
-          shadowDraws++;
+          shadowDraws += shadowLimbs;
           shadowTris += shadowBatchedTris;
-          b.shadowDraws++;
+          b.shadowDraws += shadowLimbs;
           b.shadowTris += shadowBatchedTris;
         }
       } else {
@@ -240,7 +247,8 @@ describe("ThreeIslandRenderer large busy city rendering budgets", () => {
     expect(regular.shadowTris).toBeLessThan(110_000);
     expect(regular.stats.forest!.shadowTris).toBeLessThan(15_000);
     expect(regular.stats.blocks!.draws).toBeLessThanOrEqual(60);
-    expect(regular.stats.villagers!.draws).toBeLessThanOrEqual(1);
+    expect(regular.stats.villagers!.draws).toBe(1);
+    expect(regular.stats.villagers!.shadowDraws).toBe(1);
     expect(regular.stats.smoke!.draws).toBeLessThanOrEqual(1);
 
     // Overview zoom remains tightly batched even with 240+ buildings on screen

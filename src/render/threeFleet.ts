@@ -1,3 +1,4 @@
+import { uploadActive } from "./instanceUpdates.ts";
 import * as THREE from "three";
 import { StaticMeshBuilder } from "./threeIndustryGeo.ts";
 import { buildCarrier3D, type Carrier3D } from "./threeModels.ts";
@@ -236,7 +237,7 @@ export class CarrierFleet {
     for (let i = 0; i < this.batchList.length; i++) {
       const batch = this.batchList[i]!;
       batch.visible = batch.count > 0;
-      if (batch.visible) batch.instanceMatrix.needsUpdate = true;
+      if (batch.visible) uploadActive(batch.instanceMatrix, batch.count);
     }
   }
 }

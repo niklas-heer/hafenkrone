@@ -1,3 +1,4 @@
+import { uploadActive } from "./instanceUpdates.ts";
 import * as THREE from "three";
 import type { AnimatedModel } from "./threeModels.ts";
 
@@ -62,6 +63,6 @@ export class LanternPools extends THREE.InstancedMesh<THREE.PlaneGeometry, THREE
 
   finish(): void {
     this.visible = this.count > 0;
-    if (this.visible) this.instanceMatrix.needsUpdate = true;
+    if (this.visible) uploadActive(this.instanceMatrix, this.count);
   }
 }

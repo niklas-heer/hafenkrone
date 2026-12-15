@@ -325,9 +325,9 @@ describe("Sculpted human figures (threeWorkers)", () => {
       }
     }
 
-    // 2) Houses across all 3 tiers & both variants: resident never clips walls, garden patch, bench, or planters
+    // 2) Houses across all 3 tiers, 4 silhouettes and their yards: resident never clips walls, garden patch, bench, or planters
     for (const tier of [1, 2, 3] as readonly CitizenTier[]) {
-      for (const seedId of [0, 4]) {
+      for (let seedId = 0; seedId < 24; seedId++) {
         const house = buildBuilding3D("house", tier, mats, seedId);
         const resident = house.group.getObjectByName("house-resident")!;
         const excludeResidentAndGround = (obj: THREE.Object3D): boolean => {

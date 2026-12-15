@@ -1,3 +1,4 @@
+import { islandPixelRatio } from "./instanceUpdates.ts";
 import { chapter, chapterCount, THREADS, type Thread } from "../engine/neighborhood.ts";
 import { addBoardwalk } from "./threeBoardwalk.ts";
 import { councilQuay } from "./councilQuay.ts";
@@ -467,7 +468,6 @@ export class ThreeIslandRenderer {
       powerPreference: "high-performance",
     });
     this.villagerBatch = new VillagerBatch(this.renderer.extensions?.has("WEBGL_multi_draw") ?? false);
-    this.renderer.setPixelRatio(typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 2) : 1);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -593,6 +593,9 @@ export class ThreeIslandRenderer {
 
   public resize(width: number, height: number): void {
     this.viewportHeight = Math.max(1, height);
+    const touch = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio : 1;
+    this.renderer.setPixelRatio(islandPixelRatio(width, height, dpr, touch));
     this.renderer.setSize(width, height, false);
     this.camera.aspect = Math.max(0.1, width / Math.max(1, height));
     this.camera.updateProjectionMatrix();
@@ -1134,7 +1137,7 @@ export class ThreeIslandRenderer {
       const skyChanged =
         this.lastSkyTerrainRig !== this.terrainRig ||
         Number.isNaN(this.lastSkyAppliedHour) ||
-        Math.abs(d.hour - this.lastSkyAppliedHour) > 1e-4;
+        Math.abs(d.hour - this.lastSkyAppliedHour) >= 1 / 60;
       if (skyChanged) {
         applySkyDomeLighting(this.terrainRig, d);
         this.lastSkyAppliedHour = d.hour;
@@ -1375,13 +1378,9 @@ export class ThreeIslandRenderer {
       const meta = obj.userData?.smokeEmitter as Omit<SmokeEmitterSpec, "host"> | undefined;
       if (!meta) return;
       obj.visible = false;
-      for (let i = 0; i < obj.children.length; i++) {
-        const child = obj.children[i]!;
-        if (child instanceof THREE.Mesh) {
-          child.layers.set(1);
-          child.matrixAutoUpdate = false;
-        }
-      }
+      // Standalone models use local puffs. The island uses one shared pool.
+      obj.userData.releaseSmoke?.();
+      delete obj.userData.releaseSmoke;
       specs.push({
         ...meta,
         host: obj.parent ?? root,
@@ -2174,6 +2173,7 @@ export class ThreeIslandRenderer {
           addGroundSkirt(ghost.group, def.footprint, skirtDepth, this.mats.stoneMasonry);
         }
         batchArchitecture(ghost);
+        this.extractSmokeEmitters(ghost.group);
         ghost.group.name = valid ? "placement-ghost-valid" : "placement-ghost-invalid";
         const ghostMat = valid ? this.ghostValidMat : this.ghostInvalidMat;
 

@@ -1,3 +1,4 @@
+import { uploadActive } from "./instanceUpdates.ts";
 import * as THREE from "three";
 import type { GameState } from "../engine/types.ts";
 import { LAND_ELEVATION } from "./threeTerrain.ts";
@@ -350,9 +351,9 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
         const pool = allPools[i]!;
         pool.visible = pool.count > 0;
         if (pool.visible) {
-          pool.instanceMatrix.needsUpdate = true;
+          uploadActive(pool.instanceMatrix, pool.count);
           if (pool.instanceColor) {
-            pool.instanceColor.needsUpdate = true;
+            uploadActive(pool.instanceColor, pool.count);
           }
         }
       }

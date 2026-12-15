@@ -1,3 +1,4 @@
+import { uploadActive } from "./instanceUpdates.ts";
 import * as THREE from "three";
 
 /** Sheep share four shapes. The original skeletons still drive grazing,
@@ -54,7 +55,7 @@ export class Flock extends THREE.Group {
   finish() {
     for (const pool of this.pools.values()) {
       pool.visible = pool.count > 0;
-      if (pool.visible) pool.instanceMatrix.needsUpdate = true;
+      if (pool.visible) uploadActive(pool.instanceMatrix, pool.count);
     }
   }
 

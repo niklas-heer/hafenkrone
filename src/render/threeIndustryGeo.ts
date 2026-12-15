@@ -750,6 +750,12 @@ export function createIndustrySmokeRig(
     puffs.push({ mesh, mat });
   }
 
+  group.userData.releaseSmoke = () => {
+    puffGeo.dispose();
+    for (const p of puffs) p.mat.dispose();
+    group.clear();
+    puffs.length = 0;
+  };
   return {
     group,
     animate(timeSec: number) {

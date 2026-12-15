@@ -1,6 +1,47 @@
 import * as THREE from "three";
 import { StaticMeshBuilder } from "./threeIndustryGeo.ts";
+import { uploadActive } from "./instanceUpdates.ts";
+import { LimbPool } from "./threeLimbPool.ts";
 import type { AnimatedModel } from "./threeModels.ts";
+
+// Painted facades and roofs carry a colour in userData.tint. Keep one builder per
+// colour up to the district level. MergedTownLayer turns the colours into vertex
+// data, so a street of different houses still draws once per material.
+class TintedBuilders {
+  private readonly builders = new Map<number, StaticMeshBuilder>();
+
+  for(mesh: THREE.Mesh): StaticMeshBuilder {
+    const tint = (mesh.userData.tint as number | undefined) ?? 0xffffff;
+    let builder = this.builders.get(tint);
+    if (!builder) this.builders.set(tint, (builder = new StaticMeshBuilder()));
+    return builder;
+  }
+
+  buildInto(parent: THREE.Object3D, prefix: string): void {
+    for (const [tint, builder] of this.builders) {
+      for (const mesh of builder.buildInto(parent, prefix)) if (tint !== 0xffffff) mesh.userData.tint = tint;
+    }
+  }
+}
+
+const paintedMaterials = new WeakMap<THREE.Material, THREE.Material>();
+
+/** The same material with vertex colours. It is released together with its original. */
+function paintedMaterial(source: THREE.Material): THREE.Material {
+  let painted = paintedMaterials.get(source);
+  if (!painted) {
+    const copy = source.clone();
+    copy.vertexColors = true;
+    const release = () => {
+      source.removeEventListener("dispose", release);
+      paintedMaterials.delete(source);
+      copy.dispose();
+    };
+    source.addEventListener("dispose", release);
+    paintedMaterials.set(source, (painted = copy));
+  }
+  return painted;
+}
 
 /** Bake fixed architecture into one mesh per material. The model still owns
  * its moving parts, named picking targets, material lifetimes and world pose.
@@ -40,10 +81,10 @@ export function batchArchitecture(model: AnimatedModel): void {
   }
   for (const child of group.children) gather(child);
   if (fixed.length > 8) {
-    const batch = new StaticMeshBuilder();
+    const batch = new TintedBuilders();
     for (const mesh of fixed) {
       if (Array.isArray(mesh.material)) continue;
-      batch.add(mesh.geometry, mesh.material, {
+      batch.for(mesh).add(mesh.geometry, mesh.material, {
         matrix: new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld),
         castShadow: mesh.castShadow,
         receiveShadow: true,
@@ -89,12 +130,12 @@ export class TownBlocks {
         this.blocks.delete(key);
         continue;
       }
-      const batch = new StaticMeshBuilder();
+      const batch = new TintedBuilders();
       for (const model of block.members) {
         model.updateMatrixWorld(true);
         for (const m of model.children) {
           if (!(m instanceof THREE.Mesh) || !m.userData.architecture) continue;
-          batch.add(m.geometry, m.material, {
+          batch.for(m).add(m.geometry, m.material, {
             matrix: m.matrixWorld,
             castShadow: m.castShadow,
             receiveShadow: m.receiveShadow,
@@ -269,7 +310,7 @@ export class SpatialIndexChunks {
     this.mesh.geometry.setDrawRange(0, mainCount);
     this.mesh.visible = mainCount > 0 || shadowCount > 0;
     this.mesh.castShadow = this.castShadow && shadowCount > 0;
-    indexAttr.needsUpdate = true;
+    uploadActive(indexAttr, write);
   }
 }
 
@@ -412,8 +453,8 @@ export class SpatialInstancePool {
       mesh.count = totalCount;
       mesh.visible = totalCount > 0;
       mesh.castShadow = this.castShadow && shadowCount > 0;
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      uploadActive(mesh.instanceMatrix, totalCount);
+      if (mesh.instanceColor) uploadActive(mesh.instanceColor, totalCount);
     }
 
     this.shadowCount = shadowCount;
@@ -425,6 +466,8 @@ export class SpatialInstancePool {
 // MergedTownLayer: merges 12x12 TownBlocks by material (~25-48 draw calls total)
 // with per-block tight Box3 SpatialIndexChunks frustum & shadow culling!
 // ============================================================================
+
+const TINT = new THREE.Color();
 
 interface TownBucketSource {
   material: THREE.Material;
@@ -487,6 +530,8 @@ export class MergedTownLayer {
       const positions = new Float32Array(bucket.totalVerts * 3);
       const normals = new Float32Array(bucket.totalVerts * 3);
       const uvs = new Float32Array(bucket.totalVerts * 2);
+      const painted = bucket.meshes.some((m) => m.userData.tint !== undefined);
+      const colors = painted ? new Uint8Array(bucket.totalVerts * 4).fill(255) : null;
       const useUint32 = bucket.totalVerts > 65535;
       const fullIndices = useUint32
         ? new Uint32Array(bucket.totalIndices)
@@ -511,6 +556,16 @@ export class MergedTownLayer {
         if (norm) normals.set(norm.array as Float32Array, vOff * 3);
         if (uv) uvs.set(uv.array as Float32Array, vOff * 2);
 
+        if (colors && src.userData.tint !== undefined) {
+          TINT.setHex(src.userData.tint as number);
+          const red = Math.round(TINT.r * 255), green = Math.round(TINT.g * 255), blue = Math.round(TINT.b * 255);
+          for (let v = vOff * 4; v < (vOff + pos.count) * 4; v += 4) {
+            colors[v] = red;
+            colors[v + 1] = green;
+            colors[v + 2] = blue;
+          }
+        }
+
         const srcIdx = idx.array;
         for (let k = 0; k < idx.count; k++) {
           fullIndices[iOff + k] = srcIdx[k]! + vOff;
@@ -533,10 +588,11 @@ export class MergedTownLayer {
       geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
       geo.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
       geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+      if (colors) geo.setAttribute("color", new THREE.BufferAttribute(colors, 4, true));
       geo.setIndex(new THREE.BufferAttribute(gpuIndices, 1));
       geo.computeBoundingSphere();
 
-      const mesh = new THREE.Mesh(geo, bucket.material);
+      const mesh = new THREE.Mesh(geo, painted ? paintedMaterial(bucket.material) : bucket.material);
       mesh.name = `town-merged-${meshIdx++}`;
       mesh.castShadow = bucket.castShadow;
       mesh.receiveShadow = bucket.receiveShadow;
@@ -770,9 +826,9 @@ export class SmokePool {
     this.mesh.count = this.cursor;
     this.mesh.visible = this.cursor > 0;
     if (this.cursor > 0) {
-      this.mesh.instanceMatrix.needsUpdate = true;
-      if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
-      this.opacityAttr.needsUpdate = true;
+      uploadActive(this.mesh.instanceMatrix, this.cursor);
+      if (this.mesh.instanceColor) uploadActive(this.mesh.instanceColor, this.cursor);
+      uploadActive(this.opacityAttr, this.cursor);
     }
   }
 
@@ -785,13 +841,16 @@ export class SmokePool {
 }
 
 // ============================================================================
-// VillagerBatch: 1 THREE.BatchedMesh for ALL building villagers (1 main + 1 shadow draw!)
-// Only updates the tiny 7-node villager root matrices instead of whole buildings.
+// VillagerBatch: ALL building villagers in 1 main + 1 shadow draw.
+// With WEBGL_multi_draw this is a THREE.BatchedMesh. Without it Three would issue
+// one draw per limb and pass, so a LimbPool draws the same limbs as one mesh.
 // ============================================================================
 
 interface BuildingVillagerRecord {
   readonly meshes: THREE.Mesh[];
   instanceIds: number[];
+  /** Group in the limb pool when multi-draw is unavailable. */
+  poolGroup: number;
   visible: boolean;
 }
 
@@ -799,6 +858,7 @@ export class VillagerBatch {
   readonly group = new THREE.Group();
   private readonly material: THREE.MeshStandardMaterial;
   private batchedMesh: THREE.BatchedMesh | null = null;
+  private pool: LimbPool | null = null;
   private records = new Map<number, BuildingVillagerRecord>();
   private dirty = false;
 
@@ -836,7 +896,7 @@ export class VillagerBatch {
     });
 
     if (meshes.length === 0) return false;
-    this.records.set(buildingId, { meshes, instanceIds: [], visible: false });
+    this.records.set(buildingId, { meshes, instanceIds: [], poolGroup: -1, visible: false });
     this.dirty = true;
     return true;
   }
@@ -848,13 +908,16 @@ export class VillagerBatch {
   }
 
   rebuildIfDirty(): void {
-    if (!this.dirty) return;
+    if (!this.dirty) {
+      this.pool?.begin();
+      return;
+    }
     this.dirty = false;
+    this.releaseMeshes();
 
-    if (this.batchedMesh) {
-      this.group.remove(this.batchedMesh);
-      this.batchedMesh.dispose();
-      this.batchedMesh = null;
+    if (!this.multiDraw) {
+      this.buildPool();
+      return;
     }
 
     let totalInstances = 0;
@@ -882,9 +945,8 @@ export class VillagerBatch {
     bm.castShadow = true;
     bm.receiveShadow = true;
     bm.frustumCulled = false;
-    // The building bounds already reject off-screen workers. Only test
-    // individual limbs when Three must submit each one separately.
-    bm.perObjectFrustumCulled = !this.multiDraw;
+    // The building bounds already reject off-screen workers.
+    bm.perObjectFrustumCulled = false;
     bm.sortObjects = false;
     bm.matrixAutoUpdate = false;
     bm.updateMatrix();
@@ -905,11 +967,44 @@ export class VillagerBatch {
     this.group.add(bm);
   }
 
+  private buildPool(): void {
+    if (this.records.size === 0) return;
+    const limbs: THREE.BufferGeometry[][] = [];
+    for (const rec of this.records.values()) {
+      rec.poolGroup = limbs.length;
+      rec.visible = false;
+      limbs.push(rec.meshes.map((mesh) => mesh.geometry));
+    }
+    this.pool = new LimbPool(limbs, this.material);
+    this.pool.mesh.name = "building-villagers-batch";
+    this.pool.mesh.castShadow = true;
+    this.pool.mesh.receiveShadow = true;
+    this.group.add(this.pool.mesh);
+  }
+
+  private releaseMeshes(): void {
+    if (this.batchedMesh) {
+      this.group.remove(this.batchedMesh);
+      this.batchedMesh.dispose();
+      this.batchedMesh = null;
+    }
+    if (this.pool) {
+      this.group.remove(this.pool.mesh);
+      this.pool.dispose();
+      this.pool = null;
+    }
+  }
+
   syncBuilding(buildingId: number, visible: boolean): void {
-    const bm = this.batchedMesh;
-    if (!bm) return;
     const rec = this.records.get(buildingId);
     if (!rec) return;
+    if (this.pool) {
+      if (rec.visible !== visible) this.pool.setVisible(rec.poolGroup, (rec.visible = visible));
+      if (visible) this.pool.pose(rec.poolGroup, rec.meshes);
+      return;
+    }
+    const bm = this.batchedMesh;
+    if (!bm) return;
 
     if (!visible) {
       if (rec.visible) {
@@ -936,11 +1031,7 @@ export class VillagerBatch {
   }
 
   clear(): void {
-    if (this.batchedMesh) {
-      this.group.remove(this.batchedMesh);
-      this.batchedMesh.dispose();
-      this.batchedMesh = null;
-    }
+    this.releaseMeshes();
     this.records.clear();
     this.dirty = false;
   }
