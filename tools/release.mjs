@@ -5,6 +5,54 @@ import { readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import { scenarioFile } from "../src/dev/scenarios.ts";
 import { ARCHIVE_VERSION } from "../src/account/rules.ts";
+import { launchImages } from "../src/pwa/ipad.ts";
+
+async function checkLaunch(browser, target) {
+  const p = await browser.newPage({ viewport: { width: 1180, height: 820 }, hasTouch: true });
+  try {
+    // Hold admission so even a fast machine sees the first paint.
+    const pending = Promise.withResolvers();
+    await p.route("**/api/access", (route) => pending.resolve(route), { times: 1 });
+    await p.goto(target.href);
+    const route = await pending.promise;
+    const scene = p.locator("#launch");
+    await scene.waitFor();
+    const art = scene.locator("picture img");
+    const source = () => art.evaluate(async (img) => { await img.decode(); return img.currentSrc; });
+    assert.ok((await source()).endsWith("/harbor.webp"));
+    await scene.locator(".launch-ship").waitFor();
+    assert.ok(await scene.evaluate((el) => el.getAnimations({ subtree: true }).length > 0));
+    await p.emulateMedia({ reducedMotion: "reduce" });
+    await p.setViewportSize({ width: 820, height: 1180 });
+    await frames(p);
+    assert.ok((await source()).endsWith("/harbor-tall.webp"));
+    assert.equal(await scene.evaluate((el) => el.getAnimations({ subtree: true }).length), 0);
+    const launches = await p.locator('link[rel="apple-touch-startup-image"]').evaluateAll(
+      (links) => links.map((link) => new URL(link.href).pathname),
+    );
+    assert.deepEqual(launches, launchImages.map(({ href }) => href));
+    const icons = await p.locator('link[rel="apple-touch-icon"], link[rel="icon"]').evaluateAll(
+      (links) => links.map((link) => ({ src: link.href, sizes: link.sizes.value })),
+    );
+    assert.ok(icons.some((icon) => icon.sizes === "167x167"));
+    const manifest = JSON.parse(readFileSync("dist/manifest.webmanifest", "utf8"));
+    for (const { src, sizes } of [...icons, ...manifest.icons]) {
+      const actual = await p.evaluate(async (src) => {
+        const img = new Image();
+        img.src = src;
+        await img.decode();
+        return img.naturalWidth + "x" + img.naturalHeight;
+      }, src);
+      assert.equal(actual, sizes);
+    }
+    for (const href of launches) assert.ok(readFileSync("dist" + href).length > 0);
+    await route.fulfill({ json: { allowed: false, closed: true, until: 0 } });
+    await p.locator("[data-entry-login]").waitFor();
+    assert.equal(await scene.isVisible(), false);
+  } finally {
+    await p.close();
+  }
+}
 const {
   values: { url },
 } = parseArgs({ options: { url: { type: "string" } } });
@@ -55,6 +103,7 @@ try {
   if (target.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(target.hostname))
     throw Error("Offline verification requires HTTPS or localhost");
   browser = await launch();
+  if (!url) await checkLaunch(browser, target);
   const context = await browser.newContext();
   const errors = [];
   const page = async () => {
@@ -92,6 +141,7 @@ try {
     console.log("Deployment is invite-only. Guest entrance and passkey login visible.");
   } else {
     await p.locator(title).waitFor();
+    if (!url) await p.locator("#launch").waitFor({ state: "detached" });
     assert.equal(await p.evaluate(() => "__hk" in window || "__setCamera" in window), false);
     await p.waitForFunction(() => navigator.serviceWorker.controller);
     const keys = () =>
@@ -127,6 +177,7 @@ try {
     }
     await context.setOffline(true);
     await p.reload({ waitUntil: "domcontentloaded" });
+    if (!url) await p.locator("#launch").waitFor({ state: "detached" });
     await p.locator(title).click();
     await p.locator('[data-action="speed"][data-speed="1"]').click();
     await frames(p, 6);

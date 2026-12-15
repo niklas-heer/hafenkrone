@@ -1,6 +1,8 @@
 /** German copy for the invitation screen shown before the game loads. */
 export const ENTRANCE = {
   game: "Hafenkrone",
+  loading: "Der Hafen erwacht …",
+  island: "Deine Insel wird geladen …",
   tagline: "Baue deine eigene Hafenstadt.",
   title: "Willkommen im Hafen",
   intro: "Hafenkrone kannst du zurzeit nur mit einer Einladung spielen.",

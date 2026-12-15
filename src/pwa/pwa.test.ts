@@ -180,7 +180,10 @@ describe("PWA precache filtering and Service Worker behavior", () => {
   it("includes game shell, assets, and WebP sprites while excluding sourcemaps and sw.js", () => {
     expect(shouldPrecacheAsset("index.html")).toBe(true);
     expect(shouldPrecacheAsset("manifest.webmanifest")).toBe(true);
-    expect(shouldPrecacheAsset("icon.svg")).toBe(true);
+    expect(shouldPrecacheAsset("launch/lighthouse-192.png")).toBe(true);
+    expect(shouldPrecacheAsset("launch/harbor.webp")).toBe(true);
+    expect(shouldPrecacheAsset("launch/harbor-tall.webp")).toBe(true);
+    expect(shouldPrecacheAsset("launch/ipad/1640x2360.jpg")).toBe(false);
     expect(shouldPrecacheAsset("assets/index-abc123.js")).toBe(true);
     expect(shouldPrecacheAsset("assets/index-abc123.css")).toBe(true);
     expect(shouldPrecacheAsset("sprites/kontor.webp")).toBe(true);
@@ -197,13 +200,13 @@ describe("PWA precache filtering and Service Worker behavior", () => {
       "assets/index-abc.js.map",
       "index.html",
       "sw.js",
-      "icon.svg",
+      "launch/lighthouse-192.png",
     ]);
 
     expect(normalized).toEqual([
       "./",
       "./assets/index-abc.js",
-      "./icon.svg",
+      "./launch/lighthouse-192.png",
       "./sprites/kontor.webp",
     ]);
   });
@@ -215,7 +218,7 @@ describe("PWA precache filtering and Service Worker behavior", () => {
         "./",
         "./assets/index-aaa.js",
         "./assets/index-aaa.css",
-        "./icon.svg",
+        "./launch/lighthouse-192.png",
         "./manifest.webmanifest",
         "./sprites/kontor.webp",
       ],

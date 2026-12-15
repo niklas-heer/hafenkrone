@@ -146,27 +146,6 @@
   }
 }
 
-.voyage-loading {
-  position: fixed;
-  inset: 0;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 14px;
-  color: var(--parchment-100);
-  font: bold clamp(32px, 5vw, 56px) var(--font-display);
-  background: radial-gradient(ellipse at center, var(--teal-600), var(--teal-900) 78%);
-}
-.voyage-loading img {
-  object-fit: contain;
-  filter: drop-shadow(0 10px 12px #071d2566);
-}
-.voyage-loading::after {
-  content: "";
-  background: linear-gradient(90deg, transparent, var(--brass-300), transparent);
-  width: 90%;
-  height: 2px;
-}
 .voyage-award {
   padding: 6px 20px 6px 6px;
   white-space: pre-line;

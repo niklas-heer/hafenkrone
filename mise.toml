@@ -9,6 +9,10 @@ run = "pnpm install"
 description = "Rebuild the harbor meshes with Blender 4.5 in an isolated Python environment"
 run = "uv run --no-project --python 3.11 --with bpy==4.5.3 python -B tools/blender/export.py"
 
+[tasks.launch-images]
+description = "Capture the loading screen for iPad Home Screen launches in both orientations"
+run = "node tools/launch.mjs"
+
 [tasks.dev]
 description = "Start the local Vite dev server"
 run = "pnpm run dev"

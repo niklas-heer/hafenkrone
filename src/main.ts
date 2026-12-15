@@ -1,4 +1,5 @@
 import { checkAccess, forgetAccess, offlineAccess } from "./account/admission.ts";
+import { revealIsland } from "./ui/launch.ts";
 import { Recorder } from "./recording/recorder.ts";
 import { previewHouseMove } from "./engine/housing.ts";
 import { openTrial } from "./account/trial.ts";
@@ -114,6 +115,7 @@ window.addEventListener("pageshow", invalidateScene);
 const { user, offline } = await session;
 const trial = exampleId === null ? null : await openTrial(user, exampleId).catch(() => null);
 if (exampleId !== null && !trial) {
+  document.getElementById("launch")?.remove();
   hudRoot.innerHTML = `<div class="voyage-loading trial-unavailable" role="alert"><p>${PLAY.failed}</p><a class="btn" href="/">${PLAY.retry}</a></div>`;
   // Stop before opening any real profile. A failed trial must never lead to edits on a real island.
   await new Promise<never>(() => {});
@@ -2020,7 +2022,18 @@ function loop(nowMs: number): void {
   requestAnimationFrame(loop);
 }
 
-requestAnimationFrame(loop);
+// Let the entry module offer a retry if even the first draw fails.
+await new Promise<void>((resolve, reject) => {
+  requestAnimationFrame((now) => {
+    try {
+      loop(now);
+      revealIsland();
+      resolve();
+    } catch (error) {
+      reject(error);
+    }
+  });
+});
 
 // Preserve local saves on a lost connection. A revoked guest returns to the
 // entrance on the next online check, including when restoring a background tab.

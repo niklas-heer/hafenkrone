@@ -28,7 +28,9 @@ export function shouldPrecacheAsset(relativePath: string): boolean {
     return false;
   }
 
-  if (normalized.endsWith(".map")) {
+  // iPadOS picks one launch still at installation. The page uses the two
+  // responsive WebPs offline, so avoid downloading every iPad resolution.
+  if (normalized.endsWith(".map") || normalized.startsWith("launch/ipad/")) {
     return false;
   }
 

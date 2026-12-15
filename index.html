@@ -10,28 +10,45 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Hafenkrone" />
-    <meta name="theme-color" content="#2d5a7b" />
-    <style>
-      html { background: #0d2a30; }
-      #app > #game-canvas:not([hidden]) + #hud-root > .voyage-loading:only-child:not(.trial-unavailable) {
-        position:fixed; inset:0; display:grid; place-content:center; justify-items:center;
-        color:#f6ecd5; font: bold 24px Georgia, serif;
-      }
-      .voyage-loading button { min-height: 44px; margin: 16px; font-size: 16px; }
-    </style>
+    <meta name="theme-color" content="#064676" />
+    <link rel="stylesheet" href="/src/styles/launch.css" />
     <title>Hafenkrone — Insel-Aufbauspiel</title>
-    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="apple-touch-icon" href="/icon.svg" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/launch/lighthouse-48.png" />
+    <link rel="apple-touch-icon" sizes="152x152" href="/launch/lighthouse-152.png" />
+    <link rel="apple-touch-icon" sizes="167x167" href="/launch/lighthouse-167.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/launch/lighthouse-180.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
   </head>
   <body>
     <div id="app">
       <canvas id="game-canvas" aria-label="Hafenkrone Inselkarte"></canvas>
-      <div id="hud-root">
-        <div class="voyage-loading" role="status">
-          <img src="/sprites/kontor.webp" alt="" width="162" height="162" />
-          <span>Hafenkrone</span>
-        </div>
+      <div id="hud-root"></div>
+    </div>
+    <div id="launch" role="status" aria-atomic="true">
+      <div class="launch-scene" aria-hidden="true">
+        <picture>
+          <source media="(orientation: portrait)" srcset="/launch/harbor-tall.webp" />
+          <img src="/launch/harbor.webp" alt="" fetchpriority="high" />
+        </picture>
+        <div class="launch-light"></div>
+        <div class="launch-glints"><i></i><i></i><i></i></div>
+        <div class="launch-ship"><img src="/sprites/trader_ship.webp" alt="" /></div>
+      </div>
+      <div class="launch-name">
+        <svg viewBox="0 0 300 48" aria-hidden="true">
+          <defs>
+            <linearGradient id="brass" x2="0" y2="1">
+              <stop stop-color="#fffad1" /><stop offset=".6" stop-color="#ffce65" /><stop offset="1" stop-color="#db8e32" />
+            </linearGradient>
+          </defs>
+          <g fill="url(#brass)">
+            <path d="M0 29 99 28 106 25 113 29 106 33 99 30ZM300 29 201 28 194 25 187 29 194 33 201 30Z"/>
+            <path d="M130 36 124 14 140 24 150 6 160 24 176 14 170 36Q150 32 130 36M131 39Q150 35 169 39V44Q150 40 131 44Z"/>
+            <circle cx="124" cy="14" r="3"/><circle cx="176" cy="14" r="3"/><circle cx="150" cy="6" r="3.5"/>
+          </g>
+        </svg>
+        <strong>{{launchTitle}}</strong>
+        <span>{{launchStatus}}</span>
       </div>
     </div>
     <script type="module" src="/src/entry.ts"></script>

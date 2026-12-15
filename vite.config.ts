@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { defineConfig, type Plugin, type ResolvedConfig } from "vite";
+import { ENTRANCE } from "./src/i18n/entrance.ts";
+import { launchImages } from "./src/pwa/ipad.ts";
 import {
   normalizePrecachePaths,
   renderServiceWorker,
@@ -62,7 +64,22 @@ function hafenkronePwaPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [hafenkronePwaPlugin()],
+  plugins: [
+    {
+      name: "hafenkrone-launch",
+      transformIndexHtml(html) {
+        return {
+          html: html.replace("{{launchTitle}}", ENTRANCE.game).replace("{{launchStatus}}", ENTRANCE.loading),
+          tags: launchImages.map(({ href, media }) => ({
+            tag: "link",
+            injectTo: "head" as const,
+            attrs: { rel: "apple-touch-startup-image", href, media },
+          })),
+        };
+      },
+    },
+    hafenkronePwaPlugin(),
+  ],
   server: {
     port: 5173,
     host: true,

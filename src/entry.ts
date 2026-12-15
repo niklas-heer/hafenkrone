@@ -2,6 +2,12 @@ import { ENTRANCE } from "./i18n/entrance.ts";
 import { startAuthentication } from "@simplewebauthn/browser";
 import { checkAccess, offlineAccess } from "./account/admission.ts";
 
+// On a cold connection the small ship can arrive before the sea beneath it.
+const harbor = document.querySelector<HTMLImageElement>("#launch picture img")!;
+const showHarbor = () => harbor.closest(".launch-scene")!.classList.add("ready");
+if (harbor.naturalWidth) showHarbor();
+else harbor.addEventListener("load", showHarbor, { once: true });
+
 async function post<T>(path: string, data: unknown): Promise<T> {
   const res = await fetch("/api/" + path, {
     method: "POST",
@@ -15,6 +21,8 @@ async function post<T>(path: string, data: unknown): Promise<T> {
 }
 
 async function start(pendingCode = "") {
+  const launch = document.getElementById("launch")!;
+  launch.hidden = false;
   if (import.meta.env.DEV) return import("./main.ts");
   // Fragments stay out of request URLs. Opening a link alone never spends it.
   const hash = new URLSearchParams(location.hash.slice(1));
@@ -31,6 +39,7 @@ async function start(pendingCode = "") {
   if (access?.allowed && (!code || access.account || access.guest)) return play();
   const { showEntrance } = await import("./ui/entrance.ts");
   const root = document.getElementById("hud-root")!;
+  launch.hidden = true;
   document.getElementById("game-canvas")!.hidden = true;
   showEntrance(root, {
     code,
@@ -55,6 +64,7 @@ async function play() {
   // Register only after admission. The production Worker protects the main
   // module separately even if someone skips this page.
   document.getElementById("game-canvas")!.hidden = false;
+  document.querySelector("#launch .launch-name span")!.textContent = ENTRANCE.island;
   await import("./pwa/register.ts");
   await import("./main.ts");
 }
@@ -66,6 +76,7 @@ window.addEventListener("hashchange", () => {
 
 void start().catch(() => {
   // A rollout can remove a chunk while this page is loading.
+  document.getElementById("launch")?.remove();
   const root = document.getElementById("hud-root")!;
   const retry = document.createElement("button");
   retry.textContent = ENTRANCE.retry;
