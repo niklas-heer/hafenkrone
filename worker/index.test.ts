@@ -1,3 +1,5 @@
+import { PlaySession } from "../src/recording/session.ts";
+import { captureTown } from "../src/recording/recorder.ts";
 import { recordDay } from "./reports.ts";
 import { createInitialState } from "../src/engine/simulation.ts";
 import { startArchive, encodeArchive } from "../src/account/archive.ts";
@@ -18,6 +20,7 @@ function fakeD1(): D1Database {
   db.exec("PRAGMA foreign_keys = ON");
   db.exec(readFileSync(new URL("../migrations/0001_accounts.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("../migrations/0002_playtest.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("../migrations/0003_recordings.sql", import.meta.url), "utf8"));
   const statement = (sql: string, params: unknown[] = []) => {
     const exec = () =>
       db
@@ -198,6 +201,96 @@ describe("accounts worker", () => {
     expect(verified.status).toBe(200);
     return { passkey, credential, challengeCookie, user: verified.body.user };
   }
+
+  function play() {
+    const s = createInitialState(1492);
+    const session = new PlaySession(0, "phone", "local");
+    session.note(0, "start", "system", "play");
+    const packet = session.packet(s);
+    return { packet, world: { id: session.id, seq: 1, archive: captureTown(s) } };
+  }
+
+  it("keeps a guest's identity scoped to one grant and revokes sessions and the world together", async () => {
+    const { user } = await register("Niklas");
+    const admin = { "X-Hafenkrone-User": user.id };
+    const guest = new Browser(env);
+    const key = { "X-Hafenkrone-Recorder": "a".repeat(64) };
+    const { packet, world } = play();
+    const record = (body: unknown, route = "/api/recording") => guest.call("POST", route, body, key);
+    const list = "/api/admin/sessions",
+      detail = list + "?id=" + world.id,
+      snapshot = "/api/admin/world?id=" + world.id;
+    for (const url of [list, detail, snapshot]) {
+      expect((await guest.call("GET", url)).status).toBe(401);
+      expect((await browser.call("GET", url, undefined, admin)).status).toBe(403);
+    }
+    await env.DB.prepare("INSERT INTO harbor_admin VALUES (1,?)").bind(user.id).run();
+    const get = (url: string) => browser.call("GET", url, undefined, admin);
+    expect((await record(packet)).status).toBe(403);
+    expect((await record({ op: "join", worlds: true })).status).toBe(200);
+    expect((await record({ ...packet, events: [{ ...packet.events[0], target: "account" }] })).status).toBe(400);
+    expect((await record(packet)).status).toBe(200);
+    expect((await record(packet)).status).toBe(200);
+    expect((await browser.call("POST", "/api/recording", packet, { ...admin, ...key })).status).toBe(403);
+    expect((await record(world, "/api/recording/world")).status).toBe(200);
+    expect((await get(snapshot)).body).toEqual({ archive: world.archive });
+    const result = (await get(detail)).body;
+    expect(result.events).toEqual(packet.events);
+    expect(result.session).toMatchObject({ name: null, recorded: 1, snapshot: expect.any(Number) });
+    expect((await record(play().packet)).status).toBe(200);
+    const report = (await get(list)).body;
+    expect(report.sessions.map((r: { player: string }) => r.player)).toEqual([
+      result.session.player,
+      result.session.player,
+    ]);
+    for (const secret of [key["X-Hafenkrone-Recorder"], user.id, "archive", "digest", "owner"])
+      expect(JSON.stringify(report)).not.toContain(secret);
+    expect((await record({ op: "stop" })).status).toBe(200);
+    expect((await record({ ...packet, seq: 2 })).status).toBe(403);
+    expect((await record(world, "/api/recording/world")).status).toBe(403);
+    expect((await get(list)).body.sessions).toEqual([]);
+    expect((await get(detail)).status).toBe(404);
+    expect((await get(snapshot)).status).toBe(404);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM play_packets").first()).toEqual({ n: 0 });
+  });
+
+  it("requires a separate decision for sharing worlds and deletes recordings with the account", async () => {
+    const { user } = await register();
+    const key = { "X-Hafenkrone-Recorder": "b".repeat(64) };
+    const h = { ...key, "X-Hafenkrone-User": user.id };
+    const { packet, world } = play();
+    const send = (body: unknown, route = "/api/recording") => browser.call("POST", route, body, h);
+    expect((await browser.call("POST", "/api/recording", { op: "join", worlds: false }, key)).status).toBe(401);
+    expect((await send({ op: "join", worlds: false })).status).toBe(200);
+    expect((await send(packet)).status).toBe(200);
+    expect((await send({ op: "join", worlds: true })).status).toBe(409);
+    expect((await send(world, "/api/recording/world")).status).toBe(403);
+    const guest = new Browser(env);
+    expect((await guest.call("POST", "/api/recording", packet, key)).status).toBe(403);
+    expect((await browser.call("POST", "/api/delete", {}, h)).status).toBe(200);
+    for (const table of ["recorders", "play_sessions", "play_packets"])
+      expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM " + table).first()).toEqual({ n: 0 });
+  });
+
+  it("rejects stale world uploads and removes expired copies before session history", async () => {
+    const { packet, world } = play();
+    const h = { "X-Hafenkrone-Recorder": "c".repeat(64) };
+    const send = (body: unknown, route = "/api/recording") => browser.call("POST", route, body, h);
+    await send({ op: "join", worlds: true });
+    await send(packet);
+    await send({ ...packet, seq: 2, events: [] });
+    expect((await send(world, "/api/recording/world")).status).toBe(403);
+    expect((await send({ ...world, seq: 2 }, "/api/recording/world")).status).toBe(200);
+    await env.DB.prepare("UPDATE play_worlds SET updated=0").run();
+    await cleanup(env);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM play_worlds").first()).toEqual({ n: 0 });
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM play_sessions").first()).toEqual({ n: 1 });
+    await env.DB.prepare("UPDATE play_sessions SET updated=0").run();
+    await env.DB.prepare("UPDATE recorders SET touched=0").run();
+    await cleanup(env);
+    for (const table of ["play_packets", "play_sessions", "recorders"])
+      expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM " + table).first()).toEqual({ n: 0 });
+  });
 
   it("uses the passkey account, never the name or a stale tab, for reports and examples", async () => {
     env.samples = { town: "fixture" };

@@ -1,3 +1,5 @@
+import * as recordings from "./recordings.ts";
+import { parsePacket } from "./packet.ts";
 import { cutoff, settings, share, feedback, report, recordDay } from "./reports.ts";
 import { examples } from "../src/account/insights.ts";
 import { isArchiveVersion, MAX_ARCHIVE_BYTES, parseName } from "../src/account/rules.ts";
@@ -68,6 +70,10 @@ export default {
 type Handler = (request: Request, env: Env, cfg: Config, ctx: Ctx) => Promise<Response>;
 
 const routes: Record<string, Partial<Record<string, Handler>>> = {
+  "/api/recording": { POST: recording },
+  "/api/recording/world": { POST: recordWorld },
+  "/api/admin/sessions": { GET: sessionReport },
+  "/api/admin/world": { GET: sharedWorld },
   "/api/playtest": { GET: playtest, PUT: playtest },
   "/api/admin": { GET: dashboard },
   "/api/admin/example": { GET: example },
@@ -219,6 +225,7 @@ const clientIp = (request: Request) => request.headers.get("CF-Connecting-IP") ?
 export function cleanup(env: Env): Promise<unknown> {
   const now = Date.now();
   return env.DB.batch([
+    ...recordings.pruneRecordings(env.DB, now),
     env.DB.prepare("DELETE FROM play_days WHERE day < ?").bind(cutoff(now)),
     env.DB.prepare("DELETE FROM playtest WHERE sharing=0 AND feedback IS NULL"),
     env.DB.prepare("DELETE FROM challenges WHERE expires_at <= ?").bind(now),
@@ -302,7 +309,7 @@ async function logout(request: Request, env: Env, cfg: Config): Promise<Response
 async function deleteAccount(request: Request, env: Env, cfg: Config): Promise<Response> {
   const { userId } = await requireSession(request, env, cfg);
   await env.DB.batch(
-    ["play_days", "playtest", "harbor_admin", "archives", "credentials", "sessions", "challenges"]
+    ["recorders", "play_days", "playtest", "harbor_admin", "archives", "credentials", "sessions", "challenges"]
       .map((table) => env.DB.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(userId))
       .concat(env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId)),
   );
@@ -605,4 +612,74 @@ async function example(request: Request, env: Env, cfg: Config) {
   const id = new URL(request.url).searchParams.get("id");
   if (!id || !examples.some(name => name === id) || !env.samples?.[id]) throw new HttpError(404, "not_found");
   return json(200, { archive: env.samples[id] });
+}
+// A browser gets a separate, revocable recording grant per guest/account slot.
+// Its random secret is never returned in a report or used as an account credential.
+async function recorderKey(request: Request) {
+  const token = request.headers.get("X-Hafenkrone-Recorder");
+  if (!token || !/^[0-9a-f]{64}$/.test(token)) throw new HttpError(400, "invalid_recorder");
+  return sha256Hex(token);
+}
+async function recordingUser(request: Request, env: Env, cfg: Config) {
+  const expected = request.headers.get("X-Hafenkrone-User");
+  const session = await currentSession(request, env, cfg);
+  if (expected !== (session?.userId ?? null)) throw new HttpError(401, "account_changed");
+  return expected;
+}
+async function recording(request: Request, env: Env, cfg: Config) {
+  const key = await recorderKey(request);
+  const body = await readJson(request, 32768);
+  if (!isRecord(body)) throw new HttpError(400, "bad_request");
+  if (body.op === "stop") {
+    // Deletion by the holder must also work after a device signs out.
+    await env.DB.prepare("DELETE FROM recorders WHERE digest=?").bind(key).run();
+    return json(200, { ok: true });
+  }
+  await rateLimit(env, "recording", clientIp(request), 1200);
+  const user = await recordingUser(request, env, cfg);
+  if (body.op === "join" && typeof body.worlds === "boolean") {
+    await rateLimit(env, "recording-join", clientIp(request), 40);
+    if (!(await recordings.registerRecorder(env.DB, key, user, body.worlds))) throw new HttpError(409, "unavailable");
+  } else {
+    await rateLimit(env, "packets", key, 180);
+    const packet = parsePacket(body);
+    if (!packet) throw new HttpError(400, "invalid_packet");
+    if (!(await recordings.storePacket(env.DB, key, user, packet))) throw new HttpError(403, "revoked");
+  }
+  return json(200, { ok: true });
+}
+
+async function recordWorld(request: Request, env: Env, cfg: Config) {
+  const key = await recorderKey(request);
+  await rateLimit(env, "world-ip", clientIp(request), 180);
+  const user = await recordingUser(request, env, cfg);
+  await rateLimit(env, "world", key, 30);
+  const data = await readJson(request, MAX_ARCHIVE_BODY);
+  if (
+    !isRecord(data) ||
+    typeof data.id !== "string" ||
+    data.id.length !== 36 ||
+    typeof data.seq !== "number" ||
+    !Number.isSafeInteger(data.seq) ||
+    !recordings.validWorld(data.archive)
+  )
+    throw new HttpError(400, "invalid_world");
+  if (!(await recordings.storeWorld(env.DB, key, user, data.id, data.seq, data.archive)))
+    throw new HttpError(403, "revoked");
+  return json(200, { ok: true });
+}
+
+async function sessionReport(request: Request, env: Env, cfg: Config) {
+  await requireAdmin(request, env, cfg);
+  const id = new URL(request.url).searchParams.get("id");
+  if (id === null) return json(200, await recordings.sessions(env.DB));
+  const result = await recordings.detail(env.DB, id);
+  if (!result) throw new HttpError(404, "not_found");
+  return json(200, result);
+}
+async function sharedWorld(request: Request, env: Env, cfg: Config) {
+  await requireAdmin(request, env, cfg);
+  const result = await recordings.world(env.DB, new URL(request.url).searchParams.get("id") ?? "");
+  if (!result) throw new HttpError(404, "not_found");
+  return json(200, result);
 }
