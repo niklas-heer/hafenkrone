@@ -259,22 +259,50 @@ async function play(browser, url, layout) {
     await shot("quiet");
     await tap(act("observe"));
     await tap('[data-modal="calendar"]');
-    await tap(act("stall","cloth"));
-    assert.equal(await page.evaluate(()=>__hk.state().story.stall),"cloth");
+    await tap(act("stall", "cloth"));
+    assert.equal(await page.evaluate(() => __hk.state().story.stall), "cloth");
     await shot("stalls");
     await open("harbor");
     await tap('[data-tab="goals"][data-action="book-tab"]');
     await tap(".public-works > summary");
     await tap(".public-works > div:first-of-type summary");
     await shot("works");
+    if (layout === "desktop") {
+      // Fund a visual fixture in the isolated lab. Every stage must still pass the real invoice.
+      await page.evaluate(() => {
+        const s = __hk.state();
+        s.gold = 120000;
+        Object.assign(s.goods, { cider: 44, tools: 44, cloth: 44, wood: 180 });
+      });
+      for (const [index, kind] of ["garden", "quay", "academy"].entries()) {
+        for (let stage = 0; stage < 3; stage++) {
+          await open("menu");
+          await open("harbor");
+          await tap(".public-works > summary");
+          await tap(".public-works > div:nth-of-type(" + (index + 1) + ") summary");
+          await tap(act("commission", kind + "-" + stage));
+          assert.equal(await page.evaluate((k) => __hk.state().story.works[k], kind), stage + 1);
+        }
+        await tap(act("observe"));
+        await shot("district-" + kind);
+        await tap(act("observe"));
+      }
+      const completed = await page.evaluate(() => __hk.export());
+      await page.evaluate((raw) => __hk.import(raw), completed);
+      assert.deepEqual(await page.evaluate(() => __hk.state().story.works), {
+        garden: 3,
+        quay: 3,
+        academy: 3,
+      });
+    }
     await open("menu");
     await tap(title("new"));
-    await tap(".new-game button:first-of-type");
+    await tap(title("small"));
     await tap(".economy-choices label:last-of-type");
     await shot("difficulty");
     await tap(title("confirm"));
-    await page.waitForFunction(()=>__hk.state().mode==="challenge");
-    assert.equal(await page.evaluate(()=>__hk.state().goods.wood),32);
+    await page.waitForFunction(() => __hk.state().mode === "challenge");
+    assert.equal(await page.evaluate(() => __hk.state().goods.wood), 32);
     clean();
     assert.equal(
       await page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("hafenkrone.voyage."))),

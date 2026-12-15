@@ -301,64 +301,133 @@ export class LifeArt extends THREE.Group {
 
   // Each pair of posts sits just inside a corner of the original footprint.
   // Leave the central roof, fountain jet and the front approach open.
-  district(kind:import("../engine/story.ts").Work,level:number,t:number,season:number){
-    const flowers=kind==="garden", dock=kind==="quay";
-    const edge=dock?1.39:.91, top=flowers?1.24:dock?2.16:2.55;
-    const paint=flowers?0x295a3c:dock?0x164565:0x54406b;
-    const bloom=[0xe78498,0xffdb5e,0xd95129,0xf5eddb][season]!;
-    for(const side of [-1,1]){
-      const x=side*edge;
-      for(const row of [-1,1]){
-        if(row===1 && level<2)continue;
-        const z=row*edge;
-        this.draw(this.tube,oak,x,top/2,z,.085,top,.085);
-        this.draw(this.tube,paint,x,.19,z,.155,.38,.155);
-        this.draw(this.ball,trim,x,top,z,.135,.135,.135);
-        if(flowers){
-          for(let j=0;j<7;j++){
-            const angle=j*1.6;
-            this.draw(this.ball,j%2?bloom:0x487436,x+.04*Math.cos(angle),.37+j*.136,z+.04*Math.sin(angle),.176,.18,.176);
+  district(kind: import("../engine/story.ts").Work, level: number, t: number, season: number) {
+    const flowers = kind === "garden",
+      dock = kind === "quay";
+    const edge = dock ? 1.39 : 0.91,
+      top = flowers ? 1.24 : dock ? 2.16 : 2.55;
+    const paint = flowers ? 0x295a3c : dock ? 0x164565 : 0x54406b;
+    const bloom = [0xe78498, 0xffdb5e, 0xd95129, 0xf5eddb][season]!;
+    for (const side of [-1, 1]) {
+      const x = side * edge;
+      for (const row of [-1, 1]) {
+        if (row === 1 && level < 2) continue;
+        const z = row * edge;
+        this.draw(this.tube, oak, x, top / 2, z, 0.085, top, 0.085);
+        this.draw(this.tube, paint, x, 0.19, z, 0.155, 0.38, 0.155);
+        this.draw(this.ball, trim, x, top, z, 0.135, 0.135, 0.135);
+        if (flowers) {
+          for (let j = 0; j < 7; j++) {
+            const angle = j * 1.6;
+            this.draw(
+              this.ball,
+              j % 2 ? bloom : 0x487436,
+              x + 0.04 * Math.cos(angle),
+              0.37 + j * 0.136,
+              z + 0.04 * Math.sin(angle),
+              0.176,
+              0.18,
+              0.176,
+            );
           }
-        }else{
-          this.draw(this.box,paint,x-side*.115,top-.36,z,.245,.59,.037,Math.sin(t*2+side)*.1);
-          this.draw(this.box,trim,x-side*.115,top-.36,z,.136,.136,.044,0,Math.PI/4);
+        } else {
+          this.draw(
+            this.box,
+            paint,
+            x - side * 0.115,
+            top - 0.36,
+            z,
+            0.245,
+            0.59,
+            0.037,
+            Math.sin(t * 2 + side) * 0.1,
+          );
+          this.draw(this.box, trim, x - side * 0.115, top - 0.36, z, 0.136, 0.136, 0.044, 0, Math.PI / 4);
         }
       }
-      if(level<2)continue;
-      this.draw(this.box,trim,x,top-.06,0,.076,.087,edge*2);
-      for(let j=-4;j<=4;j++){
-        const z=j*edge*.2;
-        if(dock)this.draw(this.box,j%2?ivory:paint,x-side*.17,top-.085,z,.49,.038,edge*.202,0,side*.26);
-        else this.draw(this.ball,flowers?(j%2?bloom:0x2d7645):trim,x,top+.036*Math.cos(j),z,.205,.152,.19);
-      }
-      if(level<3)continue;
-      const z=side*edge;
-      if(flowers){
-        for(let j=0;j<=12;j++){
-          const a=Math.PI*j/12;
-          this.draw(this.ball,j%3?0x397047:bloom,edge*Math.cos(a),top+.42*Math.sin(a),z,.26,.175,.2);
+      if (level < 2) continue;
+      this.draw(this.box, trim, x, top - 0.06, 0, 0.076, 0.087, edge * 2);
+      for (let j = -4; j <= 4; j++) {
+        const z = j * edge * 0.2;
+        if (dock)
+          this.draw(
+            this.box,
+            j % 2 ? ivory : paint,
+            x - side * 0.17,
+            top - 0.085,
+            z,
+            0.49,
+            0.038,
+            edge * 0.202,
+            0,
+            side * 0.26,
+          );
+        else if (flowers) {
+          this.draw(
+            this.ball,
+            j % 2 ? 0x205d38 : 0x48834c,
+            x,
+            top + 0.036 * Math.cos(j),
+            z,
+            0.21,
+            0.16,
+            0.23,
+          );
+          this.draw(this.ball, bloom, x + 0.057 * side, top + 0.087, z, 0.092, 0.081, 0.099);
+        } else if (j % 2 === 0) {
+          this.draw(this.tube, oak, x, top - 0.182, z, 0.016, 0.25, 0.016);
+          this.draw(this.lamp, 0xffdb82, x, top - 0.32, z, 0.119, 0.133, 0.119);
         }
-      } else if(dock){
-        this.draw(this.cone,0x35857a,x,top+.18,z,.48,.39,.48);
-        this.draw(this.tube,trim,x,top-.18,z,.265,.29,.26,0,.14*Math.sin(t*2));
-        this.draw(this.lamp,0xffbf55,x,top-.35,z,.12,.12,.12);
-      }else{
-        this.draw(this.tube,trim,x,top+.145,z,.038,.36,.038);
-        this.draw(this.lamp,0xffd079,x,top+.32,z,.205,.205,.205);
-        for(let i=0;i<16;i++){
-          const a=i*Math.PI/8, r=.212*Math.cos(a), yaw=t*.33+side;
-          this.draw(this.ball,trim,x+r*Math.cos(yaw),top+.32+.22*Math.sin(a),z+r*Math.sin(yaw),.061,.061,.061);
+      }
+      if (level < 3) continue;
+      const z = side * edge;
+      if (flowers) {
+        for (let j = 0; j <= 12; j++) {
+          const a = (Math.PI * j) / 12;
+          const u = edge * Math.cos(a),
+            v = top + 0.42 * Math.sin(a);
+          this.draw(this.ball, j % 2 ? 0x205d38 : 0x48834c, u, v, z, 0.282, 0.18, 0.196);
+          this.draw(this.ball, bloom, u + 0.024, v + 0.038, z + side * 0.078, 0.111, 0.094, 0.1);
+          if (j % 2 === 0)
+            this.draw(this.ball, ivory, u - 0.058, v + 0.081, z + side * 0.036, 0.066, 0.059, 0.059);
+        }
+      } else if (dock) {
+        this.draw(this.cone, 0x35857a, x, top + 0.18, z, 0.48, 0.39, 0.48);
+        this.draw(this.tube, trim, x, top - 0.18, z, 0.265, 0.29, 0.26, 0, 0.14 * Math.sin(t * 2));
+        this.draw(this.lamp, 0xffbf55, x, top - 0.35, z, 0.12, 0.12, 0.12);
+      } else {
+        this.draw(this.tube, trim, x, top + 0.145, z, 0.038, 0.36, 0.038);
+        this.draw(this.lamp, 0xffd079, x, top + 0.32, z, 0.205, 0.205, 0.205);
+        for (let i = 0; i < 16; i++) {
+          const a = (i * Math.PI) / 8,
+            r = 0.212 * Math.cos(a),
+            yaw = t * 0.33 + side;
+          this.draw(
+            this.ball,
+            trim,
+            x + r * Math.cos(yaw),
+            top + 0.32 + 0.22 * Math.sin(a),
+            z + r * Math.sin(yaw),
+            0.061,
+            0.061,
+            0.061,
+          );
         }
       }
     }
   }
 
-  stall(t: number, opening: number, autumn: boolean, season=0, wares="harvest") {
-    const stripe = wares === "cloth" ? 0x3461a8 : wares==="bread"?0x9c3546:[0x158476,0xce393a,0xde781f,0x35467a][season]!;
-    if(season===3 || wares!=="harvest"){
-      for(const side of [-1,1]){
-        this.draw(this.tube,oak,side*.397,.88,.18,.015,.25,.015);
-        this.draw(this.lamp,0xffcd6b,side*.397,.765,.18,.095,.134,.095);
+  stall(t: number, opening: number, autumn: boolean, season = 0, wares = "harvest") {
+    const stripe =
+      wares === "cloth"
+        ? 0x3461a8
+        : wares === "bread"
+          ? 0x9c3546
+          : [0x158476, 0xce393a, 0xde781f, 0x35467a][season]!;
+    if (season === 3 || wares !== "harvest") {
+      for (const side of [-1, 1]) {
+        this.draw(this.tube, oak, side * 0.397, 0.88, 0.18, 0.015, 0.25, 0.015);
+        this.draw(this.lamp, 0xffcd6b, side * 0.397, 0.765, 0.18, 0.095, 0.134, 0.095);
       }
     }
     for (const side of [-1, 1]) this.draw(this.tube, oak, side * 0.396, 0.59, -0.248, 0.045, 1.18, 0.045);
@@ -393,12 +462,36 @@ export class LifeArt extends THREE.Group {
         Math.sin(t * 2 + i) * 0.1,
       );
     }
-    if(wares==="cloth"){
-      for(let j=0;j<3;j++)for(let i=0;i<2;i++)this.draw(this.box,[0x246079,0xecc476,0xb72d36][j]!, (j-1)*.27,.41+i*.079,.12,.246,.076,.25,0,.03*i);
+    if (wares === "cloth") {
+      for (let j = 0; j < 3; j++)
+        for (let i = 0; i < 2; i++)
+          this.draw(
+            this.box,
+            [0x246079, 0xecc476, 0xb72d36][j]!,
+            (j - 1) * 0.27,
+            0.41 + i * 0.079,
+            0.12,
+            0.246,
+            0.076,
+            0.25,
+            0,
+            0.03 * i,
+          );
       return;
     }
-    if(wares==="bread"){
-      for(let j=0;j<4;j++)for(let i=0;i<2;i++)this.draw(this.ball,i?0xc47731:0xe7a64d, (j-1.5)*.204,.416,i*.15+.04,.2,.107,.116);
+    if (wares === "bread") {
+      for (let j = 0; j < 4; j++)
+        for (let i = 0; i < 2; i++)
+          this.draw(
+            this.ball,
+            i ? 0xc47731 : 0xe7a64d,
+            (j - 1.5) * 0.204,
+            0.416,
+            i * 0.15 + 0.04,
+            0.2,
+            0.107,
+            0.116,
+          );
       return;
     }
     if (autumn) {
@@ -421,7 +514,7 @@ export class LifeArt extends THREE.Group {
         );
       this.draw(
         this.ball,
-        autumn ? [0xac2433,0x9daf43,0xe8891a][i%3]! : [0xe8dac0,0xe1aa37,0x9daf43,0xa86028][season]!,
+        autumn ? [0xac2433, 0x9daf43, 0xe8891a][i % 3]! : [0xe8dac0, 0xe1aa37, 0x9daf43, 0xa86028][season]!,
         ((i % 6) - 2.5) * 0.127,
         0.416 + 0.019 * (i % 2),
         i < 6 ? 0.03 : 0.179,

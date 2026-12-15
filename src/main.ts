@@ -491,13 +491,12 @@ function confirmPlacement(): void {
   refreshHud(true);
 }
 
-/** Escape: closes the innermost layer first (prompt, modal, preview, tool, inspector). */
 function toggleView() {
   const watching = hudRoot!.classList.toggle("observing");
   if (watching) selectTool(null);
   hudRoot!.querySelector("details.camera-options")?.removeAttribute("open");
   const button = hudRoot!.querySelector<HTMLButtonElement>(".watch-island")!;
-  button.setAttribute("aria-label",watching ? TOWN.back : TOWN.watch);
+  button.setAttribute("aria-label", watching ? TOWN.back : TOWN.watch);
   button.title = watching ? TOWN.back : TOWN.watchHint;
   refreshHud(true);
 }
@@ -937,22 +936,23 @@ const hud = new HudController(hudRoot, {
   onSuggest: suggestSite,
   onTitle: handleTitle,
   onCommission(id) {
-    if(activeModal!=="harbor")return;
-    const plan=commission(state,id);
-    if(!plan?.site)return;
-    const pos=buildingCenterOf(plan.site);
-    activeModal=null;
+    if (activeModal !== "harbor") return;
+    const plan = commission(state, id);
+    if (!plan?.site) return;
+    const pos = buildingCenterOf(plan.site);
+    activeModal = null;
     selectTool(null);
-    goalCam.distance=12;
-    centerOnGrid(pos,true);
-    renderer.honors.celebrate("honor",pos.x,pos.y,(state.tick*TICK_MS+simAccumulator)/1000);
-    showToast(WORK_TEXT[plan.kind][plan.level+1]!,"success",3800);
+    // Look down into the courtyard, clear of the neighboring gables.
+    Object.assign(goalCam, { distance: 9.5, pitchOffset: 0.47 });
+    centerOnGrid(pos, true);
+    renderer.honors.celebrate("honor", pos.x, pos.y, (state.tick * TICK_MS + simAccumulator) / 1000);
+    showToast(WORK_TEXT[plan.kind][plan.level + 1]!, "success", 3800);
     sound.playUpgrade();
     persist();
     refreshHud(true);
   },
   onStall(id) {
-    if (activeModal!=="calendar" || !bookStall(state,id))return;
+    if (activeModal !== "calendar" || !bookStall(state, id)) return;
     sound.playTap();
     persist();
     refreshHud(true);
@@ -1530,6 +1530,7 @@ window.addEventListener("keydown", (ev) => {
     return;
   }
   if (key === "m" && !ev.repeat) {
+    if (hudRoot!.classList.contains("observing")) toggleView();
     if(visit) leaveVisit(false);
     openModal("chart");
     return;
