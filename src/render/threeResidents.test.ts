@@ -1271,6 +1271,10 @@ describe("threeResidents — instanced Hanseatic population", () => {
     const paused = JSON.stringify(sim.agents);
     for (let i = 0; i < 10; i++) sim.update(town, 0.25, 18.5);
     expect(JSON.stringify(sim.agents) === paused).toBe(true);
+    const destinations = sim.agents.map(a => a.destBuildingId);
+    town.buildings.find(b => b.type === "road" && b.roadKind === "dirt")!.roadKind = "stone";
+    sim.update(town, 0.25, 18.5);
+    expect(sim.agents.map(a => a.destBuildingId)).toEqual(destinations);
   });
 
   it("preserves determinism, pause freeze, 1x/2x/3x speed stability, and clean world reset with active carts", () => {

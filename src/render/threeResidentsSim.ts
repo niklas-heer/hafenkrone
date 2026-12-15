@@ -1419,11 +1419,15 @@ export class ResidentSimulation {
       return;
     }
 
-    // Count currently outdoor residents
+    // Residents who are already returning home will go indoors on arrival.
+    // Don't recall another group for them on every frame or street edit.
     let outdoorCount = 0;
+    let returning = 0;
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i]!;
-      if (a.active && a.activity !== "indoors") outdoorCount++;
+      if (!a.active || a.activity === "indoors") continue;
+      outdoorCount++;
+      if (a.destCategory === "home") returning++;
     }
 
     // Grow crowd smoothly if below desired target (town growth, dawn, or festival start!)
@@ -1454,7 +1458,7 @@ export class ResidentSimulation {
         }
       }
     } else if (outdoorCount > desired) {
-      let excess = outdoorCount - desired;
+      let excess = outdoorCount - desired - (immediateHourShift ? 0 : returning);
       if (immediateHourShift) {
         // Sudden jump to night: immediately tuck excess residents indoors at home
         for (let i = this.agents.length - 1; i >= 0 && excess > 0; i--) {
