@@ -29,6 +29,12 @@ import {
 } from "../engine/simulation.ts";
 import { expeditionYield } from "../engine/campaign.ts";
 import { deliveryToStock, hasPickupRoute } from "../engine/townCare.ts";
+import { TICKS_PER_DAY, islandTime } from "../engine/calendar.ts";
+import { gardenCoverage } from "../engine/gardens.ts";
+import { fairOn, gathering, islandDay } from "../engine/islandLife.ts";
+import { hasSquare } from "../engine/market.ts";
+import { pendingCount } from "../engine/neighborhood.ts";
+import { PROJECTS, projectProgress, residentHome } from "../engine/neighbors.ts";
 import type {
   Building,
   BuildingType,
@@ -644,6 +650,234 @@ export function currentGoal(state: GameState): GoalView {
     reward: goal.reward,
     advice: state.speed === 0 && goal.current === goal.target ? { code: "resume_play" } : affordableAdvice(state, adviceForGoal(state, stage)),
   };
+}
+
+// --- Optional suggestions for quiet moments ------------------------------------------
+
+export type NudgeAction =
+  | GoalAction
+  | { kind: "open"; modal: "neighbors"; person: number }
+  | { kind: "open"; modal: "calendar" | "council" | "chart" };
+
+/** `key` identifies the suggestion for this town. `person` indexes the neighbor album. */
+export type Nudge =
+  | { key: `post-${number}` | "meet"; code: "post" | "meet"; person: number; action: NudgeAction }
+  | { key: string; code: "resume"; advice: Advice; action: NudgeAction }
+  | { key: string; code: "market"; book: boolean; action: NudgeAction }
+  | { key: string; code: "stall" | "dream" | "garden" | "council" | "walk"; action: NudgeAction };
+
+/** Nothing to build, buy or repair: the harbor book itself says to let time pass. */
+const WAITING = new Set<AdviceCode>([
+  "wait_residents",
+  "house_fill",
+  "under_construction",
+  "upgrading",
+  "first_settlers",
+  "processing",
+  "first_batch",
+  "stock_arriving",
+  "input_arriving",
+  "input_wait",
+  "pickup",
+  "drought_wool",
+  "wait_gold",
+  "wait_material",
+  "await_trader",
+  "order_done",
+  "skip_order",
+  "festival_wait",
+]);
+/** After the lighthouse the book is a set of offers. Only these repairs still come first. */
+const REPAIRS = new Set<AdviceCode>([
+  "capacity",
+  "blocked_pickup",
+  "unpause",
+  "build_woodcutter",
+  "buy_material",
+  "wait_material",
+]);
+
+function isLull(goal: GoalView): boolean {
+  return goal.index >= goal.total ? !REPAIRS.has(goal.advice.code) : WAITING.has(goal.advice.code);
+}
+
+/** Building materials a garden must leave behind for the next goal. */
+const GARDEN_RESERVE = { gold: 150, wood: 12 };
+
+/** Suggestions for this lull, most timely first. Market day does not wait for a repair once the town stands. */
+export function nudges(state: GameState): Nudge[] {
+  const goal = currentGoal(state);
+  if (isLull(goal)) return suggestions(state, goal);
+  return goal.index >= goal.total ? suggestions(state, goal).filter((n) => n.code === "market") : [];
+}
+
+/** Every open suggestion, lull or not. Each opens an existing screen or tool. */
+function suggestions(state: GameState, goal: GoalView): Nudge[] {
+  const list: Nudge[] = [];
+  const day = islandDay(state.tick);
+  const { hour } = islandTime(state.tick);
+  const square = hasSquare(state);
+  const stall = state.story?.stall;
+  const homes = state.buildings.filter((b) => residentHome(b) && !b.onFire);
+
+  // The very first morning is also a market day, but there is no town to visit yet.
+  if (homes.length && state.tick >= TICKS_PER_DAY && fairOn(day) && gathering(day, hour) === "market") {
+    const book = square && !stall && hour < 12;
+    list.push({ key: "market", code: "market", book, action: { kind: "open", modal: "calendar" } });
+  }
+  const cast = (state.story?.neighbors ?? []).slice(0, PROJECTS.length);
+  for (const [person, n] of cast.entries()) {
+    if (n.path === undefined || n.opened !== undefined) continue;
+    const home = homes.find((b) => b.id === n.home);
+    if (home && projectProgress(state, home, PROJECTS[person]![n.path]).ready)
+      list.push({ key: `post-${person}`, code: "post", person, action: { kind: "open", modal: "neighbors", person } });
+  }
+  if (cast.every((n) => n.path === undefined)) {
+    const person = cast.findIndex((n) => homes.some((b) => b.id === n.home));
+    if (person >= 0)
+      list.push({ key: "meet", code: "meet", person, action: { kind: "open", modal: "neighbors", person } });
+  }
+  if (goal.index >= goal.total && !state.story?.focus && !Object.keys(state.story?.honors ?? {}).length)
+    list.push({ key: "dream", code: "dream", action: { kind: "modal", modal: "harbor", tab: "goals" } });
+  if (square && !stall) list.push({ key: "stall", code: "stall", action: { kind: "open", modal: "calendar" } });
+  const cost = BUILDING_DEFS.rose_garden.cost;
+  if (
+    homes.length &&
+    goal.advice.code !== "wait_gold" &&
+    goal.advice.code !== "wait_material" &&
+    state.gold >= cost.gold + GARDEN_RESERVE.gold &&
+    state.goods.wood >= cost.wood + GARDEN_RESERVE.wood &&
+    !ofType(state, "rose_garden").some((b) => !isDone(b))
+  ) {
+    const covered = gardenCoverage(state);
+    if (homes.every((h) => !covered(h).kinds.length))
+      list.push({ key: "garden", code: "garden", action: { kind: "tool", tool: "rose_garden" } });
+  }
+  if (homes.length && pendingCount(state)) list.push({ key: "council", code: "council", action: { kind: "open", modal: "council" } });
+  if (homes.length >= 2) list.push({ key: "walk", code: "walk", action: { kind: "open", modal: "chart" } });
+  return list;
+}
+
+/** Where to pick up the thread after a break. The followed dream outranks an optional building. */
+function resumeNudge(state: GameState): Nudge | null {
+  const goal = currentGoal(state);
+  const dream = goal.index >= goal.total && !REPAIRS.has(goal.advice.code) && state.story?.focus;
+  const action: GoalAction | undefined = dream ? { kind: "modal", modal: "harbor", tab: "goals" } : goal.advice.action;
+  return action ? { key: "resume", code: "resume", advice: goal.advice, action } : null;
+}
+
+/** Remembers answered suggestions per town. Keeping it outside the save leaves simulations untouched. */
+export interface NudgeMemory {
+  read: (seed: number) => string[];
+  write: (seed: number, keys: string[]) => void;
+}
+
+/** Ticks of 250 ms at normal speed. */
+export const NUDGE_TIMING = {
+  /** A lull must last this long before it gets a suggestion. */
+  settle: 20,
+  /** An ignored suggestion leaves by itself. */
+  visible: 180,
+  /** A required building interrupted it, or its reason is gone. */
+  afterInterruption: 120,
+  afterUse: 240,
+  afterIgnore: 480,
+  afterDismiss: 960,
+  /** Younger towns need no welcome on return. */
+  returning: 240,
+} as const;
+
+/** Shows at most one suggestion at a time, with long pauses in between. */
+export class NudgeGuide {
+  private state: GameState | null = null;
+  private done = new Set<string>();
+  /** Left unanswered. These may return after the next visit, not during this one. */
+  private ignored = new Set<string>();
+  private current: Nudge | null = null;
+  private returning = false;
+  private lastTick = 0;
+  private shownFor = 0;
+  private calmFor = 0;
+  private restUntil = 0;
+  private readonly memory: NudgeMemory;
+
+  constructor(memory: NudgeMemory) {
+    this.memory = memory;
+  }
+
+  /**
+   * `free` is false while the player builds, inspects, reads or follows the introduction.
+   * `goalOpen` means that the goal card already shows the next step.
+   */
+  public update(state: GameState, free: boolean, goalOpen: boolean): Nudge | null {
+    if (state !== this.state) this.enter(state);
+    const passed = Math.max(0, state.tick - this.lastTick);
+    this.lastTick = state.tick;
+    if (!free || state.buildings.some((b) => b.onFire)) {
+      this.calmFor = 0;
+      return null;
+    }
+    if (this.returning) {
+      const resume = goalOpen ? null : resumeNudge(state);
+      if (resume) return this.show(resume, passed);
+      this.returning = false;
+      this.current = null;
+    }
+    if (!this.current && state.tick < this.restUntil) return null;
+    if (this.current) {
+      // Hold a visible suggestion steady. Only a required building of the harbor goals takes its place.
+      const { key } = this.current;
+      const goal = currentGoal(state);
+      const kept =
+        (goal.index >= goal.total || isLull(goal)) && suggestions(state, goal).find((n) => n.key === key);
+      if (kept) return this.show(kept, passed);
+      this.rest(NUDGE_TIMING.afterInterruption);
+      return null;
+    }
+    const next = nudges(state).find((n) => !this.done.has(n.key) && !this.ignored.has(n.key));
+    this.calmFor = next ? this.calmFor + passed : 0;
+    return next && this.calmFor >= NUDGE_TIMING.settle ? this.show(next, passed) : null;
+  }
+
+  /** The player followed or closed the visible suggestion. */
+  public settle(used: boolean): void {
+    if (!this.current || !this.state) return;
+    const { key } = this.current;
+    if (this.returning) this.returning = false;
+    else {
+      this.done.add(key);
+      this.memory.write(this.state.seed, [...this.done]);
+    }
+    this.rest(used ? NUDGE_TIMING.afterUse : NUDGE_TIMING.afterDismiss);
+  }
+
+  private show(nudge: Nudge, passed: number): Nudge | null {
+    this.shownFor = this.current?.key === nudge.key ? this.shownFor + passed : 0;
+    this.current = nudge;
+    if (this.shownFor < NUDGE_TIMING.visible) return nudge;
+    if (this.returning) this.returning = false;
+    else this.ignored.add(nudge.key);
+    this.rest(NUDGE_TIMING.afterIgnore);
+    return null;
+  }
+
+  private rest(ticks: number): void {
+    this.current = null;
+    this.calmFor = 0;
+    this.restUntil = this.lastTick + ticks;
+  }
+
+  private enter(state: GameState): void {
+    this.state = state;
+    // A restarted island keeps its seed but gets a new beginning.
+    if (state.tick < 4) this.memory.write(state.seed, []);
+    this.done = new Set(this.memory.read(state.seed));
+    this.ignored.clear();
+    this.current = null;
+    this.returning = state.tick >= NUDGE_TIMING.returning;
+    this.lastTick = state.tick;
+    this.shownFor = this.calmFor = this.restUntil = 0;
+  }
 }
 
 // --- Production bottlenecks ----------------------------------------------------

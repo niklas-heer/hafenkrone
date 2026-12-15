@@ -5,7 +5,12 @@ import { gardenCoverage } from "../engine/gardens.ts";
 import type { GameState } from "../engine/types.ts";
 import { islandDateTimeLabel } from "../i18n/calendar.ts";
 import { START as T, gameIsland, saveDate } from "../i18n/start.ts";
-import { buildingVisual, escapeHtml } from "./format.ts";
+import { NUDGES as N } from "../i18n/nudges.ts";
+import { PEOPLE } from "../i18n/neighbors.ts";
+import { TITLES } from "../i18n/story.ts";
+import type { Nudge, NudgeAction } from "./advice.ts";
+import { actionAttrs, buildingVisual, escapeHtml, formatAdvice } from "./format.ts";
+import { nextAim } from "./story.ts";
 import { icon, type IconName } from "./icons.ts";
 
 export type SavePrompt =
@@ -122,4 +127,47 @@ export function renderTutorial(state: GameState): string {
     <button class="icon-btn" data-action="title" data-id="skip" title="${T.skip}" aria-label="${T.skip}">${icon("close")}</button></div>
     <p>${site && !stopped ? T.building : step ? T.lessons[step.type][1] : T.outcome}</p>
     <div class="lesson-actions">${action}${!step ? button("skip", T.play, "check") : ""}</div></section>`;
+}
+
+const nudgeIcons = {
+  resume: "compass",
+  post: "book",
+  meet: "people",
+  market: "market",
+  stall: "market",
+  dream: "crown",
+  garden: "garden",
+  council: "people",
+  walk: "chart",
+} as const satisfies Record<Nudge["code"], IconName>;
+
+function nudgeText(state: GameState, nudge: Nudge): readonly string[] {
+  const first = (person: number) => PEOPLE.people[person]!.name.split(" ")[0]!;
+  switch (nudge.code) {
+    case "resume": {
+      const focus = nudge.action.kind === "modal" && nudge.action.tab === "goals" ? state.story?.focus : undefined;
+      return [N.resume, focus ? `${TITLES[focus][0]}: ${nextAim(state, focus)}` : formatAdvice(nudge.advice)];
+    }
+    case "post":
+    case "meet":
+      return N[nudge.code](first(nudge.person));
+    case "market":
+      return N.market[nudge.book ? "book" : "watch"];
+    default:
+      return N[nudge.code];
+  }
+}
+
+function nudgeAttrs(action: NudgeAction) {
+  if (action.kind !== "open") return `${actionAttrs(action)} data-guided="1"`;
+  return `data-action="open-modal" data-modal="${action.modal}"${"person" in action ? ` data-person="${action.person}"` : ""}`;
+}
+
+/** The whole card is one tap target. It reuses the HUD's normal actions and only adds `data-nudge`. */
+export function renderNudge(state: GameState, nudge: Nudge | null): string {
+  if (!nudge) return "";
+  const [title, text] = nudgeText(state, nudge);
+  return `<section class="nudge nudge-${nudge.code} panel" aria-label="${N.label}">
+    <button class="nudge-go" ${nudgeAttrs(nudge.action)} data-nudge="${nudge.key}">${icon(nudgeIcons[nudge.code])}<span><strong>${escapeHtml(title!)}</strong><small>${escapeHtml(text!)}</small></span></button>
+    <button class="nudge-close" data-action="nudge-close" title="${N.dismiss}" aria-label="${N.dismiss}">${icon("close")}</button></section>`;
 }

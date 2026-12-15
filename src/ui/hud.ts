@@ -30,10 +30,10 @@ import { renderAtlas } from "./atlas.ts";
 import { streetHit, streetPoint, streetBounds } from "./streetChart.ts";
 import { computeEconomySummary, getBuildingAt } from "../engine/simulation.ts";
 import type { GameState, GoodType, GridPos, TaxLevel } from "../engine/types.ts";
-import { TRADE_STEP } from "./advice.ts";
+import { NudgeGuide, TRADE_STEP } from "./advice.ts";
 import { renderInspector } from "./inspector.ts";
 import { renderTitle } from "./title.ts";
-import { renderLibrary, renderSaveActions, renderTutorial, type LibraryView } from "./start.ts";
+import { renderLibrary, renderNudge, renderSaveActions, renderTutorial, type LibraryView } from "./start.ts";
 import { START } from "../i18n/start.ts";
 import { shell, renderModal, type BookTab, type ModalKind, type ModalUiState } from "./modals.ts";
 import {
@@ -132,7 +132,7 @@ export interface HudViewState {
   toast: { text: string; tone: ToastTone; medal?: string } | null;
 }
 
-type RegionKey = "town" | "visit" | "time" | "compass" | "top" | "toast" | "goal" | "notices" | "camera" | "place" | "inspector" | "dock" | "modal";
+type RegionKey = "town" | "visit" | "time" | "compass" | "top" | "toast" | "goal" | "notices" | "nudge" | "camera" | "place" | "inspector" | "dock" | "modal";
 
 const REGION_LAYOUT = `
   <header class="hud-top" data-region="top"></header>
@@ -142,6 +142,7 @@ const REGION_LAYOUT = `
     <div data-region="goal"></div>
     <div data-region="town"></div>
     <div data-region="notices"></div>
+    <div data-region="nudge" aria-live="polite"></div>
   </aside>
   <div class="hud-time" data-region="time"></div>
   <div class="hud-right" data-region="camera"></div>
@@ -162,6 +163,7 @@ const RENDER_INTERVAL_MS = 120;
 const RELEASE_HOLD_MS = 400;
 const DAYLIGHT_KEY = "hafenkrone.ui.daylightOnly";
 const GOAL_COLLAPSED_KEY = "hafenkrone.ui.goalCollapsed";
+const NUDGE_KEY = "hafenkrone.ui.nudges.";
 
 export class HudController {
   private readonly root: HTMLElement;
@@ -189,6 +191,7 @@ export class HudController {
   private goalCollapsed =
     readFlag(GOAL_COLLAPSED_KEY) ?? (window.matchMedia("(max-width: 580px), (max-height: 580px)").matches ? true : null);
   private expandedDuringPlacement = false;
+  private readonly nudges: NudgeGuide;
   private atlasTab: "maps" | "medals" = "maps";
   private confirmation: Confirmation | null = null;
   private person?: number;
@@ -211,9 +214,10 @@ export class HudController {
   private lastModal: ModalKind = null;
   private lastSelectedId: number | null = null;
 
-  constructor(root: HTMLElement, cb: HudCallbacks, newGame = true) {
+  constructor(root: HTMLElement, cb: HudCallbacks, newGame = true, private readonly trial = false) {
+    this.nudges = new NudgeGuide(trial ? { read: () => [], write: () => {} } : { read: readNudges, write: writeNudges });
     this.fixedDaylight = readFlag(DAYLIGHT_KEY) ?? newGame;
-    if (newGame && this.fixedDaylight) writeFlag(DAYLIGHT_KEY, true);
+    if (!trial && newGame && this.fixedDaylight) writeFlag(DAYLIGHT_KEY, true);
     this.root = root;
     this.cb = cb;
     root.innerHTML = REGION_LAYOUT;
@@ -420,7 +424,7 @@ export class HudController {
       "compass",
       tool && tool !== "demolish" && tool !== "road"
         ? renderSurvey(state, tool, view.previewPos, view.showSites, view.movingHouseId, view.progress.earned.includes("gardener"))
-        : tool || selected
+        : tool || selected || view.tutorial
           ? ""
           : renderCompass(state.seed, view.progress, view.account, discoveryPoints(state)),
     );
@@ -437,7 +441,12 @@ export class HudController {
     this.patch("town",lesson || view.selectedTool || selected || (!state.stats.peakPopulation && state.tick < 240) ? "" : renderTownLinks(state));
     this.root.classList.toggle("visiting", Boolean(view.visit));
     this.patch("visit",view.visit?renderVisit(view.visit):"");
-    this.patch("notices", renderNotices(state, view.tutorial));
+    const notices = renderNotices(state, view.tutorial);
+    this.patch("notices", notices);
+    // News and toasts come first. The suggestion waits until the player has free hands.
+    const free = !view.tutorial && !tool && !selected && !view.visit && !view.activeModal && !view.toast && !notices;
+    const goalOpen = !this.lastHtml.get("goal")?.includes("is-collapsed");
+    this.patch("nudge", renderNudge(state, this.nudges.update(state, free, goalOpen)));
     this.patch("camera", renderCameraControls());
     this.patch(
       "place",
@@ -559,7 +568,12 @@ export class HudController {
 
     if (this.lastView?.account.busy) return;
     const d = el.dataset;
+    if (d.nudge) this.nudges.settle(true);
     switch (d.action) {
+      case "nudge-close":
+        this.nudges.settle(false);
+        this.repaint();
+        return;
       case "close-modal-bg":
         if (target === el) this.cb.onOpenModal(null);
         return;
@@ -693,7 +707,7 @@ export class HudController {
       case "set-daylight":
       case "toggle-daylight":
         this.fixedDaylight = d.action === "set-daylight" ? d.id === "true" : !this.fixedDaylight;
-        writeFlag(DAYLIGHT_KEY, this.fixedDaylight);
+        if (!this.trial) writeFlag(DAYLIGHT_KEY, this.fixedDaylight);
         this.repaint();
         return;
       case "mix":
@@ -796,7 +810,7 @@ export class HudController {
           this.expandedDuringPlacement = !this.expandedDuringPlacement;
         } else {
           this.goalCollapsed = this.root.querySelector(".goal-toggle")?.getAttribute("aria-expanded") === "true";
-          writeFlag(GOAL_COLLAPSED_KEY, this.goalCollapsed);
+          if (!this.trial) writeFlag(GOAL_COLLAPSED_KEY, this.goalCollapsed);
         }
         this.repaint();
         return;
@@ -970,5 +984,23 @@ function writeFlag(key: string, value: boolean): void {
     localStorage.setItem(key, value ? "1" : "0");
   } catch {
     // Per-viewer convenience only; ignore storage failures.
+  }
+}
+
+function readNudges(seed: number): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(NUDGE_KEY + seed) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((key) => typeof key === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeNudges(seed: number, keys: string[]): void {
+  try {
+    if (keys.length) localStorage.setItem(NUDGE_KEY + seed, JSON.stringify(keys));
+    else localStorage.removeItem(NUDGE_KEY + seed);
+  } catch {
+    // Without storage, suggestions still stay closed for this visit.
   }
 }

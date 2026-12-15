@@ -43,6 +43,7 @@ import "./styles/shipping.css";
 import "./styles/islandView.css";
 import "./styles/start.css";
 import "./styles/title.css";
+import "./styles/nudges.css";
 import { changeGame } from "./account/playthrough.ts";
 import { SaveLibrary, SaveError } from "./account/saves.ts";
 import { encodeFrontierSeed, FRONTIER_NUMBER_MAX } from "./engine/frontiers.ts";
@@ -679,7 +680,7 @@ async function handleTitle(action: string, slot?: string, name?: string, guide =
   }
   if (action === "audio" || action === "account") return openModal(action);
   if (action === "new") {
-    libraryView = { entries: [] };
+    libraryView = { entries: [], guide: state.tick === 0 && state.buildings.length <= 5 && profile.archive.towns.length === 1 };
     return openModal("newgame");
   }
   if (action === "cancel") return closeScreen();
