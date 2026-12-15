@@ -131,12 +131,33 @@ it("shows times, places, gaps and grouped actions", () => {
   expect(html.match(/ohne aufgezeichnete Aktion</g)).toHaveLength(1);
 });
 
-it("bounds very long timelines and keeps the end", () => {
+it("keeps the opening and end visible and defers the other segments", () => {
   const events = Array.from({ length: 4000 }, (_, i) => event(i, i % 2 ? "place" : "inspect"));
-  const html = renderSession({ version: 1, session: row("a", 1, { recorded: 4000 }), events }, NOW);
-  expect(html.match(/<time /g)).toHaveLength(1500);
+  const deferred: Array<() => string> = [];
+  const html = renderSession({ version: 1, session: row("a", 1, { recorded: 4000 }), events }, NOW, deferred);
+  expect(html.match(/<time /g)).toHaveLength(100);
+  expect(deferred.map((render) => render()).join("").match(/<time /g)).toHaveLength(3900);
+  expect(html).toContain(">0:00</time>");
   expect(html).toContain(">1:06:39</time>");
   expect(html.match(/<details class="session-segment" open>/g)).toHaveLength(2);
+});
+
+it("does not mistake trimmed history for a pause", () => {
+  const events = [event(0, "start"), event(400, "place")];
+  const html = renderSession({ version: 1, session: row("a", 1), events, breakAt: 1 }, NOW);
+  expect(html).toContain(SESSIONS.trimmed);
+  expect(html).not.toContain("ohne aufgezeichnete Aktion");
+  expect(html).not.toContain("ohne Aktion");
+});
+
+it("distinguishes merchant rules from a player's successful retry", () => {
+  const events = [
+    event(1, "reject"), event(2, "reject"), event(3, "reject"),
+    event(4, "trade", { input: "system", target: "wool", value: 10 }),
+    event(5, "place", { input: "touch", target: "sheep_farm" }),
+  ];
+  expect(findSeries(events)[0]?.next?.action).toBe("place");
+  expect(renderSession({ version: 1, session: row("a", 1), events }, NOW)).toContain(SESSIONS.automaticTrade);
 });
 
 it("keeps adjacent taps and input methods distinct and explains letter choices", () => {

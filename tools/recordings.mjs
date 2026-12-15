@@ -88,6 +88,8 @@ export function readExport(raw) {
   }
   if (isObject(data?.session) && Array.isArray(data.events)) {
     if (data.version !== 1) throw Error("unsupported session version");
+    if (data.breakAt !== undefined && (!Number.isInteger(data.breakAt) || data.breakAt <= 0 || data.breakAt >= data.events.length))
+      throw Error("invalid timeline break");
     if (!readSession(data.session, data.events)) throw Error("invalid session or event");
     return { detail: data };
   }
@@ -145,7 +147,7 @@ export function combine(exports) {
         b.events.length - a.events.length ||
         compare(JSON.stringify(a.events), JSON.stringify(b.events)),
     );
-    return { row, events: timeline && mergeEvents(timeline) };
+    return { row, events: timeline && mergeEvents(timeline), trimmed: timeline?.some((d) => d.breakAt !== undefined) };
   });
   sessions.sort((a, b) => b.row.started - a.row.started || compare(a.row.id, b.row.id));
   return {
@@ -247,7 +249,11 @@ function sessionAnalysis({ sessions, truncated }) {
     if (found.length) lines.push(`${label}: ${tally(found)}.`);
   }
   lines.push("Longest wait between two recorded events. Time after leaving the tab is ignored:");
-  for (const { row, events } of timelines.slice(0, 20)) {
+  for (const { row, events, trimmed } of timelines.slice(0, 20)) {
+    if (trimmed) {
+      lines.push(`  ${row.id.slice(0, 8)}: wait unknown because a timeline export omitted middle events.`);
+      continue;
+    }
     let pause = null;
     for (let i = 1; i < events.length; i++) {
       const before = events[i - 1];

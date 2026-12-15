@@ -26,8 +26,11 @@ export function browseRecordings(body: HTMLElement, user: User, denied: (error: 
         ? await get<SessionDetail>("sessions?id=" + encodeURIComponent(id))
         : await get<SessionReport>("sessions");
       if (!panel.isConnected || pending !== turn) return;
-      panel.innerHTML = "session" in data ? ui.renderSession(data) : ui.renderSessions(data);
-      if ("sessions" in data) ui.bindTrends(panel, data);
+      if ("session" in data) ui.mountSession(panel, data);
+      else {
+        panel.innerHTML = ui.renderSessions(data);
+        ui.bindTrends(panel, data);
+      }
       panel.onclick = async (e) => {
         const btn = (e.target as Element).closest("button");
         if (!btn || btn.disabled) return;

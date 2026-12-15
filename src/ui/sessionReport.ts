@@ -14,7 +14,6 @@ import { DAY, dayOf, FEW, formatDuration, median, MINUTE, REPEATED } from "./ses
 export { formatDuration, median };
 const ENDED = 10 * MINUTE;
 const QUIET = 2 * MINUTE;
-const MAX_ROWS = 1500;
 const SEGMENT = 60;
 /** Camera and app bookkeeping happen in nearly every session and say little about what people use. */
 const BACKGROUND = new Set<Action>(["pan", "zoom", "turn", "hidden", "return", "start", "end", "close", "preview", "repeat", "undo"]);
@@ -92,7 +91,7 @@ export function findSeries(events: PlayEvent[]): Series[] {
       open.count++;
       open.to = e.at;
       if (e.target && !open.targets.includes(e.target)) open.targets.push(e.target);
-    } else if (open && SUCCESS.has(e.action)) {
+    } else if (open && SUCCESS.has(e.action) && !(e.action === "trade" && e.input === "system")) {
       open.next = e;
       open = undefined;
     }
@@ -403,39 +402,58 @@ function timelineRow({ event: e, until, count, gap, note }: Row) {
     count > 1 && until > e.at ? T.segment(clock(e.at), clock(until)) : "",
     e.x !== undefined && e.y !== undefined ? T.tile(e.x, e.y) : "",
     value,
-    e.input && e.input !== "system" ? label(T.inputs, e.input) : "",
+    e.input === "system" && e.action === "trade" ? T.automaticTrade : e.input && e.input !== "system" ? label(T.inputs, e.input) : "",
     T.tick(e.tick),
   ].filter(Boolean);
   const tone = e.action === "reject" || e.action === "error" ? ' class="is-notable"' : "";
   return `${gap ? `<li class="session-gap">${gap}</li>` : ""}<li${tone}><time class="num">${clock(e.at)}</time><div><span>${described(e.action, e.target)}${count > 1 ? ` <b class="num">${T.times(count)}</b>` : ""}</span>${meta.length ? `<small>${meta.join(" · ")}</small>` : ""}</div></li>`;
 }
 
-function timeline(events: PlayEvent[], session: SessionRow) {
+function timeline(parts: PlayEvent[][], session: SessionRow, deferred: Array<() => string>) {
   const expected = Math.max(session.recorded, Object.values(session.counts).reduce((sum, n) => sum + n, 0));
-  const missing = events.length < expected ? hint(T.partial(events.length, expected)) : "";
-  if (!events.length) return missing + `<p>${T.noEvents}</p>`;
-  const all = timelineRows(events);
-  const rows = all.slice(-MAX_ROWS);
-  const segments: Row[][] = [];
-  for (let i = 0; i < rows.length; i += SEGMENT) segments.push(rows.slice(i, i + SEGMENT));
-  return `${missing}${all.length > rows.length ? hint(T.capped(MAX_ROWS)) : ""}
-    ${segments
-      .map((part, i) => {
-        const first = part[0]!.event;
-        const { year, day } = islandTime(first.tick);
-        // The beginning and the end are the parts people look for first.
-        const open = i === 0 || i === segments.length - 1 ? " open" : "";
-        return `<details class="session-segment"${open}><summary><span><strong class="num">${T.segment(clock(first.at), clock(part.at(-1)!.until))}</strong>
-          <small>${T.segmentNote(time.format(session.started + first.at), part.length)} · ${T.islandClock(year, day)}</small></span>${icon("chevronDown")}</summary>
-          <ol class="session-timeline">${part.map(timelineRow).join("")}</ol></details>`;
-      })
-      .join("")}`;
+  const count = parts.reduce((sum, part) => sum + part.length, 0);
+  const missing = count < expected ? hint(T.partial(count, expected)) : "";
+  if (!count) return missing + `<p>${T.noEvents}</p>`;
+  return missing + parts.map((part) => timelinePart(part, session, deferred)).join(hint(T.trimmed));
 }
 
-export function renderSession(detail: SessionDetail, now = Date.now()): string {
+function timelinePart(events: PlayEvent[], session: SessionRow, deferred: Array<() => string>) {
+  const rows = timelineRows(events);
+  const segments: Row[][] = [];
+  for (let i = 0; i < rows.length; i += SEGMENT) segments.push(rows.slice(i, i + SEGMENT));
+  return segments
+    .map((part, i) => {
+      const first = part[0]!.event;
+      const { year, day } = islandTime(first.tick);
+      const open = i === 0 || i === segments.length - 1;
+      const render = () => part.map(timelineRow).join("");
+      const attrs = open ? " open" : ` data-segment="${deferred.push(render) - 1}"`;
+      return `<details class="session-segment"${attrs}><summary><span><strong class="num">${T.segment(clock(first.at), clock(part.at(-1)!.until))}</strong>
+        <small>${T.segmentNote(time.format(session.started + first.at), part.length)} · ${T.islandClock(year, day)}</small></span>${icon("chevronDown")}</summary>
+        <ol class="session-timeline">${open ? render() : ""}</ol></details>`;
+    })
+    .join("");
+}
+
+/** Long recordings can have thousands of rows. Only build visible lists. */
+export function mountSession(panel: HTMLElement, detail: SessionDetail) {
+  const deferred: Array<() => string> = [];
+  panel.innerHTML = renderSession(detail, Date.now(), deferred);
+  panel.querySelectorAll<HTMLDetailsElement>("details[data-segment]").forEach((section) => {
+    const render = deferred[Number(section.dataset.segment)]!;
+    section.ontoggle = () => {
+      section.querySelector("ol")!.innerHTML = section.open ? render() : "";
+    };
+  });
+}
+
+export function renderSession(detail: SessionDetail, now = Date.now(), deferred: Array<() => string> = []): string {
   const s = detail.session;
   const id = escapeHtml(s.id);
-  const events = [...detail.events].sort((a, b) => a.at - b.at);
+  // Never infer a long pause or a run of rejections across removed data.
+  const { events, breakAt } = detail;
+  const parts = breakAt ? [events.slice(0, breakAt), events.slice(breakAt)] : [[...events]];
+  for (const part of parts) part.sort((a, b) => a.at - b.at);
   const { year, day } = islandTime(s.tick);
   const inputs = [...new Set(events.map((e) => e.input))].filter((i) => i && i !== "system").map((i) => label(T.inputs, i!));
   const f = T.facts;
@@ -474,8 +492,8 @@ export function renderSession(detail: SessionDetail, now = Date.now()): string {
             <button type="button" class="btn" data-world-export="${id}">${icon("download")}${T.worldExport}</button></div>`,
       )}
       ${block(T.counts, "", countRows.length ? batches(countRows, 8, "session-counts") : `<p>${T.noCounts}</p>`)}
-      ${events.length ? block(T.signals, T.signalsNote, signals(events), true) : ""}
+      ${events.length ? block(T.signals, T.signalsNote, parts.map(signals).join(hint(T.trimmed)), true) : ""}
     </div>
-    <section class="session-part"><h3>${T.timeline}</h3><p class="admin-scope">${T.timelineNote}</p>${timeline(events, s)}</section>
+    <section class="session-part"><h3>${T.timeline}</h3><p class="admin-scope">${T.timelineNote}</p>${timeline(parts, s, deferred)}</section>
     ${limits()}</div>`;
 }

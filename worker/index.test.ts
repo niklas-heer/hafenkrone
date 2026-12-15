@@ -1,6 +1,7 @@
 import { PlaySession } from "../src/recording/session.ts";
 import { captureTown } from "../src/recording/recorder.ts";
 import { recordDay } from "./reports.ts";
+import { detail, registerRecorder, storePacket } from "./recordings.ts";
 import { createInitialState } from "../src/engine/simulation.ts";
 import { startArchive, encodeArchive } from "../src/account/archive.ts";
 import { MAX_ARCHIVE_BYTES, parseName } from "../src/account/rules.ts";
@@ -361,6 +362,33 @@ describe("accounts worker", () => {
     const packet = session.packet(s);
     return { packet, world: { id: session.id, seq: 1, archive: captureTown(s) } };
   }
+
+  it("keeps a long session's opening and latest actions, marking only a real cut", async () => {
+    const { packet } = play();
+    const db = env.DB;
+    await registerRecorder(db, "player", null, false);
+    const send = async (seq: number, empty = false) => {
+      const elapsed = seq * 15000;
+      const events = empty ? [] : [{ ...packet.events[0]!, at: elapsed }];
+      expect(await storePacket(db, "player", null, { ...packet, seq, events, stats: { ...packet.stats, elapsed } })).toBe(true);
+    };
+    const read = () => detail(db, packet.stats.id);
+    for (let seq = 1; seq <= 481; seq++) await send(seq, seq === 5);
+    const complete = await read();
+    expect(complete?.breakAt).toBeUndefined();
+    expect(complete?.events).toHaveLength(480);
+    expect(complete?.events[0]?.at).toBe(15000);
+    for (const seq of [482, 483, 484, 484, 3]) await send(seq);
+    const trimmed = await read();
+    expect(trimmed?.session.recorded).toBe(480);
+    expect(trimmed?.breakAt).toBe(360);
+    expect(trimmed?.events.map((e) => e.at / 15000)).toEqual(
+      Array.from({ length: 484 }, (_, i) => i + 1).filter((seq) => seq !== 5 && (seq <= 361 || seq >= 365)),
+    );
+    await db.prepare("DELETE FROM recorders").run();
+    expect(await read()).toBeNull();
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM play_packets").first()).toEqual({ n: 0 });
+  });
 
   it("keeps a guest's identity scoped to one grant and revokes sessions and the world together", async () => {
     const { user } = await register("Niklas");

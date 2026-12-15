@@ -99,6 +99,8 @@ export interface SessionDetail {
   version: 1;
   session: SessionRow;
   events: PlayEvent[];
+  /** Index of the first retained event after a trimmed middle. */
+  breakAt?: number;
 }
 export interface Packet {
   version: 1;

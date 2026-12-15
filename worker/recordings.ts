@@ -7,6 +7,10 @@ import { summarize } from "./progress.ts";
 const DAY = 86400000;
 export const keepSessions = 28 * DAY;
 export const keepWorld = 7 * DAY;
+// At one upload every 15 seconds, preserve the first 90 minutes and
+// the most recent 30. Empty heartbeats consume no timeline space.
+const opening = 360;
+const recent = 120;
 
 export function pruneRecordings(db: D1Database, now: number) {
   return [
@@ -55,13 +59,20 @@ export async function storePacket(db: D1Database, key: string, user: string | nu
     db
       .prepare("UPDATE recorders SET touched=? WHERE digest=? AND user_id IS ? AND touched>=?")
       .bind(now, key, user, now - keepSessions),
-    db
-      .prepare(
-        `DELETE FROM play_packets WHERE session=? AND seq IN
-      (SELECT seq FROM play_packets WHERE session=? ORDER BY seq DESC LIMIT -1 OFFSET 100)
-      AND EXISTS(SELECT 1 FROM play_sessions WHERE id=? AND owner=?)`,
-      )
-      .bind(stats.id, stats.id, stats.id, key),
+    // Keep an empty marker at the cut. Gaps in sequence numbers alone
+    // cannot distinguish dropped history from empty heartbeats.
+    ...(events.length && seq > opening + recent ? [
+      db.prepare(`UPDATE play_packets SET size=0, events='[]'
+        WHERE session=?1 AND seq=(SELECT seq FROM play_packets WHERE session=?1 ORDER BY seq LIMIT 1 OFFSET ?2)
+        AND size>0 AND seq < (SELECT seq FROM play_packets WHERE session=?1 ORDER BY seq DESC LIMIT 1 OFFSET ?3)
+        AND EXISTS(SELECT 1 FROM play_sessions WHERE id=?1 AND owner=?4)`)
+        .bind(stats.id, opening, recent - 1, key),
+      db.prepare(`DELETE FROM play_packets WHERE session=?1
+        AND seq > (SELECT seq FROM play_packets WHERE session=?1 ORDER BY seq LIMIT 1 OFFSET ?2)
+        AND seq < (SELECT seq FROM play_packets WHERE session=?1 ORDER BY seq DESC LIMIT 1 OFFSET ?3)
+        AND EXISTS(SELECT 1 FROM play_sessions WHERE id=?1 AND owner=?4)`)
+        .bind(stats.id, opening, recent - 1, key),
+    ] : []),
     db
       .prepare(
         `DELETE FROM play_sessions WHERE owner=? AND id IN
@@ -152,10 +163,18 @@ export async function detail(db: D1Database, id: string): Promise<SessionDetail 
   ]);
   const row = rows!.results[0] as Row | undefined;
   if (!row) return null;
+  const events: SessionDetail["events"] = [];
+  let breakAt: number | undefined;
+  for (const packet of packets!.results as { events: string }[]) {
+    const batch = JSON.parse(packet.events);
+    if (batch.length) events.push(...batch);
+    else breakAt = events.length;
+  }
   return {
     version: 1,
     session: expand(row),
-    events: (packets!.results as { events: string }[]).flatMap((e) => JSON.parse(String(e.events))),
+    events,
+    breakAt,
   };
 }
 

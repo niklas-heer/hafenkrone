@@ -150,7 +150,8 @@ export const SESSIONS = {
   timeline: "Verlauf",
   timelineNote: "Zeiten ab Beginn der Sitzung. Gleiche Aktionen direkt hintereinander stehen in einer Zeile.",
   partial: (n: number, total: number) => `Hier sind ${formatNumber(n)} von ${formatNumber(total)} aufgezeichneten Aktionen.`,
-  capped: (n: number) => `Die Ansicht zeigt die letzten ${formatNumber(n)} Zeilen. Der JSON-Export enthält alle geladenen Aktionen.`,
+  trimmed: "Hier fehlt ein Teil der Aufzeichnung. Bei langen Sitzungen bleiben der Anfang und die letzten Aktionen erhalten.",
+  automaticTrade: "Automatischer Handel",
   fast: "schnell wiederholt",
   reverted: "macht die Aktion davor rückgängig",
   noEvents: "Für diese Sitzung gibt es keine einzelnen Aktionen.",
@@ -180,7 +181,7 @@ export const SESSIONS = {
     "Tage und Uhrzeiten gelten für UTC. Die Sitzung endet für uns beim letzten empfangenen Signal.",
     "Offline gespielte Zeit und abgebrochene Verbindungen können fehlen.",
     "Du siehst nur Leute, die der Aufzeichnung zugestimmt haben. Sie stehen nicht unbedingt für alle.",
-    "Sitzungen bleiben 28 Tage gespeichert, Spielstände 7 Tage. Bei sehr langen Sitzungen fehlt der Anfang des Verlaufs.",
+    "Sitzungen bleiben 28 Tage gespeichert, Inselkopien 7 Tage. Bei sehr langen Sitzungen kann ein Teil des Verlaufs fehlen.",
     "Die Aufzeichnung zeigt, was passiert ist. Den Grund kennt nur der Teilnehmer.",
   ],
 

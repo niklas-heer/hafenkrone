@@ -224,7 +224,7 @@ Niklas sieht Spielzeiten, Pausen, Bauplätze, Entscheidungen und Fehlversuche. E
 
 Mit **Auch meine aktuelle Insel teilen** erlaubst du Niklas, die letzte Kopie deiner aktiven Insel auszuprobieren. Etwa einmal pro Minute ersetzt das Spiel die Kopie. Wenn etwas hakt, kannst du über **Menü → Spieltest läuft → Aktuelle Insel jetzt senden** den Moment festhalten. Niklas kann deinen Spielstand beim Ausprobieren nicht verändern.
 
-Die Sitzungen bleiben bis zu 28 Tage online, die letzte Inselkopie bis zu sieben Tage. Mit **Menü → Spieltest läuft → Beenden und Aufzeichnungen löschen** stoppst du die Aufzeichnung sofort. Zum Löschen braucht das Spiel eine Verbindung. Öffne es bei Bedarf noch einmal online im selben Profil. Niklas kann die Daten herunterladen. Bereits gespeicherte Dateien bleiben beim Löschen erhalten.
+Bei sehr langen Sitzungen sieht Niklas den Anfang und die letzten Aktionen. Eine Markierung zeigt, wo der Mittelteil fehlt. Die Sitzungen bleiben bis zu 28 Tage online, die letzte Inselkopie bis zu sieben Tage. Mit **Menü → Spieltest läuft → Beenden und Aufzeichnungen löschen** stoppst du die Aufzeichnung sofort. Zum Löschen braucht das Spiel eine Verbindung. Öffne es bei Bedarf noch einmal online im selben Profil. Niklas kann die Daten herunterladen. Bereits gespeicherte Dateien bleiben beim Löschen erhalten.
 
 ## Entwicklung
 

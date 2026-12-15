@@ -92,6 +92,15 @@ test("names stay private by default and cannot become formulas", (t) => {
   if (process.platform !== "win32") assert.equal(statSync(join(open.out, "sessions.csv")).mode & 0o077, 0);
 });
 
+test("a trimmed middle does not become a long wait", (t) => {
+  const { save, run } = workspace(t);
+  const events = [event(0, "start"), event(580000, "place")];
+  const result = run([save({ ...detail(session(1), events), breakAt: 1 })]);
+  assert.equal(result.status, 0, result.log);
+  assert.match(result.read("analysis.txt"), /wait unknown/);
+  assert.doesNotMatch(result.read("analysis.txt"), /9\.7 min after/);
+});
+
 test("long timelines validate in full", (t) => {
   const { save, run } = workspace(t);
   const events = Array.from({ length: 205 }, (_, i) => event(i * 1000, "pan"));
