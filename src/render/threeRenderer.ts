@@ -1,3 +1,4 @@
+import { createResidents, type ResidentCrowd } from "./threeResidents.ts";
 import { FestivalStreamers } from "./threeFestival.ts";
 import { CarrierFleet } from "./threeFleet.ts";
 import { batchArchitecture, TownBlocks } from "./threeBatch.ts";
@@ -330,6 +331,8 @@ export class ThreeIslandRenderer {
   private lastKontorCenterKey = "";
 
   private carrierEntries = new Map<number, CarrierEntry>();
+  private readonly crowd: ResidentCrowd;
+  private readonly walkingHeight = (x: number, z: number) => this.sampleOverlayY(x,z,0.04);
   private festival = new FestivalStreamers();
   private fleet: CarrierFleet;
 
@@ -452,6 +455,8 @@ export class ThreeIslandRenderer {
     this.scene.add(this.roadGroup);
     this.scene.add(this.buildingGroup, this.blocks.group);
     this.raycaster.layers.enable(1);
+    this.crowd = createResidents(this.mats);
+    this.scene.add(this.crowd.group);
     this.fleet = new CarrierFleet(this.mats);
     this.scene.add(this.fleet.group, this.festival.mesh);
     this.scene.add(this.buildGridGroup);
@@ -646,6 +651,8 @@ export class ThreeIslandRenderer {
     this.ensureRoads(state);
     this.syncBuildings(state, timeSec, islandHour);
     this.festival.update(state, timeSec, worldReset);
+    this.crowd.update(state,timeSec,this.walkingHeight,islandHour);
+    this.crowd.group.visible = cam.distance < 94;
     this.syncKontorBeacon(state, timeSec);
     this.syncCarriers(state, timeSec, dtSec, worldReset);
     this.syncTraderAndBirds(state, timeSec, dtSec, worldReset);
@@ -694,6 +701,7 @@ export class ThreeIslandRenderer {
     this.kontorBeacon = null;
     this.lastSkyTerrainRig = null;
     this.lastSkyAppliedHour = Number.NaN;
+    this.crowd.dispose();
     disposeObject3D(this.fleet.group, this.sharedMaterials);
     disposeObject3D(this.festival.mesh, this.sharedMaterials);
     this.carrierEntries.clear();
