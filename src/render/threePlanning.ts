@@ -102,12 +102,12 @@ export function siteMarkers(type: BuildingType, sites: Iterable<Site>, height: H
 
 export function previewRoad(group: THREE.Group, plan: RoadPlan, affordable: boolean, height: Height): void {
   const points = plan.path.length ? plan.path : [plan.from, ...(plan.to ? [plan.to] : [])];
-  const color = !plan.path.length || !affordable ? 0xff5d3e : 0x54f6ad;
+  const color = !plan.path.length || !affordable ? 0xff5d3e : plan.kind === "stone" ? 0xb5acff : 0x54f6ad;
   const fresh = new Set(plan.fresh.map((p) => p.x + "," + p.y));
   const pad = new THREE.BoxGeometry(0.89, 0.04, 0.89);
   const ribbon = new THREE.InstancedMesh(
     pad,
-    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.84, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.84, depthWrite: false, depthTest: false }),
     points.length,
   );
   ribbon.name = "planned-road";

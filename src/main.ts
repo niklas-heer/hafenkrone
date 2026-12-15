@@ -10,6 +10,7 @@ import { parseName } from "./account/rules.ts";
 import "./styles/main.css";
 import "./styles/planning.css";
 import "./styles/economy.css";
+import { buildingAccess, planConnection } from "./engine/connections.ts";
 import { buildRoad, planRoad, roadAccess, type RoadPlan } from "./engine/roads.ts";
 import { surveySites } from "./engine/sites.ts";
 import { PLAN } from "./i18n/planning.ts";
@@ -259,6 +260,61 @@ function buildingCommand(action: "move" | "turn" | "reverse" | "auto"): void {
   refreshHud(true);
 }
 
+function connectionSource() {
+  return roadPlan?.connection ? getBuildingAt(state, roadPlan.from.x, roadPlan.from.y) : undefined;
+}
+
+function previewConnection(b: Building, kind: RoadKind): void {
+  const plan = planConnection(state, b.id, kind);
+  if (!plan) {
+    const grade = buildingAccess(state, b);
+    const served = grade === kind || grade === "stone";
+    if (served) returnToBuilding(b);
+    showToast(served ? PLAN.already : PLAN.noConnection, served ? "info" : "error");
+    return;
+  }
+  if (toast?.tone === "success" && !toast.medal) toast = null;
+  selectTool("road");
+  roadKind = kind;
+  roadPlan = plan;
+  previewPos = plan.to;
+  sound.playTap();
+  refreshHud(true);
+  frameConnection(plan);
+}
+
+// Keep the entire offer visible, including turns outside the endpoints.
+function frameConnection(plan: RoadPlan): void {
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  for (const p of plan.path) {
+    left = Math.min(left, p.x);
+    right = Math.max(right, p.x);
+    top = Math.min(top, p.y);
+    bottom = Math.max(bottom, p.y);
+  }
+  const panel = hudRoot!.querySelector(".road-panel")?.getBoundingClientRect();
+  const side = panel && panel.left > innerWidth * .5;
+  const usableWidth = side ? panel.left : innerWidth;
+  const usableHeight = side ? innerHeight : panel?.top ?? innerHeight;
+  const span = Math.hypot(right - left, bottom - top);
+  const room = Math.max(130, Math.min(usableWidth - 60, usableHeight - 130));
+  goalCam.distance = clampDistance(Math.max(13, (span + 2.5) * 1.5 * innerHeight / room));
+  goalCam.pitchOffset = .42;
+  const center = { x: (left + right) / 2, y: (top + bottom) / 2 };
+  centerOnGrid(center, true);
+  const target = renderer.framePoint(center, goalCam, innerWidth, innerHeight, usableWidth / 2, (usableHeight + 92) / 2);
+  if (target) centerOnGrid(target, true);
+}
+
+function returnToBuilding(b: Building): void {
+  selectTool(null);
+  selectedBuildingId = b.id;
+  Object.assign(goalCam, { distance: 15, pitchOffset: .1 });
+  centerOnGrid(buildingCenterOf(b), true);
+  refreshHud(true);
+  revealFacing(b, BUILDING_DEFS[b.type].footprint);
+}
+
 function confirmPlacement(): void {
   if (!selectedTool || !previewPos) return;
   if (selectedTool === "house" && movingHouseId !== null) {
@@ -273,13 +329,30 @@ function confirmPlacement(): void {
     persist();
   } else if (selectedTool === "road") {
     if (!roadPlan) return;
+    const source = connectionSource();
+    if (roadPlan.connection && !source) {
+      selectTool(null);
+      showToast(PLAN.changed, "error");
+      return;
+    }
     if (!buildRoad(state, roadPlan)) {
+      if (source && state.gold >= roadPlan.gold) {
+        returnToBuilding(source);
+        showToast(PLAN.changed, "error");
+        return;
+      }
       showToast(state.gold < roadPlan.gold ? PLAN.funds : PLAN.blocked, "error");
       return;
     }
     // A longer lane gets a short cascade of cobbles, capped at four impacts.
     const impacts = Math.min(4, Math.ceil((roadPlan.fresh.length + roadPlan.upgrades.length) / 3));
     for (let i = 0; i < impacts; i++) sound.playRoad();
+    if (source) {
+      const message = roadKind === "stone" ? PLAN.paved : PLAN.linked;
+      returnToBuilding(source);
+      if (persist()) showToast(message, "success");
+      return;
+    }
     clearPlacement();
     justBuilt = true;
     persist();
@@ -314,6 +387,8 @@ function confirmPlacement(): void {
 function handleEscape(): void {
   if (visit) return leaveVisit(true);
   if (hud.cancelLocalPrompt()) return;
+  const source = connectionSource();
+  if (!activeModal && source) return returnToBuilding(source);
   if (activeModal) {
     activeModal = null;
   } else if (movingHouseId !== null) {
@@ -531,7 +606,14 @@ const hud = new HudController(hudRoot, {
     refreshHud(true);
   },
   onBuilding: buildingCommand,
+  onConnect() {
+    const b = findBuilding(selectedBuildingId);
+    if (!b || b.onFire || hud.confirmingDemolition) return;
+    previewConnection(b, buildingAccess(state, b) === "dirt" ? "stone" : "dirt");
+  },
   onRoadKind(kind) {
+    const source = connectionSource();
+    if (source) return previewConnection(source, kind);
     roadKind = kind;
     if (roadPlan) roadPlan = planRoad(state, roadPlan.from, roadPlan.to, kind);
     sound.playTap();
@@ -548,6 +630,8 @@ const hud = new HudController(hudRoot, {
   onConfirmPlacement: confirmPlacement,
   onCancelPlacement() {
     sound.playTap();
+    const source = connectionSource();
+    if (source) return returnToBuilding(source);
     if (movingHouseId !== null) {
       const id = movingHouseId;
       selectTool(null);
@@ -769,6 +853,9 @@ function handleMapTap(clientX: number, clientY: number): void {
   }
 
   if (selectedTool === "road") {
+    // A suggested connection has fixed endpoints. Keep map taps from silently
+    // switching the player to manual planning while inspecting the quote.
+    if (roadPlan?.connection) return;
     const grid = gridAt(p);
     const building = pickBuilding(p);
     const point = building && building.type !== "road" ? { x: building.x, y: building.y } : grid;
@@ -1159,8 +1246,12 @@ function processNewNotices(): void {
 
 // --- Resize, autosave & main loop ----------------------------------------------------------
 
+let portrait = innerHeight > innerWidth;
 function handleResize(): void {
   renderer.resize(window.innerWidth, window.innerHeight);
+  const turned = portrait !== (innerHeight > innerWidth);
+  portrait = innerHeight > innerWidth;
+  if (turned && roadPlan?.connection) frameConnection(roadPlan);
 }
 
 window.addEventListener("resize", handleResize);

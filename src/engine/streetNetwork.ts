@@ -1,10 +1,14 @@
 import { BUILDING_DEFS } from "./buildings.ts";
-import type { GameState, GridPos, RoadKind } from "./types.ts";
+import type { Building, GameState, GridPos, RoadKind } from "./types.ts";
 
 // A cul-de-sac is useful if it reaches a depot. Paving only the last tile
 // earns the same benefit as the weakest stretch on the best available route.
-type Access = (house: GridPos) => RoadKind | null;
+// Positions are house plots unless another footprint is given.
+type Access = (plot: GridPos, footprint?: number) => RoadKind | null;
 const networks = new WeakMap<GameState, { key: string; access: Access }>();
+
+export const isRoadHub = (b: Building) => b.type === "market" || b.type === "kontor";
+export const isWorkingHub = (b: Building) => isRoadHub(b) && b.buildProgress >= 100 && !b.onFire && !b.paused;
 
 // Rebuild the map-sized buffers only when a street or a working hub changes.
 // Houses are queried at their current coordinates, including just after a move.
@@ -12,8 +16,7 @@ export function streetNetwork(state: GameState): Access {
   let key = state.mapWidth + "/" + state.mapHeight;
   for (const b of state.buildings) {
     if (b.type === "road") key += (b.roadKind === "stone" ? "s" : "d") + b.x + "," + b.y;
-    else if ((b.type === "market" || b.type === "kontor") && b.buildProgress >= 100 && !b.onFire && !b.paused)
-      key += b.type + b.x + "," + b.y;
+    else if (isWorkingHub(b)) key += b.type + b.x + "," + b.y;
   }
   const cached = networks.get(state);
   if (cached?.key === key) return cached.access;
@@ -47,15 +50,14 @@ function buildNetwork(state: GameState): Access {
     queue.push(i);
   }
   for (const hub of state.buildings) {
-    if ((hub.type === "market" || hub.type === "kontor") && hub.buildProgress >= 100 && !hub.onFire && !hub.paused)
-      perimeter(hub, BUILDING_DEFS[hub.type].footprint, (i) => connect(i, 2));
+    if (isWorkingHub(hub)) perimeter(hub, BUILDING_DEFS[hub.type].footprint, (i) => connect(i, 2));
   }
   for (const i of queue) {
     perimeter({ x: i % width, y: Math.floor(i / width) }, 1, (n) => connect(n, served[i]!));
   }
-  return (house: GridPos): RoadKind | null => {
+  return (plot, footprint = BUILDING_DEFS.house.footprint) => {
     let best = 0;
-    perimeter(house, BUILDING_DEFS.house.footprint, (i) => {
+    perimeter(plot, footprint, (i) => {
       best = Math.max(best, served[i]!);
     });
     return best === 2 ? "stone" : best === 1 ? "dirt" : null;

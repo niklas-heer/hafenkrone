@@ -1,4 +1,7 @@
 /** Building inspector: status, house upgrade checklist, production bottlenecks and actions. */
+import { buildingAccess } from "../engine/connections.ts";
+import { PLAN } from "../i18n/planning.ts";
+import { isAddress } from "./streetChart.ts";
 import { facingControls } from "./planning.ts";
 import { BUILDING_DEFS, EMERGENCY_EXTINGUISH_COST, PROSPERITY_GOODS, TIER_CONFIGS } from "../engine/buildings.ts";
 import {
@@ -181,7 +184,18 @@ export function renderInspector(state: GameState, b: Building, confirmingDemolis
     body = serviceBody(state, b);
   }
 
-  if (!confirmingDemolish) body = facingControls(state, b.type, b, b.facing) + body;
+  if (!confirmingDemolish) {
+    let link = "", status = "";
+    if (!b.onFire && isAddress(b)) {
+      const access = buildingAccess(state, b);
+      const label = access === "stone" ? PLAN.stoneLink : access === "dirt" ? PLAN.dirtLink : PLAN.missingLink;
+      if (b.type !== "house") status = `<span class="${access ? "tone-good" : "muted"}">${label}</span>`;
+      if (access !== "stone") {
+        link = `<button class="btn connection-button" data-action="plan-connection" title="${label}">${icon("road")}${access ? PLAN.suggestPaving : PLAN.suggestRoad}</button>`;
+      }
+    }
+    body = facingControls(state, b.type, b, b.facing, link, status) + body;
+  }
 
   const actions: string[] = [];
   if (confirmingDemolish) {

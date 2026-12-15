@@ -23,7 +23,11 @@ Mit der **Leertaste** hältst du die Insel an und spielst danach im selben Tempo
 
 ## Wege und Werkstätten
 
-Wähle **Weg**. Tippe auf den Start und dann auf das Ziel. Das können zwei Gebäude sein. Prüfe den Verlauf und den Preis. Tippe auf ein anderes Ziel, um den Weg zu ändern. Mit **Weg bauen** legst du die ganze Strecke an. Ein Feldweg kostet 4 Taler pro Feld, eine Pflasterstraße 12. Für den Ausbau eines Feldwegs zahlst du nur die 8 Taler Unterschied. Bereits gepflasterte Abschnitte nutzt du kostenlos.
+Öffne **Inselkarte → Straßennetz**. Ein Ausrufezeichen markiert Häuser und Betriebe ohne durchgehenden Weg. Ein Strich steht für einen Feldweg, zwei für eine durchgehend gepflasterte Strecke. Tippe auf ein Gebäude oder wähle es in der Liste aus. Mit dem Auge neben einem Eintrag zeigst du seine Lage auf der Karte.
+
+Mit **Weg planen** schlägt dir das Spiel eine günstige Verbindung zu einem aktiven Markt oder zum Kontor vor. Es nutzt vorhandene Straßen, wo es sich lohnt. Wechsle zwischen Feldweg und Pflaster, um Verlauf und Preis zu vergleichen. Bei einem vorhandenen Feldweg kannst du direkt **Pflaster planen** wählen. Erst **Weg bauen** kostet Taler.
+
+Für eine eigene Strecke wähle **Weg**. Tippe auf den Start und dann auf das Ziel. Das können zwei Gebäude sein. Prüfe den Verlauf und den Preis. Tippe auf ein anderes Ziel, um den Weg zu ändern. Mit **Weg bauen** legst du die ganze Strecke an. Ein Feldweg kostet 4 Taler pro Feld, eine Pflasterstraße 12. Für den Ausbau eines Feldwegs zahlst du nur die 8 Taler Unterschied. Bereits gepflasterte Abschnitte nutzt du kostenlos.
 
 **Gebäude drehen.** Wähle einen Bauplatz oder tippe auf eine Baustelle oder ein fertiges Gebäude. Mit **Links** (R) und **Rechts** (Umschalt + R) drehst du es jeweils um 90 Grad. Der goldene Pfeil zeigt die Vorderseite. Das Drehen ist kostenlos. Am Kontor und an der Fischerhütte bleibt der Anleger am Wasser.
 

@@ -31,6 +31,7 @@ export type BookTab = "goals" | "treasury" | "chronicle";
 export interface ModalUiState {
   council?: CouncilSelection;
   point?: ViewPoint;
+  streets?: boolean;
   campaign?: CampaignView;
   freeSeed?: number;
   bookTab: BookTab;
@@ -321,7 +322,7 @@ export function renderModal(state: GameState, econ: Economy, modal: Exclude<Moda
     case "council":
       return shell("council", "people", VIEW.council, renderCouncil(state, ui.council!), "", "modal-council");
     case "chart":
-      return shell("chart", "chart", VIEW.title, renderIslandView(state, ui.point!), "", "modal-chart");
+      return shell("chart", "chart", VIEW.title, renderIslandView(state, ui.point!, ui.streets), "", "modal-chart");
     case "campaign":
       return shell("campaign", "flag", C.title, renderCampaign(state, ui.campaign!), "", "modal-campaign");
     case "shipping":

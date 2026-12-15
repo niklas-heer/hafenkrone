@@ -25,3 +25,9 @@ Returning towns may have little space around the harbour. Players need ways to i
 Existing towns earn credit for the milestones they have already reached. Old streets count as dirt roads. Moving houses and paving streets invalidate cached cart routes. Cart travel across open ground remains possible.
 
 Keep the five named islands and one free island. The free island's chart number, size and coastline determine a reproducible seed. Store the generated tiles in the save so future generator changes leave towns intact. Write archive version 3 to its own device slot. Reject cloud writes that would downgrade the stored archive. Older clients discard building types they do not recognise.
+
+### Connection previews (2026-12-15)
+
+The street map and the simulation use the same test for an unbroken road to a working market or Kontor. Gaps affect the housing bonus, but a cart may still reach the building across open land.
+
+When a player asks for a connection, search all working depots together. Favor reuse to keep the price down, with a small cost for detours and turns. Keep the existing preference for straight streets when the player picks both endpoints. These two searches can choose different streets. Recheck the quoted route with its original weights and verify that the depot still works before taking payment.

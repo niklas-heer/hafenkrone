@@ -575,6 +575,13 @@ export class ThreeIslandRenderer {
     const aimX = sidePanel ? Math.max(panel.left / 2, panel.left - radius) : x;
     const aimY = sidePanel ? y : Math.max(panel.top / 2, panel.top - radius);
     if (aimX >= x && aimY >= y) return null;
+    return this.framePoint({ x: center.x, y: center.z }, cam, width, height, aimX, aimY);
+  }
+
+  /** Put a ground point in the unobstructed part of the screen. */
+  public framePoint(pos: GridPos, cam: Camera3D, width: number, height: number, aimX: number, aimY: number) {
+    this.syncCamera(cam);
+    const center = new THREE.Vector3(pos.x, 0.6, pos.y);
     // Unproject on the same horizontal plane. The result accounts for zoom, pitch and yaw.
     this.setRayFromScreen(aimX, aimY, width, height);
     const markerPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -center.y);
@@ -1775,7 +1782,8 @@ export class ThreeIslandRenderer {
         const capMat = new THREE.MeshBasicMaterial({
           color: affordable ? 0xffdc75 : 0xff5d3e,
           transparent: true,
-          opacity: 0.88,
+          opacity: 0.96,
+          depthTest: false,
           depthWrite: false,
         });
         const upgradeCaps = new THREE.InstancedMesh(capGeo, capMat, upgrades.length);

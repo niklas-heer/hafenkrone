@@ -1,5 +1,7 @@
 import { buildingFacing } from "../engine/housing.ts";
-import { streetNetwork } from "../engine/streetNetwork.ts";
+import { buildingAccess } from "../engine/connections.ts";
+import { getBuildingAt } from "../engine/simulation.ts";
+import { streetBonus, streetNetwork } from "../engine/streetNetwork.ts";
 import type { RoadPlan } from "../engine/roads.ts";
 import type { BuildingType, Facing, GameState, GridPos, RoadKind } from "../engine/types.ts";
 import { surveySites } from "../engine/sites.ts";
@@ -76,6 +78,9 @@ export function roadPanel(
           : plan.upgrades.length
             ? PLAN.mix(plan.fresh.length, plan.upgrades.length, cost)
             : PLAN.route(plan.fresh.length, cost);
+  const source = plan?.connection && getBuildingAt(state, plan.from.x, plan.from.y);
+  const target = plan?.connection && plan.to && getBuildingAt(state, plan.to.x, plan.to.y);
+  const access = source ? buildingAccess(state, source) : null;
   const hint = !plan
     ? kind === "stone"
       ? PLAN.stoneHint
@@ -84,34 +89,59 @@ export function roadPanel(
       ? PLAN.funds
       : !plan.to
         ? PLAN.roadEnd
-        : PLAN.moveEnd;
+        : source && target
+          ? PLAN.connection(
+              DE.buildings[target.type].name,
+              source.type === "house" ? streetBonus(kind) - streetBonus(access) : 0,
+              access === "dirt" && kind === "stone",
+            )
+          : PLAN.moveEnd;
+  const keys =
+    plan && cost > 0 && cost <= state.gold
+      ? [
+          plan.fresh.length ? `<span class="new-${kind}">${PLAN.tilesNew}</span>` : "",
+          plan.upgrades.length ? `<span class="paving">${PLAN.tilesPaved}</span>` : "",
+          plan.path.length > plan.fresh.length + plan.upgrades.length
+            ? `<span class="reuse">${PLAN.tilesReused}</span>`
+            : "",
+        ].join("")
+      : "";
   return `<div class="panel place-bar road-panel">
     <div class="surface-switch">
-      ${(["dirt", "stone"] as const).map((surface) => `<button class="btn" aria-pressed="${kind === surface}" data-action="road-kind" data-kind="${surface}"><i></i>${PLAN[surface]}</button>`).join("")}
+      ${(["dirt", "stone"] as const).map((surface) => `<button class="btn" aria-pressed="${kind === surface}" data-action="road-kind" data-kind="${surface}" ${surface === "dirt" && access ? "disabled" : ""}><i></i>${PLAN[surface]}</button>`).join("")}
     </div>
     <div class="place-main"><div class="place-text">
       <strong>${title}</strong>
       <span class="${cost > state.gold ? "tone-bad" : "muted"}">${hint}</span>
+      ${keys ? `<div class="route-key">${keys}</div>` : ""}
     </div></div>
     <div class="place-actions">${cancel}
-    ${ok ? `<button class="btn btn-teal" data-action="confirm-placement">${icon("check")}${plan.to ? PLAN.build : (plan.upgrades.length ? PLAN.upgrade : PLAN.single) + " · " + cost}</button>` : ""}
+    ${ok ? `<button class="btn btn-teal" data-action="confirm-placement">${icon("check")}${plan.to ? (plan.fresh.length ? PLAN.build : PLAN.upgrade) : (plan.upgrades.length ? PLAN.upgrade : PLAN.single) + " · " + cost}</button>` : ""}
     </div></div>`;
 }
 
-export function facingControls(state: GameState, type: BuildingType, pos: GridPos, facing?: Facing): string {
+export function facingControls(
+  state: GameState,
+  type: BuildingType,
+  pos: GridPos,
+  facing?: Facing,
+  link = "",
+  status = "",
+): string {
   if (type === "road") return "";
   const direction = DE.ui.direction[buildingFacing(state, type, pos, facing)];
   const automatic = type === "house" || type === "fishery";
   let detail = "";
   if (type === "house") {
     const street = streetNetwork(state)(pos);
-    const label = street === "stone" ? DE.ui.stoneBonus : street === "dirt" ? DE.ui.dirtBonus : DE.ui.disconnected;
+    const label =
+      street === "stone" ? DE.ui.stoneBonus : street === "dirt" ? DE.ui.dirtBonus : DE.ui.disconnected;
     detail = `<span class="${street ? "tone-good" : "muted"}">${label}</span>`;
   } else if (type === "fishery" || type === "kontor") {
     detail = `<span class="muted">${DE.ui.quayFixed}</span>`;
   }
   return `<div class="facing-controls" role="group" aria-label="${DE.ui.turn}">
-    <div><strong>${type === "house" ? DE.ui.entrance : DE.ui.front} · ${direction}</strong>${detail}</div>
+    <div><strong>${type === "house" ? DE.ui.entrance : DE.ui.front} · ${direction}</strong>${detail}${status}</div>${link}
     <button class="btn" data-action="building-turn" aria-keyshortcuts="R" aria-label="${DE.ui.turnLeft}" title="${DE.ui.turnLeft} (R)">${icon("rotateLeft")}${DE.ui.left}</button>
     <button class="btn" data-action="building-reverse" aria-keyshortcuts="Shift+R" aria-label="${DE.ui.turnRight}" title="${DE.ui.turnRight} (⇧ R)">${icon("rotateRight")}${DE.ui.right}</button>
     <button class="btn" data-action="building-auto" aria-pressed="${facing === undefined}">${automatic ? DE.ui.autoFace : DE.ui.standardFace}</button>

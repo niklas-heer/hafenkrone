@@ -4,6 +4,7 @@
  * HUD, updates wait, so a button is never replaced between press and release.
  * Scroll positions and keyboard focus survive every patch.
  */
+import { buildingCenter } from "../engine/pathfinding.ts";
 import { renderTownLinks, type CouncilSelection } from "./council.ts";
 import { paintChart, renderVisit, chartPoint, type Visit, type VisitView, type ViewPoint } from "./islandView.ts";
 import { THREADS, type Choice, type Thread, unlockedChapters } from "../engine/neighborhood.ts";
@@ -24,7 +25,8 @@ import type { AccountView } from "../account/profile.ts";
 import { ISLANDS, type Progress } from "../engine/voyages.ts";
 import { renderAccount, renderCompass, type AccountAction, type Confirmation } from "./account.ts";
 import { renderAtlas } from "./atlas.ts";
-import { computeEconomySummary } from "../engine/simulation.ts";
+import { streetHit, streetPoint, streetBounds } from "./streetChart.ts";
+import { computeEconomySummary, getBuildingAt } from "../engine/simulation.ts";
 import type { GameState, GoodType, GridPos, TaxLevel } from "../engine/types.ts";
 import { TRADE_STEP } from "./advice.ts";
 import { renderInspector } from "./inspector.ts";
@@ -81,6 +83,7 @@ export interface HudCallbacks {
   onVisitControl: (command: string) => void;
   onNewIsland: (seed:number) => void;
   onResearch: (id:string) => void;
+  onConnect: () => void;
   onRoadKind: (kind:RoadKind) => void;
   onBuilding: (action: "move" | "turn" | "reverse" | "auto") => void;
   onSail: (seed: number) => void;
@@ -175,6 +178,8 @@ export class HudController {
   private council:CouncilSelection = {thread:"garden",choice:null};
   private pickedThread?:Thread;
   private aim?:GridPos;
+  private streets = false;
+  private paintedStreets = false;
   public showNeighbor(thread:Thread) { this.pickedThread=thread; }
   private mission = 0;
   private browse = false;
@@ -195,15 +200,36 @@ export class HudController {
       this.regions.set(el.dataset.region as RegionKey, el);
     }
 
+    // A town can have dozens of identical house names. Locate a row before committing to a jump.
+    const locateRow = (ev: Event) => {
+      if (this.lastView?.activeModal !== "chart") return;
+      const row = (ev.target as HTMLElement)?.closest<HTMLElement>('[data-action="chart-focus"]');
+      if (!row) return;
+      const { state, point } = this.lastView;
+      const b = state.buildings.find(b => b.id === Number(row.dataset.id));
+      const canvas = root.querySelector<HTMLCanvasElement>(".island-map canvas");
+      if (!canvas || !b) return;
+      const leaving = ev.type === "focusout" || ev.type === "pointerout";
+      const other = (ev as FocusEvent | PointerEvent).relatedTarget;
+      if (other instanceof Node && row.contains(other)) return;
+      paintChart(canvas, state, point, leaving ? this.aim : buildingCenter(b), this.streets);
+    };
+    root.addEventListener("focusin", locateRow);
+    root.addEventListener("pointerover", locateRow);
+    root.addEventListener("pointerout", locateRow);
+    root.addEventListener("focusout", locateRow);
     root.addEventListener("keydown", (ev) => {
       if ((ev.target as HTMLElement)?.matches(".island-map") && ev.key.startsWith("Arrow") && this.lastView) {
         const {point,state}=this.lastView;
-        const {x,y}=this.aim ?? point;
+        const {x,y}=this.aim ?? (this.streets ? streetPoint(state,.5,.5) : point);
         const step=ev.shiftKey?8:1;
         const tx=x+(ev.key==="ArrowLeft"?-step:ev.key==="ArrowRight"?step:0);
         const ty=y+(ev.key==="ArrowUp"?-step:ev.key==="ArrowDown"?step:0);
-        this.aim=chartPoint(state,(tx+.5)/state.mapWidth,(ty+.5)/state.mapHeight);
-        paintChart(this.root.querySelector<HTMLCanvasElement>(".island-map canvas")!,state,point,this.aim);
+        if (this.streets) {
+          const {x,y,span}=streetBounds(state);
+          this.aim=streetPoint(state,(tx+.5-x)/span,(ty+.5-y)/span);
+        } else this.aim=chartPoint(state,(tx+.5)/state.mapWidth,(ty+.5)/state.mapHeight);
+        paintChart(this.root.querySelector<HTMLCanvasElement>(".island-map canvas")!,state,point,this.aim,this.streets);
         ev.preventDefault();
         return;
       }
@@ -312,6 +338,7 @@ export class HudController {
       if (this.lastModal === "frontier") this.confirmNewIsland = false;
       this.confirmMission = false;
       this.aim=undefined;
+      this.streets=false;
       if(view.activeModal==="council") {
         this.council={thread:this.pickedThread ?? unlockedChapters(state)[0]?.thread ?? "garden",choice:null};
         this.pickedThread=undefined;
@@ -330,7 +357,7 @@ export class HudController {
     const selected =
       view.selectedBuildingId !== null ? state.buildings.find((b) => b.id === view.selectedBuildingId) : undefined;
     const ui: ModalUiState = {
-      council:this.council,point:view.point,
+      council:this.council,point:view.point,streets:this.streets,
       campaign: { gift:this.gift, id: this.mission, browse: this.browse, confirm: this.confirmMission, saved, seals: view.seals ?? [] },
       daylightOnly: this.fixedDaylight,
       bookTab: this.bookTab,
@@ -385,16 +412,18 @@ export class HudController {
     updateBuildDock(this.regions.get("dock")!, state, view.movingHouseId ? null : tool, this.industry, this.learning);
 
     let modal = "";
-    if (view.activeModal==="chart" && !dialogChanged) modal=this.lastHtml.get("modal") ?? "";
+    const redrawChart = dialogChanged || this.streets !== this.paintedStreets;
+    if (view.activeModal==="chart" && !redrawChart) modal=this.lastHtml.get("modal") ?? "";
     else if (view.activeModal === "atlas") modal = renderAtlas(state, view.progress, this.atlasTab, view.visited);
     else if (view.activeModal === "account") modal = renderAccount(view.account, view.progress, this.confirmation);
     else if (view.activeModal === "discoveries") modal = renderDiscoveries(state);
     else if (view.activeModal === "frontier") modal = this.confirmNewIsland ? renderModal(state,econ,"menu",ui) : renderFrontier(this.frontier);
     else if (view.activeModal) modal = renderModal(state, econ, view.activeModal, ui);
     this.patch("modal", modal);
-    if (dialogChanged && view.activeModal==="chart") {
+    if (redrawChart && view.activeModal==="chart") {
+      this.paintedStreets = this.streets;
       const chart=this.root.querySelector<HTMLCanvasElement>(".island-map canvas");
-      if(chart)paintChart(chart,state,view.point);
+      if(chart)paintChart(chart,state,view.point,undefined,this.streets);
     }
     if (view.activeModal === "audio") syncMixer(this.root, view.mix);
     if (dialogChanged && view.activeModal) {
@@ -502,6 +531,37 @@ export class HudController {
       case "visit-control":
         this.cb.onVisitControl(d.id??"");
         return;
+      case "chart-mode": {
+        const streets = d.id === "streets";
+        if (streets === this.streets) return;
+        this.streets = streets;
+        this.aim = undefined;
+        this.repaint();
+        this.root.querySelector(".modal-chart .modal-body")?.scrollTo(0,0);
+        return;
+      }
+      case "chart-list": {
+        const list=this.root.querySelector<HTMLElement>(".street-guide");
+        if(list){list.tabIndex=-1;list.focus({preventScroll:true});list.scrollIntoView({block:"start"});}
+        return;
+      }
+      case "chart-locate": {
+        if (!this.lastView) return;
+        const {state,point}=this.lastView;
+        const b=state.buildings.find(b=>b.id===Number(d.id));
+        const canvas=this.root.querySelector<HTMLCanvasElement>(".island-map canvas");
+        if(!b||!canvas) return;
+        this.root.querySelector(".street-entry.is-located")?.classList.remove("is-located");
+        el.closest(".street-entry")?.classList.add("is-located");
+        this.aim = buildingCenter(b);
+        paintChart(canvas,state,point,this.aim,true);
+        const paper = canvas.closest(".island-paper");
+        if (paper && getComputedStyle(paper).position !== "sticky") {
+          this.root.querySelector(".modal-chart .modal-body")?.scrollTo(0,0);
+          canvas.parentElement?.focus({preventScroll:true});
+        }
+        return;
+      }
       case "chart-focus": {
         const b=this.lastView?.state.buildings.find(b=>b.id===Number(d.id));
         if(b)this.cb.onJump(b,b.id);
@@ -511,8 +571,14 @@ export class HudController {
         if (!this.lastView) return;
         const {point,state}=this.lastView;
         const r=el.querySelector("canvas")!.getBoundingClientRect();
-        const pos=ev.detail===0?this.aim??{x:point.x,y:point.y}:chartPoint(state,(ev.clientX-r.left)/r.width,(ev.clientY-r.top)/r.height);
-        this.cb.onJump(pos);
+        const local = this.streets ? streetPoint : chartPoint;
+        const pos = ev.detail === 0
+          ? this.aim ?? (this.streets ? streetPoint(state,.5,.5) : {x:point.x,y:point.y})
+          : local(state,(ev.clientX-r.left)/r.width,(ev.clientY-r.top)/r.height);
+        const building = !this.streets ? undefined : ev.detail === 0
+          ? getBuildingAt(state,Math.round(pos.x),Math.round(pos.y))
+          : streetHit(state,(ev.clientX-r.left)/r.width,(ev.clientY-r.top)/r.height,r.width);
+        this.cb.onJump(pos,building?.type === "road" ? undefined : building?.id);
         return;
       }
       case "fleet-jump": {
@@ -693,6 +759,9 @@ export class HudController {
         return;
       case "building-auto":
         this.cb.onBuilding("auto");
+        return;
+      case "plan-connection":
+        this.cb.onConnect();
         return;
       case "road-kind":
         this.cb.onRoadKind(d.kind === "stone" ? "stone" : "dirt");

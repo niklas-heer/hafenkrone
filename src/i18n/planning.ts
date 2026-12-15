@@ -6,6 +6,22 @@ export const PLAN = {
   dirt: "Feldweg · 4",
   stone: "Pflaster · 12",
   upgrade: "Pflastern",
+  tilesNew: "Neu",
+  tilesReused: "Vorhanden",
+  tilesPaved: "Ausbau",
+  suggestRoad: "Weg planen",
+  suggestPaving: "Pflaster planen",
+  noConnection: "Kein freier Weg zum Markt oder Kontor. Prüfe, ob ein Zugang blockiert ist.",
+  changed: "Das Straßennetz hat sich geändert. Bitte plane den Weg erneut.",
+  linked: "Der Weg zum Markt oder Kontor ist fertig.",
+  paved: "Die Strecke ist jetzt durchgehend gepflastert.",
+  connection: (name: string, bonus: number, upgrade: boolean) =>
+    bonus
+      ? `${name} · +${bonus} Zufriedenheit${upgrade ? " (insgesamt +10)" : ""}`
+      : `${name} · Schnellere Fahrt für die Karren`,
+  dirtLink: "Über Feldweg angebunden",
+  stoneLink: "Durchgehend gepflastert",
+  missingLink: "Ohne Straßenanschluss",
   start: "Start wählen",
   end: "Ziel wählen",
   stoneHint: "Ausbau für 8 Taler. Durchgehend zum Markt oder Kontor · +10 Zufriedenheit.",

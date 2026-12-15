@@ -1,4 +1,5 @@
 import type { GameState, GridPos, TerrainType } from "../engine/types.ts";
+import { drawStreets, isAddress, streetBounds, streetGuide } from "./streetChart.ts";
 import { traceContours } from "./atlasChart.ts";
 import { BUILDING_DEFS } from "../engine/buildings.ts";
 import { DE } from "../i18n/de.ts";
@@ -29,15 +30,31 @@ export function concerns(state: GameState) {
     if (!b.sick && statusTone(status) !== "bad") continue;
     issues.push({
       b,
-      priority: b.onFire ? 0 : b.sick ? 1 : status === "unreachable" ? 2 : status === "no_input_stock" ? 3 : 4,
+      surplus: status === "storage_full" && !b.sick,
+      priority: b.onFire
+        ? 0
+        : b.sick
+          ? 1
+          : status === "unreachable"
+            ? 2
+            : status === "no_input_stock"
+              ? 3
+              : 4,
       text: b.sick && !b.onFire ? VIEW.illness : productionStatusText(status, b.type),
     });
   }
   return issues.sort((a, b) => a.priority - b.priority);
 }
 
-export function renderIslandView(state: GameState, point: ViewPoint) {
-  const problems = concerns(state);
+export function renderIslandView(state: GameState, point: ViewPoint, streets = false) {
+  const issues = streets ? [] : concerns(state);
+  const problems = issues.filter((i) => !i.surplus);
+  const surplus = issues.filter((i) => i.surplus);
+  const list = (items: typeof issues, title: string) =>
+    items.length
+      ? `<h3>${title} · ${items.length}</h3>
+  <div class="island-list">${items.map(({ b, text, surplus }) => `<button data-action="chart-focus" data-id="${b.id}"><i class="map-incident${surplus ? " surplus" : ""}"></i><span><b>${DE.buildings[b.type].name}</b><small>${text}</small></span>${icon("pin")}</button>`).join("")}</div>`
+      : "";
   const tour = (
     id: Visit,
     label: string,
@@ -47,16 +64,24 @@ export function renderIslandView(state: GameState, point: ViewPoint) {
   ) =>
     `<button class="btn ${id === "orbit" ? "btn-teal" : ""}" data-action="visit" data-id="${id}" ${available ? "" : "disabled"}>${icon(art)}${label}</button>${available ? "" : `<small>${hint}</small>`}`;
   return `<div class="island-grid"><div class="island-paper">
+  <div class="chart-modes" role="group" aria-label="${VIEW.streetKey}">
+    <button class="btn" data-action="chart-mode" data-id="island" aria-pressed="${!streets}">${icon("chart")}${VIEW.overview}</button>
+    <button class="btn" data-action="chart-mode" data-id="streets" aria-pressed="${streets}">${icon("road")}${VIEW.streets}</button>
+  </div>
   <button class="island-map" aria-label="${VIEW.cursor}" data-action="chart-jump"><canvas width="840" height="840"></canvas></button>
-  <div class="island-key"><span>${icon("anchor")}${VIEW.harbor}</span><span><i class="map-frame"></i>${VIEW.location}</span>${problems.length ? `<span><i class="map-incident"></i>${VIEW.trouble}</span>` : ""}</div>
-  <p>${VIEW.mapHint}</p>
- </div><section class="island-tours"><h3>${VIEW.watch}</h3>${state.speed === 0 ? `<small class="visit-resume">${VIEW.restart}</small>` : ""}
+  <div class="island-key">${streets ? `<span><i class="road-key missing"></i>${VIEW.missing}</span><span><i class="road-key dirt"></i>${VIEW.dirt}</span><span><i class="road-key stone"></i>${VIEW.stone}</span><span>${icon("anchor")}${VIEW.hub}</span><span><i class="civic-key"></i>${VIEW.buildings}</span>` : `<span>${icon("anchor")}${VIEW.harbor}</span><span><i class="map-frame"></i>${VIEW.location}</span>${problems.length ? `<span><i class="map-incident"></i>${VIEW.trouble}</span>` : ""}${surplus.length ? `<span><i class="map-incident surplus"></i>${VIEW.surplus}</span>` : ""}`}</div>
+  <p>${streets && state.buildings.some(isAddress) ? VIEW.streetHint : VIEW.mapHint}</p>
+  ${streets && state.buildings.some(isAddress) ? `<button class="btn street-jump" data-action="chart-list">${VIEW.addresses}</button>` : ""}
+ </div>${
+   streets
+     ? streetGuide(state)
+     : `<section class="island-tours"><h3>${VIEW.watch}</h3>${state.speed === 0 ? `<small class="visit-resume">${VIEW.restart}</small>` : ""}
  ${tour("orbit", VIEW.tour, true, "", "eye")}
  ${tour("bay", VIEW.whales, true, "", "fish")}
  ${tour("walk", VIEW.wander, point.pedestrians, VIEW.wait, "people")}
  ${tour("cart", VIEW.ride, state.carts.length > 0, VIEW.noCart, "handcart")}
- ${problems.length ? `<h3>${VIEW.trouble} · ${problems.length}</h3>` : ""}
- <div class="island-list">${problems.map(({ b, text }) => `<button data-action="chart-focus" data-id="${b.id}"><i class="map-incident"></i><span><b>${DE.buildings[b.type].name}</b><small>${text}</small></span>${icon("pin")}</button>`).join("")}</div></section></div>`;
+ ${list(problems, VIEW.trouble)}${list(surplus, VIEW.surplus)}</section>`
+ }</div>`;
 }
 
 export function chartPoint(state: GameState, px: number, py: number): GridPos {
@@ -67,7 +92,7 @@ export function chartPoint(state: GameState, px: number, py: number): GridPos {
 // Plot the saved tiles, so forests also reflect what the player cleared.
 // Reuse the paper chart's smoothed contours and only redraw the cursor when
 // navigating with the keyboard. The game stays paused while the map is open.
-function paintTerrain(c: CanvasRenderingContext2D, s: GameState, dx: number, dy: number) {
+function paintTerrain(c: CanvasRenderingContext2D, s: GameState, dx: number, dy: number, streets = false) {
   const w = c.canvas.width;
   const sea = c.createRadialGradient(w / 2, w / 2, w * 0.25, w / 2, w / 2, w * 0.7);
   sea.addColorStop(0, "#337a81");
@@ -145,6 +170,7 @@ function paintTerrain(c: CanvasRenderingContext2D, s: GameState, dx: number, dy:
       c.stroke();
     }
   }
+  if (streets) return;
   c.strokeStyle = "#fff6c128";
   c.lineWidth = 1;
   for (let i = 1; i < 10; i++) {
@@ -183,9 +209,15 @@ function paintTerrain(c: CanvasRenderingContext2D, s: GameState, dx: number, dy:
   }
   c.restore();
 }
-const chartImages = new WeakMap<HTMLCanvasElement, ImageData>();
+const chartImages = new WeakMap<HTMLCanvasElement, {streets:boolean; image:ImageData}>();
 
-export function paintChart(canvas: HTMLCanvasElement, s: GameState, p: ViewPoint, aim?: GridPos) {
+export function paintChart(
+  canvas: HTMLCanvasElement,
+  s: GameState,
+  p: ViewPoint,
+  aim?: GridPos,
+  streets = false,
+) {
   const c = canvas.getContext("2d");
   if (!c) return;
   const w = canvas.width,
@@ -200,9 +232,18 @@ export function paintChart(canvas: HTMLCanvasElement, s: GameState, p: ViewPoint
     c.lineWidth = 3;
     c.stroke();
   };
-  const cached = aim && chartImages.get(canvas);
-  if (cached) c.putImageData(cached, 0, 0);
-  else {
+  const cached = chartImages.get(canvas);
+  if (cached?.streets === streets) c.putImageData(cached.image, 0, 0);
+  else if (streets) {
+    const { x, y, span } = streetBounds(s);
+    c.save();
+    c.scale(s.mapWidth / span, s.mapHeight / span);
+    c.translate(-x * dx, -y * dy);
+    paintTerrain(c, s, dx, dy, true);
+    c.restore();
+    drawStreets(c, s);
+    chartImages.set(canvas, {streets, image: c.getImageData(0, 0, w, canvas.height)});
+  } else {
     paintTerrain(c, s, dx, dy);
     for (const b of s.buildings) {
       const size = BUILDING_DEFS[b.type].footprint;
@@ -221,9 +262,9 @@ export function paintChart(canvas: HTMLCanvasElement, s: GameState, p: ViewPoint
       }
     }
     const k = buildingCenterOf(s.buildings.find((b) => b.type === "kontor")!);
-    for (const { b } of concerns(s)) {
+    for (const { b, surplus } of concerns(s).reverse()) {
       const pos = buildingCenterOf(b);
-      dot(pos.x, pos.y, 9, "#ae2419");
+      dot(pos.x, pos.y, 9, surplus ? "#9b5b13" : "#ae2419");
     }
     c.save();
     c.translate((p.x + 0.5) * dx, (p.y + 0.5) * dy);
@@ -248,9 +289,17 @@ export function paintChart(canvas: HTMLCanvasElement, s: GameState, p: ViewPoint
     c.font = "bold 27px system-ui";
     c.textAlign = "center";
     c.fillText("⚓︎", (k.x + 0.5) * dx, (k.y + 0.5) * dy + 9);
-    chartImages.set(canvas, c.getImageData(0, 0, w, canvas.height));
+    chartImages.set(canvas, {streets, image: c.getImageData(0, 0, w, canvas.height)});
   }
-  if (aim) dot(aim.x, aim.y, 13, "#ed9e2e");
+  if (aim && streets) {
+    const { x, y, span } = streetBounds(s);
+    dot(
+      ((aim.x - x + 0.5) * s.mapWidth) / span - 0.5,
+      ((aim.y - y + 0.5) * s.mapHeight) / span - 0.5,
+      20,
+      "#ff9516",
+    );
+  } else if (aim) dot(aim.x, aim.y, 13, "#ed9e2e");
 }
 
 export function renderVisit(v: VisitView) {
