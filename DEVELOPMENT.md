@@ -38,6 +38,8 @@ By default exports get unique filenames under `.lab/scenarios/`. An explicit pat
 
 Playwright uses local Chrome on macOS, or its Chromium installation elsewhere. Run `mise run browser-install` if needed. Set `HK_BROWSER` to an executable path to choose a specific Chrome build.
 
+Run `mise run readme-images` to refresh the banner and three screenshots in `docs/images/`. The overview shows the controls. The two close-ups hide them.
+
 ```sh
 mise run browser -- --layout=landscape
 mise run browser

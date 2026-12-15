@@ -13,6 +13,10 @@ run = "uv run --no-project --python 3.11 --with bpy==4.5.3 python -B tools/blend
 description = "Capture the loading screen for iPad Home Screen launches in both orientations"
 run = "node tools/launch.mjs"
 
+[tasks.readme-images]
+description = "Capture the README banner and island screenshots"
+run = "node tools/readme-images.mjs"
+
 [tasks.dev]
 description = "Start the local Vite dev server"
 run = "pnpm run dev"
