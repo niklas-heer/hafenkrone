@@ -1,15 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { createInitialState, placeBuilding, stepSimulation } from "../engine/simulation.ts";
+import { neighbors, replyToNeighbor } from "../engine/neighbors.ts";
+import { renderNeighbors } from "./neighbors.ts";
 import { surveySites } from "../engine/sites.ts";
 import { encodeFrontierSeed } from "../engine/frontiers.ts";
 import { START } from "../i18n/start.ts";
 import { renderLibrary, renderSaveActions, renderTutorial, tutorialStep } from "./start.ts";
 
 describe("guided start", () => {
-  it.each([1492, encodeFrontierSeed({ size: 128, shape: "cape", number: 1492 }), 1340000042])(
-    "can finish all four suggested builds using the starting stores on %i",
-    (seed) => {
-      const state = createInitialState(seed);
+  it.each([
+    [1492, "classic"],
+    [encodeFrontierSeed({ size: 128, shape: "cape", number: 1492 }), "classic"],
+    [1340000042, "classic"],
+    [1492, "cozy"],
+    [1492, "challenge"],
+  ] as const)(
+    "can finish the suggested builds and answer Jette on %i in %s mode",
+    (seed, mode) => {
+      const state = createInitialState(seed, undefined, mode);
       for (const type of ["woodcutter", "fishery", "house", "rose_garden"] as const) {
         expect(tutorialStep(state)?.type).toBe(type);
         const site = surveySites(state, type).best!;
@@ -25,6 +33,20 @@ describe("guided start", () => {
       expect(tutorialStep(state)).toBeNull();
       expect(renderTutorial(state)).toContain(START.tour);
       expect(state.buildings).toHaveLength(9);
+      expect(renderTutorial(state)).toContain(START.firstLetter);
+      expect(renderTutorial(state)).toContain('data-id="meet"');
+      const home = neighbors(state)[0]!.home!;
+      expect(surveySites(state, "linden", null, home).best).toBeDefined();
+      const house = state.buildings.find(b => b.id === home)!;
+      house.onFire = true;
+      expect(renderTutorial(state)).not.toContain('data-id="meet"');
+      house.onFire = false;
+      const before = { gold: state.gold, goods: { ...state.goods } };
+      expect(replyToNeighbor(state, 0, home, 0)).toBe(true);
+      expect(renderNeighbors(state, 0)).toContain('data-choice="open"');
+      expect(replyToNeighbor(state, 0, home, "open")).toBe(true);
+      expect(renderTutorial(state)).not.toContain('data-id="meet"');
+      expect({ gold: state.gold, goods: state.goods }).toEqual(before);
     },
   );
 

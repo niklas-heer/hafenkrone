@@ -3,6 +3,8 @@ import { LIFE, FAMILIES } from "../i18n/islandLife.ts";
 import { keepsake } from "./keepsakes.ts";
 import { OUTFITS } from "../render/neighborLooks.ts";
 import type { Building, GameState } from "../engine/types.ts";
+import { unlockedBuilding } from "../engine/discoveries.ts";
+import { gardenReaches, isGarden } from "../engine/gardens.ts";
 import { neighbors, PROJECTS, projectProgress, type Project, type Neighbor } from "../engine/neighbors.ts";
 import { DE } from "../i18n/de.ts";
 import { PEOPLE as P, LETTERS } from "../i18n/neighbors.ts";
@@ -50,36 +52,79 @@ export function householdLink(s: GameState, b: Building) {
   return `<button class="folk-link" data-action="open-modal" data-modal="neighbors" data-person="${i}">${portrait(i)}<span>${P.people[i]!.name}<small>${status(s, cast[i]!, i, b)}</small></span>${icon("book")}</button>`;
 }
 
+/** The building that can fulfil this wish. A park only counts if it will reach this home. */
+function projectSite(s: GameState, key: Project, home: Building) {
+  const sites = s.buildings.filter((b) => b.type === key);
+  if (!isGarden(key)) return sites.find((b) => !siteNote(b)) ?? sites[0];
+  return sites.find((b) => gardenReaches(key, b, home));
+}
+
+function siteNote(b: Building) {
+  if (b.onFire) return P.siteFire;
+  if (b.buildProgress < 100) return P.siteBuilding;
+  return b.paused ? P.sitePaused : undefined;
+}
+
 function nextStep(s: GameState, key: Project, home: Building) {
-  const modal =
-    key === "market"
-      ? "trader"
-      : key === "kontor"
-        ? "shipping"
-        : key === "school" || key === "library"
-          ? "discoveries"
-          : null;
-  const focus = (b: Building) => `data-action="focus-building" data-id="${b.id}" data-x="${b.x}" data-y="${b.y}"`;
-  const garden = key === "rose_garden" || key === "linden" || key === "fountain";
-  const built = s.buildings.find((b) => b.type === key);
-  const target = modal
-    ? `data-action="open-modal" data-modal="${modal}"`
-    : garden
-      ? `data-action="folk-garden" data-tool="${key}" data-home="${home.id}"`
-      : built
-        ? focus(built)
-        : `data-action="select-tool" data-tool="${key}"`;
-  const label =
-    modal === "trader"
-      ? P.trader
-      : modal === "shipping"
-        ? P.fleet
-        : modal === "discoveries"
-          ? P.study
-          : garden
-            ? P.nearby
-            : DE.buildings[key].name;
-  return `<button class="btn btn-teal" ${target}>${icon("pin")}${label}</button>`;
+  const open = (modal: string, label: string) => ({
+    target: `data-action="open-modal" data-modal="${modal}"`,
+    label,
+    note: undefined,
+  });
+  if (key === "market") return open("trader", P.trader);
+  if (key === "kontor") return open("shipping", P.fleet);
+  if (key === "library" || !unlockedBuilding(s, key)) return open("discoveries", P.study);
+  const site = projectSite(s, key, home);
+  if (site)
+    return {
+      target: `data-action="focus-building" data-id="${site.id}" data-x="${site.x}" data-y="${site.y}"`,
+      label: DE.buildings[key].name,
+      note: siteNote(site),
+    };
+  return isGarden(key)
+    ? { target: `data-action="folk-garden" data-tool="${key}" data-home="${home.id}"`, label: P.nearby, note: undefined }
+    : { target: `data-action="select-tool" data-tool="${key}"`, label: DE.buildings[key].name, note: undefined };
+}
+
+/** Says before and after choosing whether the town already meets a wish, and what comes next if not. */
+function outlook(s: GameState, key: Project, home: Building) {
+  const progress = projectProgress(s, home, key);
+  const step = nextStep(s, key, home);
+  if (progress.ready) return { ...step, ready: true, state: isGarden(key) ? P.metNearby : P.met };
+  const count = progress.target > 1 ? ` · ${progress.value} / ${progress.target}` : "";
+  return { ...step, ready: false, state: (step.note ?? P.unmet) + count };
+}
+
+/** Friends first, then waiting post, new faces and finally plans still under way. */
+function nextNeighbor(s: GameState, cast: Neighbor[], homes: (Building | undefined)[], from: number) {
+  const open = cast.flatMap((n, i) => {
+    const home = homes[i];
+    return i !== from && home && !home.onFire && n.opened === undefined ? [{ i, label: status(s, n, i, home) }] : [];
+  });
+  return (
+    open.find(({ i }) => i === (from ^ 1)) ??
+    open.find(({ label }) => label === P.ready) ??
+    open.find(({ label }) => label === P.new) ??
+    open[0]
+  );
+}
+
+function onward(s: GameState, cast: Neighbor[], homes: (Building | undefined)[], from: number) {
+  const next = nextNeighbor(s, cast, homes, from);
+  if (!next) {
+    // A vacancy brings back its own family first, so only a full roster promises someone new.
+    return cast.length < PROJECTS.length && homes.every(Boolean) ? `<p class="folk-aside">${P.someone}</p>` : "";
+  }
+  const name = P.people[next.i]!.name.split(" ")[0]!;
+  const line =
+    next.i === (from ^ 1)
+      ? P.people[from]!.onward
+      : next.label === P.ready
+        ? P.onwardReady(name)
+        : next.label === P.new
+          ? P.onwardNew(name)
+          : P.onwardPlan(name);
+  return `<div class="folk-next"><p>${line}</p><button class="folk-link" data-action="folk-page" data-id="${next.i}">${portrait(next.i)}<span>${P.onward(name)}<small>${next.label}</small></span></button></div>`;
 }
 
 export function renderNeighbors(s: GameState, selected?: number, walking: number[] = []) {
@@ -103,12 +148,10 @@ export function renderNeighbors(s: GameState, selected?: number, walking: number
   const key = n.path === undefined ? undefined : keys[n.path];
   const reply = (value: string) =>
     `data-action="folk-reply" data-id="${index}" data-home="${n.home}" data-choice="${value}"`;
-  const options = keys
-    .map(
-      (k, j) =>
-        `<button ${reply(String(j))}>${icon(j === 0 ? "heart" : "star")}<span>${LETTERS[k][0]}<small>${LETTERS[k][1]}</small></span></button>`,
-    )
-    .join("");
+  const option = (k: Project, j: number, home: Building) => {
+    const view = outlook(s, k, home);
+    return `<button ${reply(String(j))}>${icon(j === 0 ? "heart" : "star")}<span>${LETTERS[k][0]}<small>${LETTERS[k][1]}</small><small class="${view.ready ? "folk-met" : ""}">${view.state}${view.ready ? "" : ` · ${P.then(view.label)}`}</small></span></button>`;
+  };
   const canWalk = b && walking.includes(b.id);
   const location = b
     ? `<div class="folk-actions"><button class="btn btn-ghost" data-action="focus-building" data-id="${b.id}" data-x="${b.x}" data-y="${b.y}">${icon("house")}${P.visit}</button>${canWalk ? `<button class="btn btn-ghost" data-action="folk-walk" data-home="${b.id}">${icon("eye")}${P.walk}</button>` : ""}</div>${canWalk && !s.speed ? `<small>${P.paused}</small>` : ""}`
@@ -116,7 +159,7 @@ export function renderNeighbors(s: GameState, selected?: number, walking: number
   let body = "";
   if (n.opened !== undefined && key) {
     body = `<div class="folk-letter"><small>${islandDateTimeLabel(n.opened)}</small><p>${LETTERS[key][3]}</p><em>${name}</em>
-   <strong>${keepsake(key)}${P.keepsake} · ${LETTERS[key][2]}</strong></div>`;
+   <strong>${keepsake(key)}${P.keepsake} · ${LETTERS[key][2]}</strong></div>${onward(s, cast, homes, index)}`;
     if (cast[index ^ 1]?.opened !== undefined) {
       body += `<p class="folk-aside">${person.sequel}</p>`;
       const host = index & ~1;
@@ -135,11 +178,11 @@ export function renderNeighbors(s: GameState, selected?: number, walking: number
       ${age < 4 ? `<small>${age ? LIFE.later : LIFE.first}</small>` : ""}</section>`;
   } else if (!b || b.onFire) body = `<p>${b ? P.fire : P.move}</p>`;
   else if (!key)
-    body = `<strong>${P.answer}</strong><div class="folk-options">${options}</div><small>${P.note}</small>`;
+    body = `<strong>${P.answer}</strong><div class="folk-options">${keys.map((k, j) => option(k, j, b)).join("")}</div><small>${P.note}</small>`;
   else {
-    const progress = projectProgress(s, b, key);
-    body = `<div class="folk-plan"><small>${P.chosen}</small><strong>${LETTERS[key][0]}</strong><p>${LETTERS[key][1]} ${progress.target > 1 ? " · " + progress.value + " / " + progress.target : ""}</p>
-   <div class="folk-actions">${progress.ready ? `<button class="btn btn-teal" ${reply("open")}>${icon("book")}${P.read}</button>` : nextStep(s, key, b)}
+    const view = outlook(s, key, b);
+    body = `<div class="folk-plan"><small>${P.chosen}</small><strong>${LETTERS[key][0]}</strong><p>${LETTERS[key][1]}</p><small class="${view.ready ? "folk-met" : ""}">${view.ready ? P.fulfilled : view.state}</small>
+   <div class="folk-actions">${view.ready ? `<button class="btn btn-teal" ${reply("open")}>${icon("book")}${P.read}</button>` : `<button class="btn btn-teal" ${view.target}>${icon("pin")}${view.label}</button>`}
    <button class="btn btn-ghost" ${reply(String(1 - n.path!))}>${P.switch} · ${LETTERS[keys[1 - n.path!]!][0]}</button></div></div>`;
   }
   return `<div class="folk-layout"><section class="folk-page" tabindex="-1"><header>${portrait(index)}<div><small>${person.role} · ${person.name}</small><h3>${person.title}</h3></div></header>

@@ -3,7 +3,7 @@ import { chapter, chapterCount, THREADS, type Thread } from "../engine/neighborh
 import { addBoardwalk } from "./threeBoardwalk.ts";
 import { councilQuay } from "./councilQuay.ts";
 import { buildCouncilLandmark } from "./threeCouncil.ts";
-import { gardenImpact, isGarden } from "../engine/gardens.ts";
+import { gardenImpact, isGarden, fitsGardenPlan } from "../engine/gardens.ts";
 import { LanternPools } from "./threeLanterns.ts";
 import { colourSeasons } from "./threeSeasons.ts";
 import { LivingBay } from "./threeBay.ts";
@@ -104,6 +104,7 @@ export interface Camera3D {
 export interface RenderOverlayState {
   following?: {mode:string;id:number};
   movingHouseId?: number | null;
+  gardenHome?: number;
   facing?: Facing;
   roadKind?: RoadKind;
   roadPlan?: RoadPlan | null;
@@ -1944,7 +1945,7 @@ export class ThreeIslandRenderer {
 
     const tool = movingActive ? "house" : overlay.selectedTool;
     const show = tool && tool !== "demolish" && tool !== "road" && overlay.showSites !== false;
-    const survey = show ? surveySites(state, tool, overlay.movingHouseId) : null;
+    const survey = show ? surveySites(state, tool, overlay.movingHouseId, overlay.gardenHome) : null;
     const sig = survey?.key ?? "";
     if (this.forestLayer) this.forestLayer.setPlanningMode(Boolean(show || tool === "road"));
     if (sig !== this.lastSurvey) {
@@ -2039,7 +2040,7 @@ export class ThreeIslandRenderer {
       if ((b.type === "house" || b.type === garden) && b.buildProgress >= 100 && !b.paused && !b.onFire)
         previewSig += `:${b.id},${b.x},${b.y}`;
     }
-    const sig = `${state.seed}|${territoryHash}|${selSig}|${previewSig}`;
+    const sig = `${state.seed}|${territoryHash}|${selSig}|${previewSig}|${overlay.gardenHome ?? ""}`;
 
     if (sig === this.lastOverlaySig) return;
     this.lastOverlaySig = sig;
@@ -2049,7 +2050,7 @@ export class ThreeIslandRenderer {
     const gardenPos = overlay.previewPos ?? selBuilding;
     const placement = garden && gardenPos && !selBuilding
       ? canPlaceBuilding(state, garden, gardenPos.x, gardenPos.y) : null;
-    if (garden && gardenPos && (!placement || placement.ok || placement.reason.startsWith("not_enough_"))) {
+    if (garden && gardenPos && fitsGardenPlan(state, garden, gardenPos, overlay.gardenHome) && (!placement || placement.ok || placement.reason.startsWith("not_enough_"))) {
       const { ids } = gardenImpact(state, garden, gardenPos, selBuilding?.id);
       if (ids.length) {
         flowers = gardenPins(state.buildings.filter(b => ids.includes(b.id)).map(buildingCenter));
@@ -2293,7 +2294,8 @@ export class ThreeIslandRenderer {
         this.overlayGroup.add(pad);
         addBorderFrame(c.x, c.y, fp, canDemolish ? 0xff7062 : 0xb5b5b5);
       } else {
-        const valid = canPlaceBuilding(state, overlay.selectedTool, pos.x, pos.y).ok;
+        const valid = canPlaceBuilding(state, overlay.selectedTool, pos.x, pos.y).ok &&
+          fitsGardenPlan(state, overlay.selectedTool, pos, overlay.gardenHome);
         renderBuildingGhost(
           overlay.selectedTool,
           1,

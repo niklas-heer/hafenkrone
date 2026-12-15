@@ -19,8 +19,9 @@ export function renderSurvey(
   enabled: boolean,
   movingId?: number | null,
   gardener = false,
+  gardenHome?: number,
 ): string {
-  const { sites, best } = surveySites(state, type, movingId);
+  const { sites, best } = surveySites(state, type, movingId, gardenHome);
   const site = pos && pos.x >= 0 && pos.x < state.mapWidth ? sites.get(pos.y * state.mapWidth + pos.x) : null;
   const def = BUILDING_DEFS[type];
   const tip =
@@ -40,7 +41,7 @@ export function renderSurvey(
   const park = isGarden(type);
   const suggest = best && (!park || (best.reason === "service" && best.value > 0));
   const hasHomes = park && state.buildings.some(b => b.type === "house" && b.buildProgress >= 100);
-  const gardenTip = gardener ? GARDEN.flowers : GARDEN.prize;
+  const gardenTip = gardenHome !== undefined ? GARDEN.byHome : gardener ? GARDEN.flowers : GARDEN.prize;
   const label = site ? PLAN.details(site) : !best ? PLAN.noSpace : !park ? PLAN.reason[tip]
     : !hasHomes ? GARDEN.empty : suggest ? gardenTip : GARDEN.covered;
   const shown = new Set<string>();
@@ -60,7 +61,7 @@ export function renderSurvey(
     ${enabled && (!park || suggest) ? `<div class="grade-key">${grades}</div>` : ""}
     <div class="site-controls">
       <button class="btn" data-action="map-toggle" aria-pressed="${enabled}">${icon("eye")}${enabled ? PLAN.mapOff : PLAN.mapOn}</button>
-      ${suggest ? `<button class="btn btn-teal" data-action="suggest">${icon("pin")}${PLAN.suggest}</button>`
+      ${suggest ? `<button class="btn btn-teal" data-action="suggest">${icon("pin")}${gardenHome !== undefined ? GARDEN.byHome : PLAN.suggest}</button>`
         : park ? `<button class="btn btn-teal" data-action="select-tool" data-tool="house">${icon("house")}${GARDEN.nextHome}</button>` : ""}
     </div>
   </div>`;

@@ -34,6 +34,20 @@ export const PEOPLE = {
   at: (building: string) => "Angekommen · " + building,
   say: (name: string, phrase: string) => name + " · " + phrase,
   more: "Im nächsten bewohnten Haus wartet eine neue Geschichte.",
+  someone:
+    "Sobald ein weiteres Haus bewohnt ist, lernst du dort jemanden kennen. Bis dahin darf dieser Brief noch ein wenig auf dem Tisch liegen.",
+  onward: (name: string) => "Bei " + name + " vorbeischauen",
+  onwardReady: (name: string) => "Bei " + name + " liegt ein Umschlag auf der Fensterbank. Dein Name steht schon drauf.",
+  onwardNew: (name: string) => "Bei " + name + " steht die Haustür einen Spalt offen. Ihr kennt euch noch gar nicht.",
+  onwardPlan: (name: string) => name + " hat sich deinen Rat gemerkt. Schau doch mal, was daraus wird.",
+  met: "Das gibt es auf der Insel schon. Der Brief ist dann gleich für dich da.",
+  metNearby: "Steht schon beim Haus. Der Brief ist dann gleich für dich da.",
+  fulfilled: "Das gibt es schon. Der Brief liegt bereit.",
+  unmet: "Noch offen",
+  then: (step: string) => "Nächster Schritt: " + step,
+  siteFire: "Dort brennt es gerade",
+  siteBuilding: "Schon im Bau",
+  sitePaused: "Macht gerade Pause",
   kin: [
     "Lene",
     "Arne",
@@ -114,6 +128,8 @@ export const PEOPLE = {
       name: "Jette Mohn",
       role: "Briefträgerin",
       title: "Der Brief ohne Nummer",
+      onward:
+        "Pelle hält seit heute früh einen nassen Finger aus dem Fenster. Magst du ihn fragen, was er da sucht?",
       opening:
         "„Für das Haus, vor dem man gern stehen bleibt“ steht auf diesem Umschlag. Sonst nichts. Ich dachte, vielleicht ist ja meins gemeint.",
       aside: "Heute kam ein Brief mit einer Feder darin. Ohne ein Wort.",
@@ -123,6 +139,8 @@ export const PEOPLE = {
       name: "Pelle Riek",
       role: "Schneiderlehrling",
       title: "Eine Handbreit Wind",
+      onward:
+        "Jette trägt den ganzen Tag Briefe für andere aus. Frag sie doch mal nach ihrem eigenen.",
       opening:
         "Mein kleiner Bruder würde so gern wissen, wie der Wind aussieht. Ich hab ihm versprochen, dass ich ihm ein Stück davon zeige.",
       aside: "Wenn ich gehe, klappert die Schere in der Tasche.",
@@ -133,6 +151,8 @@ export const PEOPLE = {
       name: "Alva Kruse",
       role: "Wirtstochter",
       title: "Vaters Rezeptbuch",
+      onward:
+        "Sönke hat bei uns am Fenster gesessen und aufs Wasser geschaut, bis der Tee kalt war. Vielleicht erzählt er dir, warum.",
       opening:
         "Vater hat jedes Rezept aufgeschrieben. Nur bei „Heimweh“ ist die Seite leer. Ich möchte etwas finden, das nach unserer Insel schmeckt.",
       aside: "Ich schreibe Rezepte auf die Rückseite alter Rechnungen.",
@@ -142,6 +162,8 @@ export const PEOPLE = {
       name: "Sönke Seehusen",
       role: "Hafenlotse",
       title: "Das Meer im Glas",
+      onward:
+        "Bei Alva riecht es bis auf die Straße nach Nelken. Frag sie mal nach der leeren Seite im Rezeptbuch.",
       opening:
         "Meine Schwester wohnt weit im Binnenland. Sie fragt, wie weit das Meer reicht. Auf eine Karte passt meine Antwort bestimmt nicht.",
       aside: "An der Farbe des Wassers erkenne ich die Sandbank.",
@@ -151,6 +173,8 @@ export const PEOPLE = {
       name: "Runa Feld",
       role: "Kartenzeichnerin",
       title: "Die fehlende Gasse",
+      onward:
+        "Bent summt an seiner Werkbank und hört immer an derselben Stelle auf. Hör ihm doch mal zu.",
       opening:
         "Ich habe die Insel dreimal gezeichnet. Dreimal hat jemand gesagt, die schönste Gasse fehlt. Und jedes Mal meinte er eine andere.",
       aside: "Für geschwungene Wege habe ich einen weichen Stift.",
@@ -160,6 +184,8 @@ export const PEOPLE = {
       name: "Bent Holm",
       role: "Glockengießer",
       title: "Der Klang der Insel",
+      onward:
+        "Runa hat schon wieder Tinte am Ärmel. Sie sucht eine Gasse, die auf keiner Karte steht.",
       opening:
         "Von See her höre ich unsere Insel lange, bevor ich sie sehe. Ich will das Stück für meine Tochter spielen. Aber wie fängt es an?",
       aside: "Hörst du, wie die Karren auf dem Pflaster den Takt halten?",

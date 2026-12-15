@@ -76,3 +76,28 @@ it("guides a new town through the three parks and keeps Gartenstadt after a relo
   expect(restored.buildings.filter(b => b.type === "house").map(h => h.satisfaction)).toEqual(baseline.map(n => n + 4));
   expect(updateProgress(saved.progress, restored).earned).toContain("gardener");
 });
+
+it("keeps a letter's garden attached to the right house when the preview moves", () => {
+  const town = createInitialState(1_240_001_492);
+  const plot = surveySites(town, "house").best!;
+  const built = placeBuilding(town, "house", plot.x, plot.y);
+  if (!built.ok) throw Error(built.reason);
+  const home = built.building;
+  home.buildProgress = 100;
+  home.residents = 4;
+  const free = surveySites(town, "linden");
+  const far = [...free.sites.values()].find((site) => site.grade !== "blocked" && !site.value)!;
+  const guided = surveySites(town, "linden", null, home.id);
+  const near = guided.best!;
+  const sheet = (site: typeof near) =>
+    renderPlacementBar(town, "linden", site, null, false, null, "dirt", null, undefined, home.id);
+  expect(gardenImpact(town, "linden", near).ids).toContain(home.id);
+  expect(sheet(near)).toContain(GARDEN.nearHome);
+  expect(sheet(near)).toContain('data-action="confirm-placement"');
+  expect(guided.sites.has(far.y * town.mapWidth + far.x)).toBe(false);
+  expect(sheet(far)).toContain(GARDEN.tooFar);
+  expect(sheet(far)).toContain('data-action="suggest"');
+  expect(sheet(far)).not.toContain('data-action="confirm-placement"');
+  expect(renderSurvey(town, "linden", far, true, null, false, home.id)).toContain(GARDEN.byHome);
+  expect(renderPlacementBar(town, "linden", far, null, false)).toContain('data-action="confirm-placement"');
+});

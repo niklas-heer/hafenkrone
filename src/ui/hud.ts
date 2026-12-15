@@ -124,6 +124,7 @@ export interface HudViewState {
   roadPlan: RoadPlan | null;
   roadKind: RoadKind;
   movingHouseId: number | null;
+  gardenHome?: number;
   facing?: Facing;
   point: ViewPoint;
   walking?: number[];
@@ -204,6 +205,7 @@ export class HudController {
   private aim?:GridPos;
   private streets = false;
   private paintedStreets = false;
+  public showHousehold(person: number) { this.person = person; }
   public showNeighbor(thread:Thread) { this.pickedThread=thread; }
   private mission = 0;
   private browse = false;
@@ -424,7 +426,7 @@ export class HudController {
     this.patch(
       "compass",
       tool && tool !== "demolish" && tool !== "road"
-        ? renderSurvey(state, tool, view.previewPos, view.showSites, view.movingHouseId, view.progress.earned.includes("gardener"))
+        ? renderSurvey(state, tool, view.previewPos, view.showSites, view.movingHouseId, view.progress.earned.includes("gardener"), view.gardenHome)
         : tool || selected || view.tutorial
           ? ""
           : renderCompass(state.seed, view.progress, view.account, discoveryPoints(state)),
@@ -458,7 +460,7 @@ export class HudController {
         view.demolishTargetId,
         view.justBuilt,
         view.roadPlan,
-        view.roadKind, view.movingHouseId, view.facing,
+        view.roadKind, view.movingHouseId, view.facing, view.gardenHome,
       ),
     );
     this.patch(

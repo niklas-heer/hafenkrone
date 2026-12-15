@@ -145,6 +145,81 @@ describe("letters from the neighborhood", () => {
       expect(renderMemories(after)).toContain(PEOPLE.people[i]!.name);
     }
   });
+  it("leads from an opened letter to the friend, then waiting post, new faces and open plans", () => {
+    const { s, homes } = village();
+    const cast = s.story!.neighbors!;
+    const next = (from = 0) => /class="folk-next">.*?data-action="folk-page" data-id="(\d)"/s.exec(renderNeighbors(s, from))?.[1];
+    expect(next()).toBeUndefined();
+    cast[0] = { home: homes[0]!.id, path: 1, opened: 0 };
+    s.stats.breadProduced = 8;
+    cast[2] = { home: homes[2]!.id, path: 0 };
+    const before = JSON.stringify(s);
+    expect(next()).toBe("1");
+    expect(renderNeighbors(s, 0)).toContain(PEOPLE.people[0].onward);
+    expect(JSON.stringify(s)).toBe(before);
+    homes[1]!.onFire = true;
+    expect(next()).toBe("2");
+    expect(renderNeighbors(s, 0)).toContain(PEOPLE.onwardReady("Alva"));
+    homes[2]!.onFire = true;
+    expect(next()).toBe("3");
+    expect(renderNeighbors(s, 0)).toContain(PEOPLE.onwardNew("Sönke"));
+    for (const i of [3, 4, 5]) cast[i] = { home: homes[i]!.id, path: 0 };
+    expect(next()).toBe("3");
+    expect(renderNeighbors(s, 0)).toContain(PEOPLE.onwardPlan("Sönke"));
+    homes[1]!.onFire = homes[2]!.onFire = false;
+    s.stats.breadProduced = 0;
+    cast[1] = { home: homes[1]!.id, path: 0, opened: 0 };
+    homes[2]!.residents = 0;
+    expect(next()).toBe("3");
+    for (const n of cast) Object.assign(n, { path: 0, opened: 0 });
+    expect(next()).toBeUndefined();
+    expect(renderNeighbors(s, 0)).not.toContain(PEOPLE.someone);
+  });
+  it("hints at a future neighbor only when nobody is left to visit or return", () => {
+    const { s, homes } = village(1);
+    s.story!.neighbors = [{ home: homes[0]!.id, path: 1, opened: 0 }];
+    const html = renderNeighbors(s, 0);
+    expect(html).toContain(PEOPLE.someone);
+    expect(html).not.toContain("folk-next");
+    expect(html).not.toContain("select-tool");
+    s.story!.neighbors.push({ home: null });
+    expect(renderNeighbors(s, 0)).not.toContain(PEOPLE.someone);
+  });
+  it("shows whether Jette's garden already reaches the house and follows its construction", () => {
+    const { s, homes } = village(1);
+    const home = homes[0]!;
+    const html = () => renderNeighbors(s, 0);
+    expect(html()).toContain(`${PEOPLE.unmet} · ${PEOPLE.then(PEOPLE.nearby)}`);
+    expect(html()).not.toContain(PEOPLE.metNearby);
+    const tree = add(s, "linden", home.id);
+    expect(html()).toContain(PEOPLE.metNearby);
+    expect(html()).not.toContain('data-choice="open"');
+    expect(replyToNeighbor(s, 0, home.id, 1)).toBe(true);
+    expect(html()).toContain(PEOPLE.fulfilled);
+    expect(html()).toContain('data-choice="open"');
+    const focus = `class="btn btn-teal" data-action="focus-building" data-id="${tree.id}"`;
+    tree.paused = true;
+    expect(html()).toContain(PEOPLE.sitePaused);
+    expect(html()).toContain(focus);
+    tree.paused = false;
+    tree.buildProgress = 40;
+    expect(html()).toContain(PEOPLE.siteBuilding);
+    expect(html()).toContain(focus);
+    // A finished tree on the far shore cannot help, so planning beside the house stays useful.
+    Object.assign(tree, { buildProgress: 100, x: home.x + 30, y: home.y + 30 });
+    expect(html()).toContain(PEOPLE.unmet);
+    expect(html()).toContain(`data-action="folk-garden" data-tool="linden" data-home="${home.id}"`);
+  });
+  it("sends Runa's school plan to research first and to the building menu once it is unlocked", () => {
+    const { s, homes } = village();
+    expect(replyToNeighbor(s, 4, homes[4]!.id, 0)).toBe(true);
+    expect(renderNeighbors(s, 4)).toContain('data-modal="discoveries"');
+    s.discoveries = ["tutors"];
+    expect(renderNeighbors(s, 4)).toContain('data-action="select-tool" data-tool="school"');
+    const school = add(s, "school");
+    school.buildProgress = 10;
+    expect(renderNeighbors(s, 4)).toContain(`data-action="focus-building" data-id="${school.id}"`);
+  });
   it("rejects malformed, future and stale replies", () => {
     const { s, homes } = village(2);
     s.story!.neighbors = JSON.parse(

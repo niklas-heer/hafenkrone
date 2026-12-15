@@ -2,11 +2,12 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { generate } from "../dev/scenarios.ts";
 import { fulfillHarborOrder } from "../engine/harbor.ts";
 import { bookStall } from "../engine/market.ts";
-import { neighbors, replyToNeighbor } from "../engine/neighbors.ts";
+import { neighbors, replyToNeighbor, settleNeighbors } from "../engine/neighbors.ts";
 import { createInitialState, placeBuilding, stepSimulation } from "../engine/simulation.ts";
 import { surveySites } from "../engine/sites.ts";
-import { storyOf } from "../engine/story.ts";
+import { PROJECTS, storyOf } from "../engine/story.ts";
 import type { GameState } from "../engine/types.ts";
+import { PEOPLE } from "../i18n/neighbors.ts";
 import { NUDGES } from "../i18n/nudges.ts";
 import { currentGoal, NudgeGuide, NUDGE_TIMING as T, nudges, type Nudge, type NudgeMemory } from "./advice.ts";
 import { renderNudge } from "./start.ts";
@@ -24,9 +25,11 @@ const html = (s: GameState, key: string) => renderNudge(s, nudges(s).find((n) =>
 
 let lighthouse: GameState;
 let market: GameState;
+let town: GameState;
 beforeAll(() => {
   lighthouse = generate("lighthouse");
   market = generate("market");
+  town = generate("town");
 }, 60_000);
 
 /** Advances only the clock, so a test controls which suggestions are open. */
@@ -89,6 +92,153 @@ describe("suggestions", () => {
     expect(html(s, "garden")).toContain('data-tool="rose_garden"');
     s.goods.wood = 5;
     expect(keys(s)).not.toContain("garden");
+  });
+});
+
+/** A settled town whose residents have not been met. Returns their houses in album order. */
+function newcomers() {
+  const s = structuredClone(town);
+  delete s.story!.neighbors;
+  settleNeighbors(s, s.buildings.filter((b) => b.type === "house" && b.buildProgress >= 100 && b.residents > 0));
+  const homes = s.story!.neighbors!.map((n) => s.buildings.find((b) => b.id === n.home)!);
+  expect(homes.length).toBeGreaterThanOrEqual(3);
+  return { s, homes };
+}
+/** Finishes the rose garden Jette asks for. */
+function plantRoses(s: GameState, home: GameState["buildings"][number]) {
+  const kontor = s.buildings.find((b) => b.type === "kontor")!;
+  s.buildings.push({ ...kontor, id: 99_999, type: "rose_garden", x: home.x + 2, y: home.y, buildProgress: 100 });
+}
+const meets = (s: GameState) => keys(s).filter((key) => key.startsWith("meet"));
+
+describe("later residents", () => {
+  it("invites the next resident only after a letter was read", () => {
+    const { s, homes } = newcomers();
+    s.buildings = s.buildings.filter((b) => b.type !== "rose_garden");
+    expect(meets(s)).toEqual(["meet"]);
+    expect(replyToNeighbor(s, 0, homes[0]!.id, 0)).toBe(true);
+    expect(meets(s)).toEqual([]);
+    plantRoses(s, homes[0]!);
+    expect(keys(s)).toContain("post-0");
+    expect(meets(s)).toEqual([]);
+    expect(replyToNeighbor(s, 0, homes[0]!.id, "open")).toBe(true);
+    expect(meets(s)[0]).toBe("meet-1");
+    const next = nudges(s).find((n) => n.key === "meet-1");
+    expect(next).toMatchObject({ code: "meet", person: 1, action: { kind: "open", modal: "neighbors", person: 1 } });
+    expect(html(s, "meet-1")).toContain('data-modal="neighbors" data-person="1" data-nudge="meet-1"');
+  });
+
+  it("skips residents with a reply, a burning house or no home", () => {
+    const { s, homes } = newcomers();
+    const cast = s.story!.neighbors!;
+    cast[0] = { ...cast[0]!, path: 0, opened: s.tick };
+    expect(meets(s)).toContain("meet-1");
+    expect(meets(s)).toContain("meet-2");
+    homes[1]!.onFire = true;
+    expect(meets(s)[0]).toBe("meet-2");
+    homes[1]!.onFire = false;
+    cast[1] = { ...cast[1]!, home: null };
+    expect(meets(s)[0]).toBe("meet-2");
+    cast[1] = { home: homes[1]!.id, path: 0 };
+    expect(meets(s)).not.toContain("meet-1");
+    for (const [i, n] of cast.entries()) cast[i] = { ...n, path: 0, opened: s.tick };
+    expect(meets(s)).toEqual([]);
+  });
+
+  it("lets a waiting letter go first, even after its reminder was dismissed", () => {
+    const { s, homes } = newcomers();
+    const cast = s.story!.neighbors!;
+    cast[0] = { ...cast[0]!, path: 0 };
+    cast[2] = { ...cast[2]!, path: 0, opened: s.tick };
+    plantRoses(s, homes[0]!);
+    expect(keys(s)).toContain("post-0");
+    expect(meets(s)).toEqual([]);
+    const guide = new NudgeGuide({ read: () => ["post-0"], write: () => {} });
+    guide.update(s, true, true);
+    for (let i = 0; i < T.betweenMeets; i++) expect(wait(guide, s, 1)?.code).not.toBe("meet");
+  });
+
+  it("has a personal line for everyone in the album", () => {
+    expect(NUDGES.meetNext).toHaveLength(PROJECTS.length);
+    expect(PEOPLE.people).toHaveLength(PROJECTS.length);
+  });
+
+  for (const answer of ["used", "dismissed", "ignored"] as const)
+    it(`leaves room for other discoveries once an introduction was ${answer}`, () => {
+      const { s } = newcomers();
+      const cast = s.story!.neighbors!;
+      cast[0] = { ...cast[0]!, path: 0, opened: s.tick };
+      const guide = new NudgeGuide(memory().store);
+      guide.update(s, true, true);
+      const starts: { key: string; tick: number }[] = [];
+      let last: string | undefined;
+      let end = 0;
+      for (let i = 0; i < T.betweenMeets * 2; i++) {
+        const shown = wait(guide, s, 1);
+        if (last?.startsWith("meet") && shown?.key !== last) end = s.tick;
+        if (shown && shown.key !== last) {
+          if (shown.key === "meet-2") expect(s.tick - end).toBeGreaterThanOrEqual(T.betweenMeets - 1);
+          starts.push({ key: shown.key, tick: s.tick });
+          if (answer !== "ignored") guide.settle(answer === "used");
+        }
+        last = shown?.key;
+      }
+      const found = starts.map((n) => n.key);
+      expect(new Set(found).size).toBe(found.length);
+      expect(found).toContain("meet-1");
+      expect(found).toContain("meet-2");
+      expect(found.slice(found.indexOf("meet-1") + 1, found.indexOf("meet-2")).length).toBeGreaterThan(0);
+    });
+
+  it("brings an interrupted introduction back without the long pause", () => {
+    const { s } = newcomers();
+    const cast = s.story!.neighbors!;
+    cast[0] = { ...cast[0]!, path: 0, opened: s.tick };
+    const guide = new NudgeGuide({ read: () => ["market", "dream", "stall", "garden", "council", "walk"], write: () => {} });
+    guide.update(s, true, true);
+    expect(wait(guide, s, T.settle)?.key).toBe("meet-1");
+    const home = cast[1]!.home;
+    cast[1]!.home = null;
+    expect(wait(guide, s, 1)).toBeNull();
+    cast[1]!.home = home;
+    expect(wait(guide, s, T.afterInterruption + T.settle)?.key).toBe("meet-1");
+  });
+
+  it("replays the same story: meet Jette, read the letter, then meet Pelle", () => {
+    const holdings = (s: GameState) => JSON.stringify([s.gold, s.goods, s.story, s.buildings.length]);
+    const play = () => {
+      const { s, homes } = newcomers();
+      s.buildings = s.buildings.filter((b) => b.type !== "rose_garden");
+      const guide = new NudgeGuide(memory().store);
+      guide.update(s, true, true);
+      const log: string[] = [];
+      for (let i = 0; i < T.betweenMeets * 3 && log.at(-1) !== "meet-1"; i++) {
+        stepSimulation(s);
+        // The growing town needs more supplies. That repair comes before any suggestion.
+        const { advice } = currentGoal(s);
+        if (s.tick % 60 === 0 && advice.code === "capacity" && advice.action?.kind === "tool") {
+          const site = surveySites(s, advice.action.tool).best;
+          if (site) placeBuilding(s, advice.action.tool, site.x, site.y);
+        }
+        const before = holdings(s);
+        const shown = guide.update(s, true, true);
+        // A suggestion only points. It never opens, spends or decides anything.
+        expect(holdings(s)).toBe(before);
+        if (!shown) continue;
+        log.push(shown.key);
+        guide.settle(true);
+        if (shown.key === "meet") {
+          expect(replyToNeighbor(s, 0, homes[0]!.id, 0)).toBe(true);
+          plantRoses(s, homes[0]!);
+        }
+        if (shown.key === "post-0") expect(replyToNeighbor(s, 0, homes[0]!.id, "open")).toBe(true);
+      }
+      return log;
+    };
+    const log = play();
+    expect(log.filter((key) => /^(meet|post)/.test(key))).toEqual(["meet", "post-0", "meet-1"]);
+    expect(log.indexOf("meet-1") - log.indexOf("post-0")).toBeGreaterThan(1);
+    expect(play()).toEqual(log);
   });
 });
 

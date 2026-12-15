@@ -261,3 +261,11 @@
     width: 315px;
   }
 }
+
+.lesson-top .folk-face {
+  width: 52px;
+  align-self: center;
+}
+.lesson-actions [data-id="meet"] {
+  flex-basis: 100%;
+}

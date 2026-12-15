@@ -29,7 +29,7 @@ import "./styles/main.css";
 import "./styles/planning.css";
 import "./styles/economy.css";
 import "./styles/flows.css";
-import { isGarden, gardenImpact } from "./engine/gardens.ts";
+import { isGarden, gardenImpact, fitsGardenPlan } from "./engine/gardens.ts";
 import { GARDEN } from "./i18n/gardens.ts";
 import { buildingAccess, planConnection } from "./engine/connections.ts";
 import { meetsStreetGrade } from "./engine/streetNetwork.ts";
@@ -53,7 +53,7 @@ import "./styles/nudges.css";
 import { changeGame } from "./account/playthrough.ts";
 import { SaveLibrary, SaveError } from "./account/saves.ts";
 import { encodeFrontierSeed, FRONTIER_NUMBER_MAX } from "./engine/frontiers.ts";
-import { tutorialStep, type LibraryView } from "./ui/start.ts";
+import { firstLetter, tutorialStep, type LibraryView } from "./ui/start.ts";
 import { START, gameIsland } from "./i18n/start.ts";
 import { gathering, islandDay } from "./engine/islandLife.ts";
 import { advanceIslandClock, islandTime } from "./engine/calendar.ts";
@@ -136,6 +136,7 @@ let justBuilt = false;
 let roadPlan: RoadPlan | null = null;
 let roadKind: RoadKind = "dirt";
 let movingHouseId: number | null = null;
+let gardenHome: number | undefined;
 let facing: Facing | undefined;
 let showSites = true;
 let selectedBuildingId: number | null = null;
@@ -337,6 +338,7 @@ function selectTool(tool: Tool | null): void {
   selectedTool = tool;
   if (tool !== "road") roadKind = "dirt";
   movingHouseId = null;
+  gardenHome = undefined;
   facing = undefined;
   clearPlacement();
   selectedBuildingId = null;
@@ -532,6 +534,10 @@ function confirmPlacement(): void {
       persist();
     }
   } else {
+    if (!fitsGardenPlan(state, selectedTool, previewPos, gardenHome)) {
+      showToast(GARDEN.tooFar, "info");
+      return;
+    }
     const res = placeBuilding(state, selectedTool, previewPos.x, previewPos.y);
     if (res.ok) {
       recorder?.event("place", res.building.type, previewPos, res.building.id);
@@ -748,7 +754,7 @@ function closeScreen() {
 
 async function handleTitle(action: string, slot?: string, name?: string, guide = false, mode?: string) {
   if (accountBusy) return;
-  if (trial && !["tour", "skip", "lesson", "audio", "cancel"].includes(action)) return manageTrial();
+  if (trial && !["tour", "meet", "skip", "lesson", "audio", "cancel"].includes(action)) return manageTrial();
   if (action === "lesson") {
     recorder?.event("lesson", tutorialStep(state)?.type);
     const next = tutorialStep(state);
@@ -780,6 +786,13 @@ async function handleTitle(action: string, slot?: string, name?: string, guide =
     setTutorial(true);
     selectTool(null);
     return leaveTitle();
+  }
+  if (action === "meet") {
+    if (!tutorial || tutorialStep(state) || !firstLetter(state)) return;
+    recorder?.event("finish", "tutorial");
+    setTutorial(false);
+    hud.showHousehold(0);
+    return openModal("neighbors");
   }
   if (action === "skip" || action === "tour") {
     recorder?.event(tutorialStep(state) ? "skip" : "finish", "tutorial");
@@ -859,7 +872,7 @@ async function handleTitle(action: string, slot?: string, name?: string, guide =
   }
 }
 
-function suggestSite(gardenHome?:number) {
+function suggestSite() {
   if (!selectedTool || selectedTool === "demolish" || selectedTool === "road") return;
   const site = surveySites(state, selectedTool, movingHouseId,gardenHome).best;
   if (!site) {
@@ -921,7 +934,8 @@ const hud = new HudController(hudRoot, {
     activeModal=null;
     selectTool(tool);
     guidedPlot=true;
-    suggestSite(home);
+    gardenHome = home;
+    suggestSite();
   },
   onWalkWith(home) {
     if(activeModal!=="neighbors")return;
@@ -1341,7 +1355,7 @@ function refreshHud(force = false): void {
       justBuilt,
       mix: sound.mix,
       showSites,
-      roadPlan, roadKind, movingHouseId, facing,
+      roadPlan, roadKind, movingHouseId, gardenHome, facing,
       activeModal,
       toast,
     },
@@ -1429,6 +1443,7 @@ function handleMapTap(clientX: number, clientY: number): void {
       } else {
         const result = canPlaceBuilding(state, selectedTool, previewPos.x, previewPos.y);
         if (!result.ok) recorder.event("reject", result.reason, previewPos);
+        else if (!fitsGardenPlan(state, selectedTool, previewPos, gardenHome)) recorder.event("reject", "blocked", previewPos);
       }
     }
     justBuilt = false;
@@ -1962,7 +1977,7 @@ function loop(nowMs: number): void {
       Math.abs(camera.pitchOffset - drawnCamera.pitchOffset) > 1e-6) {
     renderer.render(
       state, camera,
-      { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites, roadKind, movingHouseId, facing, following: visit?.subject },
+      { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites, roadKind, movingHouseId, gardenHome, facing, following: visit?.subject },
       islandMs, probe?.lightHour ?? (hud.daylightOnly ? 11 : hour), hour,
     );
     probe?.drawn();

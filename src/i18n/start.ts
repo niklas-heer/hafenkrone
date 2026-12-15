@@ -80,7 +80,10 @@ export const START = {
   resume: "Zeit starten",
   inspect: "Betrieb ansehen",
   finish: "Dein Hafen lebt!",
-  outcome: "Deine Nachbarn haben ein Zuhause und einen Garten. Das Hafenbuch zeigt dir den nächsten Schritt. Dauert dir eine Lieferung zu lange? Mit 2× läuft die Zeit schneller.",
+  outcome: "Deine ersten Häuser stehen. Im Hafenbuch findest du den nächsten Schritt.",
+  firstLetter: "Jette hat einen Brief ohne Hausnummer. Die Rosen vor ihrer Tür könnten ihr helfen.",
+  meetPostwoman: "Jette hat einen Brief ohne Hausnummer. Hast du eine Idee, für wen er ist?",
+  helpJette: "Jette helfen",
   tour: "Rundflug",
   play: "Weiterbauen",
 };

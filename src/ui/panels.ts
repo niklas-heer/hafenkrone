@@ -15,7 +15,7 @@ import { roadPanel, facingControls } from "./planning.ts";
 import { PLAN } from "../i18n/planning.ts";
 import { renderMedalBadge } from "./atlasBadges.ts";
 /** Always-visible HUD regions: top bar, goal card, notices, camera controls, build dock, placement bar. */
-import { gardenImpact, isGarden } from "../engine/gardens.ts";
+import { gardenImpact, isGarden, fitsGardenPlan } from "../engine/gardens.ts";
 import { GARDEN } from "../i18n/gardens.ts";
 import { DISCOVERY_BUILDINGS, unlockedBuilding } from "../engine/discoveries.ts";
 import { BUILDING_DEFS, BUILD_MENU_ORDER, TICK_MS } from "../engine/buildings.ts";
@@ -491,6 +491,7 @@ export function renderPlacementBar(
   roadKind: RoadKind = "dirt",
   movingHouseId: number | null = null,
   facing?: Facing,
+  gardenHome?: number,
 ): string {
   if (!tool) return "";
   const cancel = `<button class="btn btn-ghost" data-action="cancel-placement">${icon("close")}<span>${DE.ui.cancel}</span></button>`;
@@ -602,29 +603,32 @@ export function renderPlacementBar(
     showSiteDetails && preview.yieldRatio !== undefined
       ? `<div class="yield">${meter(preview.yieldRatio, preview.yieldRatio >= 0.75 ? "meter-good" : preview.yieldRatio >= 0.45 ? "meter-brass" : "meter-warn")}</div>`
       : "";
-  const headline = preview.valid
+  const reaches = fitsGardenPlan(state, tool, pos, gardenHome);
+  const ready = preview.valid && reaches;
+  const headline = preview.valid && !reaches ? GARDEN.byHome : preview.valid
     ? DE.placement.readyToBuild(info.name)
     : DE.placementErrors[reason];
-  const corrective = preview.valid ? "" : placementCorrectiveHint(state, tool, pos, reason);
+  const corrective = preview.valid ? (reaches ? "" : GARDEN.tooFar) : placementCorrectiveHint(state, tool, pos, reason);
 
   return `
-    <div class="panel place-bar facing-sheet ${preview.valid ? "is-valid" : "is-invalid"}" data-scroll-key="place-${tool}">
+    <div class="panel place-bar facing-sheet ${ready ? "is-valid" : "is-invalid"}" data-scroll-key="place-${tool}">
       <div class="place-main">
         <span class="place-visual">${buildingVisual(tool, "place-img")}</span>
         <div class="place-text">
-          <strong class="${preview.valid ? "" : "tone-bad"}">${escapeHtml(headline)}</strong>
+          <strong class="${ready ? "" : "tone-bad"}">${escapeHtml(headline)}</strong>
           ${corrective ? `<span class="place-hint">${escapeHtml(corrective)}</span>` : ""}
           <span class="place-costs">${costChips(preview.costs, true)}</span>
           ${showSiteDetails && !isGarden(tool) && !state.buildings.some((b) => b.type === tool) ? `<span class="purpose">${escapeHtml(info.desc)}</span>` : ""}
           ${yieldMeter}
           ${notes ? `<ul class="place-notes">${notes}</ul>` : ""}
-          ${park ? `<span class="garden-note ${park.improved ? "tone-good" : "tone-warn"}">${park.improved ? GARDEN.impact(park.improved, park.completed) : park.nearby ? GARDEN.overlap : GARDEN.missing}</span>` :
+          ${park && !reaches ? "" : park ? `<span class="garden-note ${park.improved ? "tone-good" : "tone-warn"}">${gardenHome !== undefined ? GARDEN.nearHome + " " : ""}${park.improved ? GARDEN.impact(park.improved, park.completed) : park.nearby ? GARDEN.overlap : GARDEN.missing}</span>` :
             preview.valid ? `<span class="muted small">${DE.placement.confirmHint}</span>` : ""}
         </div>
       </div>
       <div class="place-actions">
         ${cancel}
-        ${preview.valid ? `<button class="btn btn-teal" data-action="confirm-placement">${icon("check")}<span>${DE.ui.buildConfirm}</span></button>` : ""}
+        ${preview.valid && !reaches ? `<button class="btn btn-teal" data-action="suggest">${icon("pin")}${GARDEN.byHome}</button>`
+          : ready ? `<button class="btn btn-teal" data-action="confirm-placement">${icon("check")}<span>${DE.ui.buildConfirm}</span></button>` : ""}
       </div>
       ${facingControls(state, tool, pos, facing)}
     </div>`;

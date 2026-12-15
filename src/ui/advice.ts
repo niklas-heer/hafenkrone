@@ -661,7 +661,7 @@ export type NudgeAction =
 
 /** `key` identifies the suggestion for this town. `person` indexes the neighbor album. */
 export type Nudge =
-  | { key: `post-${number}` | "meet"; code: "post" | "meet"; person: number; action: NudgeAction }
+  | { key: `post-${number}` | "meet" | `meet-${number}`; code: "post" | "meet"; person: number; action: NudgeAction }
   | { key: string; code: "resume"; advice: Advice; action: NudgeAction }
   | { key: string; code: "market"; book: boolean; action: NudgeAction }
   | { key: string; code: "stall" | "dream" | "garden" | "council" | "walk"; action: NudgeAction };
@@ -726,16 +726,24 @@ function suggestions(state: GameState, goal: GoalView): Nudge[] {
     list.push({ key: "market", code: "market", book, action: { kind: "open", modal: "calendar" } });
   }
   const cast = (state.story?.neighbors ?? []).slice(0, PROJECTS.length);
+  let letterWaits = false;
   for (const [person, n] of cast.entries()) {
     if (n.path === undefined || n.opened !== undefined) continue;
     const home = homes.find((b) => b.id === n.home);
-    if (home && projectProgress(state, home, PROJECTS[person]![n.path]).ready)
+    if (home && projectProgress(state, home, PROJECTS[person]![n.path]).ready) {
+      letterWaits = true;
       list.push({ key: `post-${person}`, code: "post", person, action: { kind: "open", modal: "neighbors", person } });
+    }
   }
   if (cast.every((n) => n.path === undefined)) {
     const person = cast.findIndex((n) => homes.some((b) => b.id === n.home));
     if (person >= 0)
       list.push({ key: "meet", code: "meet", person, action: { kind: "open", modal: "neighbors", person } });
+  } else if (!letterWaits && cast.some((n) => n.opened !== undefined)) {
+    // The first letter has been read. The guide spaces these out, one resident at a time.
+    for (const [person, n] of cast.entries())
+      if (n.path === undefined && homes.some((b) => b.id === n.home))
+        list.push({ key: `meet-${person}`, code: "meet", person, action: { kind: "open", modal: "neighbors", person } });
   }
   if (goal.index >= goal.total && !state.story?.focus && !Object.keys(state.story?.honors ?? {}).length)
     list.push({ key: "dream", code: "dream", action: { kind: "modal", modal: "harbor", tab: "goals" } });
@@ -783,6 +791,8 @@ export const NUDGE_TIMING = {
   afterUse: 240,
   afterIgnore: 480,
   afterDismiss: 960,
+  /** One island day between two residents, so other discoveries get their turn. */
+  betweenMeets: TICKS_PER_DAY,
   /** Younger towns need no welcome on return. */
   returning: 240,
 } as const;
@@ -799,6 +809,8 @@ export class NudgeGuide {
   private shownFor = 0;
   private calmFor = 0;
   private restUntil = 0;
+  /** The last introduction and when it was last visible. */
+  private met: { key: string; tick: number } | null = null;
   private readonly memory: NudgeMemory;
 
   constructor(memory: NudgeMemory) {
@@ -834,7 +846,7 @@ export class NudgeGuide {
       this.rest(NUDGE_TIMING.afterInterruption);
       return null;
     }
-    const next = nudges(state).find((n) => !this.done.has(n.key) && !this.ignored.has(n.key));
+    const next = nudges(state).find((n) => !this.done.has(n.key) && !this.ignored.has(n.key) && !this.tooSoon(n));
     this.calmFor = next ? this.calmFor + passed : 0;
     return next && this.calmFor >= NUDGE_TIMING.settle ? this.show(next, passed) : null;
   }
@@ -851,9 +863,20 @@ export class NudgeGuide {
     this.rest(used ? NUDGE_TIMING.afterUse : NUDGE_TIMING.afterDismiss);
   }
 
+  /** An interrupted introduction may return. Another resident waits. */
+  private tooSoon(nudge: Nudge): boolean {
+    return (
+      nudge.code === "meet" &&
+      this.met !== null &&
+      this.met.key !== nudge.key &&
+      this.lastTick < this.met.tick + NUDGE_TIMING.betweenMeets
+    );
+  }
+
   private show(nudge: Nudge, passed: number): Nudge | null {
     this.shownFor = this.current?.key === nudge.key ? this.shownFor + passed : 0;
     this.current = nudge;
+    if (nudge.code === "meet") this.met = { key: nudge.key, tick: this.lastTick };
     if (this.shownFor < NUDGE_TIMING.visible) return nudge;
     if (this.returning) this.returning = false;
     else this.ignored.add(nudge.key);
@@ -874,6 +897,7 @@ export class NudgeGuide {
     this.done = new Set(this.memory.read(state.seed));
     this.ignored.clear();
     this.current = null;
+    this.met = null;
     this.returning = state.tick >= NUDGE_TIMING.returning;
     this.lastTick = state.tick;
     this.shownFor = this.calmFor = this.restUntil = 0;

@@ -1,6 +1,8 @@
 import {TOWN} from "../i18n/town.ts";
 import {MODES, POLICIES} from "../engine/economyMode.ts";
 import type { SaveEntry } from "../account/saves.ts";
+import { neighbors, residentHome } from "../engine/neighbors.ts";
+import { portrait } from "./neighbors.ts";
 import { gardenCoverage } from "../engine/gardens.ts";
 import type { GameState } from "../engine/types.ts";
 import { islandDateTimeLabel } from "../i18n/calendar.ts";
@@ -108,13 +110,23 @@ export function tutorialStep(state: GameState) {
   return null;
 }
 
+// An older island can finish the lessons long after Jette has moved or written.
+export function firstLetter(state: GameState) {
+  const jette = neighbors(state)[0];
+  if (!jette?.home || jette.path !== undefined) return null;
+  const home = state.buildings.find((b) => b.id === jette.home);
+  if (!home || home.onFire || !residentHome(home)) return null;
+  return gardenCoverage(state)(home).kinds.includes("rose_garden") ? T.firstLetter : T.meetPostwoman;
+}
+
 export function renderTutorial(state: GameState): string {
   const step = tutorialStep(state);
+  const letter = !step && firstLetter(state);
   const title = step ? T.lessons[step.type][0] : T.finish;
   const site = step?.site;
   const stopped = site?.paused || site?.onFire;
   const action = !step
-    ? button("tour", T.tour, "compass", true)
+    ? (letter ? button("meet", T.helpJette, "book", true) : "") + button("tour", T.tour, "compass", !letter)
     : !site
       ? button("lesson", T.suggest, "island", true)
       : stopped
@@ -123,9 +135,9 @@ export function renderTutorial(state: GameState): string {
           ? button("lesson", T.resume, "play", true)
           : `<progress max="100" value="${Math.floor(site.buildProgress)}" aria-label="${T.building}"></progress>`;
   return `<section class="lesson panel">
-    <div class="lesson-top">${buildingVisual(step?.type ?? "kontor", "lesson-art")}<div><small>${T.lesson((step?.index ?? 3) + 1)}</small><strong>${title}</strong></div>
+    <div class="lesson-top">${letter ? portrait(0) : buildingVisual(step?.type ?? "kontor", "lesson-art")}<div><small>${T.lesson((step?.index ?? 3) + 1)}</small><strong>${title}</strong></div>
     <button class="icon-btn" data-action="title" data-id="skip" title="${T.skip}" aria-label="${T.skip}">${icon("close")}</button></div>
-    <p>${site && !stopped ? T.building : step ? T.lessons[step.type][1] : T.outcome}</p>
+    <p>${site && !stopped ? T.building : step ? T.lessons[step.type][1] : letter || T.outcome}</p>
     <div class="lesson-actions">${action}${!step ? button("skip", T.play, "check") : ""}</div></section>`;
 }
 
@@ -149,8 +161,11 @@ function nudgeText(state: GameState, nudge: Nudge): readonly string[] {
       return [N.resume, focus ? `${TITLES[focus][0]}: ${nextAim(state, focus)}` : formatAdvice(nudge.advice)];
     }
     case "post":
-    case "meet":
-      return N[nudge.code](first(nudge.person));
+      return N.post(first(nudge.person));
+    case "meet": {
+      const [title, intro] = N.meet(first(nudge.person));
+      return [title!, nudge.key === "meet" ? intro! : N.meetNext[nudge.person] ?? intro!];
+    }
     case "market":
       return N.market[nudge.book ? "book" : "watch"];
     default:

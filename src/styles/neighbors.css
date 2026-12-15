@@ -177,6 +177,20 @@ button.res-pop:hover {
 .folk-link .folk-face {
   width: 36px;
 }
+.folk-next {
+  margin-top: 12px;
+}
+.folk-next p {
+  margin: 0;
+  line-height: 1.45;
+}
+.folk-next .folk-link {
+  margin-bottom: 0;
+}
+.folk-layout small.folk-met {
+  font-weight: 700;
+  color: var(--teal-700);
+}
 .hud-visit {
   position: relative;
 }

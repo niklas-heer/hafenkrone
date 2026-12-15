@@ -16,7 +16,7 @@ Deine Wahl gilt auch für neue Reisestädte. Bereits besiedelte Inseln behalten 
 
 ## Deine erste Insel
 
-Wähle im Startmenü **Einführung**. Du baust einen Holzfäller, eine Fischerhütte, ein Wohnhaus und einen Garten. Mit **Platz zeigen** siehst du einen Vorschlag. Du kannst einen anderen Platz antippen, bevor du mit **Bauen** bezahlst. Am Ende kannst du deine Siedlung im Rundflug anschauen.
+Wähle im Startmenü **Einführung**. Du baust einen Holzfäller, eine Fischerhütte, ein Wohnhaus und einen Garten. Mit **Platz zeigen** siehst du einen Vorschlag. Du kannst einen anderen Platz antippen, bevor du mit **Bauen** bezahlst. Zum Abschluss kannst du **Jette helfen**, einen Rundflug machen oder weiterbauen. Hast du Rosen vor Jettes Haus gepflanzt, kannst du ihren ersten Brief gleich öffnen.
 
 Mit dem Kreuz beendest du die Einführung. Alle Gebäude bleiben stehen. Über **Menü → Einführung** kannst du wieder einsteigen. Das Spiel erkennt, was du schon gebaut hast. Hast du alle vier Aufgaben erfüllt, kannst du die Einführung auf einer neuen Insel spielen.
 
@@ -113,7 +113,7 @@ Gegen Abend gehen manche Nachbarn zur Dorflinde, zum Rosengarten oder zum Brunne
 
 Einen Inseltag nach dem Öffnen eines Briefs findest du darunter den ersten Eintrag im **Familienalbum**. Tippe etwa auf **Idas Posttasche ansehen**, um sie vor Jettes Haus zu entdecken. Drei Jahre lang kommt zu jedem Jahrestag ein weiterer Eintrag dazu. Die Geschichte bleibt der Familie auch nach einem Umzug erhalten.
 
-Jette hat einen Brief ohne Hausnummer. Rätst du ihr zu Rosen oder zu einer Bank unter der Dorflinde? **Am Haus planen** schlägt einen Platz vor, der bis zu ihrem Haus reicht. Erst wenn du den Bau bestätigst, gibst du dafür etwas aus. Ein kleiner Umschlag an der Einwohnerzahl zeigt dir, wann Post da ist.
+Jette hat einen Brief ohne Hausnummer. Rätst du ihr zu Rosen oder zu einer Bank unter der Dorflinde? **Am Haus planen** zeigt dir passende Plätze. Tippst du zu weit entfernt auf die Karte, führt dich **Platz am Haus** zurück. Über die Bauleiste kannst du einen Garten auch frei setzen. Erst wenn du den Bau bestätigst, gibst du dafür etwas aus. Ein kleiner Umschlag an der Einwohnerzahl zeigt dir, wann Post da ist.
 
 Bis du den Brief öffnest, kannst du deine Antwort ändern. Die Briefe und ihre Andenken bleiben auch nach einem Umzug erhalten. Schau noch einmal bei Jette vorbei, wenn du Pelles Brief gelesen hast.
 

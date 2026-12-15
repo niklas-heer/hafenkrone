@@ -33,6 +33,18 @@ function inRange(type: GardenType, garden: GridPos, home: GridPos): boolean {
   return within(garden.x - home.x, garden.y - home.y, BUILDING_DEFS[type].serviceRadius ?? 0);
 }
 
+/** Test the exact footprint centers, including for a planned or paused garden. */
+export function gardenReaches(type: GardenType, plot: GridPos, house: GridPos): boolean {
+  return inRange(type, center(type, plot), center("house", house));
+}
+
+/** A plan started from a letter keeps the same target until the player leaves the tool. */
+export function fitsGardenPlan(state: GameState, type: BuildingType, plot: GridPos, homeId?: number): boolean {
+  if (homeId === undefined || !isGarden(type)) return true;
+  const home = state.buildings.find(b => b.id === homeId);
+  return !!home && home.type === "house" && home.buildProgress >= 100 && gardenReaches(type, plot, home);
+}
+
 /** Collects the working parks once; the returned lookup takes a house's top-left tile. */
 export function gardenCoverage(
   state: GameState,
