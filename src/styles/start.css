@@ -269,3 +269,29 @@
 .lesson-actions [data-id="meet"] {
   flex-basis: 100%;
 }
+.lesson-actions:has(.wait-control) progress {
+  flex: 1;
+  min-width: 48px;
+}
+.lesson-actions .wait-control,
+.goal-actions .wait-control {
+  flex: none;
+  min-height: 44px;
+  padding-inline: 10px;
+  gap: 6px;
+  background: #e4f0e7;
+  border-color: var(--teal-600);
+  color: var(--teal-900);
+}
+.wait-control[aria-pressed="true"] {
+  background: var(--teal-800);
+  color: var(--parchment-50);
+}
+.goal-actions:has(.wait-control) .btn[data-modal="harbor"][data-tab="goals"] span {
+  display: none;
+}
+@media (max-height: 580px) {
+  .goal-actions .wait-control + .btn[data-guided] {
+    display: inline-flex;
+  }
+}

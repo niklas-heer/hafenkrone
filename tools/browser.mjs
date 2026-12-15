@@ -190,6 +190,24 @@ async function play(browser, url, layout) {
         ),
         type,
       );
+      if (type === "woodcutter") {
+        // A temporary 3× run leaves the chosen speed untouched, even during a save.
+        const rush = act("short-wait");
+        assert.equal(await page.locator(rush).count(), 0);
+        await tap('[data-speed="2"]');
+        await tap(rush);
+        await page.locator('[data-speed="3"][aria-pressed="true"]').waitFor();
+        assert.equal((await data()).speed, 2);
+        await shot("short-wait");
+        await tap(rush);
+        await page.locator('[data-speed="2"][aria-pressed="true"]').waitFor();
+        await tap(rush);
+        await page.evaluate(() => (__hk.hold = false));
+        await page.waitForFunction(() => __hk.state().buildings.some(b => b.type === "woodcutter" && b.buildProgress >= 100));
+        await page.evaluate(() => (__hk.hold = true));
+        await page.locator('[data-speed="2"][aria-pressed="true"]').waitFor();
+        assert.equal(await page.locator(rush).count(), 0);
+      }
       await page.evaluate(() => __hk.step(120));
     }
     await page.locator(title("tour")).waitFor();

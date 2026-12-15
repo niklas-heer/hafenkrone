@@ -119,7 +119,7 @@ export function firstLetter(state: GameState) {
   return gardenCoverage(state)(home).kinds.includes("rose_garden") ? T.firstLetter : T.meetPostwoman;
 }
 
-export function renderTutorial(state: GameState): string {
+export function renderTutorial(state: GameState, waitButton = ""): string {
   const step = tutorialStep(state);
   const letter = !step && firstLetter(state);
   const title = step ? T.lessons[step.type][0] : T.finish;
@@ -133,7 +133,7 @@ export function renderTutorial(state: GameState): string {
         ? button("lesson", T.inspect, "island", true)
         : state.speed === 0
           ? button("lesson", T.resume, "play", true)
-          : `<progress max="100" value="${Math.floor(site.buildProgress)}" aria-label="${T.building}"></progress>`;
+          : `<progress max="100" value="${Math.floor(site.buildProgress)}" aria-label="${T.building}"></progress>${waitButton}`;
   return `<section class="lesson panel">
     <div class="lesson-top">${letter ? portrait(0) : buildingVisual(step?.type ?? "kontor", "lesson-art")}<div><small>${T.lesson((step?.index ?? 3) + 1)}</small><strong>${title}</strong></div>
     <button class="icon-btn" data-action="title" data-id="skip" title="${T.skip}" aria-label="${T.skip}">${icon("close")}</button></div>

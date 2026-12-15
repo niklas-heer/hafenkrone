@@ -31,7 +31,9 @@ Das **Hafenbuch** schlägt dir einen nächsten Schritt vor. Tippe auf den Bauvor
 
 Tippe oben auf eine Ware. **Lager & Wirtschaft** zeigt für die letzte Minute bei einfachem Tempo, wie viel deine Insel hergestellt und verbraucht hat und wie sich der Vorrat verändert hat. Nach dem Laden beginnt die Messung neu. Eine leere Kornkammer kann ganz normal sein, wenn der Karren direkt zur Mühle fährt. Tippe auf einen Betrieb, um ihn auf der Insel zu besuchen. Die goldene Spur zeigt die aktuelle Fahrt.
 
-Wenn du auf eine Lieferung wartest, kannst du mit **2×** die Zeit schneller laufen lassen. Manchmal schlägt dir das Spiel in einer ruhigen Minute einen Besuch bei einer Familie oder auf dem Markt vor. Du kannst den Vorschlag mit dem Kreuz schließen.
+Beim Bauen und beim Warten auf eine Lieferung erscheint manchmal **Kurz auf 3×**. Tippe darauf, um die Wartezeit abzukürzen. Sobald der nächste Schritt ansteht, spätestens nach 20 Sekunden, gilt wieder dein vorheriges Tempo. Du kannst jederzeit selbst zurückschalten.
+
+In einer ruhigen Minute schlägt dir das Spiel gelegentlich einen Besuch bei einer Familie oder auf dem Markt vor. Du kannst den Vorschlag mit dem Kreuz schließen.
 
 Der Händler kommt wieder. Wenn du das Holz gerade selbst brauchst, kannst du seinen Auftrag ohne Strafe auslassen.
 

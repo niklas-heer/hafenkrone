@@ -4,6 +4,8 @@
  * HUD, updates wait, so a button is never replaced between press and release.
  * Scroll positions and keyboard focus survive every patch.
  */
+import { beginWait } from "./shortWait.ts";
+import { icon } from "./icons.ts";
 import { buildingCenter } from "../engine/pathfinding.ts";
 import { isAmbition } from "../engine/ambitions.ts";
 import type { Ambition } from "../engine/story.ts";
@@ -30,7 +32,7 @@ import { renderAtlas } from "./atlas.ts";
 import { streetHit, streetPoint, streetBounds } from "./streetChart.ts";
 import { computeEconomySummary, getBuildingAt } from "../engine/simulation.ts";
 import type { GameState, GoodType, GridPos, TaxLevel } from "../engine/types.ts";
-import { NudgeGuide, TRADE_STEP } from "./advice.ts";
+import { NudgeGuide, TRADE_STEP, type GoalView } from "./advice.ts";
 import { renderInspector } from "./inspector.ts";
 import { renderTitle } from "./title.ts";
 import { renderLibrary, renderNudge, renderSaveActions, renderTutorial, type LibraryView } from "./start.ts";
@@ -59,6 +61,7 @@ export interface HudCallbacks {
   onSelectTool: (tool: Tool, toggle: boolean, guided?: boolean) => void;
   onConfirmPlacement: () => void;
   onCancelPlacement: () => void;
+  onShortWait: (enable: boolean) => void;
   onSetSpeed: (speed: 0 | 1 | 2 | 3) => void;
   onMixer: (action: MixerAction) => void;
   onMapToggle: () => void;
@@ -106,6 +109,7 @@ export interface HudCallbacks {
 
 export interface HudViewState {
   tutorial: boolean;
+  waiting: boolean;
   library: LibraryView;
   state: GameState;
   seals?: readonly number[];
@@ -432,7 +436,7 @@ export class HudController {
           : renderCompass(state.seed, view.progress, view.account, discoveryPoints(state)),
     );
     this.paintClock(state.tick);
-    this.patch("top", renderTopBar(state, econ, view.mix));
+    this.patch("top", renderTopBar(state, econ, view.mix, view.waiting));
     const showToast =
       !view.activeModal ||
       view.toast?.tone === "error" ||
@@ -440,7 +444,17 @@ export class HudController {
     this.patch("toast", showToast ? renderToast(view.toast) : "");
     if (!view.selectedTool) this.expandedDuringPlacement = false;
     const lesson = view.tutorial && !view.selectedTool && !selected;
-    this.patch("goal", lesson ? renderTutorial(state) : renderGoalCard(state, view.selectedTool ? !this.expandedDuringPlacement : this.goalCollapsed));
+    const waitControl = (goal?: GoalView) => {
+      if (tool || selected || view.visit || view.activeModal || view.account.busy) return "";
+      if (!view.waiting && !beginWait(state, lesson, goal)) return "";
+      const label = view.waiting ? START.slow(state.speed) : START.rush;
+      const hint = view.waiting ? START.rushing : START.rushHint;
+      return `<button class="btn btn-sm wait-control" data-action="short-wait" aria-pressed="${view.waiting}"
+        title="${hint}" aria-label="${label}. ${hint}">${icon(view.waiting ? "close" : "clock")}${label}</button>`;
+    };
+    this.patch("goal", lesson
+      ? renderTutorial(state, waitControl())
+      : renderGoalCard(state, tool ? !this.expandedDuringPlacement : this.goalCollapsed, waitControl));
     this.patch("town",lesson || view.selectedTool || selected || (!state.stats.peakPopulation && state.tick < 240) ? "" : renderTownLinks(state));
     this.root.classList.toggle("visiting", Boolean(view.visit));
     this.patch("visit",view.visit?renderVisit(view.visit):"");
@@ -593,6 +607,9 @@ export class HudController {
         this.cb.onTitle(d.id ?? "",d.slot,this.root.querySelector<HTMLInputElement>("#save-name")?.value,
           this.root.querySelector<HTMLInputElement>("#start-guide")?.checked,
           this.root.querySelector<HTMLInputElement>('[name="economy-mode"]:checked')?.value);
+        return;
+      case "short-wait":
+        this.cb.onShortWait(el.getAttribute("aria-pressed") !== "true");
         return;
       case "speed":
         this.cb.onSetSpeed(Number(d.speed) as 0 | 1 | 2 | 3);
@@ -809,6 +826,7 @@ export class HudController {
         }
         return;
       case "toggle-goal":
+        if (this.lastView?.waiting) this.cb.onShortWait(false);
         if (this.lastView?.selectedTool) {
           this.expandedDuringPlacement = !this.expandedDuringPlacement;
         } else {

@@ -84,6 +84,10 @@ export const START = {
   firstLetter: "Jette hat einen Brief ohne Hausnummer. Die Rosen vor ihrer Tür könnten ihr helfen.",
   meetPostwoman: "Jette hat einen Brief ohne Hausnummer. Hast du eine Idee, für wen er ist?",
   helpJette: "Jette helfen",
+  rush: "Kurz auf 3×",
+  slow: (speed: number) => `Zurück auf ${speed}×`,
+  rushHint: "Bis zum nächsten Schritt schneller spielen. Nach spätestens 20 Sekunden gilt wieder dein Tempo.",
+  rushing: "Die Zeit läuft kurz mit 3×. Danach geht es in deinem Tempo weiter.",
   tour: "Rundflug",
   play: "Weiterbauen",
 };

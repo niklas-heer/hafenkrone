@@ -28,7 +28,7 @@ import {
 } from "../engine/simulation.ts";
 import type { BuildingType, GameState, GridPos } from "../engine/types.ts";
 import { DE, formatAge, formatClock, formatNotice, formatNumber, formatSigned } from "../i18n/de.ts";
-import { buildPreview, centerOf, costLines, currentGoal, demolishPreview, prosperitySteps } from "./advice.ts";
+import { buildPreview, centerOf, costLines, currentGoal, demolishPreview, prosperitySteps, type GoalView } from "./advice.ts";
 import {
   actionAttrs,
   actionIcon,
@@ -60,6 +60,7 @@ export function renderTopBar(
   state: GameState,
   econ: Economy,
   mix: Pick<AudioMix, "music" | "effects" | "voice">,
+  waiting = false,
 ): string {
   const post=hasPost(state);
   const audioLabel = escapeHtml(`${AUDIO.title} · ${AUDIO.status(!!mix.music, !!mix.effects, !!mix.voice)}`);
@@ -86,7 +87,7 @@ export function renderTopBar(
   const speeds = ([0, 1, 2, 3] as const)
     .map((s) => {
       const label = s === 0 ? icon("pause") : `${s}×`;
-      const active = state.speed === s;
+      const active = (waiting ? 3 : state.speed) === s;
       return `<button class="seg ${active ? "is-active" : ""}" data-action="speed" data-speed="${s}" aria-keyshortcuts="${s === 0 ? "0 Space" : s}" aria-pressed="${active}" title="${DE.hud.speedLabels[s]} (${DE.hud.speedShortcut(s)})" aria-label="${DE.hud.speedLabels[s]}">${label}</button>`;
     })
     .join("");
@@ -123,7 +124,7 @@ export function renderTopBar(
   `;
 }
 
-export function renderGoalCard(state: GameState, collapsed: boolean | null): string {
+export function renderGoalCard(state: GameState, collapsed: boolean | null, waitControl?: (goal: GoalView) => string): string {
   const goal = currentGoal(state);
   const sandbox = goal.index >= goal.total;
   // Surface a stalled supply chain without forgetting the player's chosen ambition.
@@ -167,6 +168,7 @@ export function renderGoalCard(state: GameState, collapsed: boolean | null): str
       <div class="goal-advice"><p>${STORY.lead}</p>
       <button class="btn btn-teal btn-sm" data-action="open-modal" data-modal="harbor">${STORY.book}</button></div>
       ${state.expedition ? campaignLink(state) : ""}</section>`;
+  const wait = waitControl?.(goal) ?? "";
   const advice = goal.advice;
   const steps = sandbox ? prosperitySteps(state) : [];
   const completed = steps.filter((s) => s.done).length;
@@ -197,8 +199,8 @@ export function renderGoalCard(state: GameState, collapsed: boolean | null): str
         <span class="advice-label">${icon("compass")}${sandbox ? DE.economy.prosperityTitle : DE.goals.nextStep}</span>
         <p>${escapeHtml(formatAdvice(advice))}</p>
         <div class="goal-actions">
-          ${adviceBtn}
-          <button class="btn btn-ghost btn-sm" data-action="open-modal" data-modal="harbor" data-tab="goals">${icon("book")}<span>${sandbox ? STORY.title : DE.goals.openBook}</span></button>
+          ${wait}${adviceBtn}
+          <button class="btn btn-ghost btn-sm" data-action="open-modal" data-modal="harbor" data-tab="goals" aria-label="${sandbox ? STORY.title : DE.goals.openBook}">${icon("book")}<span>${sandbox ? STORY.title : DE.goals.openBook}</span></button>
         </div>
       </div>
     </section>`;

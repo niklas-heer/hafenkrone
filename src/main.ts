@@ -53,6 +53,7 @@ import "./styles/nudges.css";
 import { changeGame } from "./account/playthrough.ts";
 import { SaveLibrary, SaveError } from "./account/saves.ts";
 import { encodeFrontierSeed, FRONTIER_NUMBER_MAX } from "./engine/frontiers.ts";
+import { beginWait, waitEnded, type ShortWait } from "./ui/shortWait.ts";
 import { firstLetter, tutorialStep, type LibraryView } from "./ui/start.ts";
 import { START, gameIsland } from "./i18n/start.ts";
 import { gathering, islandDay } from "./engine/islandLife.ts";
@@ -144,6 +145,8 @@ let activeModal: ModalKind = "title";
 let atTitle = true;
 let libraryView: LibraryView = { entries: [] };
 let tutorial = readTutorial();
+// A brief acceleration belongs to this view. The archive keeps the chosen speed.
+let shortWait: ShortWait | null = null;
 let toast: { text: string; tone: ToastTone; medal?: string } | null = null;
 let toastTimer: number | null = null;
 let lastSeenNoticeId = state.notices[0]?.id ?? 0;
@@ -334,6 +337,7 @@ function clearPlacement(): void {
 
 let guidedPlot = false;
 function selectTool(tool: Tool | null): void {
+  shortWait = null;
   guidedPlot = false;
   selectedTool = tool;
   if (tool !== "road") roadKind = "dirt";
@@ -345,6 +349,7 @@ function selectTool(tool: Tool | null): void {
 }
 
 function openModal(modal: ModalKind): void {
+  shortWait = null;
   if (trial && modal === "account") return manageTrial();
   if (modal === "neighbors" && toast?.text === PEOPLE.welcome) toast = null;
   const previous = activeModal;
@@ -357,8 +362,10 @@ function openModal(modal: ModalKind): void {
 }
 
 function setSpeed(speed: 0 | 1 | 2 | 3): void {
-  if (accountBusy || speed === state.speed) return;
-  sound.playSpeedChange(state.speed, speed);
+  if (accountBusy || (!shortWait && speed === state.speed)) return;
+  const previous = shortWait ? 3 : state.speed;
+  shortWait = null;
+  if (previous !== speed) sound.playSpeedChange(previous, speed);
   if (speed !== 0) resumeSpeed = speed;
   state.speed = speed;
   recorder?.event("speed", undefined, undefined, speed);
@@ -580,6 +587,7 @@ function toggleView() {
 }
 
 function handleEscape(): void {
+  if (shortWait) return setSpeed(state.speed);
   if(hudRoot!.classList.contains("observing"))return toggleView();
   if (accountBusy) return;
   if (visit) return leaveVisit(true);
@@ -731,6 +739,7 @@ function readTutorial() {
 }
 
 function setTutorial(value: boolean) {
+  shortWait = null;
   tutorial = value;
   if (trial) return;
   try {
@@ -1172,6 +1181,18 @@ const hud = new HudController(hudRoot, {
     else selectTool(null);
     refreshHud(true);
   },
+  onShortWait(enable) {
+    if (!enable) {
+      if (shortWait) setSpeed(state.speed);
+      return;
+    }
+    if (shortWait || activeModal || selectedTool || selectedBuildingId || visit || accountBusy || document.hidden) return;
+    shortWait = beginWait(state, tutorial);
+    if (!shortWait) return;
+    recorder?.event("speed", "advice", undefined, 3);
+    sound.playSpeedChange(state.speed, 3);
+    refreshHud(true);
+  },
   onSetSpeed: setSpeed,
   onVolume(channel, level, commit) {
     sound.setVolume(channel, level, commit);
@@ -1338,7 +1359,7 @@ function refreshHud(force = false): void {
   hud.render(
     {
       state,
-      tutorial, library: libraryView,
+      tutorial, waiting: !!shortWait, library: libraryView,
       progress: profile.archive.progress,
       point: { x:camera.targetX,y:camera.targetZ,yaw:camera.yaw,distance:camera.distance,
         conversation: activeModal === "chart" && !!streetMeeting(renderer.pedestrians),
@@ -1394,6 +1415,7 @@ function traderNear(grid: GridPos): boolean {
 }
 
 function handleMapTap(clientX: number, clientY: number): void {
+  shortWait = null;
   if (hudRoot!.classList.contains("observing"))return;
   if (visit) return leaveVisit(false);
   const p = canvasPoint(clientX, clientY);
@@ -1765,6 +1787,7 @@ document.addEventListener("visibilitychange", () => {
   lastFrameMs = performance.now();
   invalidateScene();
   if (document.hidden) {
+    shortWait = null;
     keysHeld.clear();
     resetGesture();
     persist();
@@ -1911,6 +1934,7 @@ const probe = lab?.attach({
     refreshHud(true);
   },
   stepped() {
+    if (shortWait && waitEnded(state, shortWait)) shortWait = null;
     simAccumulator = 0;
     checkAwards();
     refreshHud(true);
@@ -1938,13 +1962,16 @@ function loop(nowMs: number): void {
   camera.pitchOffset += (goalCam.pitchOffset - camera.pitchOffset) * lerp;
 
   // A dialog stops the island without changing the player's chosen speed.
-  const speed = activeModal || accountBusy || (trial && document.querySelector("dialog[open]")) || probe?.hold || document.hidden ? 0 : state.speed;
+  const stopped = activeModal || accountBusy || (trial && document.querySelector("dialog[open]")) || document.hidden;
+  if (stopped) shortWait = null;
+  const speed = stopped || probe?.hold ? 0 : shortWait ? 3 : state.speed;
   const { steps, remainderMs, islandMs } = advanceIslandClock(state.tick, simAccumulator, dt, speed);
   simAccumulator = remainderMs;
   probe?.begin(steps);
   for (let i = 0; i < steps; i++) {
     const { year, phase: previousPhase } = islandTime(state.tick);
     stepSimulation(state);
+    if (shortWait && waitEnded(state, shortWait)) shortWait = null;
     checkAwards();
     const now = islandTime(state.tick);
     if (!hud.daylightOnly && previousPhase !== "dusk" && now.phase === "dusk") sound.narrate(["sunset"]);
