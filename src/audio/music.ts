@@ -6,7 +6,7 @@
  * figures and dynamics, so every playthrough of a theme is a little different.
  */
 
-import { Rng } from "./dsp.ts";
+import { Rng, TAU } from "./dsp.ts";
 import type { InstrumentName } from "./instruments.ts";
 
 export interface NoteEvent {
@@ -64,21 +64,22 @@ const AEOLIAN = [0, 2, 3, 5, 7, 8, 10];
 const DORIAN = [0, 2, 3, 5, 7, 9, 10];
 
 export const THEMES: Record<ThemeId, Theme> = {
-  // Morning on the quay: an unhurried waltz in D major.
+  // Morning on the quay: a lyrical waltz in D major. The opening rise of a fourth
+  // returns a step higher in the answer, so the tune is easy to remember.
   morgenhafen: {
     id: "morgenhafen",
     tonic: 62,
     scale: MAJOR,
     beatsPerBar: 3,
-    beatSeconds: 60 / 84,
-    a: [[4, 1], [7, 1], [6, 0.5], [5, 0.5], [4, 2], [2, 1], [3, 1], [4, 0.5], [3, 0.5], [2, 1], [1, 2], [null, 1]],
-    b: [[4, 1], [7, 1], [8, 0.5], [9, 0.5], [7, 2], [5, 1], [4, 1], [2, 0.5], [1, 0.5], [2, 1], [0, 2], [null, 1]],
+    beatSeconds: 60 / 78,
+    a: [[4, 1], [7, 1.5], [6, 0.5], [5, 1.5], [4, 0.5], [2, 1], [3, 1], [5, 1], [4, 0.5], [3, 0.5], [1, 2], [null, 1]],
+    b: [[4, 1], [7, 1.5], [6, 0.5], [5, 1], [8, 1.5], [7, 0.5], [6, 1], [5, 0.5], [4, 0.5], [1, 1], [0, 2], [null, 1]],
     bridge: [
-      [5, 1.5], [4, 0.5], [5, 1], [7, 2], [4, 1], [3, 1.5], [2, 0.5], [3, 1], [4, 2], [null, 1],
-      [5, 1], [4, 1], [3, 1], [2, 1], [3, 1], [4, 1], [1, 2], [2, 0.5], [1, 0.5], [4, 2], [null, 1],
+      [7, 1.5], [5, 0.5], [4, 1], [6, 1.5], [4, 0.5], [3, 1], [5, 1.5], [3, 0.5], [4, 1], [2, 2], [null, 1],
+      [2, 1], [5, 1], [7, 1], [8, 1.5], [7, 0.5], [5, 1], [6, 1.5], [5, 0.5], [4, 1], [1, 2], [null, 1],
     ],
-    chordsA: [0, 0, 3, 4, 0, 5, 4, 0],
-    chordsB: [5, 0, 3, 4, 3, 0, 1, 4],
+    chordsA: [0, 5, 3, 4, 0, 3, 4, 0],
+    chordsB: [5, 2, 3, 0, 5, 1, 4, 4],
   },
   // Market lanes: a lilting jig in G mixolydian, counted in eighths.
   marktgassen: {
@@ -148,8 +149,8 @@ export const THEMES: Record<ThemeId, Theme> = {
 
 export const THEME_IDS = Object.keys(THEMES) as ThemeId[];
 
-/** Highest flute pitch the arrangement uses, to keep the top register sweet. */
-const FLUTE_CEILING = 91;
+/** How much each four-bar phrase broadens into its last bar, in beats per beat. */
+const BREATH = 0.07;
 
 export function degreeToMidi(theme: Theme, degree: number): number {
   const octave = Math.floor(degree / 7);
@@ -206,23 +207,61 @@ type Tone = "B" | "F" | "O" | "T" | "F2";
 type Figure = ReadonlyArray<readonly [beat: number, tone: Tone, beats: number]>;
 type Density = "sparse" | "simple" | "flow";
 
-const FIGURES: Record<number, Record<Density, Figure>> = {
+/**
+ * Broken-chord figures per metre and density. Each density has two shapes that the
+ * arranger alternates within a phrase; the notes ring on like a real lute's strings.
+ */
+const FIGURES: Record<number, Record<Density, readonly Figure[]>> = {
   3: {
-    sparse: [[0, "B", 3], [1, "F", 2]],
-    simple: [[0, "B", 3], [1, "T", 1], [1, "F2", 1], [2, "T", 1], [2, "F2", 1]],
-    flow: [[0, "B", 3], [0.5, "F", 0.5], [1, "O", 1], [1.5, "T", 1], [2, "F2", 1], [2.5, "O", 0.5]],
+    sparse: [
+      [[0, "B", 3], [1, "F", 2]],
+      [[0, "B", 3], [1.5, "O", 1.5]],
+    ],
+    simple: [
+      [[0, "B", 3], [1, "F", 2], [2, "T", 1]],
+      [[0, "B", 3], [1, "O", 1], [1, "T", 1], [2, "F2", 1]],
+    ],
+    flow: [
+      [[0, "B", 3], [0.5, "F", 2.5], [1, "O", 2], [1.5, "T", 1], [2, "F2", 1], [2.5, "T", 0.5]],
+      [[0, "B", 3], [1, "F", 2], [1.5, "T", 1.5], [2, "O", 1], [2.5, "F2", 0.5]],
+    ],
   },
   4: {
-    sparse: [[0, "B", 4], [2, "F", 2]],
-    simple: [[0, "B", 4], [1, "F", 1], [2, "O", 2], [3, "T", 1]],
-    flow: [[0, "B", 4], [0.5, "F", 0.5], [1, "O", 0.5], [1.5, "T", 1], [2, "F2", 1], [2.5, "T", 0.5], [3, "O", 0.5], [3.5, "F", 0.5]],
+    sparse: [
+      [[0, "B", 4], [2, "F", 2]],
+      [[0, "B", 4], [1.5, "F", 2.5], [3, "O", 1]],
+    ],
+    simple: [
+      [[0, "B", 4], [1, "F", 3], [2, "O", 2], [3, "T", 1]],
+      [[0, "B", 4], [1, "T", 1], [1, "F2", 1], [2, "F", 2], [3, "O", 1]],
+    ],
+    flow: [
+      [[0, "B", 4], [0.5, "F", 1.5], [1, "O", 1], [1.5, "T", 1.5], [2.5, "F2", 1], [3, "O", 1], [3.5, "F", 0.5]],
+      [[0, "B", 4], [0.5, "F", 3.5], [1, "O", 3], [1.5, "T", 1], [2, "F2", 2], [3, "T", 1]],
+    ],
   },
   6: {
-    sparse: [[0, "B", 6], [3, "F", 3]],
-    simple: [[0, "B", 3], [2, "T", 1], [2, "F2", 1], [3, "F", 3], [5, "T", 1], [5, "F2", 1]],
-    flow: [[0, "B", 3], [1, "O", 1], [2, "T", 1], [3, "F", 3], [4, "O", 1], [5, "T", 1]],
+    sparse: [
+      [[0, "B", 6], [3, "F", 3]],
+      [[0, "B", 6], [2, "O", 1], [3, "F", 3]],
+    ],
+    simple: [
+      [[0, "B", 3], [2, "T", 1], [2, "F2", 1], [3, "F", 3], [5, "T", 1], [5, "F2", 1]],
+      [[0, "B", 3], [1, "F", 2], [2, "T", 1], [3, "O", 3], [4, "F2", 1], [5, "T", 1]],
+    ],
+    flow: [
+      [[0, "B", 3], [1, "O", 1], [2, "T", 1], [3, "F", 3], [4, "O", 1], [5, "T", 1]],
+      [[0, "B", 3], [1, "F", 2], [2, "O", 1], [3, "F2", 3], [4, "T", 1], [5, "O", 1]],
+    ],
   },
 };
+
+/** Accompaniment loudness by position in the bar: a strong downbeat, lighter offbeats. */
+function metricWeight(offset: number, bpb: number): number {
+  if (offset === 0) return 0.54;
+  if (offset % 1 !== 0) return 0.31;
+  return offset === bpb / 2 ? 0.44 : 0.38;
+}
 
 const DRUMS: Record<number, ReadonlyArray<ReadonlyArray<readonly [beat: number, kind: "drum" | "tap", level: number]>>> = {
   3: [
@@ -303,7 +342,8 @@ class Arranger {
       melody: readonly Step[] | null;
       chords: readonly number[];
       lead: InstrumentName;
-      octave?: number;
+      /** Strings double long melody notes an octave below, for a warm tutti. */
+      doubling?: boolean;
       density: Density;
       pad: boolean;
       cello: boolean;
@@ -318,43 +358,76 @@ class Arranger {
     const totalBeats = opts.chords.length * bpb;
     const ritard = opts.ritard ?? 0;
     const start = this.time;
+    // Each complete four-bar phrase broadens smoothly into its last bar and recovers
+    // at the barline, the way players breathe at a cadence.
+    const phraseBeats = 4 * bpb;
+    const breath = (beat: number) => {
+      let extra = 0;
+      for (let end = phraseBeats; end <= totalBeats; end += phraseBeats) {
+        const x = Math.min(1, Math.max(0, (beat - end + bpb) / bpb));
+        extra += BREATH * bpb * (x - Math.sin(TAU * x) / TAU);
+      }
+      return extra;
+    };
     // Ritardando: beat length grows linearly from 1 to 1 + ritard across the section.
-    const at = (beat: number) => start + t.beatSeconds * (beat + (ritard * beat * beat) / (2 * totalBeats));
+    const at = (beat: number) => start + t.beatSeconds * (beat + (ritard * beat * beat) / (2 * totalBeats) + breath(beat));
     const scale = 0.78 + 0.22 * this.intensity;
     const dynAt = (beat: number) => opts.dyn(beat / totalBeats) * scale;
     const human = (beat: number) => Math.max(start, at(beat) + this.rng.range(-0.009, 0.009));
 
     if (opts.melody) {
+      const degrees = opts.melody.flatMap(([d]) => (d === null ? [] : [d]));
+      const lowest = Math.min(...degrees);
+      const span = Math.max(1, Math.max(...degrees) - lowest);
       let beat = 0;
       for (const [degree, beats] of opts.melody) {
         if (degree !== null) {
-          const midi = degreeToMidi(t, degree) + 12 * (opts.octave ?? 0);
-          const phrasePos = (beat % (4 * bpb)) / (4 * bpb);
-          const shape = 0.88 + 0.16 * Math.sin(Math.PI * phrasePos) + (beat % bpb === 0 ? 0.05 : 0);
+          const midi = degreeToMidi(t, degree);
+          const phrasePos = (beat % phraseBeats) / phraseBeats;
+          // Phrase arch, downbeat stress, a lift for high notes and lighter passing notes.
+          const shape =
+            0.86 +
+            0.14 * Math.sin(Math.PI * phrasePos) +
+            (beat % bpb === 0 ? 0.04 : 0) +
+            0.12 * ((degree - lowest) / span - 0.5) -
+            (beats < 1 ? 0.05 : 0);
           const time = human(beat);
           const length = at(beat + beats) - at(beat);
-          const legato = opts.lead === "lute" ? 1.15 : 0.94;
+          const legato = opts.lead === "lute" ? 1.15 : beats < 1 ? 0.88 : 0.96;
           this.note(time, length * legato, midi, opts.lead, 0.78 * shape * dynAt(beat));
           if (opts.descant && beats >= 1) {
             // A soft lute line a third below, in the theme's home register.
             this.note(time + 0.02, length, degreeToMidi(t, degree - 2), "lute", 0.3 * dynAt(beat));
           }
+          if (opts.doubling && beats >= 1) this.note(time + 0.03, length, midi - 12, "strings", 0.34 * shape * dynAt(beat));
         }
         beat += beats;
       }
     }
 
-    const figure = FIGURES[bpb]![opts.density];
+    const shapes = FIGURES[bpb]!;
+    const variant = this.rng.chance(0.5) ? 1 : 0;
     const drumBars = DRUMS[bpb]!;
     for (let bar = 0; bar < opts.chords.length; bar++) {
       const root = opts.chords[bar]!;
+      const next = opts.chords[bar + 1];
       const voicing = this.chord(root);
       const barBeat = bar * bpb;
+      // Alternate two shapes within a phrase and thin out at the cadence so the melody can breathe.
+      const cadence = bar % 4 === 3 && opts.density !== "sparse";
+      const figure = cadence ? shapes.sparse[bar % 8 === 7 ? 0 : 1]! : shapes[opts.density][(variant + (bar % 4 >= 2 ? 1 : 0)) % 2]!;
+      // The bass walks by step into a new chord on the bar's last beat.
+      const walk = next !== undefined && next !== root && (opts.density !== "sparse" || cadence || bar % 2 === 1);
+      const walkAt = bpb - 1;
       for (const [offset, tone, beats] of figure) {
         const beat = barBeat + offset;
-        const accent = offset === 0 ? 0.12 : 0;
-        const midi = voicing.tones[tone];
-        this.note(human(beat), at(beat + beats) - at(beat), midi, "lute", (0.42 + accent) * dynAt(beat));
+        const low = tone === "B" || tone === "F";
+        const held = walk && low && offset < walkAt ? Math.min(beats, walkAt - offset) : beats;
+        this.note(human(beat), at(beat + held) - at(beat), voicing.tones[tone], "lute", metricWeight(offset, bpb) * dynAt(beat));
+      }
+      if (walk) {
+        const beat = barBeat + walkAt;
+        this.note(human(beat), at(beat + 1) - at(beat), this.approach(next, voicing.bass), "lute", 0.4 * dynAt(beat));
       }
 
       const sameAsPrev = bar > 0 && opts.chords[bar - 1] === root;
@@ -380,6 +453,14 @@ class Arranger {
 
     this.time = at(totalBeats);
     this.sections.push({ name, start, end: this.time });
+  }
+
+  /** A scale step next to the coming chord's bass, approached from the side the bass is on. */
+  private approach(nextRoot: number, from: number): number {
+    const target = this.chord(nextRoot).bass;
+    const below = placeAbove(degreeToMidi(this.theme, nextRoot - 1) % 12, target - 3);
+    const above = placeAbove(degreeToMidi(this.theme, nextRoot + 1) % 12, target + 1);
+    return below >= 41 && (from <= target || above > 52) ? below : above;
   }
 
   /** The closing chord: a slow lute roll under held strings and, sometimes, the flute's tonic. */
@@ -415,11 +496,11 @@ export function composePiece(themeId: ThemeId, seed: number, intensity = 0.5): P
   const arranger = new Arranger(theme, rng, level);
   const bpb = theme.beatsPerBar;
   const themeSteps = [...theme.a, ...theme.b];
-  const maxDegree = Math.max(...[...themeSteps, ...theme.bridge].map(([d]) => d ?? -99));
-  const canRiseOctave = degreeToMidi(theme, maxDegree) + 12 <= FLUTE_CEILING;
   const slow = theme.beatSeconds * bpb > 3;
 
-  const firstLead: InstrumentName = rng.chance(0.62) ? "flute" : "lute";
+  // Introduce the harbor waltz on flute over plucked strings, even in a tiny settlement.
+  const harborWaltz = themeId === "morgenhafen";
+  const firstLead: InstrumentName = harborWaltz || rng.chance(0.62) ? "flute" : "lute";
   const secondLead: InstrumentName = firstLead === "flute" ? "lute" : "flute";
   const bridgeLead: InstrumentName = slow && rng.chance(0.5) ? "strings" : "flute";
   const withVariation = level > 0.3 || rng.chance(0.5);
@@ -431,7 +512,7 @@ export function composePiece(themeId: ThemeId, seed: number, intensity = 0.5): P
     chords: [theme.chordsA[0]!, theme.chordsA[0]!],
     lead: "lute",
     density: "sparse",
-    pad: level > 0.55,
+    pad: harborWaltz || level > 0.4,
     cello: false,
     drums: false,
     descant: false,
@@ -441,9 +522,10 @@ export function composePiece(themeId: ThemeId, seed: number, intensity = 0.5): P
     melody: themeSteps,
     chords: theme.chordsA,
     lead: firstLead,
-    density: "simple",
+    // A plucked melody gets room: only bass and an open fifth beneath it.
+    density: firstLead === "lute" ? "sparse" : "simple",
     pad: false,
-    cello: level > 0.6,
+    cello: harborWaltz || level > 0.6,
     drums: false,
     descant: false,
     dyn: ramp(0.5, 0.56),
@@ -453,7 +535,7 @@ export function composePiece(themeId: ThemeId, seed: number, intensity = 0.5): P
       melody: ornament(themeSteps, rng, 0.45),
       chords: theme.chordsA,
       lead: secondLead,
-      density: "flow",
+      density: secondLead === "lute" ? "sparse" : "flow",
       pad: true,
       cello: false,
       drums: false,
@@ -472,17 +554,18 @@ export function composePiece(themeId: ThemeId, seed: number, intensity = 0.5): P
     descant: false,
     dyn: ramp(0.6, 0.82),
   });
-  const rise = canRiseOctave && level > 0.5 && rng.chance(0.6);
+  // A lively island hears the strings sing the tune with the flute; otherwise a lute descant answers it.
+  const tutti = level > 0.5 && rng.chance(0.6);
   arranger.section("return", {
     melody: ornament(themeSteps, rng, 0.35),
     chords: theme.chordsA,
     lead: "flute",
-    octave: rise ? 1 : 0,
+    doubling: tutti,
     density: "flow",
     pad: true,
     cello: level > 0.35,
     drums,
-    descant: level > 0.45,
+    descant: level > 0.45 && !tutti,
     // Full for the first half, then a long diminuendo into the coda.
     dyn: (pos) => (pos < 0.5 ? 0.82 : 0.82 - (pos - 0.5) * 0.7),
   });

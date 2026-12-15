@@ -7,7 +7,8 @@ import { isFinite32 } from "./testing/signal.ts";
 
 const RANGES: Record<string, [number, number]> = {
   lute: [41, 81],
-  flute: [60, 93],
+  // The flute stays out of its piercing top octave.
+  flute: [60, 86],
   strings: [36, 86],
 };
 
@@ -87,6 +88,14 @@ describe("composed pieces are arranged with form, variation and dynamics", () =>
         }
       }
     }
+  });
+
+  it("opens a new town with strings, then introduces the waltz on flute over a moving bass", () => {
+    const dawn = composePiece("morgenhafen", 3, 0);
+    expect(sectionEvents(dawn, "intro").some(e => e.instrument === "strings")).toBe(true);
+    const theme = sectionEvents(dawn, "theme");
+    expect(theme.some(e => e.instrument === "flute")).toBe(true);
+    expect(new Set(theme.filter(e => e.instrument === "strings").map(e => e.midi)).size).toBeGreaterThan(2);
   });
 
   it("is reproducible per seed and varies between seeds", () => {

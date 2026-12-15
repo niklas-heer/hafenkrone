@@ -53,6 +53,7 @@ export type SelectSfx =
 
 export type SfxName =
   | "tap"
+  | "rotate"
   | "build"
   | "road"
   | "demolish"
@@ -129,70 +130,124 @@ function mix(out: Float32Array, sr: number, data: Float32Array, atSec: number, g
   }
 }
 
-function woodKnock(out: Float32Array, sr: number, rng: Rng, at: number, pitch: number, gain: number): void {
-  const p = pitch * rng.range(0.97, 1.03);
+/** A brief damped pitch-drop thud: contact weight of struck wood, stone or earth. */
+function thump(out: Float32Array, sr: number, at: number, fStart: number, fEnd: number, seconds: number, gain: number): void {
+  const start = Math.round(at * sr);
+  const len = Math.min(out.length - start, samples(sr, seconds));
+  const attack = Math.max(1, Math.round(0.002 * sr));
+  const decay = Math.exp(-5.8 / Math.max(1, len));
+  let phase = 0;
+  let env = gain;
+  for (let i = 0; i < len; i++) {
+    const pos = i / len;
+    const freq = fEnd + (fStart - fEnd) * Math.exp(-6 * pos);
+    phase += freq / sr;
+    const rise = i < attack ? i / attack : 1;
+    out[start + i]! += Math.sin(TAU * phase) * env * rise;
+    env *= decay;
+  }
+}
+
+function woodKnock(
+  out: Float32Array,
+  sr: number,
+  rng: Rng,
+  at: number,
+  pitch: number,
+  gain: number,
+  brightness = 1,
+): void {
+  const p = pitch * rng.range(0.96, 1.04);
+  const grain = rng.range(0.96, 1.05);
   const modes: Mode[] = [
-    { freq: 182 * p, amp: 0.9, t60: 0.13 },
-    { freq: 412 * p, amp: 0.65, t60: 0.09 },
-    { freq: 768 * p, amp: 0.4, t60: 0.06 },
-    { freq: 1352 * p, amp: 0.22, t60: 0.04 },
-    { freq: 2290 * p, amp: 0.1, t60: 0.025 },
+    { freq: 168 * p, amp: 0.92, t60: 0.125 },
+    { freq: 378 * p * grain, amp: 0.62, t60: 0.085 },
+    { freq: 710 * p, amp: 0.34 * brightness, t60: 0.052 },
+    { freq: 1240 * p * (2 - grain), amp: 0.15 * brightness, t60: 0.032 },
+    { freq: 2050 * p, amp: 0.055 * brightness, t60: 0.018 },
   ];
-  addModes(out, sr, at, modes, gain);
-  addNoise(out, sr, rng, at, 0.006, [Biquad.bandpass(sr, 1900 * p, 0.8)], hit(0.1, 6), gain * 0.5);
-  addNoise(out, sr, rng, at, 0.04, [Biquad.lowpass(sr, 220)], hit(0.05, 4), gain * 1.2);
+  addModes(out, sr, at, modes, gain, 0.0022);
+  const weight = Math.min(p, 1.35);
+  thump(out, sr, at, 230 * weight, 118 * weight, 0.038, gain * 0.45);
+  addNoise(out, sr, rng, at, 0.008, [Biquad.bandpass(sr, Math.min(1450 * p, 2600), 0.9)], hit(0.16, 6), gain * 0.36 * brightness);
+  addNoise(out, sr, rng, at, 0.042, [Biquad.lowpass(sr, 210)], hit(0.08, 4.5), gain * 0.85);
 }
 
 function stoneClack(out: Float32Array, sr: number, rng: Rng, at: number, pitch: number, gain: number): void {
-  const p = pitch * rng.range(0.94, 1.06);
+  const p = pitch * rng.range(0.93, 1.07);
+  const spread = rng.range(0.96, 1.05);
   addModes(
     out,
     sr,
     at,
     [
-      { freq: 1150 * p, amp: 1, t60: 0.06 },
-      { freq: 2640 * p, amp: 0.45, t60: 0.04 },
-      { freq: 3870 * p, amp: 0.2, t60: 0.03 },
+      { freq: 440 * p, amp: 0.55, t60: 0.055 },
+      { freq: 940 * p * spread, amp: 0.85, t60: 0.048 },
+      { freq: 1860 * p, amp: 0.32, t60: 0.03 },
+      { freq: 2920 * p, amp: 0.11, t60: 0.018 },
     ],
     gain,
+    0.002,
   );
-  addNoise(out, sr, rng, at, 0.012, [Biquad.bandpass(sr, 2400, 0.7)], hit(0.1, 5), gain * 0.6);
+  const weight = Math.min(p, 1.25);
+  thump(out, sr, at, 220 * weight, 98 * weight, 0.036, gain * 0.55);
+  addNoise(out, sr, rng, at, 0.016, [Biquad.bandpass(sr, Math.min(1850 * p, 2600), 0.8)], hit(0.15, 5.5), gain * 0.48);
 }
 
-/** A small metal plate or coin: inharmonic partials with long shimmering decays. */
-function metal(out: Float32Array, sr: number, at: number, base: number, gain: number, ratios: number[], t60: number): void {
-  addModes(
-    out,
-    sr,
-    at,
-    ratios.map((r, i) => ({ freq: base * r, amp: 1 / (1 + i * 0.9), t60: t60 / (1 + i * 0.45) })),
-    gain,
-    0.001,
-  );
+/** A small metal plate, coin or anvil: inharmonic partials with warm shimmer and gentle upper rolloff. */
+function metal(
+  out: Float32Array,
+  sr: number,
+  at: number,
+  base: number,
+  gain: number,
+  ratios: number[],
+  t60: number,
+  shimmerHz = 0,
+): void {
+  const modes: Mode[] = [];
+  ratios.forEach((r, i) => {
+    const freq = base * r;
+    if (freq > 5800) return;
+    const amp = 1 / (1 + i * 1.15);
+    const life = t60 / (1 + i * 0.55);
+    if (shimmerHz > 0 && i < 2) {
+      const detune = shimmerHz * (1 + i * 0.35);
+      modes.push({ freq: freq - detune, amp: amp * 0.52, t60: life }, { freq: freq + detune, amp: amp * 0.48, t60: life });
+    } else {
+      modes.push({ freq, amp, t60: life });
+    }
+  });
+  addModes(out, sr, at, modes, gain, 0.0022);
 }
 
-const COIN = [1, 2.32, 4.25, 6.63];
-const ANVIL = [1, 2.76, 5.4, 8.93];
+const COIN = [1, 2.18, 3.64, 5.15];
+const ANVIL = [1, 2.74, 5.28, 7.8];
 
 /** A cast bronze bell: hum, prime, minor tierce, quint and nominal, each a slow doublet. */
 function bell(out: Float32Array, sr: number, rng: Rng, at: number, freq: number, gain: number, t60: number): void {
   const partials = [
-    [0.5, 0.35],
+    [0.5, 0.38],
     [1, 1],
-    [1.19, 0.5],
+    [1.19, 0.46],
     [1.5, 0.28],
-    [2, 0.5],
-    [2.51, 0.16],
-    [2.66, 0.14],
-    [3.01, 0.08],
+    [2, 0.44],
+    [2.51, 0.13],
+    [2.66, 0.1],
+    [3.01, 0.06],
   ] as const;
   const modes: Mode[] = [];
   for (const [ratio, amp] of partials) {
-    const life = t60 * Math.min(1.4, 1 / ratio ** 0.6);
-    modes.push({ freq: freq * ratio - 0.35, amp: amp * 0.5, t60: life }, { freq: freq * ratio + 0.35, amp: amp * 0.5, t60: life });
+    const f = freq * ratio;
+    const rolloff = f > 3600 ? 0.5 : 1;
+    const life = t60 * Math.min(1.4, 1 / ratio ** 0.62);
+    modes.push(
+      { freq: f - 0.35, amp: amp * 0.5 * rolloff, t60: life },
+      { freq: f + 0.35, amp: amp * 0.5 * rolloff, t60: life },
+    );
   }
-  addModes(out, sr, at, modes, gain, 0.002);
-  addNoise(out, sr, rng, at, 0.01, [Biquad.bandpass(sr, freq * 3, 1)], hit(0.1, 6), gain * 0.15);
+  addModes(out, sr, at, modes, gain, 0.003);
+  addNoise(out, sr, rng, at, 0.012, [Biquad.bandpass(sr, Math.min(freq * 2.5, 2500), 1.1)], hit(0.18, 6), gain * 0.12);
 }
 
 /** Stick-slip friction pulses through wooden resonances: ropes, hinges, beams. */
@@ -202,22 +257,23 @@ function creak(out: Float32Array, sr: number, rng: Rng, at: number, seconds: num
   let t = 0;
   while (t < seconds) {
     const pos = t / seconds;
-    const rate = (32 + 26 * Math.sin(Math.PI * pos)) * pitch;
-    t += (1 / rate) * rng.range(0.8, 1.2);
+    const rate = (30 + 24 * Math.sin(Math.PI * pos)) * pitch;
+    t += (1 / rate) * rng.range(0.82, 1.18);
     const i = Math.round(t * sr);
     if (i < len) pulses[i] = rng.range(0.6, 1);
   }
   const res = [
-    { f: Biquad.bandpass(sr, 380 * pitch, 12), g: 1 },
-    { f: Biquad.bandpass(sr, 830 * pitch, 10), g: 0.7 },
-    { f: Biquad.bandpass(sr, 1520 * pitch, 8), g: 0.35 },
+    { f: Biquad.bandpass(sr, 360 * pitch, 11), g: 1 },
+    { f: Biquad.bandpass(sr, 790 * pitch, 9), g: 0.65 },
+    { f: Biquad.bandpass(sr, 1420 * pitch, 7), g: 0.3 },
   ];
+  const warm = Biquad.lowpass(sr, 2300, 0.7);
   const env = swell(0.45);
   const start = Math.round(at * sr);
   for (let i = 0; i < len && start + i < out.length; i++) {
     let y = 0;
     for (const r of res) y += r.f.process(pulses[i]!) * r.g;
-    out[start + i]! += y * env(i / len) * gain * 4;
+    out[start + i]! += warm.process(y) * env(i / len) * gain * 4;
   }
 }
 
@@ -235,7 +291,7 @@ function whoosh(out: Float32Array, sr: number, rng: Rng, at: number, seconds: nu
     low += f * band;
     const high = rng.noise() - low - 0.8 * band;
     band += f * high;
-    const flutter = flutterHz > 0 ? 1 + 0.35 * Math.sin(TAU * flutterHz * (i / sr)) : 1;
+    const flutter = flutterHz > 0 ? 1 + 0.32 * Math.sin(TAU * flutterHz * (i / sr)) : 1;
     out[start + i]! += band * env(pos) * flutter * gain;
   }
 }
@@ -243,50 +299,57 @@ function whoosh(out: Float32Array, sr: number, rng: Rng, at: number, seconds: nu
 function bubbles(out: Float32Array, sr: number, rng: Rng, at: number, spread: number, count: number, gain: number): void {
   for (let k = 0; k < count; k++) {
     const t0 = at + rng.range(0, spread);
-    const f0 = rng.range(480, 1150);
-    const dur = rng.range(0.035, 0.075);
+    const f0 = rng.range(360, 820);
+    const dur = rng.range(0.038, 0.082);
+    const bend = rng.range(0.65, 1.05);
     const start = Math.round(t0 * sr);
     const len = samples(sr, dur);
-    const amp = gain * rng.range(0.5, 1);
+    const amp = gain * rng.range(0.45, 1);
     let phase = 0;
     for (let i = 0; i < len && start + i < out.length; i++) {
       const pos = i / len;
-      phase += (f0 * (1 + 1.8 * pos)) / sr;
-      out[start + i]! += Math.sin(TAU * phase) * Math.sin(Math.PI * pos) * amp;
+      phase += (f0 * (1 + bend * pos)) / sr;
+      out[start + i]! += Math.sin(TAU * phase) * Math.sin(Math.PI * pos) ** 1.6 * amp;
     }
   }
 }
 
-function chirps(out: Float32Array, sr: number, at: number, count: number, gain: number): void {
+function chirps(out: Float32Array, sr: number, rng: Rng, at: number, count: number, gain: number): void {
+  const base = rng.range(0.93, 1.06);
   for (let k = 0; k < count; k++) {
-    const start = Math.round((at + k * 0.095) * sr);
-    const len = samples(sr, 0.055);
-    const [from, to] = k === count - 1 ? [3900, 2700] : [2700, 4100];
+    const start = Math.round((at + k * rng.range(0.095, 0.115)) * sr);
+    const len = samples(sr, 0.068);
+    const [from, to] = k === count - 1 ? [2750 * base, 1920 * base] : [1950 * base, 2820 * base];
     let phase = 0;
     for (let i = 0; i < len && start + i < out.length; i++) {
       const pos = i / len;
-      phase += (from + (to - from) * pos) / sr;
-      out[start + i]! += Math.sin(TAU * phase) * Math.sin(Math.PI * pos) ** 2 * gain;
+      const curve = Math.sin((Math.PI * pos) / 2);
+      const f = from + (to - from) * curve;
+      phase += f / sr;
+      const env = Math.sin(Math.PI * pos) ** 2;
+      out[start + i]! += (Math.sin(TAU * phase) + 0.14 * Math.sin(2 * TAU * phase)) * env * gain;
     }
   }
 }
 
 function rustle(out: Float32Array, sr: number, rng: Rng, at: number, seconds: number, centre: number, gain: number): void {
-  let grain = 1;
+  let target = 0.7;
+  let grain = 0.7;
   let counter = 0;
-  const shape = swell(0.3);
+  const shape = swell(0.32);
   addNoise(
     out,
     sr,
     rng,
     at,
     seconds,
-    [Biquad.bandpass(sr, centre, 0.8), Biquad.lowpass(sr, Math.min(centre * 2.2, 9000))],
+    [Biquad.bandpass(sr, centre, 0.8), Biquad.lowpass(sr, Math.min(centre * 2, 5400))],
     (t) => {
       if (counter-- <= 0) {
-        counter = Math.round(sr * 0.012);
-        grain = rng.range(0.2, 1);
+        counter = Math.round(sr * 0.015);
+        target = rng.range(0.25, 1);
       }
+      grain += (target - grain) * 0.02;
       return shape(t) * grain;
     },
     gain,
@@ -296,35 +359,48 @@ function rustle(out: Float32Array, sr: number, rng: Rng, at: number, seconds: nu
 function crackle(out: Float32Array, sr: number, rng: Rng, at: number, seconds: number, count: number, gain: number): void {
   for (let k = 0; k < count; k++) {
     const t = at + rng.range(0, seconds);
-    addNoise(out, sr, rng, t, rng.range(0.002, 0.006), [Biquad.bandpass(sr, rng.range(1200, 3600), 1.2)], hit(0.1, 4), gain * rng.range(0.3, 1));
+    addNoise(out, sr, rng, t, rng.range(0.003, 0.007), [Biquad.bandpass(sr, rng.range(950, 2400), 1.1)], hit(0.18, 4.5), gain * rng.range(0.3, 0.95));
   }
 }
 
 function bleat(out: Float32Array, sr: number, at: number, seconds: number, pitch: number, gain: number): void {
   const formants = [
-    { f: Biquad.bandpass(sr, 720, 6), g: 1 },
-    { f: Biquad.bandpass(sr, 1240, 8), g: 0.6 },
-    { f: Biquad.bandpass(sr, 2550, 10), g: 0.22 },
+    { f: Biquad.bandpass(sr, 690, 6), g: 1 },
+    { f: Biquad.bandpass(sr, 1180, 7.5), g: 0.58 },
+    { f: Biquad.bandpass(sr, 2150, 9), g: 0.18 },
   ];
+  const warm = Biquad.lowpass(sr, 2100, 0.7);
   const start = Math.round(at * sr);
   const len = samples(sr, seconds);
-  const env = swell(0.22);
+  const env = swell(0.24);
   let phase = 0;
   for (let i = 0; i < len && start + i < out.length; i++) {
     const t = i / sr;
-    const f = pitch * (1 + 0.04 * Math.sin(TAU * 7.5 * t)) * (1 - 0.07 * (i / len));
+    const f = pitch * (1 + 0.036 * Math.sin(TAU * 7.2 * t)) * (1 - 0.07 * (i / len));
     const dt = f / sr;
     phase += dt;
     if (phase >= 1) phase -= 1;
     const saw = 2 * phase - 1 - polyBlep(phase, dt);
     let y = 0;
     for (const fm of formants) y += fm.f.process(saw) * fm.g;
-    out[start + i]! += y * env(i / len) * gain;
+    out[start + i]! += warm.process(y) * env(i / len) * gain;
   }
 }
 
 function water(out: Float32Array, sr: number, rng: Rng, at: number, seconds: number, gain: number): void {
-  addNoise(out, sr, rng, at, seconds, [Biquad.lowpass(sr, 700), Biquad.highpass(sr, 90)], swell(0.4), gain);
+  const wash = swell(0.42);
+  addNoise(out, sr, rng, at, seconds, [Biquad.lowpass(sr, 520), Biquad.highpass(sr, 75)], wash, gain * 0.9);
+  const lapRate = rng.range(1.4, 2.2);
+  addNoise(
+    out,
+    sr,
+    rng,
+    at,
+    seconds,
+    [Biquad.bandpass(sr, 940, 0.9), Biquad.lowpass(sr, 2200)],
+    (t) => wash(t) * (0.55 + 0.45 * Math.sin(TAU * lapRate * t * seconds)),
+    gain * 0.28,
+  );
 }
 
 // Effects reuse a handful of instrument notes; render each once.
@@ -453,293 +529,397 @@ function speedRecipes(): Record<SpeedSfx, Recipe> {
 
 const RECIPES: Record<SfxName, Recipe> = {
   tap: {
-    seconds: 0.16,
-    level: 0.26,
+    seconds: 0.14,
+    level: 0.23,
     build(out, sr, rng) {
-      const p = rng.range(0.96, 1.04);
-      addModes(out, sr, 0, [
-        { freq: 1040 * p, amp: 1, t60: 0.05 },
-        { freq: 2380 * p, amp: 0.3, t60: 0.03 },
-        { freq: 3650 * p, amp: 0.1, t60: 0.02 },
-      ]);
-      addNoise(out, sr, rng, 0, 0.004, [Biquad.bandpass(sr, 1800, 1)], hit(0.1, 5), 0.25);
+      // Smooth boxwood tile tap: warm hollow wood core, soft touch, no shrill ping.
+      const p = rng.range(0.95, 1.05);
+      const warmth = rng.range(0.94, 1.06);
+      addModes(
+        out,
+        sr,
+        0,
+        [
+          { freq: 485 * p, amp: 1, t60: 0.046 },
+          { freq: 1030 * p * warmth, amp: 0.42, t60: 0.03 },
+          { freq: 1840 * p, amp: 0.12, t60: 0.016 },
+        ],
+        0.9,
+        0.0024,
+      );
+      thump(out, sr, 0, 310 * p, 185 * p, 0.018, 0.45);
+      addNoise(out, sr, rng, 0, 0.006, [Biquad.bandpass(sr, 1280 * p, 1)], hit(0.2, 5.5), 0.22);
+      addNoise(out, sr, rng, 0, 0.016, [Biquad.lowpass(sr, 260)], hit(0.12, 5), 0.35);
+    },
+  },
+  rotate: {
+    seconds: 0.22,
+    level: 0.29,
+    build(out, sr, rng) {
+      // A wooden turntable / compass ring gliding a quarter-turn into a cushioned wooden detent.
+      const p = rng.range(0.95, 1.05);
+      const detentAt = rng.range(0.082, 0.094);
+      whoosh(out, sr, rng, 0, detentAt + 0.018, 320 * p, 680 * p, 0, 0.22);
+      // Soft wooden pawl whisper midway through the turn.
+      woodKnock(out, sr, rng, detentAt * 0.38, 1.42 * p, 0.16, 0.65);
+      // The soft detent: rounded hollow beechwood catch settling into its notch.
+      addModes(
+        out,
+        sr,
+        detentAt,
+        [
+          { freq: 248 * p, amp: 0.95, t60: 0.068 },
+          { freq: 528 * p, amp: 0.56, t60: 0.044 },
+          { freq: 1085 * p, amp: 0.22, t60: 0.024 },
+        ],
+        0.85,
+        0.0025,
+      );
+      thump(out, sr, detentAt, 265 * p, 132 * p, 0.032, 0.58);
+      addNoise(out, sr, rng, detentAt, 0.007, [Biquad.bandpass(sr, 1240 * p, 0.95)], hit(0.18, 6), 0.24);
+      // Subtle cushioned settle as the peg rests home.
+      woodKnock(out, sr, rng, detentAt + 0.022, 0.82 * p, 0.16, 0.45);
     },
   },
   build: {
-    seconds: 1.7,
-    level: 0.6,
+    seconds: 1.75,
+    level: 0.55,
     build(out, sr, rng) {
-      woodKnock(out, sr, rng, 0, 1, 0.85);
-      woodKnock(out, sr, rng, 0.16, 1.07, 0.7);
-      woodKnock(out, sr, rng, 0.31, 0.94, 1);
-      addNoise(out, sr, rng, 0.31, 0.12, [Biquad.lowpass(sr, 160)], hit(0.05, 3), 1.4);
-      rustle(out, sr, rng, 0.33, 0.5, 1400, 0.12);
-      // A quiet open fifth on the lute rounds the placement off.
-      strum(out, sr, 0.46, [62, 69], 0.22, 0.05, 1.1);
+      // Three hand-driven carpentry blows with human timing and oak beam weight.
+      const t2 = rng.range(0.148, 0.165);
+      const t3 = rng.range(0.298, 0.322);
+      woodKnock(out, sr, rng, 0, rng.range(0.96, 1.03), 0.8, 0.95);
+      woodKnock(out, sr, rng, t2, rng.range(1.05, 1.13), 0.72, 1.05);
+      woodKnock(out, sr, rng, t3, rng.range(0.86, 0.94), 0.88, 0.85);
+      thump(out, sr, t3, 140, 70, 0.085, 0.3);
+      addNoise(out, sr, rng, t3, 0.12, [Biquad.lowpass(sr, 155)], hit(0.08, 3.2), 0.95);
+      rustle(out, sr, rng, t3 + 0.02, 0.52, 1150, 0.18);
+      // A warm open fifth on the lute rounds the placement off.
+      strum(out, sr, 0.46, [62, 69], 0.36, rng.range(0.044, 0.056), 1.15);
     },
   },
   road: {
-    seconds: 0.5,
-    level: 0.36,
+    seconds: 0.46,
+    level: 0.34,
     build(out, sr, rng) {
-      stoneClack(out, sr, rng, 0, 1, 0.8);
-      stoneClack(out, sr, rng, 0.07, 0.88, 0.55);
-      rustle(out, sr, rng, 0, 0.18, 3000, 0.35);
-      addNoise(out, sr, rng, 0.07, 0.05, [Biquad.lowpass(sr, 260)], hit(0.05, 4), 0.6);
+      const p = rng.range(0.93, 1.07);
+      const t2 = rng.range(0.064, 0.082);
+      stoneClack(out, sr, rng, 0, p, 0.82);
+      stoneClack(out, sr, rng, t2, p * rng.range(0.82, 0.92), 0.52);
+      rustle(out, sr, rng, 0.01, 0.2, rng.range(1650, 2050), 0.32);
+      addNoise(out, sr, rng, t2, 0.06, [Biquad.lowpass(sr, 230)], hit(0.08, 4.2), 0.58);
     },
   },
   demolish: {
     seconds: 1.8,
-    level: 0.6,
+    level: 0.52,
     build(out, sr, rng) {
-      creak(out, sr, rng, 0, 0.38, 0.8, 0.6);
-      addModes(out, sr, 0.3, [
-        { freq: 56, amp: 1, t60: 0.45 },
-        { freq: 92, amp: 0.6, t60: 0.3 },
-        { freq: 141, amp: 0.3, t60: 0.2 },
-      ], 0.9);
-      addNoise(out, sr, rng, 0.3, 0.08, [Biquad.lowpass(sr, 400)], hit(0.05, 3), 1);
+      creak(out, sr, rng, 0, 0.38, 0.8, 0.58);
+      addModes(
+        out,
+        sr,
+        0.3,
+        [
+          { freq: 58, amp: 1, t60: 0.45 },
+          { freq: 94, amp: 0.58, t60: 0.3 },
+          { freq: 146, amp: 0.28, t60: 0.2 },
+        ],
+        0.88,
+        0.003,
+      );
+      addNoise(out, sr, rng, 0.3, 0.09, [Biquad.lowpass(sr, 360)], hit(0.08, 3.2), 0.95);
       // Debris settles: dense at first, then a few last pieces.
       for (let k = 0; k < 26; k++) {
         const t = 0.32 + 0.95 * rng.next() ** 1.8;
-        const g = 0.35 * (1 - (t - 0.32) / 1.1) * rng.range(0.4, 1);
-        if (rng.chance(0.55)) woodKnock(out, sr, rng, t, rng.range(1.3, 2.4), g);
-        else stoneClack(out, sr, rng, t, rng.range(0.7, 1.1), g * 0.6);
+        const g = 0.34 * (1 - (t - 0.32) / 1.1) * rng.range(0.4, 1);
+        if (rng.chance(0.55)) woodKnock(out, sr, rng, t, rng.range(1.2, 2.1), g, 0.78);
+        else stoneClack(out, sr, rng, t, rng.range(0.7, 1.08), g * 0.62);
       }
-      rustle(out, sr, rng, 0.32, 1.3, 900, 0.3);
+      rustle(out, sr, rng, 0.32, 1.3, 880, 0.28);
     },
   },
   coin: {
     seconds: 1,
-    level: 0.42,
+    level: 0.38,
     build(out, sr, rng) {
-      const base = rng.range(1850, 2050);
-      metal(out, sr, 0, base, 0.6, COIN, 0.55);
-      metal(out, sr, 0.085, base * 1.12, 0.5, COIN, 0.5);
-      metal(out, sr, 0.21, base * 0.94, 0.3, COIN, 0.4);
-      addNoise(out, sr, rng, 0.27, 0.07, [Biquad.lowpass(sr, 420)], hit(0.08, 4), 0.5);
+      // Warm brass and silver Taler clinking gently onto a wooden merchant's desk.
+      const base = rng.range(1440, 1620);
+      const t2 = rng.range(0.075, 0.094);
+      const t3 = rng.range(0.185, 0.218);
+      metal(out, sr, 0, base, 0.62, COIN, 0.65, 1.8);
+      metal(out, sr, t2, base * rng.range(1.09, 1.15), 0.52, COIN, 0.6, 2.1);
+      metal(out, sr, t3, base * rng.range(0.92, 0.97), 0.36, COIN, 0.55, 1.5);
+      // Soft wooden counter seat and final tiny coin settle.
+      woodKnock(out, sr, rng, t3 + 0.035, 0.92, 0.24, 0.6);
+      metal(out, sr, t3 + 0.072, base * 1.04, 0.18, COIN, 0.42, 1.4);
     },
   },
   upgrade: {
     seconds: 2.6,
-    level: 0.55,
+    level: 0.52,
     build(out, sr, rng) {
-      strum(out, sr, 0, [62, 66, 69, 74], 0.42, 0.11, 1.9);
-      bell(out, sr, rng, 0.33, midiToHz(86), 0.18, 1.8);
-      mix(out, sr, note("flute", 81, sr), 0.42, 0.3, 1.5, 0.5);
+      // Warm D-major celebration: grounded lute arpeggio, mellow bronze chime, breathy flute.
+      woodKnock(out, sr, rng, 0, 0.62, 0.2, 0.5);
+      strum(out, sr, 0, [62, 66, 69, 74], 0.44, rng.range(0.102, 0.116), 1.95);
+      bell(out, sr, rng, 0.33, midiToHz(74), 0.24, 1.75);
+      glass(out, sr, 0.34, 86, 0.14);
+      mix(out, sr, note("flute", 81, sr), 0.44, 0.28, 1.5, 0.5);
     },
   },
   alert: {
     seconds: 1.8,
-    level: 0.45,
+    level: 0.4,
     build(out, sr, rng) {
-      bell(out, sr, rng, 0, midiToHz(79), 0.5, 1.3);
-      bell(out, sr, rng, 0.26, midiToHz(76), 0.42, 1.4);
+      bell(out, sr, rng, 0, midiToHz(79), 0.48, 1.3);
+      bell(out, sr, rng, 0.27, midiToHz(76), 0.42, 1.4);
     },
   },
   danger: {
     seconds: 2.2,
-    level: 0.55,
+    level: 0.5,
     build(out, sr, rng) {
       bell(out, sr, rng, 0, midiToHz(64), 0.5, 1.6);
-      bell(out, sr, rng, 0.3, midiToHz(64), 0.45, 1.6);
-      bell(out, sr, rng, 0.62, midiToHz(60), 0.5, 1.8);
-      addModes(out, sr, 0, [{ freq: 70, amp: 1, t60: 0.6 }, { freq: 111, amp: 0.4, t60: 0.3 }], 0.35);
+      bell(out, sr, rng, 0.31, midiToHz(64), 0.45, 1.6);
+      bell(out, sr, rng, 0.64, midiToHz(60), 0.5, 1.8);
+      addModes(out, sr, 0, [{ freq: 70, amp: 1, t60: 0.6 }, { freq: 111, amp: 0.4, t60: 0.3 }], 0.35, 0.004);
     },
   },
   ship: {
     seconds: 2.6,
-    level: 0.55,
+    level: 0.5,
     build(out, sr, rng) {
-      water(out, sr, rng, 0, 2.2, 0.5);
-      // A ship's bell rung in a pair, then the hull nudges the quay and ropes take the strain.
-      bell(out, sr, rng, 0, 980, 0.35, 1.1);
-      bell(out, sr, rng, 0.24, 980, 0.3, 1.2);
-      woodKnock(out, sr, rng, 0.72, 0.5, 0.7);
-      creak(out, sr, rng, 0.8, 0.7, 0.7, 0.45);
-      creak(out, sr, rng, 1.35, 0.5, 0.95, 0.3);
+      const bellHz = rng.range(855, 905);
+      const bumpAt = rng.range(0.68, 0.75);
+      water(out, sr, rng, 0, 2.35, 0.65);
+      bubbles(out, sr, rng, 0.55, 0.85, 4, 0.14);
+      // A ship's bronze bell rung in a welcoming pair, then the oak hull nudges the quay and ropes take the strain.
+      bell(out, sr, rng, 0, bellHz, 0.36, 1.15);
+      bell(out, sr, rng, 0.26, bellHz, 0.3, 1.25);
+      woodKnock(out, sr, rng, bumpAt, 0.48, 0.72, 0.65);
+      thump(out, sr, bumpAt, 118, 62, 0.11, 0.5);
+      creak(out, sr, rng, bumpAt + 0.09, 0.68, 0.68, 0.5);
+      creak(out, sr, rng, bumpAt + 0.62, 0.52, 0.92, 0.34);
     },
   },
   sail: {
     seconds: 2.8,
-    level: 0.5,
+    level: 0.42,
     build(out, sr, rng) {
-      whoosh(out, sr, rng, 0, 1.1, 380, 2100, 13, 0.5);
-      creak(out, sr, rng, 0.15, 0.6, 1.1, 0.4);
-      water(out, sr, rng, 0.3, 2.2, 0.35);
-      // Setting out: a rising fourth on lute and flute.
-      strum(out, sr, 0.7, [57, 64], 0.28, 0.04, 1.6);
-      mix(out, sr, note("flute", 69, sr), 0.75, 0.22, 0.45, 0.08);
-      mix(out, sr, note("flute", 74, sr), 1.2, 0.26, 1, 0.5);
+      whoosh(out, sr, rng, 0, 1.15, 320, 1650, 11, 0.45);
+      creak(out, sr, rng, 0.15, 0.6, 1.05, 0.38);
+      water(out, sr, rng, 0.3, 2.25, 0.36);
+      // Setting out: a rising fourth on lute and wooden flute.
+      strum(out, sr, 0.7, [57, 64], 0.32, 0.042, 1.6);
+      mix(out, sr, note("flute", 69, sr), 0.75, 0.24, 0.45, 0.08);
+      mix(out, sr, note("flute", 74, sr), 1.2, 0.27, 1, 0.5);
     },
   },
   select_harbor: {
     seconds: 1.6,
-    level: 0.4,
+    level: 0.38,
     build(out, sr, rng) {
-      bell(out, sr, rng, 0, 1040, 0.3, 1.1);
-      water(out, sr, rng, 0, 1.2, 0.5);
+      bell(out, sr, rng, 0, rng.range(900, 945), 0.3, 1.15);
+      water(out, sr, rng, 0, 1.3, 0.52);
+      creak(out, sr, rng, 0.38, 0.42, 0.72, 0.16);
     },
   },
   select_road: {
-    seconds: 0.35,
+    seconds: 0.36,
     level: 0.3,
     build(out, sr, rng) {
-      stoneClack(out, sr, rng, 0, 1.05, 0.8);
-      rustle(out, sr, rng, 0, 0.15, 3200, 0.25);
+      stoneClack(out, sr, rng, 0, 1.02, 0.8);
+      rustle(out, sr, rng, 0.01, 0.18, 1850, 0.26);
     },
   },
   select_wood: {
     seconds: 1,
-    level: 0.4,
+    level: 0.38,
     build(out, sr, rng) {
-      woodKnock(out, sr, rng, 0, 0.8, 1);
-      woodKnock(out, sr, rng, 0.28, 0.86, 0.6);
-      rustle(out, sr, rng, 0.35, 0.5, 3500, 0.12);
+      woodKnock(out, sr, rng, 0, 0.78, 1, 0.95);
+      woodKnock(out, sr, rng, 0.27, 0.85, 0.62, 0.9);
+      rustle(out, sr, rng, 0.34, 0.5, 2100, 0.14);
     },
   },
   select_water: {
     seconds: 0.9,
-    level: 0.38,
+    level: 0.36,
     build(out, sr, rng) {
-      addNoise(out, sr, rng, 0, 0.4, [Biquad.bandpass(sr, 900, 0.7)], hit(0.05, 6), 0.6);
-      bubbles(out, sr, rng, 0.05, 0.45, 6, 0.35);
+      addNoise(out, sr, rng, 0, 0.42, [Biquad.bandpass(sr, 780, 0.75), Biquad.lowpass(sr, 2100)], hit(0.08, 5.5), 0.56);
+      bubbles(out, sr, rng, 0.05, 0.48, 6, 0.34);
     },
   },
   select_sheep: {
     seconds: 0.8,
     level: 0.34,
     build(out, sr, rng) {
-      bleat(out, sr, 0, 0.62, rng.range(300, 340), 1);
+      bleat(out, sr, 0, 0.62, rng.range(295, 335), 1);
+      rustle(out, sr, rng, 0.05, 0.45, 1600, 0.08);
     },
   },
   select_loom: {
     seconds: 0.7,
-    level: 0.38,
+    level: 0.36,
     build(out, sr, rng) {
-      woodKnock(out, sr, rng, 0, 1.6, 0.8);
-      whoosh(out, sr, rng, 0.04, 0.12, 1500, 3000, 0, 0.4);
-      woodKnock(out, sr, rng, 0.16, 1.7, 0.7);
-      woodKnock(out, sr, rng, 0.38, 1.5, 0.6);
+      woodKnock(out, sr, rng, 0, 1.48, 0.78, 0.82);
+      whoosh(out, sr, rng, 0.04, 0.13, 1100, 2200, 0, 0.35);
+      woodKnock(out, sr, rng, 0.16, 1.56, 0.68, 0.82);
+      woodKnock(out, sr, rng, 0.38, 1.4, 0.58, 0.78);
     },
   },
   select_grain: {
     seconds: 0.9,
     level: 0.32,
     build(out, sr, rng) {
-      rustle(out, sr, rng, 0, 0.75, 1900, 0.6);
-      whoosh(out, sr, rng, 0.05, 0.6, 900, 2200, 0, 0.25);
+      rustle(out, sr, rng, 0, 0.75, 1750, 0.6);
+      whoosh(out, sr, rng, 0.05, 0.6, 780, 1850, 0, 0.24);
     },
   },
   select_mill: {
     seconds: 1.2,
-    level: 0.38,
+    level: 0.36,
     build(out, sr, rng) {
-      creak(out, sr, rng, 0, 0.55, 0.6, 0.6);
-      whoosh(out, sr, rng, 0.15, 0.8, 300, 950, 0, 0.6);
+      creak(out, sr, rng, 0, 0.55, 0.6, 0.58);
+      whoosh(out, sr, rng, 0.15, 0.82, 280, 860, 0, 0.58);
     },
   },
   select_hearth: {
     seconds: 1.1,
-    level: 0.36,
+    level: 0.35,
     build(out, sr, rng) {
-      woodKnock(out, sr, rng, 0, 0.65, 0.6);
-      addNoise(out, sr, rng, 0, 1, [Biquad.lowpass(sr, 220)], swell(0.3), 0.5);
-      crackle(out, sr, rng, 0.05, 0.95, 14, 0.5);
+      woodKnock(out, sr, rng, 0, 0.64, 0.58, 0.72);
+      addNoise(out, sr, rng, 0, 1, [Biquad.lowpass(sr, 210)], swell(0.32), 0.52);
+      crackle(out, sr, rng, 0.05, 0.95, 14, 0.46);
     },
   },
   select_mine: {
     seconds: 0.9,
-    level: 0.4,
+    level: 0.38,
     build(out, sr, rng) {
-      stoneClack(out, sr, rng, 0, 0.8, 0.9);
-      metal(out, sr, 0, 1500, 0.25, ANVIL, 0.25);
-      stoneClack(out, sr, rng, 0.3, 0.75, 0.75);
-      metal(out, sr, 0.3, 1440, 0.2, ANVIL, 0.25);
-      for (let k = 0; k < 4; k++) stoneClack(out, sr, rng, 0.38 + k * 0.07, 1.6, 0.18);
+      stoneClack(out, sr, rng, 0, 0.78, 0.88);
+      metal(out, sr, 0, 1360, 0.22, ANVIL, 0.24);
+      stoneClack(out, sr, rng, 0.3, 0.74, 0.72);
+      metal(out, sr, 0.3, 1300, 0.18, ANVIL, 0.24);
+      for (let k = 0; k < 4; k++) stoneClack(out, sr, rng, 0.38 + k * 0.07, 1.35, 0.18);
     },
   },
   select_anvil: {
     seconds: 1.3,
-    level: 0.42,
-    build(out, sr) {
-      metal(out, sr, 0, 820, 0.8, ANVIL, 0.9);
-      metal(out, sr, 0.26, 820, 0.45, ANVIL, 0.8);
+    level: 0.4,
+    build(out, sr, rng) {
+      const f = rng.range(765, 815);
+      metal(out, sr, 0, f, 0.78, ANVIL, 0.92, 0.6);
+      thump(out, sr, 0, 240, 120, 0.032, 0.22);
+      metal(out, sr, 0.26, f * 1.01, 0.46, ANVIL, 0.84, 0.6);
+      thump(out, sr, 0.26, 230, 115, 0.028, 0.15);
     },
   },
   select_orchard: {
     seconds: 0.9,
     level: 0.32,
     build(out, sr, rng) {
-      rustle(out, sr, rng, 0, 0.55, 2500, 0.5);
-      chirps(out, sr, 0.12, 3, 0.3);
+      rustle(out, sr, rng, 0, 0.58, 1850, 0.5);
+      chirps(out, sr, rng, 0.12, 3, 0.28);
     },
   },
   select_press: {
     seconds: 1,
-    level: 0.38,
+    level: 0.36,
     build(out, sr, rng) {
-      creak(out, sr, rng, 0, 0.55, 0.75, 0.7);
+      creak(out, sr, rng, 0, 0.55, 0.75, 0.68);
       bubbles(out, sr, rng, 0.45, 0.4, 5, 0.3);
     },
   },
   select_market: {
     seconds: 0.9,
-    level: 0.38,
+    level: 0.36,
     build(out, sr, rng) {
-      woodKnock(out, sr, rng, 0, 1.2, 0.5);
-      metal(out, sr, 0.08, 2050, 0.45, COIN, 0.45);
-      metal(out, sr, 0.17, 2300, 0.35, COIN, 0.4);
+      const base = rng.range(1500, 1680);
+      woodKnock(out, sr, rng, 0, 1.12, 0.52, 0.85);
+      metal(out, sr, 0.085, base, 0.44, COIN, 0.44, 1.8);
+      metal(out, sr, 0.18, base * 1.12, 0.34, COIN, 0.38, 1.6);
+      whoosh(out, sr, rng, 0.1, 0.32, 520, 980, 0, 0.1);
     },
   },
   select_chapel: {
     seconds: 2,
-    level: 0.4,
+    level: 0.38,
     build(out, sr, rng) {
       bell(out, sr, rng, 0, midiToHz(67), 0.6, 2);
     },
   },
   select_firebell: {
     seconds: 1,
-    level: 0.36,
+    level: 0.35,
     build(out, sr, rng) {
-      for (let k = 0; k < 3; k++) bell(out, sr, rng, k * 0.12, 1250, 0.4 - k * 0.06, 0.55);
-      addNoise(out, sr, rng, 0.1, 0.4, [Biquad.lowpass(sr, 900)], swell(0.3), 0.2);
+      const f = rng.range(1050, 1110);
+      for (let k = 0; k < 3; k++) bell(out, sr, rng, k * 0.125, f, 0.38 - k * 0.05, 0.55);
+      addNoise(out, sr, rng, 0.1, 0.4, [Biquad.lowpass(sr, 820)], swell(0.3), 0.2);
     },
   },
   select_herbs: {
     seconds: 1.3,
     level: 0.32,
     build(out, sr, rng) {
-      addModes(out, sr, 0, [
-        { freq: 1320, amp: 1, t60: 1 },
-        { freq: 2645, amp: 0.25, t60: 0.6 },
-      ], 0.4);
-      addModes(out, sr, 0.13, [
-        { freq: 1980, amp: 1, t60: 0.9 },
-        { freq: 3965, amp: 0.2, t60: 0.5 },
-      ], 0.3);
-      rustle(out, sr, rng, 0, 0.4, 3600, 0.15);
+      const p = rng.range(0.96, 1.04);
+      addModes(
+        out,
+        sr,
+        0,
+        [
+          { freq: 1180 * p, amp: 1, t60: 0.95 },
+          { freq: 2365 * p, amp: 0.22, t60: 0.55 },
+        ],
+        0.4,
+        0.0025,
+      );
+      addModes(
+        out,
+        sr,
+        0.14,
+        [
+          { freq: 1770 * p, amp: 0.92, t60: 0.85 },
+          { freq: 3545 * p, amp: 0.16, t60: 0.45 },
+        ],
+        0.3,
+        0.0025,
+      );
+      rustle(out, sr, rng, 0, 0.42, 2100, 0.16);
     },
   },
   select_tavern: {
     seconds: 1.4,
-    level: 0.42,
-    build(out, sr) {
-      addModes(out, sr, 0, [
-        { freq: 1580, amp: 1, t60: 0.14 },
-        { freq: 3460, amp: 0.4, t60: 0.08 },
-      ], 0.5);
-      addModes(out, sr, 0.035, [
-        { freq: 1720, amp: 1, t60: 0.12 },
-        { freq: 3710, amp: 0.35, t60: 0.07 },
-      ], 0.4);
-      strum(out, sr, 0.12, [55, 62, 67, 71], 0.4, 0.03, 1.1);
+    level: 0.4,
+    build(out, sr, rng) {
+      // Warm stoneware mugs clinking gently, then a welcoming lute chord.
+      const p = rng.range(0.96, 1.04);
+      addModes(
+        out,
+        sr,
+        0,
+        [
+          { freq: 1280 * p, amp: 1, t60: 0.14 },
+          { freq: 2740 * p, amp: 0.32, t60: 0.075 },
+        ],
+        0.48,
+        0.0022,
+      );
+      addModes(
+        out,
+        sr,
+        0.038,
+        [
+          { freq: 1410 * p, amp: 0.95, t60: 0.12 },
+          { freq: 3010 * p, amp: 0.28, t60: 0.065 },
+        ],
+        0.4,
+        0.0022,
+      );
+      strum(out, sr, 0.12, [55, 62, 67, 71], 0.42, 0.032, 1.15);
     },
   },
   select_school: {
     seconds: 1.5,
-    level: 0.38,
+    level: 0.37,
     build(out, sr, rng) {
       bell(out, sr, rng, 0, midiToHz(76), 0.32, 0.85);
       bell(out, sr, rng, 0.27, midiToHz(72), 0.38, 1.1);
@@ -749,24 +929,24 @@ const RECIPES: Record<SfxName, Recipe> = {
     seconds: 1,
     level: 0.32,
     build(out, sr, rng) {
-      // A leather cover opens, then two pages turn.
-      woodKnock(out, sr, rng, 0, 0.45, 0.35);
-      rustle(out, sr, rng, 0.07, 0.36, 2100, 0.31);
-      rustle(out, sr, rng, 0.4, 0.46, 1700, 0.28);
+      // A leather cover opens, then two parchment pages turn.
+      woodKnock(out, sr, rng, 0, 0.46, 0.36, 0.55);
+      rustle(out, sr, rng, 0.07, 0.36, 1850, 0.3);
+      rustle(out, sr, rng, 0.4, 0.46, 1520, 0.28);
     },
   },
   select_observatory: {
     seconds: 2,
-    level: 0.4,
+    level: 0.38,
     build(out, sr, rng) {
       creak(out, sr, rng, 0, 0.35, 0.8, 0.18);
-      strum(out, sr, 0.08, [62, 69, 76, 78], 0.33, 0.1, 1.4);
-      bell(out, sr, rng, 0.48, midiToHz(81), 0.13, 1.25);
+      strum(out, sr, 0.08, [62, 69, 76, 78], 0.34, 0.1, 1.4);
+      bell(out, sr, rng, 0.48, midiToHz(81), 0.14, 1.25);
     },
   },
   select_guild: {
     seconds: 2,
-    level: 0.44,
+    level: 0.42,
     build(out, sr, rng) {
       bell(out, sr, rng, 0, midiToHz(60), 0.45, 1.9);
       strum(out, sr, 0.05, [48, 55, 60, 64], 0.4, 0.045, 1.6);
@@ -774,11 +954,12 @@ const RECIPES: Record<SfxName, Recipe> = {
   },
   select_house: {
     seconds: 0.8,
-    level: 0.38,
+    level: 0.37,
     build(out, sr, rng) {
-      woodKnock(out, sr, rng, 0, 0.7, 0.85);
-      woodKnock(out, sr, rng, 0.18, 0.72, 0.7);
-      stoneClack(out, sr, rng, 0.45, 1.9, 0.18);
+      // Polite double knock on a timber cottage door, followed by a soft wooden latch settle.
+      woodKnock(out, sr, rng, 0, 0.68, 0.88, 0.82);
+      woodKnock(out, sr, rng, 0.18, 0.72, 0.72, 0.85);
+      woodKnock(out, sr, rng, 0.4, 1.38, 0.2, 0.65);
     },
   },
   ...speedRecipes(),
@@ -786,14 +967,24 @@ const RECIPES: Record<SfxName, Recipe> = {
 
 export const SFX_NAMES = Object.keys(RECIPES) as SfxName[];
 
+function hashSeed(name: SfxName, seed: number): number {
+  let h = (seed * 92821) | 0;
+  for (let i = 0; i < name.length; i++) h = (Math.imul(h, 31) + name.charCodeAt(i)) | 0;
+  return h;
+}
+
 /** Renders one variant of an effect: same name and seed always give the same samples. */
 export function renderSfx(name: SfxName, sr: number, seed: number): Float32Array {
   const recipe = RECIPES[name];
   const out = new Float32Array(samples(sr, recipe.seconds));
-  recipe.build(out, sr, new Rng(seed * 92821 + name.length));
-  // Keep every effect round and free of hiss or harsh edges.
-  filterChain(out, [Biquad.lowpass(sr, 7000, 0.6), Biquad.highpass(sr, 40)]);
+  recipe.build(out, sr, new Rng(hashSeed(name, seed)));
+  // Keep every effect round, warm, and free of harsh hiss or sharp edges.
+  filterChain(out, [
+    Biquad.lowpass(sr, 6200, 0.62),
+    Biquad.peaking(sr, 3400, 1.1, -2),
+    Biquad.highpass(sr, 42),
+  ]);
   removeDc(out, sr);
-  fadeEdges(out, sr, 0.001, Math.min(0.15, recipe.seconds * 0.25));
+  fadeEdges(out, sr, 0.0015, Math.min(0.15, recipe.seconds * 0.25));
   return normalize(out, recipe.level);
 }

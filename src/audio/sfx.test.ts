@@ -89,10 +89,46 @@ describe("sound effects are tactile, round and click-free", () => {
   });
 
   it("renders variants that differ slightly but repeat exactly per seed", () => {
-    for (const name of ["build", "coin", "road", "select_water"] as const) {
+    for (const name of ["tap", "rotate", "build", "coin", "road", "ship", "select_house", "select_water"] as const) {
       expect(renderSfx(name, SR, 2)).toEqual(renderSfx(name, SR, 2));
       expect(renderSfx(name, SR, 2)).not.toEqual(renderSfx(name, SR, 3));
     }
+  });
+
+  it("gives rotate a brief wooden turning glide into a soft detent", () => {
+    expect(SFX_NAMES).toContain("rotate");
+    const data = sfx("rotate");
+    const seconds = data.length / SR;
+    expect(seconds).toBeGreaterThan(sfx("tap").length / SR);
+    expect(seconds).toBeLessThan(0.35);
+    expect(peak(data)).toBeLessThan(peak(sfx("build")));
+    const glide = at(data, 0, 0.06);
+    const detent = at(data, 0.08, 0.12);
+    const tail = at(data, 0.16, 0.22);
+    expect(glide).toBeGreaterThan(0.005);
+    expect(detent).toBeGreaterThan(glide * 2.5);
+    expect(tail).toBeLessThan(detent * 0.15);
+    expect(energyAbove(data, SR, 3500)).toBeLessThan(0.05);
+  });
+
+  it("keeps the most-heard foley warm and free of shrill upper-mid harshness", () => {
+    for (const name of ["tap", "rotate", "build", "road", "ship", "upgrade", "select_harbor", "select_house"] as const) {
+      expect(energyAbove(sfx(name), SR, 3500), name).toBeLessThan(0.06);
+    }
+    for (const name of ["coin", "select_market", "select_anvil", "select_orchard"] as const) {
+      expect(energyAbove(sfx(name), SR, 3500), name).toBeLessThan(0.12);
+    }
+  });
+
+  it("gives trade coins a warm shimmer and docking ships a bell, hull bump and creak", () => {
+    const coin = sfx("coin");
+    expect(at(coin, 0, 0.25)).toBeGreaterThan(0.04);
+    expect(at(coin, 0.4, 0.65)).toBeGreaterThan(0.002);
+
+    const ship = sfx("ship");
+    expect(at(ship, 0, 0.45)).toBeGreaterThan(0.04);
+    expect(at(ship, 0.65, 0.85)).toBeGreaterThan(0.04);
+    expect(at(ship, 0.9, 1.8)).toBeGreaterThan(0.01);
   });
 });
 

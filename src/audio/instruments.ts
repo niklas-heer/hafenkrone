@@ -121,7 +121,7 @@ export function renderLute(midi: number, sr: number, seed: number): RenderedSamp
 
   addString(raw, sr, rng, freq, 0, 1, t60, 0.14, 0.55);
   addString(raw, sr, rng, freq * 2 ** (3.2 / 1200), 0.0045, 0.72, t60 * 0.9, 0.16, 0.6);
-  addNoise(raw, sr, rng, 0, 0.005, [Biquad.highpass(sr, 2600)], hit(0.12, 7), 0.12);
+  addNoise(raw, sr, rng, 0, 0.005, [Biquad.bandpass(sr, 2200, 0.9)], hit(0.12, 7), 0.08);
 
   // Parallel body resonances colour the strings like a hollow wooden bowl.
   const body = [
@@ -137,13 +137,17 @@ export function renderLute(midi: number, sr: number, seed: number): RenderedSamp
     for (const b of body) res += b.f.process(x) * b.g;
     out[i] = x * 0.78 + res;
   }
-  filterChain(out, [Biquad.highpass(sr, 62), Biquad.lowpass(sr, 5200, 0.6)]);
+  filterChain(out, [Biquad.highpass(sr, 62), Biquad.peaking(sr, 2600, 1, -2.5), Biquad.lowpass(sr, 4600, 0.6)]);
   fadeEdges(out, sr, 0.0015, 0.15);
   normalize(out, 0.9);
   return { data: out, sampleRate: sr };
 }
 
-/** A wooden transverse flute: soft harmonics, breath, a chiff, and a late singing vibrato. */
+/**
+ * A wooden transverse flute: soft harmonics, breath, a gentle chiff, and a late singing
+ * vibrato. A slow wander in breath pressure keeps long notes alive; every modulation
+ * completes whole cycles in the loop so the sustain repeats seamlessly.
+ */
 export function renderFlute(midi: number, sr: number, seed: number): RenderedSample {
   const rng = new Rng(seed * 104729 + midi);
   const seconds = 1.2 + LOOP_SECONDS;
@@ -152,16 +156,18 @@ export function renderFlute(midi: number, sr: number, seed: number): RenderedSam
   const out = new Float32Array(len);
 
   const bright = clamp((midi - 62) / 24, 0, 1);
-  const low = [1, 0.5, 0.22, 0.1, 0.05];
-  const high = [1, 0.28, 0.08, 0.03, 0.01];
+  // Wooden flutes keep a hollow third harmonic; the top register rounds off rather than whistling.
+  const low = [1, 0.46, 0.26, 0.09, 0.05];
+  const high = [1, 0.32, 0.12, 0.03, 0.01];
   const amps = low.map((a, k) => a + (high[k]! - a) * bright);
   const vibHz = 5;
 
   let phase = 0;
   for (let i = 0; i < len; i++) {
     const t = i / sr;
-    const depth = 0.0045 * clamp((t - 0.35) / 0.65, 0, 1) ** 2;
+    const depth = (0.0042 - 0.0012 * bright) * clamp((t - 0.4) / 0.7, 0, 1) ** 2;
     const vib = Math.sin(TAU * vibHz * t);
+    const wander = 1 + 0.05 * Math.sin(TAU * 0.5 * t + 1.3) + 0.03 * Math.sin(TAU * 1.5 * t);
     phase += (freq * (1 + depth * vib)) / sr;
     if (phase >= 1) phase -= 1;
     let tone = 0;
@@ -171,13 +177,13 @@ export function renderFlute(midi: number, sr: number, seed: number): RenderedSam
     }
     const attack = 1 - Math.exp(-t / 0.04);
     const tremolo = 1 + (depth / 0.0045) * 0.04 * vib;
-    out[i] = tone * attack * tremolo * 0.6;
+    out[i] = tone * attack * tremolo * wander * 0.6;
   }
 
   // Breath sits under the tone; the chiff is the short puff as the note speaks.
-  addNoise(out, sr, rng, 0, seconds, [Biquad.bandpass(sr, Math.min(freq * 2.2, 5000), 0.8)], (t) => (t * seconds < 0.08 ? 1.6 : 1), 0.07);
-  addNoise(out, sr, rng, 0, 0.07, [Biquad.bandpass(sr, Math.min(freq * 3, 6000), 1.8)], hit(0.15, 4), 0.35);
-  filterChain(out, [Biquad.lowpass(sr, 6500, 0.7)]);
+  addNoise(out, sr, rng, 0, seconds, [Biquad.bandpass(sr, Math.min(freq * 2, 3200), 0.8)], (t) => (t * seconds < 0.08 ? 1.6 : 1), 0.07);
+  addNoise(out, sr, rng, 0, 0.07, [Biquad.bandpass(sr, Math.min(freq * 2.5, 3800), 1.6)], hit(0.15, 4), 0.26);
+  filterChain(out, [Biquad.lowpass(sr, 5200, 0.7)]);
   removeDc(out, sr);
 
   const loopStart = Math.round(1.2 * sr);
@@ -187,7 +193,7 @@ export function renderFlute(midi: number, sr: number, seed: number): RenderedSam
   return { data: out, sampleRate: sr, loopStart: loopStart / sr, loopEnd: len / sr };
 }
 
-/** A small bowed ensemble: three players slightly apart in tune and vibrato. */
+/** A small bowed ensemble: three players slightly apart in tune, vibrato and bow pressure. */
 export function renderStrings(midi: number, sr: number, seed: number): RenderedSample {
   const rng = new Rng(seed * 15485863 + midi);
   const seconds = 1 + LOOP_SECONDS;
@@ -204,14 +210,17 @@ export function renderStrings(midi: number, sr: number, seed: number): RenderedS
     const vibPhase = rng.range(0, TAU);
     const onset = rng.range(0.15, 0.35);
     let phase = rng.next();
+    // Each player's bow pressure ebbs and flows a little (whole cycles in the loop).
+    const bowPhase = rng.range(0, TAU);
     for (let i = 0; i < len; i++) {
       const t = i / sr;
+      const bow = 1 + 0.08 * Math.sin(TAU * 0.5 * t + bowPhase);
       const depth = 0.0038 * clamp((t - onset) / 0.5, 0, 1);
       const f = player.freq * (1 + depth * Math.sin(TAU * player.vibHz * t + vibPhase));
       const dt = f / sr;
       phase += dt;
       if (phase >= 1) phase -= 1;
-      out[i]! += (2 * phase - 1 - polyBlep(phase, dt)) * player.amp;
+      out[i]! += (2 * phase - 1 - polyBlep(phase, dt)) * player.amp * bow;
     }
   }
 
@@ -307,8 +316,8 @@ export const INSTRUMENTS: Record<InstrumentName, InstrumentSpec> = {
 
 /** Each instrument's level, stereo position and note attack in the music mix. */
 export const INSTRUMENT_MIX: Record<InstrumentName, { level: number; pan: number; attack: number }> = {
-  lute: { level: 0.95, pan: -0.22, attack: 0.003 },
-  flute: { level: 0.6, pan: 0.18, attack: 0.025 },
+  lute: { level: 0.95, pan: -0.26, attack: 0.003 },
+  flute: { level: 0.56, pan: 0.2, attack: 0.03 },
   strings: { level: 0.42, pan: 0.08, attack: 0.06 },
   drum: { level: 0.55, pan: -0.06, attack: 0.002 },
   tap: { level: 0.42, pan: 0.12, attack: 0.002 },
