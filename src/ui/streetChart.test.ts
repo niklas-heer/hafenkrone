@@ -57,6 +57,9 @@ describe("street map", () => {
     expect(town.gold).toBe(start);
     expect(buildRoad(town, dirt)).toBe(true);
     expect(buildingAccess(town, house)).toBe("dirt");
+    const expired = roadPanel(town, dirt, "cancel", false);
+    expect(expired).toContain(PLAN.already);
+    expect(expired).not.toContain("confirm-placement");
     expect(streetGuide(town)).toContain(VIEW.network(1, 1));
     expect(renderInspector(town, house, false)).toContain(PLAN.suggestPaving);
     const upgrade = planConnection(town, house.id, "stone")!;
@@ -67,6 +70,7 @@ describe("street map", () => {
     expect(buildRoad(town, upgrade)).toBe(true);
     expect(town.gold).toBe(start - dirt.gold - upgrade.gold);
     expect(renderInspector(town, house, false)).not.toContain("plan-connection");
+    expect(roadPanel(town, dirt, "cancel", false)).not.toContain("+-5");
     expect(streetGuide(town)).toContain(VIEW.noGaps);
   });
 

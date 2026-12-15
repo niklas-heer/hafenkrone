@@ -11,6 +11,7 @@ import "./styles/main.css";
 import "./styles/planning.css";
 import "./styles/economy.css";
 import { buildingAccess, planConnection } from "./engine/connections.ts";
+import { meetsStreetGrade } from "./engine/streetNetwork.ts";
 import { buildRoad, planRoad, roadAccess, type RoadPlan } from "./engine/roads.ts";
 import { surveySites } from "./engine/sites.ts";
 import { PLAN } from "./i18n/planning.ts";
@@ -268,7 +269,7 @@ function previewConnection(b: Building, kind: RoadKind): void {
   const plan = planConnection(state, b.id, kind);
   if (!plan) {
     const grade = buildingAccess(state, b);
-    const served = grade === kind || grade === "stone";
+    const served = meetsStreetGrade(grade, kind);
     if (served) returnToBuilding(b);
     showToast(served ? PLAN.already : PLAN.noConnection, served ? "info" : "error");
     return;

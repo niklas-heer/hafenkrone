@@ -1,7 +1,7 @@
 import { BUILDING_DEFS } from "./buildings.ts";
 import { buildingById } from "./pathfinding.ts";
 import { planDepotRoad, type RoadPlan } from "./roads.ts";
-import { isRoadHub, isWorkingHub, streetNetwork } from "./streetNetwork.ts";
+import { isRoadHub, isWorkingHub, meetsStreetGrade, streetNetwork } from "./streetNetwork.ts";
 import type { Building, GameState, RoadKind } from "./types.ts";
 
 /**
@@ -22,7 +22,7 @@ export function planConnection(state: GameState, buildingId: number, kind: RoadK
   const building = buildingById(state, buildingId);
   if (!building || building.type === "road" || isRoadHub(building)) return null;
   const access = buildingAccess(state, building);
-  if (access === "stone" || access === kind) return null;
+  if (meetsStreetGrade(access, kind)) return null;
   const plan = planDepotRoad(state, building, state.buildings.filter(isWorkingHub), kind);
   return plan.path.length ? plan : null;
 }

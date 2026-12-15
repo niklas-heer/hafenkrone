@@ -8,6 +8,7 @@ type Access = (plot: GridPos, footprint?: number) => RoadKind | null;
 const networks = new WeakMap<GameState, { key: string; access: Access }>();
 
 export const isRoadHub = (b: Building) => b.type === "market" || b.type === "kontor";
+export const meetsStreetGrade = (access: RoadKind | null, kind: RoadKind) => access === "stone" || access === kind;
 export const isWorkingHub = (b: Building) => isRoadHub(b) && b.buildProgress >= 100 && !b.onFire && !b.paused;
 
 // Rebuild the map-sized buffers only when a street or a working hub changes.

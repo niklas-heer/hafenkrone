@@ -1,4 +1,4 @@
-import { isWorkingHub } from "./streetNetwork.ts";
+import { isWorkingHub, meetsStreetGrade, streetNetwork } from "./streetNetwork.ts";
 import { BUILDING_DEFS } from "./buildings.ts";
 import {
   buildingById,
@@ -190,6 +190,9 @@ export function buildRoad(state: GameState, plan: RoadPlan): boolean {
   if (plan.connection) {
     const hub = plan.to && getBuildingAt(state, plan.to.x, plan.to.y);
     if (!hub || !isWorkingHub(hub) || !tapped || tapped.type === "road") return false;
+    // Another market may have opened without changing a single tile of this route.
+    const access = streetNetwork(state)(tapped, BUILDING_DEFS[tapped.type].footprint);
+    if (meetsStreetGrade(access, kind)) return false;
   }
   const current =
     plan.connection && plan.to

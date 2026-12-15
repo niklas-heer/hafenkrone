@@ -1,7 +1,7 @@
 import { buildingFacing } from "../engine/housing.ts";
 import { buildingAccess } from "../engine/connections.ts";
 import { getBuildingAt } from "../engine/simulation.ts";
-import { streetBonus, streetNetwork } from "../engine/streetNetwork.ts";
+import { meetsStreetGrade, streetBonus, streetNetwork } from "../engine/streetNetwork.ts";
 import type { RoadPlan } from "../engine/roads.ts";
 import type { BuildingType, Facing, GameState, GridPos, RoadKind } from "../engine/types.ts";
 import { surveySites } from "../engine/sites.ts";
@@ -81,6 +81,12 @@ export function roadPanel(
   const source = plan?.connection && getBuildingAt(state, plan.from.x, plan.from.y);
   const target = plan?.connection && plan.to && getBuildingAt(state, plan.to.x, plan.to.y);
   const access = source ? buildingAccess(state, source) : null;
+  if (meetsStreetGrade(access, kind)) {
+    return `<div class="panel place-bar road-panel">
+      <div class="place-main"><strong>${PLAN.already}</strong></div>
+      <div class="place-actions">${cancel}</div>
+    </div>`;
+  }
   const hint = !plan
     ? kind === "stone"
       ? PLAN.stoneHint

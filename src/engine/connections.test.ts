@@ -137,7 +137,7 @@ describe("connection plans", () => {
     expect(planConnection(s, house.id, "dirt")).toBeNull();
   });
 
-  it("picks the cheapest working hub and skips idle ones", () => {
+  it("prefers a nearby working hub and skips idle ones", () => {
     const { s, k, build } = town();
     const house = build("house", -10, 0);
     const market = build("market", -15, 0);
@@ -157,6 +157,22 @@ describe("connection plans", () => {
     market.paused = true;
     const before = serializeGameState(s);
     expect(buildRoad(s, offer)).toBe(false);
+    expect(serializeGameState(s)).toEqual(before);
+  });
+
+  it("withdraws an unchanged quote if a newly opened market already serves the house", () => {
+    const { s, build, lay } = town();
+    const house = build("house", -10, 0);
+    const market = build("market", -15, 0);
+    market.buildProgress = 99;
+    lay("stone", row(-12, -11, 0));
+    const dirt = planConnection(s, house.id, "dirt")!;
+    const stone = planConnection(s, house.id, "stone")!;
+    market.buildProgress = 100;
+    expect(buildingAccess(s, house)).toBe("stone");
+    const before = serializeGameState(s);
+    expect(buildRoad(s, dirt)).toBe(false);
+    expect(buildRoad(s, stone)).toBe(false);
     expect(serializeGameState(s)).toEqual(before);
   });
 
