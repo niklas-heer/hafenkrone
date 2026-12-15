@@ -65,6 +65,7 @@ export interface HudCallbacks {
   onLetter: (index:number,home:number,path:0|1|"open")=>void;
   onGardenPlan: (home:number,tool:import("../engine/gardens.ts").GardenType)=>void;
   onWalkWith: (home:number)=>void;
+  onCommission:(id:string)=>void;
   onStall:(id:string)=>void;
   onDream: (kind: Ambition, fund: boolean) => void;
   onTitle: (action: string, slot?: string, name?: string, guide?: boolean, mode?: string) => void;
@@ -767,6 +768,9 @@ export class HudController {
         page?.focus({preventScroll:true});
         return;
       }
+      case "commission":
+        this.cb.onCommission(d.id??"");
+        return;
       case "stall":
         this.cb.onStall(d.id??"");
         return;

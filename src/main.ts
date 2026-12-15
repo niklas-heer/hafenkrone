@@ -1,5 +1,7 @@
 import { sampleStock } from "./engine/flows.ts";
 import { FIRSTS } from "./engine/story.ts";
+import { commission } from "./engine/works.ts";
+import { WORK_TEXT } from "./i18n/works.ts";
 import { bookStall } from "./engine/market.ts";
 import { endow, followAmbition, honorSite } from "./engine/ambitions.ts";
 import { MEMORY, TITLES } from "./i18n/story.ts";
@@ -934,6 +936,21 @@ const hud = new HudController(hudRoot, {
   },
   onSuggest: suggestSite,
   onTitle: handleTitle,
+  onCommission(id) {
+    if(activeModal!=="harbor")return;
+    const plan=commission(state,id);
+    if(!plan?.site)return;
+    const pos=buildingCenterOf(plan.site);
+    activeModal=null;
+    selectTool(null);
+    goalCam.distance=12;
+    centerOnGrid(pos,true);
+    renderer.honors.celebrate("honor",pos.x,pos.y,(state.tick*TICK_MS+simAccumulator)/1000);
+    showToast(WORK_TEXT[plan.kind][plan.level+1]!,"success",3800);
+    sound.playUpgrade();
+    persist();
+    refreshHud(true);
+  },
   onStall(id) {
     if (activeModal!=="calendar" || !bookStall(state,id))return;
     sound.playTap();

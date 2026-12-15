@@ -100,6 +100,8 @@ async function loadGame(root) {
       "engine/sites",
       "engine/harbor",
       "engine/ambitions",
+      "engine/market",
+      "engine/works",
       "engine/neighbors",
       "engine/flows",
       "account/archive",
@@ -356,8 +358,22 @@ function specialize(p, kind) {
     if (g.replyToNeighbor(s, i, n.home, choice)) p.book("letter:" + i + ":" + choice, true);
   }
   if (!p.left) return;
+  if(g.bookStall && !s.story?.stall && p.count("market")){
+    const stall=kind==="trade"?"cloth":kind==="craft"?"bread":"harvest";
+    if(g.bookStall(s,stall))p.book("stall:"+stall,true);
+  }
+  if(p.left && g.workPlan && s.story?.honors[kind]!==undefined){
+    const target=kind==="trade"?"quay":kind==="garden"?"garden":"academy";
+    const plan=g.workPlan(s,target);
+    if(plan && !plan.site && !p.count(g.VENUES[target]))p.build(g.VENUES[target]);
+    if(plan?.ready && s.gold>=plan.gold+750 && s.goods.wood>=plan.wood+8 && s.goods[plan.good]>=plan.goods+4)
+      p.book("commission:"+plan.id,!!g.commission(s,plan.id));
+  }
+  if (!p.left) return;
   p.restock({ wood: 18, tools: 8 });
   if (kind === "trade") {
+    if(!p.count("market"))p.build("market");
+    if(!p.left)return;
     // Keep one route earning an alliance while another explores a third port.
     if (!s.shipping || s.shipping.ships.length < 2) manageShips(p);
     if (
@@ -368,12 +384,12 @@ function specialize(p, kind) {
     )
       p.book("build:jolle", true);
     for (const [i, ship] of (s.shipping?.ships ?? []).entries()) {
-      if (ship.status !== "docked") continue;
+      // Routes may be edited at sea. Waiting for the one-tick stop missed entire seasons.
       const port =
         i === 2 ? "salzwiek" : i ? "birkenholm" : g.portOpen(s.shipping, "sonnenkap") ? "sonnenkap" : "salzwiek";
-      const good = i === 2 ? "cloth" : i ? "tools" : "wood";
+      const good = i === 2 ? "grain" : i ? "tools" : "wood";
       const command = (id) => p.left > 0 && g.shippingAction(s, id) && p.book(id, true);
-      if (ship.level < 3 && s.gold > 3000) command("upgrade:" + ship.id);
+      if (ship.status === "docked" && ship.level < 3 && s.gold > 3000) command("upgrade:" + ship.id);
       if (ship.route.port !== port) command("port:" + ship.id + ":" + port);
       if (ship.route.export !== good) command("export:" + ship.id + ":" + good);
       if (ship.route.reserve !== 12) command("reserve:" + ship.id + ":12");
@@ -897,6 +913,8 @@ function play(game, job) {
       discoveries: s.discoveries?.length ?? 0,
       projects: game.neighbors?.(s).filter((n) => n.opened !== undefined).length ?? null,
       honors: Object.keys(s.story?.honors ?? {}),
+      districts: s.story?.works ?? {},
+      market: s.story?.marketDay,
       objectives: game.objectives && game.isAmbition(job.profile) ? game.objectives(s, job.profile) : [],
       houseBudgets: Math.floor(s.gold / BUILDING_DEFS.house.cost.gold),
       councilDecisions: p.game.history(s).length,

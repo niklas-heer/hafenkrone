@@ -472,7 +472,7 @@ export function shipSpeed(ship: Pick<Ship, "kind" | "level">): number {
 
 /** One-way sailing time in ticks. */
 export function legTicks(s: ShippingState, ship: Pick<Ship, "kind" | "level">, port: PortId, state?: GameState): number {
-  const speed = 1 + (state?.neighborhood ? bonuses(state).shipSpeed : 0) + (state?.story?.honors.trade !== undefined ? 0.15 : 0);
+  const speed = 1 + .08*(state?.story?.works?.quay??0) + (state?.neighborhood ? bonuses(state).shipSpeed : 0) + (state?.story?.honors.trade !== undefined ? 0.15 : 0);
   const pilot = hasPerk(s, "pilot") ? PERK_PILOT_SPEED : 1;
   return Math.max(1, Math.round((PORTS[port].distance / shipSpeed(ship)) * pilot / speed));
 }

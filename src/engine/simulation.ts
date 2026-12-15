@@ -978,7 +978,7 @@ function updateCarts(state: GameState): void {
   const cap = getStorageCapacity(state);
   const surviving = [];
   const cartSpeed = (hasDiscovery(state, "axles") ? DISCOVERY_EFFECTS.axlesCarrierSpeed : 1)
-    * (1 + (state.neighborhood ? bonuses(state).cartSpeed : 0));
+    * (1 + (state.neighborhood ? bonuses(state).cartSpeed : 0) + .05*(state.story?.works?.academy??0));
 
   for (const cart of state.carts) {
     const currentPos = cart.path[cart.pathIndex];
@@ -1225,7 +1225,7 @@ function updateProsperity(state: GameState): void {
     for (const good of PROSPERITY_GOODS) recordFlow(state, good, "used", FESTIVAL_GOODS);
     state.goods.bread -= FESTIVAL_GOODS;
     state.goods.cider -= FESTIVAL_GOODS;
-    const gold = festivalReward(detail.servedHouses) + (state.neighborhood ? bonuses(state).festivalGold : 0);
+    const gold = festivalReward(detail.servedHouses) + 60*(state.story?.works?.garden??0) + (state.neighborhood ? bonuses(state).festivalGold : 0);
     state.gold += gold;
     state.stats.festivals = (state.stats.festivals ?? 0) + 1;
     const host =

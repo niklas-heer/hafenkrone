@@ -140,3 +140,37 @@
   white-space: normal;
   line-height: 1.25;
 }
+
+.public-works {
+  border-radius: 12px;
+  border: 1px solid #aa956a;
+  background: #fff9e6;
+  color: #164346;
+  padding: 0 12px;
+  margin: 12px 0;
+}
+.public-works > div {
+  border-top: 1px solid #d5bf92;
+  padding: 12px 0;
+}
+.public-works p {
+  margin: 5px 0;
+  line-height: 1.45;
+}
+.public-works summary {
+  min-height: 44px;
+  cursor: pointer;
+  padding: 12px 0;
+  font-weight: 700;
+}
+.public-works summary::marker {
+  color: #95602a;
+}
+.public-works .short {
+  color: #9e3f24;
+  font-weight: bold;
+}
+.public-works .btn {
+  min-height: 44px;
+  white-space: normal;
+}

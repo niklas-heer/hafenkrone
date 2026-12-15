@@ -299,6 +299,60 @@ export class LifeArt extends THREE.Group {
     }
   }
 
+  // Each pair of posts sits just inside a corner of the original footprint.
+  // Leave the central roof, fountain jet and the front approach open.
+  district(kind:import("../engine/story.ts").Work,level:number,t:number,season:number){
+    const flowers=kind==="garden", dock=kind==="quay";
+    const edge=dock?1.39:.91, top=flowers?1.24:dock?2.16:2.55;
+    const paint=flowers?0x295a3c:dock?0x164565:0x54406b;
+    const bloom=[0xe78498,0xffdb5e,0xd95129,0xf5eddb][season]!;
+    for(const side of [-1,1]){
+      const x=side*edge;
+      for(const row of [-1,1]){
+        if(row===1 && level<2)continue;
+        const z=row*edge;
+        this.draw(this.tube,oak,x,top/2,z,.085,top,.085);
+        this.draw(this.tube,paint,x,.19,z,.155,.38,.155);
+        this.draw(this.ball,trim,x,top,z,.135,.135,.135);
+        if(flowers){
+          for(let j=0;j<7;j++){
+            const angle=j*1.6;
+            this.draw(this.ball,j%2?bloom:0x487436,x+.04*Math.cos(angle),.37+j*.136,z+.04*Math.sin(angle),.176,.18,.176);
+          }
+        }else{
+          this.draw(this.box,paint,x-side*.115,top-.36,z,.245,.59,.037,Math.sin(t*2+side)*.1);
+          this.draw(this.box,trim,x-side*.115,top-.36,z,.136,.136,.044,0,Math.PI/4);
+        }
+      }
+      if(level<2)continue;
+      this.draw(this.box,trim,x,top-.06,0,.076,.087,edge*2);
+      for(let j=-4;j<=4;j++){
+        const z=j*edge*.2;
+        if(dock)this.draw(this.box,j%2?ivory:paint,x-side*.17,top-.085,z,.49,.038,edge*.202,0,side*.26);
+        else this.draw(this.ball,flowers?(j%2?bloom:0x2d7645):trim,x,top+.036*Math.cos(j),z,.205,.152,.19);
+      }
+      if(level<3)continue;
+      const z=side*edge;
+      if(flowers){
+        for(let j=0;j<=12;j++){
+          const a=Math.PI*j/12;
+          this.draw(this.ball,j%3?0x397047:bloom,edge*Math.cos(a),top+.42*Math.sin(a),z,.26,.175,.2);
+        }
+      } else if(dock){
+        this.draw(this.cone,0x35857a,x,top+.18,z,.48,.39,.48);
+        this.draw(this.tube,trim,x,top-.18,z,.265,.29,.26,0,.14*Math.sin(t*2));
+        this.draw(this.lamp,0xffbf55,x,top-.35,z,.12,.12,.12);
+      }else{
+        this.draw(this.tube,trim,x,top+.145,z,.038,.36,.038);
+        this.draw(this.lamp,0xffd079,x,top+.32,z,.205,.205,.205);
+        for(let i=0;i<16;i++){
+          const a=i*Math.PI/8, r=.212*Math.cos(a), yaw=t*.33+side;
+          this.draw(this.ball,trim,x+r*Math.cos(yaw),top+.32+.22*Math.sin(a),z+r*Math.sin(yaw),.061,.061,.061);
+        }
+      }
+    }
+  }
+
   stall(t: number, opening: number, autumn: boolean, season=0, wares="harvest") {
     const stripe = wares === "cloth" ? 0x3461a8 : wares==="bread"?0x9c3546:[0x158476,0xce393a,0xde781f,0x35467a][season]!;
     if(season===3 || wares!=="harvest"){

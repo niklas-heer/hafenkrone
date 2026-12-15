@@ -24,7 +24,10 @@ export interface Neighbor {
   path?: 0 | 1;
   opened?: number;
 }
+export const WORKS = ["garden","quay","academy"] as const;
+export type Work = typeof WORKS[number];
 export interface Story {
+  works?: Partial<Record<Work,number>>;
   stall?: Stall;
   marketDay?: {tick:number; good:import("./types.ts").GoodType; income:number};
   firsts: Partial<Record<First, { tick: number; building: number }>>;
@@ -82,10 +85,14 @@ export function readStory(s: GameState) {
   }
   const neighbors = readNeighbors(raw?.neighbors, s.tick);
   if (neighbors) story.neighbors = neighbors;
+  for(const key of WORKS){
+    const level=raw?.works?.[key];
+    if(level && Number.isInteger(level) && level>=1 && level<=3)(story.works??={})[key]=level;
+  }
   if (raw?.stall && STALLS.includes(raw.stall)) story.stall = raw.stall;
   const sale = raw?.marketDay;
   if (sale && valid(sale.tick) && ["apples","wool","cider","grain","bread","cloth"].includes(sale.good) &&
     Number.isSafeInteger(sale.income) && sale.income >= 0 && sale.income <= 2000) story.marketDay = { tick:sale.tick, good:sale.good, income:sale.income };
-  if (story.stall || story.marketDay || neighbors || story.focus || Object.keys(story.honors).length || Object.keys(story.firsts).length) s.story = story;
+  if (story.works || story.stall || story.marketDay || neighbors || story.focus || Object.keys(story.honors).length || Object.keys(story.firsts).length) s.story = story;
   else delete s.story;
 }

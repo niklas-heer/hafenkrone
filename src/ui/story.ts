@@ -1,3 +1,4 @@
+import { renderWorks } from "./publicWorks.ts";
 import type { BuildingType, GameState } from "../engine/types.ts";
 import { FIRSTS, AMBITIONS, type Ambition } from "../engine/story.ts";
 import { GARDENS, gardenCoverage } from "../engine/gardens.ts";
@@ -94,7 +95,7 @@ export function renderDreams(s: GameState, confirm?: Ambition) {
         </footer>${short ? `<p class="dream-short">${STORY.cost(cost - s.gold)}</p>` : ""}`
       }</article>`;
   }).join("");
-  return `<h3 class="section-title">${STORY.title}</h3><p class="muted">${STORY.lead}</p><div class="dreams">${cards}</div>`;
+  return `<h3 class="section-title">${STORY.title}</h3><p class="muted">${STORY.lead}</p>${renderWorks(s)}<div class="dreams">${cards}</div>`;
 }
 
 // A tracked wish leads to one relevant place or building. Check both jobs

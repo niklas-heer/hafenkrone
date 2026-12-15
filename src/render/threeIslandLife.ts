@@ -1,4 +1,7 @@
 import * as THREE from "three";
+import { WORKS } from "../engine/story.ts";
+import { workSite } from "../engine/works.ts";
+import { buildingCenter } from "../engine/pathfinding.ts";
 import { islandTime } from "../engine/calendar.ts";
 import {
   familyChapter,
@@ -89,6 +92,15 @@ export class IslandLife extends THREE.Group {
       }
     }
 
+    if(s.story?.works) for(const key of WORKS){
+      const level=s.story.works[key];
+      if(!level) continue;
+      const venue=workSite(s,key);
+      if(!venue)continue;
+      const {x,y}=buildingCenter(venue);
+      this.art.at(x,sample(x,y),y,(venue.facing??0)*Math.PI/2);
+      this.art.district(key,level,this.now,this.season);
+    }
     if (event && this.plaza?.lane.length) this.gather(this.plaza, event, sample, lamps);
     if (
       this.quay &&
