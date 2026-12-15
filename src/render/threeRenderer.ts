@@ -10,6 +10,10 @@ import { createResidents, type ResidentCrowd } from "./threeResidents.ts";
 import { buildExhibition } from "./threeExhibition.ts";
 import { MerchantFleet } from "./threeMerchantFleet.ts";
 import { CAMPAIGN_BASE } from "../engine/destinations.ts";
+import { TownHonors, type HonorMark } from "./threeFirsts.ts";
+import { workshopRoute } from "../engine/townCare.ts";
+import { AMBITIONS } from "../engine/story.ts";
+import { honorSite } from "../engine/ambitions.ts";
 import { FestivalStreamers } from "./threeFestival.ts";
 import { CarrierFleet } from "./threeFleet.ts";
 import { batchArchitecture, TownBlocks } from "./threeBatch.ts";
@@ -21,7 +25,7 @@ import {
 } from "./threeRoads.ts";
 import { surveySites } from "../engine/sites.ts";
 import type { RoadPlan } from "../engine/roads.ts";
-import { gardenPins, siteMarkers, previewRoad, FacingMarker } from "./threePlanning.ts";
+import { deliveryTrail, gardenPins, siteMarkers, previewRoad, FacingMarker } from "./threePlanning.ts";
 import { buildIndustry3D } from "./threeIndustries.ts";
 import * as THREE from "three";
 import { BUILDING_DEFS, TICK_MS } from "../engine/buildings.ts";
@@ -359,6 +363,16 @@ export class ThreeIslandRenderer {
   private exhibition: AnimatedModel | null = null;
   private hallStage = 0;
   private festival = new FestivalStreamers();
+  readonly honors: TownHonors;
+  private marks: HonorMark[] = [];
+  private honorTick = -1;
+  private honorMask = 0;
+  private honorBuildings = -1;
+  private readonly delivery = new THREE.Mesh(
+    new THREE.BufferGeometry(),
+    new THREE.MeshBasicMaterial({vertexColors:true, side:THREE.DoubleSide, transparent:true, depthWrite:false, depthTest:false, toneMapped:false}),
+  );
+  private deliveryPath?: readonly { x:number; y:number }[];
   private fleet: CarrierFleet;
 
   private traderShip: AnimatedModel;
@@ -489,7 +503,11 @@ export class ThreeIslandRenderer {
     this.fleetShips = new MerchantFleet(this.mats, group => this.clearAndDisposeGroup(group));
     this.scene.add(this.crowd.group, this.fleetShips.group);
     this.fleet = new CarrierFleet(this.mats);
-    this.scene.add(this.fleet.group, this.festival.mesh);
+    this.honors = new TownHonors(this.mats);
+    this.delivery.name = "selected-delivery";
+    this.delivery.renderOrder = 7;
+    this.delivery.visible = false;
+    this.scene.add(this.fleet.group, this.festival.mesh, this.honors.group, this.delivery);
     this.scene.add(this.buildGridGroup);
     this.scene.add(this.siteGroup);
     this.scene.add(this.overlayGroup);
@@ -739,6 +757,25 @@ export class ThreeIslandRenderer {
     this.ensureRoads(state);
     this.syncBuildings(state, timeSec, islandHour);
     this.festival.update(state, timeSec, worldReset);
+    let mask = 0;
+    for (let i = 0; i < AMBITIONS.length; i++) {
+      if (state.story?.honors[AMBITIONS[i]!] !== undefined) mask |= 1 << i;
+    }
+    // A landmark may finish construction without changing the building count.
+    if (worldReset || mask !== this.honorMask || (mask && (this.honorTick !== state.tick || this.honorBuildings !== state.buildings.length))) {
+      this.honorMask = mask;
+      this.honorTick = state.tick;
+      this.honorBuildings = state.buildings.length;
+      this.marks.length = 0;
+      for (const kind of AMBITIONS) {
+        if (state.story?.honors[kind] === undefined) continue;
+        const b = honorSite(state, kind);
+        if (!b) continue;
+        const {x,y} = buildingCenter(b);
+        this.marks.push({kind,x,z:y});
+      }
+    }
+    this.honors.update(state, timeSec, this.marks, worldReset);
     this.crowd.update(state,timeSec,this.walkingHeight,islandHour);
     this.crowd.group.visible = cam.distance < 94;
     this.fleetShips.update(state,timeSec,worldReset);
@@ -836,6 +873,9 @@ export class ThreeIslandRenderer {
     this.bay.dispose();
     this.crowd.dispose();
     disposeObject3D(this.fleet.group, this.sharedMaterials);
+    this.honors.dispose();
+    this.delivery.geometry.dispose();
+    this.delivery.material.dispose();
     disposeObject3D(this.festival.mesh, this.sharedMaterials);
     this.carrierEntries.clear();
     this.lastRenderTimeMs = null;
@@ -1589,6 +1629,18 @@ export class ThreeIslandRenderer {
       overlay.selectedBuildingId !== null
         ? state.buildings.find((item) => item.id === overlay.selectedBuildingId)
         : undefined;
+    // Only the inspected workshop draws a route. Reuse its geometry until the cart turns back.
+    const path = selBuilding && BUILDING_DEFS[selBuilding.type].produces
+      ? workshopRoute(state, selBuilding)
+      : undefined;
+    if (path !== this.deliveryPath) {
+      this.deliveryPath = path;
+      this.delivery.visible = !!path;
+      if (path) {
+        this.delivery.geometry.dispose();
+        this.delivery.geometry = deliveryTrail(path, this.sampleOverlayY.bind(this));
+      }
+    }
     const movingHouse =
       overlay.movingHouseId != null
         ? state.buildings.find((item) => item.id === overlay.movingHouseId && item.type === "house")

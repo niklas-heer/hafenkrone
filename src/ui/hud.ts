@@ -5,6 +5,8 @@
  * Scroll positions and keyboard focus survive every patch.
  */
 import { buildingCenter } from "../engine/pathfinding.ts";
+import { isAmbition } from "../engine/ambitions.ts";
+import type { Ambition } from "../engine/story.ts";
 import { renderTownLinks, type CouncilSelection } from "./council.ts";
 import { paintChart, renderVisit, chartPoint, type Visit, type VisitView, type ViewPoint } from "./islandView.ts";
 import { THREADS, type Choice, type Thread, unlockedChapters } from "../engine/neighborhood.ts";
@@ -54,12 +56,13 @@ export type ToastTone = "info" | "error" | "success";
 
 export interface HudCallbacks {
   /** `toggle` deselects when the tool is already active (dock); guidance buttons always select. */
-  onSelectTool: (tool: Tool, toggle: boolean) => void;
+  onSelectTool: (tool: Tool, toggle: boolean, guided?: boolean) => void;
   onConfirmPlacement: () => void;
   onCancelPlacement: () => void;
   onSetSpeed: (speed: 0 | 1 | 2 | 3) => void;
   onMixer: (action: MixerAction) => void;
   onMapToggle: () => void;
+  onDream: (kind: Ambition, fund: boolean) => void;
   onTitle: (action: string, slot?: string, name?: string, guide?: boolean) => void;
   onSuggest: () => void;
   onVolume: (channel: AudioChannel, volume: number, commit: boolean) => AudioMix;
@@ -179,6 +182,8 @@ export class HudController {
   private expandedDuringPlacement = false;
   private atlasTab: "maps" | "medals" = "maps";
   private confirmation: Confirmation | null = null;
+  private dream?: Ambition;
+  private flowGood: GoodType = "wood";
   private bookTab: BookTab = "goals";
   private frontier: FrontierSettings = {shape:"cape", size:128, number:1 + Date.now() % FRONTIER_NUMBER_MAX};
   private council:CouncilSelection = {thread:"garden",choice:null};
@@ -304,6 +309,11 @@ export class HudController {
   /** Clears local confirmation prompts. Returns true if one was open (Escape handling). */
   public cancelLocalPrompt(): boolean {
     if (this.lastView?.account.busy) return true;
+    if (this.dream) {
+      this.dream = undefined;
+      this.repaint();
+      return true;
+    }
     if(this.lastModal==="council" && this.council.choice!==null) {
       this.council.choice=null;
       this.repaint();
@@ -366,11 +376,14 @@ export class HudController {
 
     const selected =
       view.selectedBuildingId !== null ? state.buildings.find((b) => b.id === view.selectedBuildingId) : undefined;
+    if (dialogChanged || this.bookTab !== "goals") this.dream = undefined;
     const ui: ModalUiState = {
+      dream: this.dream,
       council:this.council,point:view.point,streets:this.streets,
       campaign: { gift:this.gift, id: this.mission, browse: this.browse, confirm: this.confirmMission, saved, seals: view.seals ?? [] },
       daylightOnly: this.fixedDaylight,
       bookTab: this.bookTab,
+      flowGood: this.flowGood,
       confirmNewIsland: this.confirmNewIsland,
       frontier: this.frontier,
       freeSeed: view.visited.find((seed) => seed !== state.seed && missionIndex(seed) === null && !ISLANDS.some((i) => i.seed === seed)),
@@ -395,10 +408,10 @@ export class HudController {
     if (!view.selectedTool) this.expandedDuringPlacement = false;
     const lesson = view.tutorial && !view.selectedTool && !selected;
     this.patch("goal", lesson ? renderTutorial(state) : renderGoalCard(state, view.selectedTool ? !this.expandedDuringPlacement : this.goalCollapsed));
-    this.patch("town",lesson || view.selectedTool || selected ? "" : renderTownLinks(state));
+    this.patch("town",lesson || view.selectedTool || selected || (!state.stats.peakPopulation && state.tick < 240) ? "" : renderTownLinks(state));
     this.root.classList.toggle("visiting", Boolean(view.visit));
     this.patch("visit",view.visit?renderVisit(view.visit):"");
-    this.patch("notices", renderNotices(state));
+    this.patch("notices", renderNotices(state, view.tutorial));
     this.patch("camera", renderCameraControls());
     this.patch(
       "place",
@@ -519,7 +532,7 @@ export class HudController {
         if (target === el) this.cb.onOpenModal(null);
         return;
       case "select-tool":
-        this.cb.onSelectTool(d.tool as Tool, d.keep !== "1");
+        this.cb.onSelectTool(d.tool as Tool, d.keep !== "1", d.guided === "1");
         return;
       case "confirm-placement":
         this.cb.onConfirmPlacement();
@@ -689,14 +702,26 @@ export class HudController {
       }
       case "open-modal": {
         const m = d.modal;
+        if (m === "economy" && d.good && this.lastView && Object.hasOwn(this.lastView.state.goods, d.good)) this.flowGood = d.good as GoodType;
         if (m === "atlas") this.atlasTab = d.tab === "medals" ? "medals" : "maps";
         if (d.tab === "goals" || d.tab === "treasury" || d.tab === "chronicle") this.bookTab = d.tab;
         else if (m === "harbor") this.bookTab = "goals";
         this.cb.onOpenModal(
-          m === "council" || m === "chart" || m === "campaign" || m === "shipping" || m === "audio" || m === "calendar" || m === "frontier" || m === "discoveries" || m === "economy" || m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account"
+          m === "celebration" || m === "council" || m === "chart" || m === "campaign" || m === "shipping" || m === "audio" || m === "calendar" || m === "frontier" || m === "discoveries" || m === "economy" || m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account"
             ? m
             : null,
         );
+        return;
+      }
+      case "dream": {
+        const kind = d.kind;
+        if (!isAmbition(kind) || this.lastModal !== "harbor") return;
+        const fund = this.dream === kind && d.id === "fund";
+        this.dream = d.id === "ask" ? kind : undefined;
+        if (d.id === "follow") this.goalCollapsed = false;
+        if (d.id === "follow" || fund) this.cb.onDream(kind, fund);
+        this.repaint();
+        if (this.dream) this.root.querySelector<HTMLElement>('[data-action="dream"][data-id="back"]')?.focus({preventScroll:true});
         return;
       }
       case "book-tab":
@@ -716,6 +741,13 @@ export class HudController {
         return;
       case "focus-notice":
         this.cb.onFocusNotice(Number(d.id));
+        return;
+      case "flow-good":
+        if (d.good && this.lastView && Object.hasOwn(this.lastView.state.goods, d.good)) {
+          this.flowGood = d.good as GoodType;
+          this.repaint();
+          this.root.querySelector<HTMLElement>(`[data-action="flow-good"][data-good="${this.flowGood}"]`)?.focus({ preventScroll: true });
+        }
         return;
       case "focus-building":
         this.cb.onFocusBuilding(Number(d.id), { x: Number(d.x), y: Number(d.y) });

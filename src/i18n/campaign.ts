@@ -94,8 +94,9 @@ export const C = {
   help: "Lager & Wirtschaft",
   finish: "Etappe bauen",
   reward: "Die Gilde liefert nach jeder Etappe 12 Holz und 6 Werkzeug, soweit Platz ist.",
-  supply:
-    "Wenn die Werkstätten alle Rohstoffe verbrauchen, baue einen zweiten Betrieb für den Nachschub oder kaufe die Ware im Hafen.",
+  supply:"Tippe im Lager auf eine Ware. Dort siehst du, wer sie braucht und welche Lieferung unterwegs ist.",
+  inn:"Geht das Brot gleich an Gäste? Pausiere Taverne und Gildehaus kurz und tippe auf „Vorräte liefern“. Denk danach ans Wiederöffnen.",
+  citizensHint:"Tippe auf ein Siedlerhaus. Für den Aufstieg brauchen die Familien Fisch, Stoff und eine Kapelle in der Nähe.",
   auto: "Überschuss liefern",
   reserve: "Lässt bis zum Etappenende je 12 Stück im Lager.",
   give: "Vorräte liefern",

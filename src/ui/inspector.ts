@@ -25,6 +25,8 @@ import {
   statusTone,
   type ChecklistItem,
 } from "./advice.ts";
+import { workshopRoute } from "../engine/townCare.ts";
+import { STORY } from "../i18n/story.ts";
 import { buildingVisual, escapeHtml, formatPerMinute, goodIcon, meter, productionStatusText, unitsPerMinute } from "./format.ts";
 import { icon } from "./icons.ts";
 
@@ -130,6 +132,8 @@ function productionBody(state: GameState, b: Building): string {
   stats.push(stat(DE.inspector.upkeep, DE.inspector.upkeepValue(def.upkeep)));
   return `
     <div class="status-line tone-${tone}">${icon(tone === "good" ? "check" : tone === "neutral" ? "hourglass" : "warning")}<span>${escapeHtml(productionStatusText(status, b.type))}</span></div>
+    ${out ? `<div class="workshop-link"><button class="btn btn-ghost btn-sm" data-action="open-modal" data-modal="economy" data-good="${def.consumes && b.inputBuffer < 1 ? def.consumes : out}">${icon("warehouse")}${DE.economy.title}</button>
+      ${workshopRoute(state,b) ? `<small>${STORY.routes}</small>` : ""}</div>` : ""}
     <div class="stats">${stats.join("")}</div>`;
 }
 

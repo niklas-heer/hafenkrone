@@ -5,13 +5,14 @@
  */
 import {
   FESTIVAL_MIN_HOUSES,
+  FESTIVAL_GOODS,
   BUILDING_DEFS,
   TIER_CONFIGS,
   TRADER_PRICES,
   ALL_GOODS,
   UPGRADE_SATISFACTION,
 } from "../engine/buildings.ts";
-import { HARBOR_STAGE_COUNT, getHarborStage, harborGoals, harborOrder, traderCountdown } from "../engine/harbor.ts";
+import { HARBOR_STAGE_COUNT, getHarborStage, harborGoals, harborOrder, orderReserve, traderCountdown } from "../engine/harbor.ts";
 import {
   merchantProceeds,
   DROUGHT_FARMS,
@@ -27,7 +28,7 @@ import {
   woodcutterEfficiency,
 } from "../engine/simulation.ts";
 import { expeditionYield } from "../engine/campaign.ts";
-import { hasPickupRoute } from "../engine/townCare.ts";
+import { deliveryToStock, hasPickupRoute } from "../engine/townCare.ts";
 import type {
   Building,
   BuildingType,
@@ -53,6 +54,7 @@ export type AdviceCode =
   | "build_fishery"
   | "build_house"
   | "build_market"
+  | "expand_market"
   | "build_sheep_farm"
   | "build_weaver"
   | "build_chapel"
@@ -73,7 +75,18 @@ export type AdviceCode =
   | "need_tools"
   | "upgrading"
   | "first_settlers"
-  | "gather_order"
+  | "skip_order"
+  | "buy_material"
+  | "wait_material"
+  | "stock_arriving"
+  | "input_arriving"
+  | "input_wait"
+  | "pickup"
+  | "blocked_pickup"
+  | "processing"
+  | "capacity"
+  | "wait_gold"
+  | "festival_wait"
   | "deliver_order"
   | "await_trader"
   | "order_done"
@@ -267,11 +280,7 @@ function checklistAdvice(state: GameState, house: Building, list: UpgradeCheckli
   if (!failing) {
     const missing = list.materials.find((m) => m.have < m.need);
     if (missing && list.progress >= 0.95) {
-      return {
-        code: missing.good === "tools" ? "need_tools" : "need_wood",
-        params: { missing: missing.need - missing.have },
-        action: missing.good === "tools" ? { kind: "modal", modal: "trader" } : { kind: "tool", tool: "woodcutter" },
-      };
+      return materialAdvice(state, missing.good);
     }
     return { code: "upgrading", params: { pct: Math.round(list.progress * 100) }, action: focusOf(house) };
   }
@@ -297,18 +306,73 @@ function checklistAdvice(state: GameState, house: Building, list: UpgradeCheckli
   }
 }
 
-/** Walks a good's production chain from the raw material forward and names the first gap. */
-function goodAdvice(state: GameState, good: GoodType, house?: Building): Advice {
-  if (good === "fish") {
-    return blockedChainStep(state, "fishery") ?? { code: "need_fish", action: { kind: "tool", tool: "fishery" } };
+function incoming(state: GameState, b: Building) {
+  return state.carts.find((c) => c.role === "supply" && c.state === "to_target" && c.targetBuildingId === b.id
+    && c.good === BUILDING_DEFS[b.type].consumes && c.amount > 0);
+}
+
+/** Work backwards from the consumer. A shipment already on the road outranks a missing supplier. */
+export function goodAdvice(state: GameState, good: GoodType, consumer?: Building): Advice {
+  const advice = (code: AdviceCode, b: Building): Advice =>
+    ({ code, params: { good, type: b.type }, action: focusOf(b) });
+  const delivery = deliveryToStock(state, good);
+  if (delivery) {
+    const source = state.buildings.find(b => b.id === (delivery.role === "collect" ? delivery.targetBuildingId : delivery.homeBuildingId));
+    if (source) return advice("stock_arriving", source);
   }
-  for (const type of productionChain(good)) {
-    const step = blockedChainStep(state, type);
-    if (step) return step;
+  const type = producerOf(good);
+  if (!type) return { code: "need_good", params: { good }, action: { kind: "modal", modal: "economy" } };
+  const producers = ofType(state, type);
+  const waiting = producers.filter(b => b.outputBuffer > 0 && isDone(b) && !b.onFire);
+  const pickup = waiting.find(b => state.carts.some(c => c.role === "collect" && c.state === "to_target" && c.targetBuildingId === b.id))
+    ?? waiting.find(b => hasPickupRoute(state, b));
+  if (pickup) return advice("pickup", pickup);
+  const working = producers.filter(isWorking);
+  if (waiting.length && working.every(b => b.outputBuffer > 0)) return advice("blocked_pickup", waiting[0]!);
+  const blocked = blockedChainStep(state, type);
+  if (blocked) return blocked;
+  const def = BUILDING_DEFS[type];
+  const ready = working.find(b => !def.consumes || b.inputBuffer >= 1);
+  if (def.consumes && !ready) {
+    const supplied = working.find(b => incoming(state, b));
+    if (supplied || state.goods[def.consumes] > 0) {
+      const b = supplied ?? working[0]!;
+      return {code: supplied ? "input_arriving" : "input_wait", params:{good:def.consumes, type}, action:focusOf(b)};
+    }
+    return goodAdvice(state, def.consumes, working[0]);
   }
-  if (good === "cloth")
-    return { code: "need_cloth", action: house ? focusOf(house) : { kind: "modal", modal: "economy" } };
-  return { code: "need_good", params: { good }, action: { kind: "modal", modal: "economy" } };
+  const b = ready ?? working[0]!;
+  if (DROUGHT_FARMS.has(type) && state.droughtTicksRemaining > 0 && good === "wool")
+    return advice("drought_wool", b);
+  // Only permanent demand beyond installed capacity warrants expansion.
+  if ((good === "fish" || good === "cloth") && !producers.some(p => !isDone(p))) {
+    const people = state.buildings.reduce((n, h) => n + (h.type === "house" && (good === "fish" || h.tier >= 2) ? h.residents : 0), 0);
+    const demand = Math.round(people / (good === "fish" ? 22 : 28));
+    if (demand * def.productionTicks! > 32 * working.length && !producers.some(p => p.paused || p.onFire)) {
+      return {code:"capacity", params:{good, type}, action:{kind:"tool",tool:type}};
+    }
+  }
+  return advice(consumer && consumer.type !== "house" ? "first_batch" : "processing", b);
+}
+
+function materialAdvice(state: GameState, good: GoodType): Advice {
+  const workshop = producerOf(good);
+  if (workshop && ofType(state, workshop).length) {
+    const step = goodAdvice(state, good);
+    if (step.action?.kind !== "tool" || canAfford(state, step.action.tool)) return step;
+  }
+  const buy = tradeRows(state).find(row => row.good === good)?.buy;
+  if (buy?.ok) return {code:"buy_material",params:{good,amount:buy.qty},action:{kind:"modal",modal:"trader"}};
+  if (workshop && canAfford(state, workshop) && !ofType(state, workshop).length && good === "wood") return buildAdvice(workshop);
+  return {code:"wait_material",params:{good},action:{kind:"modal",modal:"trader"}};
+}
+
+function affordableAdvice(state: GameState, step: Advice): Advice {
+  if (step.action?.kind !== "tool") return step;
+  const lack = costLines(state, step.action.tool).find(c => c.need > c.have);
+  if (!lack) return step;
+  if (lack.res === "gold") return { code:"wait_gold", action:{kind:"modal",modal:"harbor",tab:"treasury"} };
+  return materialAdvice(state, lack.res);
 }
 
 /** The house closest to its next upgrade: most checklist items met, then most progress. */
@@ -364,7 +428,7 @@ function adviceForGoal(state: GameState, index: number): Advice {
       const houses = ofType(state, "house");
       if (houses.length === 0) return { code: "build_house", action: { kind: "tool", tool: "house" } };
       if (state.goods.fish <= 0) {
-        return blockedChainStep(state, "fishery") ?? { code: "need_fish", action: { kind: "tool", tool: "fishery" } };
+        return goodAdvice(state, "fish");
       }
       const uncovered = houses.find((h) => {
         const c = buildingCenterOf(h);
@@ -386,11 +450,7 @@ function adviceForGoal(state: GameState, index: number): Advice {
     case 2: {
       const chain = blockedChainStep(state, "sheep_farm") ?? blockedChainStep(state, "weaver");
       if (chain) return chain;
-      if (state.droughtTicksRemaining > 0) {
-        return { code: "drought_wool", action: { kind: "tool", tool: "sheep_farm" } };
-      }
-      const weaver = ofType(state, "weaver").find(isWorking);
-      return { code: "weaving", action: weaver ? focusOf(weaver) : undefined };
+      return goodAdvice(state, "cloth");
     }
     case 3: {
       // In an ore-rich province one farm cannot keep a full loom supplied.
@@ -455,6 +515,7 @@ function nextBuildFor(state: GameState, step: ProsperityStep): Advice {
       if (blocked) return blocked;
     }
   }
+  if (good) return goodAdvice(state, good);
   const workshop = ofType(state, step.tool).find(isWorking);
   return {
     code: "first_batch",
@@ -463,9 +524,52 @@ function nextBuildFor(state: GameState, step: ProsperityStep): Advice {
   };
 }
 
+/** Population demand per 32 ticks versus installed capacity. A single empty
+ * shelf does not justify another workshop, especially in a drought. */
+function householdAdvice(s: GameState): Advice | null {
+  const { totalPopulation, populationByTier } = computeEconomySummary(s);
+  for (const good of ["fish", "cloth"] as const) {
+    const people = good === "fish" ? totalPopulation : totalPopulation - populationByTier[1];
+    if (!people) continue;
+    const demand = Math.max(1, Math.round(people / (good === "fish" ? 22 : 28)));
+    if (s.goods[good] > demand * 2) continue;
+    for (const type of productionChain(good)) {
+      const def = BUILDING_DEFS[type];
+      const list = ofType(s, type);
+      const output = def.produces!;
+      if (list.some(b => !isDone(b) || b.onFire)) continue;
+      const capacity = list.filter(isWorking).length * 32 * expeditionYield(s, output) / def.productionTicks!;
+      const stranded = list.find(b => b.outputBuffer >= 3 && !hasPickupRoute(s,b));
+      if (stranded) return {code:"blocked_pickup",params:{good:output,type},action:focusOf(stranded)};
+      if (capacity >= demand) continue;
+      const paused = list.find(b => b.paused);
+      if (paused) return { code:"unpause",params:{type},action:focusOf(paused) };
+      const pending = deliveryToStock(s,output);
+      if (s.goods[output] + (pending?.amount ?? 0) + list.reduce((n,b)=>n+b.outputBuffer,0) > demand * 2) continue;
+      if (def.consumes && list.some(b => !b.inputBuffer && !incoming(s,b))) continue;
+      return {code:"capacity", params:{good, type}, action:{kind:"tool",tool:type}};
+    }
+  }
+  return null;
+}
+
 /** Guidance once the lighthouse burns: the next prosperity building, then keeping bread and cider in stock. */
 export function prosperityAdvice(state: GameState): Advice {
-  const next = prosperitySteps(state).find((s) => !s.done);
+  const { bonus, servedHouses } = prosperityDetail(state);
+  // Leave room for a second distribution hub before homes and gardens
+  // fill the last three-by-three sites around a busy Kontor.
+  if (!ofType(state,"market").length && state.buildings.filter(b => BUILDING_DEFS[b.type].produces).length >= 12
+    && ofType(state,"house").length >= 4 && canAfford(state,"market")) {
+    return {code:"expand_market",action:{kind:"tool",tool:"market"}};
+  }
+  if (state.stats.festivals) {
+    if (!ofType(state,"woodcutter").some(isWorking) && state.goods.wood < 10)
+      return blockedChainStep(state,"woodcutter") ?? buildAdvice("woodcutter");
+    const shortage = householdAdvice(state);
+    if (shortage) return shortage;
+  }
+  const first = !state.stats.festivals;
+  const next = prosperitySteps(state).find((s) => !s.done && !(first && s.key === "guildhall" && servedHouses));
   if (next) {
     const step = nextBuildFor(state, next);
     // A missing building is framed as the next prosperity step; anything else keeps its own advice.
@@ -474,13 +578,20 @@ export function prosperityAdvice(state: GameState): Advice {
     }
     return step;
   }
-  const { bonus, servedHouses } = prosperityDetail(state);
-  if (!state.stats.festivals && servedHouses < FESTIVAL_MIN_HOUSES && state.goods.bread && state.goods.cider) {
+  if (first && servedHouses < FESTIVAL_MIN_HOUSES && state.goods.bread && state.goods.cider) {
+    const site = state.buildings.find(b => b.type === "house" && !isDone(b));
+    if (site) return { code:"under_construction", params:{type:"house"}, action:focusOf(site) };
     return {
       code: "festival_houses",
       params: { count: servedHouses, target: FESTIVAL_MIN_HOUSES },
       action: { kind: "tool", tool: "house" },
     };
+  }
+  if (first && servedHouses >= FESTIVAL_MIN_HOUSES) {
+    for (const good of ["bread", "cider"] as const) {
+      if (state.goods[good] < FESTIVAL_GOODS) return goodAdvice(state, good);
+    }
+    return { code: "festival_wait" };
   }
   if (bonus <= 0) return { code: "prosperity_goods", action: { kind: "modal", modal: "economy" } };
   return { code: "prosperity_flowing", params: { bonus }, action: { kind: "modal", modal: "economy" } };
@@ -491,14 +602,9 @@ function orderAdvice(state: GameState): Advice {
   const docked = state.trader.phase === "docked";
   if (docked && order.fulfilled) return { code: "order_done" };
   const have = state.goods[order.good] ?? 0;
-  if (have < order.amount) {
-    const chain = productionChain(order.good);
-    const producer = chain.find((t) => ofType(state, t).length === 0) ?? chain[chain.length - 1];
-    return {
-      code: "gather_order",
-      params: { good: order.good, missing: order.amount - have },
-      action: producer ? { kind: "tool", tool: producer } : { kind: "modal", modal: "trader" },
-    };
+  // A visit is optional. Do not spend building materials chasing a temporary order.
+  if (docked && have < order.amount + orderReserve(state, order.good)) {
+    return { code: "skip_order", params: { good: order.good }, action: { kind: "modal", modal: "trader" } };
   }
   if (docked) {
     return {
@@ -525,7 +631,7 @@ export function currentGoal(state: GameState): GoalView {
       current: HARBOR_STAGE_COUNT,
       target: HARBOR_STAGE_COUNT,
       reward: null,
-      advice: adviceForGoal(state, HARBOR_STAGE_COUNT),
+      advice: affordableAdvice(state, adviceForGoal(state, HARBOR_STAGE_COUNT)),
     };
   }
   const goal = goals[stage]!;
@@ -536,7 +642,7 @@ export function currentGoal(state: GameState): GoalView {
     current: goal.current,
     target: goal.target,
     reward: goal.reward,
-    advice: state.speed === 0 && goal.current === goal.target ? { code: "resume_play" } : adviceForGoal(state, stage),
+    advice: state.speed === 0 && goal.current === goal.target ? { code: "resume_play" } : affordableAdvice(state, adviceForGoal(state, stage)),
   };
 }
 
@@ -551,6 +657,7 @@ export type ProductionStatus =
   | "awaiting_pickup"
   | "no_input_stock"
   | "awaiting_input"
+  | "incoming_input"
   | "few_trees"
   | "drought"
   | "working";
@@ -567,6 +674,7 @@ export function productionStatus(state: GameState, b: Building): ProductionStatu
     return hasPickupRoute(state, b) ? "awaiting_pickup" : "unreachable";
   }
   if (def.consumes && b.inputBuffer < 1) {
+    if (incoming(state, b)) return "incoming_input";
     return state.goods[def.consumes] <= 0 ? "no_input_stock" : "awaiting_input";
   }
   if (b.type === "woodcutter" && woodcutterEfficiency(state, b.x, b.y) < 0.6) return "few_trees";
@@ -579,6 +687,9 @@ export function statusTone(status: ProductionStatus): "good" | "warn" | "bad" | 
     case "working":
       return "good";
     case "constructing":
+    case "incoming_input":
+    case "awaiting_pickup":
+    case "awaiting_input":
       return "neutral";
     case "on_fire":
     case "unreachable":

@@ -114,11 +114,21 @@ function coolingDown(state: GameState, code: string, focus?: GridPos): boolean {
   return last !== undefined && state.tick - last.tick < SUPPLY_NOTICE_COOLDOWN;
 }
 
-/** True when a collect cart is carrying this good home right now. */
-function goodInTransit(state: GameState, good: GoodType): boolean {
-  return state.carts.some(
-    (c) => c.role === "collect" && c.good === good && c.state === "to_home" && c.amount > 0,
-  );
+/** A visit to a home or a construction site does not carry workshop stock. */
+export function workshopRoute(state: GameState, building: Building) {
+  return state.carts.find(c => (c.homeBuildingId === building.id || c.targetBuildingId === building.id)
+    && (c.role === "collect" || (c.role === "supply" && c.state === "to_target" && c.amount > 0)))?.path;
+}
+
+/** A loaded collector returning home or a workshop delivering to the warehouse.
+ * An outbound collector, house visit or building cart carries no usable stock. */
+export function deliveryToStock(state: GameState, good: GoodType) {
+  return state.carts.find((c) => {
+    if (c.good !== good || !c.amount) return false;
+    if (c.role === "collect") return c.state === "to_home";
+    if (c.role !== "supply" || c.state !== "to_target") return false;
+    return state.buildings.some((b) => b.id === c.targetBuildingId && (b.type === "market" || b.type === "kontor"));
+  });
 }
 
 function checkShortages(state: GameState): void {
@@ -136,7 +146,7 @@ function checkShortages(state: GameState): void {
   ];
   for (const { good, code, demand } of needs) {
     if (demand <= 0 || state.goods[good] > 0) continue;
-    if (goodInTransit(state, good)) continue;
+    if (deliveryToStock(state, good)) continue;
     if (coolingDown(state, code)) continue;
     pushNotice(state, "warning", code, { good });
   }

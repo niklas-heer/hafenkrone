@@ -193,14 +193,16 @@ export interface EconomySummary {
   upkeepPerCycle: number;
   /** Optional Tavern/Gildehaus bonus for serving bread and cider (see `prosperitySummary`). */
   prosperityPerCycle: number;
-  /** Tax plus prosperity bonus minus upkeep: what the treasury gains each tax cycle. */
+  /** Tax plus prosperity bonus minus upkeep and the residents’ share, what the treasury gains each tax cycle. */
   netPerCycle: number;
+  residentShare: number;
   populationByTier: Record<CitizenTier, number>;
   totalPopulation: number;
   storageCapacity: number;
 }
 
 export interface GameState {
+  story?: import("./story.ts").Story;
   neighborhood?: import("./neighborhood.ts").Neighborhood;
   shipping?: import("./shipping.ts").ShippingState;
   expedition?: import("./campaign.ts").Expedition;

@@ -1299,7 +1299,7 @@ button {
 
 @media (min-width: 760px) {
   .inspector:has(.facing-controls) {
-    max-height: min(72vh, 620px, calc(100dvh - 255px));
+    max-height: min(72vh, 620px, calc(100dvh - 305px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
   }
 }
 @media (min-width: 760px) and (max-width: 970px) {

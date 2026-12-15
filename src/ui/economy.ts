@@ -2,6 +2,7 @@
  * "Lager & Wirtschaft": the warehouse and production planner. The analysis
  * functions are pure and DOM-free; `renderEconomy` turns them into the modal body.
  */
+import { renderFlows } from "./flows.ts";
 import { ALL_GOODS, BUILD_MENU_ORDER, BUILDING_DEFS, PROSPERITY_GOODS, TIER_CONFIGS } from "../engine/buildings.ts";
 import { isGarden } from "../engine/gardens.ts";
 import { getHarborStage, HARBOR_STAGE_COUNT } from "../engine/harbor.ts";
@@ -190,7 +191,7 @@ function summary(state: GameState, econ: EconomySummary): string {
     [icon("book"), DE.book.net, formatSigned(econ.netPerCycle), econ.netPerCycle >= 0 ? "tone-good" : "tone-bad"],
     [
       icon("crown"),
-      E.prosperityTitle,
+      E.prosperityGross,
       econ.prosperityPerCycle > 0 ? formatSigned(econ.prosperityPerCycle) : "–",
       econ.prosperityPerCycle > 0 ? "tone-good" : "",
     ],
@@ -432,12 +433,12 @@ function missingSection(state: GameState): string {
 }
 
 /** Body of the economy modal; `modals.ts` wraps it in the shared dialog shell. */
-export function renderEconomy(state: GameState, econ: EconomySummary): string {
+export function renderEconomy(state: GameState, econ: EconomySummary, good: GoodType = "wood"): string {
   return `
     <div class="eco">
-      <p class="muted">${E.intro}</p>
+      ${renderFlows(state, good)}
       ${summary(state, econ)}
-      ${goalSection(state)}
+      ${getHarborStage(state) >= HARBOR_STAGE_COUNT ? goalSection(state) : ""}
       ${stockSection(state, econ)}
       ${chainSection(state)}
       <div class="eco-two">

@@ -80,6 +80,10 @@ export function renderCampaign(s: GameState, view: CampaignView) {
   if (!view.browse && current !== null && s.expedition) {
     const e = s.expedition,
       stage = currentStage(s);
+    const needBread = stage?.cargo.some(([good,n], i) => good === "bread" && e.paid[i]! < n && s.goods.bread < 12);
+    const needsCitizens = stage?.goals.some(([key,n]) => key === "citizens" && metricValue(s,key) < n);
+    const tip = needBread && s.buildings.some(b => (b.type === "tavern" || b.type === "guildhall") && b.buildProgress >= 100 && !b.paused && !b.onFire)
+      ? C.inn : needsCitizens ? C.citizensHint : C.supply;
     return `<div class="journey"><div class="journey-row">${action("browse", icon("compass") + C.overview)}<b>${C.seals(seals.length)}</b></div>
       ${missionHeader(current)}
       <div class="journey-track">${C.stages.map((label, i) => `<span class="${i < e.stage ? "built" : i === e.stage ? "building" : ""}">${i < e.stage ? icon("check") : i + 1} ${label}</span>`).join("")}</div>
@@ -102,7 +106,7 @@ export function renderCampaign(s: GameState, view: CampaignView) {
         </section><section>
         <p class="journey-letter">${C.letter(current)}</p><p>${C.local(current)}</p>
         ${e.stage > 1 ? "<b>" + (e.charter === "work" ? C.work : C.sail) + "</b><p>" + (e.charter === "work" ? C.workNote : C.sailNote) + "</p>" : ""}
-        <p>${C.reward}</p><p>${C.supply}</p>
+        <p>${C.reward}</p><p>${tip}</p>
         ${e.stage > 0 ? action("view", icon("island") + C.visit) : ""}
         <button class="btn btn-ghost" data-action="open-modal" data-modal="shipping">${icon("ship")}${C.fleet}</button>
         <button class="btn btn-ghost" data-action="open-modal" data-modal="economy">${icon("warehouse")}${C.help}</button>

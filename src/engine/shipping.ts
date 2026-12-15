@@ -9,6 +9,8 @@
  * Mulberry32 stream seeded from the island seed, so the main simulation stream is untouched.
  * Goods are never destroyed: cargo stays aboard until the warehouse has room for it.
  */
+import { remember } from "./story.ts";
+import { recordFlow } from "./flows.ts";
 import { bonuses } from "./neighborhood.ts";
 import { ALL_GOODS, TRADER_PRICES } from "./buildings.ts";
 import { DAYS_PER_YEAR, DAYS_PER_SEASON, islandTime } from "./calendar.ts";
@@ -470,7 +472,7 @@ export function shipSpeed(ship: Pick<Ship, "kind" | "level">): number {
 
 /** One-way sailing time in ticks. */
 export function legTicks(s: ShippingState, ship: Pick<Ship, "kind" | "level">, port: PortId, state?: GameState): number {
-  const speed = state?.neighborhood ? 1 + bonuses(state).shipSpeed : 1;
+  const speed = 1 + (state?.neighborhood ? bonuses(state).shipSpeed : 0) + (state?.story?.honors.trade !== undefined ? 0.15 : 0);
   const pilot = hasPerk(s, "pilot") ? PERK_PILOT_SPEED : 1;
   return Math.max(1, Math.round((PORTS[port].distance / shipSpeed(ship)) * pilot / speed));
 }
@@ -519,6 +521,7 @@ export function canAfford(state: GameState, cost: ShipCost): boolean {
 
 function pay(state: GameState, cost: ShipCost): void {
   state.gold -= cost.gold;
+  for (const good of ["wood", "tools", "cloth"] as const) recordFlow(state, good, "used", cost[good]);
   state.goods.wood -= cost.wood;
   state.goods.tools -= cost.tools;
   state.goods.cloth -= cost.cloth;
@@ -784,6 +787,7 @@ function depart(state: GameState, s: ShippingState, ship: Ship): void {
   if (load < minLoad(s, ship)) return;
   state.goods[good] -= load;
   ship.cargo[good] = load;
+  if (!s.voyages) remember(state, "sailing");
   ship.status = "outbound";
   ship.voyagePort = route.port;
   ship.total = ship.ticks = legTicks(s, ship, route.port, state);

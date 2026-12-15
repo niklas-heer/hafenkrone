@@ -1,5 +1,6 @@
+import { aimButton, nextAim } from "./story.ts";
+import { STORY, TITLES } from "../i18n/story.ts";
 import { campaignLink } from "./campaign.ts";
-import { C } from "../i18n/campaign.ts";
 import { AUDIO } from "../i18n/audio.ts";
 import type { AudioMix } from "../audio/sound.ts";
 import type { RoadPlan } from "../engine/roads.ts";
@@ -56,9 +57,9 @@ export function renderTopBar(
       const have = state.goods[g];
       const full = have >= cap;
       const low = have === 0;
-      return `<span class="res ${full ? "is-full" : ""} ${low ? "is-empty" : ""}" title="${escapeHtml(DE.hud.goodTitle(DE.goods[g], have, cap))}">
+      return `<button data-action="open-modal" data-modal="economy" data-good="${g}" aria-label="${escapeHtml(DE.hud.goodTitle(DE.goods[g], have, cap))}" class="res stock-chip ${full ? "is-full" : ""} ${low ? "is-empty" : ""}" title="${escapeHtml(DE.hud.goodTitle(DE.goods[g], have, cap))}">
       ${goodIcon(g)}<span class="num">${formatNumber(have)}</span>
-    </span>`;
+    </button>`;
     })
     .join("");
 
@@ -109,7 +110,11 @@ export function renderTopBar(
 export function renderGoalCard(state: GameState, collapsed: boolean): string {
   const goal = currentGoal(state);
   const sandbox = goal.index >= goal.total;
-  const title = sandbox ? DE.goals.sandboxTitle : (DE.goals.titles[goal.index] ?? "");
+  // Surface a stalled supply chain without forgetting the player's chosen ambition.
+  const urgent = ["capacity", "blocked_pickup", "unpause", "build_woodcutter", "wait_material", "wait_gold", "buy_material"].includes(goal.advice.code);
+  const track = sandbox && !urgent && state.story?.focus;
+  const fulfilled = sandbox && !!state.stats.festivals && goal.advice.code === "prosperity_flowing";
+  const title = track ? TITLES[track][0] : sandbox ? DE.goals.sandboxTitle : (DE.goals.titles[goal.index] ?? "");
   const ratio = goal.target > 0 ? goal.current / goal.target : 1;
   const stageLabel = sandbox ? DE.goals.lighthouseLit : DE.goals.stageOf(goal.index + 1, goal.total);
   const pips = Array.from({ length: goal.total }, (_, i) => {
@@ -133,11 +138,23 @@ export function renderGoalCard(state: GameState, collapsed: boolean): string {
       </section>`;
   }
 
+  if (track) return `<section class="panel goal-card" aria-label="${STORY.title}">
+      <div class="goal-head"><span class="goal-emblem">${icon("crown")}</span>
+      <div class="goal-head-text"><span class="eyebrow">${STORY.title}</span><span class="goal-title">${title}</span></div>${toggle}</div>
+      <div class="goal-advice"><p>${nextAim(state,track)}</p>
+      <div class="goal-actions">${aimButton(state,track)}<button class="btn btn-teal btn-sm" data-action="open-modal" data-modal="harbor">${STORY.title}</button></div></div>
+      ${state.expedition ? campaignLink(state) : ""}</section>`;
+  if (fulfilled) return `<section class="panel goal-card" aria-label="${STORY.title}">
+      <div class="goal-head"><span class="goal-emblem">${icon("crown")}</span>
+      <div class="goal-head-text"><span class="eyebrow">${DE.goals.lighthouseLit}</span><span class="goal-title">${STORY.title}</span></div>${toggle}</div>
+      <div class="goal-advice"><p>${STORY.lead}</p>
+      <button class="btn btn-teal btn-sm" data-action="open-modal" data-modal="harbor">${STORY.book}</button></div>
+      ${state.expedition ? campaignLink(state) : ""}</section>`;
   const advice = goal.advice;
   const steps = sandbox ? prosperitySteps(state) : [];
   const completed = steps.filter((s) => s.done).length;
   const adviceBtn = advice.action
-    ? `<button class="btn btn-teal btn-sm" ${actionAttrs(advice.action)}>${actionIcon(advice.action)}<span>${escapeHtml(actionLabel(advice.action))}</span></button>`
+    ? `<button class="btn btn-teal btn-sm" ${actionAttrs(advice.action)} data-guided="1">${actionIcon(advice.action)}<span>${escapeHtml(actionLabel(advice.action))}</span></button>`
     : "";
 
   return `
@@ -158,22 +175,25 @@ export function renderGoalCard(state: GameState, collapsed: boolean): string {
              <div class="goal-progress">${meter(ratio, "meter-brass")}<span class="num">${DE.goals.progress(goal.current, goal.target)}</span></div>
              ${goal.reward ? `<div class="goal-reward"><span class="eyebrow">${DE.goals.reward}</span>${rewardChips(goal.reward)}</div>` : ""}`
       }
-      ${state.expedition ? campaignLink(state) : sandbox ? `<button class="btn btn-teal journey-link" data-action="open-modal" data-modal="campaign">${icon("flag")}${C.title}</button>` : ""}
+      ${state.expedition ? campaignLink(state) : ""}
       <div class="goal-advice">
         <span class="advice-label">${icon("compass")}${sandbox ? DE.economy.prosperityTitle : DE.goals.nextStep}</span>
         <p>${escapeHtml(formatAdvice(advice))}</p>
         <div class="goal-actions">
           ${adviceBtn}
-          <button class="btn btn-ghost btn-sm" data-action="open-modal" data-modal="harbor" data-tab="goals">${icon("book")}<span>${DE.goals.openBook}</span></button>
+          <button class="btn btn-ghost btn-sm" data-action="open-modal" data-modal="harbor" data-tab="goals">${icon("book")}<span>${sandbox ? STORY.title : DE.goals.openBook}</span></button>
         </div>
       </div>
     </section>`;
 }
 
-export function renderNotices(state: GameState): string {
+export function renderNotices(state: GameState, learning = false): string {
+  const quiet = learning || (state.stats.harborStage ?? 0) < 3;
   const recent = state.notices
     .filter((n) => n.code !== "welcome" && state.tick - n.tick <= NOTICE_VISIBLE_TICKS)
-    .slice(0, NOTICE_LIST_MAX);
+    .filter(n => n.code !== "harbor_5" && n.code !== "upgrade_settlers" && n.code !== "upgrade_citizens")
+    .filter(n => !quiet || n.severity === "danger" || n.severity === "warning")
+    .slice(0, quiet ? 1 : NOTICE_LIST_MAX);
   if (recent.length === 0) return "";
   const items = recent
     .map((n, i) => {
@@ -379,7 +399,7 @@ export function renderPlacementBar(
           <div class="place-text">
             <strong>${escapeHtml(justBuilt ? DE.placement.keepBuilding : DE.placement.pickSpot(info.name))}</strong>
             <span class="place-costs">${costChips(costs, true)}</span>
-            ${isGarden(tool) ? `<span class="garden-note">${GARDEN.help}</span>` : ""}
+            ${isGarden(tool) ? `<span class="garden-note">${GARDEN.help}</span>` : `<span class="purpose">${escapeHtml(info.desc)}</span>`}
           </div>
         </div>
         <div class="place-actions">${cancel}</div>
@@ -407,6 +427,7 @@ export function renderPlacementBar(
         <div class="place-text">
           <strong class="${preview.valid ? "" : "tone-bad"}">${escapeHtml(headline)}</strong>
           <span class="place-costs">${costChips(preview.costs, true)}</span>
+          ${!isGarden(tool) && !state.buildings.some(b=>b.type===tool) ? `<span class="purpose">${escapeHtml(info.desc)}</span>` : ""}
           ${yieldMeter}
           ${notes ? `<ul class="place-notes">${notes}</ul>` : ""}
           ${park ? `<span class="garden-note ${park.improved ? "tone-good" : "tone-warn"}">${park.improved ? GARDEN.impact(park.improved, park.completed) : park.nearby ? GARDEN.overlap : GARDEN.missing}</span>` :

@@ -1,5 +1,5 @@
 import { streetNetwork, streetBonus } from "./streetNetwork.ts";
-import { BUILDING_DEFS } from "./buildings.ts";
+import { BUILDING_DEFS, FESTIVAL_MIN_HOUSES } from "./buildings.ts";
 import { gardenGain, gardenPlanner, isGarden } from "./gardens.ts";
 import { PATH_COST, buildingCenter, getBuildingAccessTiles, getTile, isLandTile } from "./pathfinding.ts";
 import { canPlaceBuilding, isCoveredBy, isCoveredByMarketOrKontor, woodcutterEfficiency } from "./simulation.ts";
@@ -69,6 +69,7 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
   const key = [
     type,
     movingId,
+    type === "house" && !!s.stats.festivals,
     s.discoveries?.join(),
     ...s.buildings.map((b) => `${b.id}:${b.x},${b.y}:${Number(working(b))}${b.roadKind === "stone" ? "s" : ""}`),
   ].join("|");
@@ -98,6 +99,7 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
     (service) => type === "house" && s.buildings.some((b) => b.type === service && working(b)),
   );
   const unserved = amenities.filter((service) => !houses.some((h) => isCoveredBy(s, h.x, h.y, service)));
+  const nearFestival = amenities.length > 0 && !s.stats.festivals && houses.filter(h => amenities.some(a=>isCoveredBy(s,h.x,h.y,a))).length < FESTIVAL_MIN_HOUSES;
   const connection = type === "house" ? streetNetwork(s) : null;
   const planGarden = isGarden(type) ? gardenPlanner(s, type) : null;
   const gardenScores = new Map<Site, number>();
@@ -198,7 +200,7 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
       }
     // When a service has no neighbours yet, suggest the first home in its catchment.
     const nearby = (unserved.length ? unserved : amenities).some((service) => isCoveredBy(s, cx, cy, service));
-    const serviceBonus = nearby && cost < 10000 ? (unserved.length ? 2200 : 180) : 0;
+    const serviceBonus = nearby && cost < 10000 ? (unserved.length || nearFestival ? 2200 : 180) : 0;
     const score =
       (connection ? streetBonus(connection(tile)) * 10 : 0) +
       serviceBonus +
@@ -230,12 +232,28 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
     .filter((tiles) => tiles.some((i) => distances[i]! < 10000));
   let best: Site | null = null;
   let fallback: Site | null = null;
-  for (const { site } of candidates.sort((a, b) => b.score - a.score).slice(0, 32)) {
+  // In dense towns the nearest 32 candidates can all block the same alley.
+  // Sample the rest too, keeping the worst case bounded on large maps.
+  candidates.sort((a,b) => b.score - a.score);
+  const stride = Math.max(1, Math.ceil((candidates.length - 32) / 16));
+  for (let rank = 0; rank < candidates.length; rank += rank < 32 ? 1 : stride) {
+    const {site} = candidates[rank]!;
     if (type !== "road") {
       const after = haulDistances(s, hubs, site, fp);
-      if (deliveries.some((tiles) => !tiles.some((i) => after[i]! < 10000))) {
+      // A headland can be reached through the proposed footprint alone.
+      // Check the future entrance and the actual service radius as well.
+      const stranded = def.produces && (
+        !hubs.some(hub => {
+          const c = buildingCenter(hub);
+          return Math.hypot(site.x + (fp-1)/2 - c.x, site.y + (fp-1)/2 - c.y)
+            <= (BUILDING_DEFS[hub.type].serviceRadius ?? 16);
+        }) ||
+        !getBuildingAccessTiles(s, {type, x:site.x, y:site.y})
+          .some(p => after[p.y * s.mapWidth + p.x]! < 10000)
+      );
+      if (stranded || deliveries.some((tiles) => !tiles.some((i) => after[i]! < 10000))) {
         site.grade = "poor";
-        site.reason = "cuts_route";
+        site.reason = stranded ? "access" : "cuts_route";
         continue;
       }
       // Preserve room for later plots. A peninsula may have only a single exit.

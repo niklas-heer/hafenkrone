@@ -56,19 +56,19 @@ describe("device and cloud saves", () => {
     const guest = new Profile(null, guestArchive());
     expect(guest.archive.active).toBe(7);
     expect(localStorage.getItem("hafenkrone.voyage.v1.guest")).toBeNull();
-    expect(localStorage.getItem("hafenkrone.voyage.v7.guest")).toBe(snapshot(7));
+    expect(localStorage.getItem("hafenkrone.voyage.v8.guest")).toBe(snapshot(7));
     expect(activeTown(guest.archive).goods.bread).toBe(0);
     expect(guest.save()).toBe(true);
     localStorage.setItem("hafenkrone.voyage.v1.guest",snapshot(9));
     expect(guestArchive().active).toBe(7);
-    const latest = JSON.parse(localStorage.getItem("hafenkrone.voyage.v7.guest")!);
-    expect(JSON.parse(latest.archive).version).toBe(7);
+    const latest = JSON.parse(localStorage.getItem("hafenkrone.voyage.v8.guest")!);
+    expect(JSON.parse(latest.archive).version).toBe(8);
 
     localStorage.setItem("hafenkrone.voyage.v1."+user.id,snapshot(8));
     const account = await Profile.open(user, true);
     expect(account.archive.active).toBe(8);
     expect(account.save()).toBe(true);
-    expect(JSON.parse(localStorage.getItem("hafenkrone.voyage.v7."+user.id)!).revision).toBe(3);
+    expect(JSON.parse(localStorage.getItem("hafenkrone.voyage.v8."+user.id)!).revision).toBe(3);
   });
 
   it("retains the old slot when there is no space to write the migration",()=>{
@@ -88,7 +88,7 @@ describe("device and cloud saves", () => {
     await profile.sync();
     expect(profile.status).toBe("tooLarge");
     expect(request).not.toHaveBeenCalled();
-    expect(localStorage.getItem("hafenkrone.voyage.v7."+user.id)).toBeTruthy();
+    expect(localStorage.getItem("hafenkrone.voyage.v8."+user.id)).toBeTruthy();
   });
 
   it("preserves a turned Kontor when a legacy tab writes to the older slot", () => {

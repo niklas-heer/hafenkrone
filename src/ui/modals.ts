@@ -17,6 +17,10 @@ import { tradeRows, type TradeRow } from "./advice.ts";
 import { renderCalendar } from "./calendar.ts";
 import { renderMixer } from "./audio.ts";
 import { AUDIO } from "../i18n/audio.ts";
+import { orderReserve } from "../engine/harbor.ts";
+import type { Ambition } from "../engine/story.ts";
+import { STORY } from "../i18n/story.ts";
+import { lessons, renderDreams, renderMemories } from "./story.ts";
 import { renderEconomy } from "./economy.ts";
 import { coinIcon, escapeHtml, goodIcon, meter, noticeIconName, rewardChips } from "./format.ts";
 import { icon, type IconName } from "./icons.ts";
@@ -35,6 +39,8 @@ export interface ModalUiState {
   streets?: boolean;
   campaign?: CampaignView;
   freeSeed?: number;
+  dream?: Ambition;
+  flowGood?: import("../engine/types.ts").GoodType;
   bookTab: BookTab;
   confirmNewIsland: boolean;
   frontier?: FrontierSettings;
@@ -102,6 +108,7 @@ function renderOrder(state: GameState): string {
           <strong>${escapeHtml(DE.trade.orderText(order.amount, goodName, formatNumber(order.gold)))}</strong>
           <span class="order-have">${meter(Math.min(1, have / Math.max(1, order.amount)), enough ? "meter-good" : "meter-brass")}<span class="num small">${Math.min(have, order.amount)} / ${order.amount}</span></span>
           ${status ? `<span class="small">${status}</span>` : ""}
+          ${!order.fulfilled && have < order.amount + orderReserve(state, order.good) ? `<span class="small">${DE.advice.skip_order(goodName)}</span>` : ""}
         </div>
       </div>
       <button class="btn btn-teal" data-action="fulfill-order" ${canDeliver ? "" : "disabled"}>${icon("ship")}<span>${DE.trade.orderDeliver}</span></button>
@@ -156,7 +163,7 @@ function renderTrader(state: GameState): string {
 
 // --- Hafenbuch ------------------------------------------------------------------
 
-function renderGoalsTab(state: GameState): string {
+function renderGoalsTab(state: GameState, dream?: Ambition): string {
   const stage = getHarborStage(state);
   const goals = harborGoals(state);
   const items = goals
@@ -178,7 +185,8 @@ function renderGoalsTab(state: GameState): string {
     .join("");
   const lit = stage >= HARBOR_STAGE_COUNT;
   return `
-    <p class="muted">${DE.book.goalsIntro}</p>
+    ${lit ? renderDreams(state,dream) + `<button class="btn btn-ghost" data-action="open-modal" data-modal="celebration">${icon("lighthouse")}${STORY.replay}</button>` : `<p class="muted">${DE.book.goalsIntro}</p>`}
+    ${lessons(stage)}
     <ol class="book-goals">${items}</ol>
     <div class="lighthouse-row ${lit ? "is-lit" : ""}">${icon("lighthouse")}<span>${lit ? DE.goals.lighthouseLit : DE.book.lighthousePending}</span></div>`;
 }
@@ -198,8 +206,10 @@ function renderTreasuryTab(state: GameState, econ: Economy): string {
       <div><span>${DE.book.income}</span><span class="num tone-good">${formatSigned(econ.taxIncomePerCycle)}</span></div>
       ${econ.prosperityPerCycle ? `<div><span>${DE.economy.prosperityTitle}</span><span class="num tone-good">${formatSigned(econ.prosperityPerCycle)}</span></div>` : ""}
       <div><span>${DE.book.upkeep}</span><span class="num tone-bad">${formatSigned(-econ.upkeepPerCycle)}</span></div>
+      ${econ.residentShare ? `<div><span>${DE.book.share}</span><span class="num">${formatSigned(-econ.residentShare)}</span></div>` : ""}
       <div class="ledger-total"><span>${DE.book.net}</span><span class="num ${econ.netPerCycle >= 0 ? "tone-good" : "tone-bad"}">${formatSigned(econ.netPerCycle)}</span></div>
     </div>
+    <p class="muted small">${DE.book.shareHint}</p>
     <h3 class="section-title">${DE.book.taxRate}</h3>
     <div class="tax-row">${taxButtons}</div>`;
 }
@@ -234,20 +244,21 @@ function renderChronicleTab(state: GameState, econ: Economy): string {
     })
     .join("");
   return `
+    ${renderMemories(state)}
     <h3 class="section-title">${DE.book.stats}</h3>
     ${statGrid(state, econ)}
     <h3 class="section-title">${DE.book.log}</h3>
     ${log ? `<ul class="log">${log}</ul>` : `<p class="muted">${DE.book.logEmpty}</p>`}`;
 }
 
-function renderBook(state: GameState, econ: Economy, tab: BookTab): string {
+function renderBook(state: GameState, econ: Economy, tab: BookTab, dream?: Ambition): string {
   const tabs = (Object.keys(DE.book.tabs) as BookTab[])
     .map(
       (t) => `<button class="tab ${tab === t ? "is-active" : ""}" role="tab" aria-selected="${tab === t}" data-action="book-tab" data-tab="${t}">${DE.book.tabs[t]}</button>`,
     )
     .join("");
   const content =
-    tab === "goals" ? renderGoalsTab(state) : tab === "treasury" ? renderTreasuryTab(state, econ) : renderChronicleTab(state, econ);
+    tab === "goals" ? renderGoalsTab(state, dream) : tab === "treasury" ? renderTreasuryTab(state, econ) : renderChronicleTab(state, econ);
   return shell("harbor", "book", DE.book.title, `<div class="tabs" role="tablist">${tabs}</div>${content}`);
 }
 
@@ -335,7 +346,7 @@ export function renderModal(state: GameState, econ: Economy, modal: Exclude<Moda
     case "trader":
       return renderTrader(state);
     case "harbor":
-      return renderBook(state, econ, ui.bookTab);
+      return renderBook(state, econ, ui.bookTab, ui.dream);
     case "menu":
       return renderMenu(ui);
     case "audio":
@@ -343,7 +354,7 @@ export function renderModal(state: GameState, econ: Economy, modal: Exclude<Moda
     case "calendar":
       return shell("calendar", "clock", CAL.title, renderCalendar(state, ui.daylightOnly ?? false), "", "modal-calendar");
     case "economy":
-      return shell("economy", "warehouse", DE.economy.title, renderEconomy(state, econ), "", "modal-economy");
+      return shell("economy", "warehouse", DE.economy.title, renderEconomy(state, econ, ui.flowGood), "", "modal-economy");
     case "celebration":
       return renderCelebration(state, econ);
   }

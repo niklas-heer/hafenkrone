@@ -8,6 +8,36 @@ import type { BuildingType, GridPos } from "../engine/types.ts";
 type Height = (x: number, y: number, lift: number) => number;
 const shades = { prime: 0x0affaf, fair: 0xffce56, poor: 0xff7048, blocked: 0x512d49 };
 
+/** One draw for a cart's route. A dark rim under each brass dash keeps it
+ * legible over roofs and pale roads even on high-density tablet screens. */
+export function deliveryTrail(path: readonly GridPos[], height: Height) {
+  const vertices: number[] = [];
+  const colors: number[] = [];
+  const rim = new THREE.Color(0x073938), gold = new THREE.Color(0xffdf79);
+  for (let i=1;i<path.length;i++) {
+    const a=path[i-1]!, b=path[i]!;
+    const dx=b.x-a.x, dz=b.y-a.y, len=Math.hypot(dx,dz);
+    if (!len) continue;
+    const start=height(a.x,a.y,.11), rise=height(b.x,b.y,.11)-start;
+    const point=(t:number,w:number,color:THREE.Color) => {
+      vertices.push(a.x+t*dx-w*dz/len, start+t*rise, a.y+t*dz+w*dx/len);
+      colors.push(color.r,color.g,color.b);
+    };
+    for (const t of [.25,.75]) {
+      const dash=(half:number,w:number,c:THREE.Color)=>{
+        point(t-half,w,c); point(t-half,-w,c); point(t+half,w,c);
+        point(t+half,w,c); point(t-half,-w,c); point(t+half,-w,c);
+      };
+      dash(.215,.096,rim);
+      dash(.17,.055,gold);
+    }
+  }
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3));
+  geo.setAttribute("color",new THREE.Float32BufferAttribute(colors,3));
+  return geo;
+}
+
 /** A cream-edged flower above each roof that gains a new amenity. */
 export function gardenPins(centres: GridPos[]): THREE.Points {
   const size = 64;

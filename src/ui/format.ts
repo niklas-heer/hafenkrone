@@ -107,8 +107,9 @@ export function productionStatusText(status: ProductionStatus, type: BuildingTyp
       return p.storage_full(made);
     case "no_input_stock":
       return p.no_input_stock(input);
+    case "incoming_input":
     case "awaiting_input":
-      return p.awaiting_input(input);
+      return p[status](input);
     case "drought":
       return p.drought(made);
     default:
@@ -137,8 +138,19 @@ export function formatAdvice(advice: Advice): string {
       return a.need_tools({ missing: num("missing") });
     case "upgrading":
       return a.upgrading({ pct: num("pct") });
-    case "gather_order":
-      return a.gather_order({ good: goodName(p.good), missing: num("missing") });
+    case "buy_material":
+      return a.buy_material(goodName(p.good), num("amount"));
+    case "skip_order":
+    case "stock_arriving":
+    case "capacity":
+    case "wait_material":
+      return a[advice.code](goodName(p.good));
+    case "input_wait":
+    case "input_arriving":
+    case "pickup":
+    case "blocked_pickup":
+    case "processing":
+      return a[advice.code](goodName(p.good), buildingName(p.type));
     case "deliver_order":
       return a.deliver_order({ good: goodName(p.good), amount: num("amount"), gold: formatNumber(num("gold")) });
     case "await_trader":

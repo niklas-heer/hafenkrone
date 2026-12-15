@@ -1,5 +1,7 @@
 import { bonuses } from "./neighborhood.ts";
 import { contribute, expeditionYield, loadExpedition, routeDividend, sailingGifts } from "./campaign.ts";
+import { remember } from "./story.ts";
+import { recordFlow, sampleStock } from "./flows.ts";
 import { shippingSummary, updateShipping } from "./shipping.ts";
 import {
   ALL_GOODS,
@@ -353,6 +355,8 @@ export function placeBuilding(
 
   const def = BUILDING_DEFS[type];
   state.gold -= def.cost.gold;
+  recordFlow(state, "wood", "used", def.cost.wood);
+  recordFlow(state, "tools", "used", def.cost.tools);
   state.goods.wood -= def.cost.wood;
   state.goods.tools -= def.cost.tools;
 
@@ -485,12 +489,17 @@ export function computeEconomySummary(state: GameState): EconomySummary {
   const taxRounded = Math.round(taxIncome * (hasDiscovery(state, "markets") ? DISCOVERY_EFFECTS.marketsTaxRevenue : 1))
     + (state.neighborhood ? bonuses(state).taxPerCycle : 0);
   const prosperity = prosperitySummary(state).bonus;
+  // Families retain most of a large operating surplus. Never take from
+  // savings, trade or gifts, or turn a positive balance into a deficit.
+  const balance = taxRounded + prosperity - upkeep;
+  const residentShare = Math.floor(Math.max(0, balance - 50) * 0.9);
 
   return {
     taxIncomePerCycle: taxRounded,
     upkeepPerCycle: upkeep,
     prosperityPerCycle: prosperity,
-    netPerCycle: taxRounded + prosperity - upkeep,
+    residentShare,
+    netPerCycle: balance - residentShare,
     populationByTier,
     totalPopulation,
     storageCapacity: getStorageCapacity(state),
@@ -571,6 +580,7 @@ export function prosperitySummary(state: GameState): ProsperitySummary {
 }
 
 export function stepSimulation(state: GameState): void {
+  sampleStock(state); // Establish a fresh baseline after loading an archive.
   state.tick += 1;
 
   if (state.droughtTicksRemaining > 0) {
@@ -607,6 +617,7 @@ export function stepSimulation(state: GameState): void {
       pushNotice(state, "warning", "low_treasury");
     }
   }
+  sampleStock(state);
 }
 
 function updateConstruction(state: GameState): void {
@@ -669,6 +680,7 @@ function updateProduction(state: GameState): void {
     if (b.type === "woodcutter" && hasDiscovery(state, "forestry")) efficiency *= DISCOVERY_EFFECTS.forestryWoodProduction;
     if (def.consumes && hasDiscovery(state, "craft")) efficiency *= DISCOVERY_EFFECTS.craftWorkshopProduction;
     if (state.expedition) efficiency *= expeditionYield(state, def.produces);
+    if (def.consumes && state.story?.honors.craft !== undefined) efficiency *= 1.07;
     if (extra) efficiency *= 1 + (extra[def.produces] ?? 0);
     b.efficiency = efficiency;
     b.productionProgress += efficiency;
@@ -677,12 +689,16 @@ function updateProduction(state: GameState): void {
       if (def.consumes) {
         if (b.inputBuffer >= 1) {
           b.inputBuffer -= 1;
+          recordFlow(state, def.consumes, "used", 1);
         } else {
           continue;
         }
       }
       b.productionProgress -= def.productionTicks;
       b.outputBuffer += 1;
+      if (def.consumes && !state.story?.firsts.chain && ((state.stats.harborStage ?? 0) < 3 || state.story?.firsts.family))
+        remember(state, "chain", b);
+      recordFlow(state, def.produces, "made", 1);
       const stat = PRODUCTION_STATS[b.type];
       if (stat) state.stats[stat] = (state.stats[stat] ?? 0) + 1;
     }
@@ -809,8 +825,11 @@ function dispatchCarriers(state: GameState): void {
     const busy = new Set(state.carts.map((c) => c.homeBuildingId));
     for (const workshop of state.buildings) {
       const def = BUILDING_DEFS[workshop.type];
-      if (!def.ownCart || !def.produces || !isActive(workshop)) continue;
-      if (workshop.outputBuffer < OWN_CART_MIN_LOAD || busy.has(workshop.id)) continue;
+      if (!def.produces || !isActive(workshop) || busy.has(workshop.id)) continue;
+      // Basic producers lend a hand when the market falls behind. Leave small
+      // batches to collectors and never race a cart already on its way.
+      if (workshop.outputBuffer < (def.ownCart ? OWN_CART_MIN_LOAD : 3)) continue;
+      if (targetedByRole.has(`collect:${workshop.id}`)) continue;
       const good = def.produces;
       if (state.goods[good] >= cap) continue;
       const near = hubs
@@ -826,7 +845,7 @@ function dispatchCarriers(state: GameState): void {
   }
 
   for (const hub of hubs) {
-    const maxCarts = (BUILDING_DEFS[hub.type].maxCarts ?? 3) + (hub.type === "kontor" && library ? DISCOVERY_EFFECTS.libraryKontorCarts : 0);
+    const maxCarts = (BUILDING_DEFS[hub.type].maxCarts ?? 3) + (hub.type === "kontor" && state.story?.honors.study !== undefined ? 2 : 0) + (hub.type === "kontor" && library ? DISCOVERY_EFFECTS.libraryKontorCarts : 0);
     const activeFromHub = state.carts.filter((c) => c.homeBuildingId === hub.id).length;
     if (activeFromHub >= maxCarts) continue;
 
@@ -883,7 +902,9 @@ function dispatchCarriers(state: GameState): void {
         return distanceBetween(hub, candidate) <= radius;
       })
       .sort(
-        (a, b) => b.outputBuffer - a.outputBuffer || distanceBetween(hub, a) - distanceBetween(hub, b),
+        (a, b) => Number(state.goods[BUILDING_DEFS[b.type].produces!] < 4)
+          - Number(state.goods[BUILDING_DEFS[a.type].produces!] < 4)
+          || b.outputBuffer - a.outputBuffer || distanceBetween(hub, a) - distanceBetween(hub, b),
       );
     const producer = pickReachable(producers, fromHub);
     if (producer) {
@@ -1046,8 +1067,13 @@ function updateCarts(state: GameState): void {
 function updateHousesAndConsumption(state: GameState): void {
   const houses = state.buildings.filter((b) => b.type === "house" && b.buildProgress >= 100);
   if (houses.length === 0) return;
+  if (!state.stats.peakPopulation && !state.story?.firsts.family) {
+    // A house opens with two residents, including when a cart finishes construction.
+    const occupied = houses.find(b => b.residents > 0 && !b.onFire);
+    if (occupied) remember(state,"family",occupied);
+  }
 
-  const morale = state.neighborhood ? bonuses(state).satisfaction : 0;
+  const morale = (state.neighborhood ? bonuses(state).satisfaction : 0) + (state.story?.honors.garden !== undefined ? 5 : 0);
   const consumeNow = state.tick % 32 === 0;
   let totalPop = 0;
   let clothConsumersPop = 0;
@@ -1059,9 +1085,11 @@ function updateHousesAndConsumption(state: GameState): void {
   if (consumeNow && totalPop > 0) {
     // Rounded (not ceiled) so one farm chain feeds the population it was sized for.
     const fishNeeded = Math.max(1, Math.round(totalPop / 22));
+    recordFlow(state, "fish", "used", Math.min(state.goods.fish, fishNeeded));
     state.goods.fish = Math.max(0, state.goods.fish - fishNeeded);
     if (clothConsumersPop > 0) {
       const clothNeeded = Math.max(1, Math.round(clothConsumersPop / 28));
+      recordFlow(state, "cloth", "used", Math.min(state.goods.cloth, clothNeeded));
       state.goods.cloth = Math.max(0, state.goods.cloth - clothNeeded);
     }
   }
@@ -1131,10 +1159,13 @@ function updateHousesAndConsumption(state: GameState): void {
       if (house.upgradeProgress >= cfg.upgradeTicksRequired) {
         const { wood, tools } = cfg.upgradeCost;
         if (state.goods.wood >= wood && state.goods.tools >= tools) {
+          recordFlow(state, "wood", "used", wood);
+          recordFlow(state, "tools", "used", tools);
           state.goods.wood -= wood;
           state.goods.tools -= tools;
           house.tier = (house.tier + 1) as CitizenTier;
           house.upgradeProgress = 0;
+          if (!state.stats.upgradesCompleted) remember(state, "upgrade", house);
           state.stats.upgradesCompleted += 1;
           pushNotice(
             state,
@@ -1167,7 +1198,12 @@ function updateProsperity(state: GameState): void {
   if (consumeNow) {
     const needed = Math.max(1, Math.round(detail.servedResidents / PROSPERITY_RESIDENTS_PER_UNIT));
     for (const good of PROSPERITY_GOODS) {
-      state.goods[good] = Math.max(0, state.goods[good] - needed);
+      // Set the first table before the tavern serves its regular guests. The
+      // goods remain in the warehouse, so players can still trade them away.
+      const reserved = !state.stats.festivals && detail.servedHouses >= FESTIVAL_MIN_HOUSES ? FESTIVAL_GOODS : 0;
+      const served = Math.min(needed, Math.max(0, state.goods[good] - reserved));
+      recordFlow(state, good, "used", served);
+      state.goods[good] -= served;
     }
   }
 
@@ -1177,6 +1213,7 @@ function updateProsperity(state: GameState): void {
     state.goods.bread >= FESTIVAL_GOODS &&
     state.goods.cider >= FESTIVAL_GOODS
   ) {
+    for (const good of PROSPERITY_GOODS) recordFlow(state, good, "used", FESTIVAL_GOODS);
     state.goods.bread -= FESTIVAL_GOODS;
     state.goods.cider -= FESTIVAL_GOODS;
     const gold = festivalReward(detail.servedHouses) + (state.neighborhood ? bonuses(state).festivalGold : 0);
@@ -1185,6 +1222,7 @@ function updateProsperity(state: GameState): void {
     const host =
       state.buildings.find((b) => b.type === "guildhall" && isActive(b)) ??
       state.buildings.find((b) => b.type === "tavern" && isActive(b));
+    if (state.stats.festivals === 1) remember(state, "festival", host);
     pushNotice(state, "success", "festival", { gold }, host ? buildingCenter(host) : undefined);
   }
 }

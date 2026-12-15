@@ -36,5 +36,5 @@ export function getStorageCapacity(state: GameState): number {
       cap += bonus;
     }
   }
-  return cap + (state.neighborhood ? bonuses(state).storage : 0);
+  return cap + (state.story?.honors.island !== undefined ? 50 : 0) + (state.neighborhood ? bonuses(state).storage : 0);
 }

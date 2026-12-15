@@ -185,6 +185,26 @@ describe("production content", () => {
     expect(prosperitySummary(state).tavernHouses).toBe(0);
   });
 
+  it("keeps the first feast within reach even if regular guests would eat the last delivery", () => {
+    const s = richState();
+    for (let i=0;i<4;i++) finish(place(s, "house")).residents=6;
+    finish(place(s, "tavern"));
+    s.goods.bread = 3;
+    s.goods.cider = 2;
+    s.tick = 31;
+    stepSimulation(s);
+    expect([s.goods.bread, s.goods.cider]).toEqual([3, 2]);
+    s.goods.cider++;
+    s.tick = 239;
+    stepSimulation(s);
+    expect(s.stats.festivals).toBe(1);
+    expect([s.goods.bread, s.goods.cider]).toEqual([0, 0]);
+    s.goods.bread = 1;
+    s.tick = 255;
+    stepSimulation(s);
+    expect(s.goods.bread).toBe(0);
+  });
+
   it("serves guests on the household beat and holds festivals with enough bread and cider", () => {
     const state = richState();
     const houses = [0, 1, 2, 3].map(() => finish(place(state, "house")));

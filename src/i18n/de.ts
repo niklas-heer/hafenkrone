@@ -129,7 +129,7 @@ export const DE = {
     weaver: {
       name: "Weberei",
       short: "Weberei",
-      desc: "Verarbeitet Wolle aus dem Lager zu feinem Stoff für Siedler und Bürger.",
+      desc: "Verarbeitet Wolle zu feinem Stoff für Siedler und Bürger.",
     },
     grain_farm: {
       name: "Kornhof",
@@ -379,11 +379,11 @@ export const DE = {
       "Ein Auftrag für das Schiff",
     ],
     descs: [
-      "Nimm einen Holzfäller und eine Fischerhütte in Betrieb.",
-      "Lass 12 Bewohner auf deiner Insel leben.",
-      "Betreibe Schaffarm und Weberei und lagere einen Ballen Stoff.",
-      "Lass ein Wohnhaus zu Bürgern aufsteigen.",
-      "Erfülle einen Lieferauftrag des freien Händlers.",
+      "Holz für neue Häuser, Fisch für die Familien. Karren holen beides ins Kontor.",
+      "Mit Fisch und einem Markt in der Nähe ziehen 12 Menschen ein. Das Kontor zählt als Markt.",
+      "Die Weberei macht aus Wolle Stoff. Im Hafenrat kannst du jetzt mit den Nachbarn planen.",
+      "Lass eine Familie zu Bürgern aufsteigen. Im Wissensbaum kannst du schon die ersten Ideen erforschen.",
+      "Liefere dem Händler einen Überschuss. Der erste Auftrag entzündet das Leuchtfeuer.",
     ],
     reward: "Lohn bis zu",
     rewardReceived: "Belohnung (bis zu)",
@@ -405,6 +405,7 @@ export const DE = {
     build_woodcutter: () => "Baue einen Holzfäller am Waldrand. Viele Bäume bringen mehr Holz.",
     build_fishery: () => "Baue eine Fischerhütte direkt am Ufer.",
     build_house: () => "Baue zwei Wohnhäuser nahe am Kontor. Es dient auch als Markt.",
+    expand_market: () => "So viele Betriebe teilen sich das Kontor. Ein Markt am Dorfrand schickt drei weitere Karren los und schafft neues Bauland.",
     build_market: () =>
       "Einige Häuser liegen außerhalb der Marktreichweite. Ein Marktplatz versorgt sie.",
     build_sheep_farm: () => "Baue eine Schaffarm auf einer freien Wiese.",
@@ -418,7 +419,7 @@ export const DE = {
     more_houses: (p: { missing: number }) =>
       `Noch ${p.missing} Bewohner fehlen. Baue weitere Wohnhäuser.`,
     wait_residents: () => "Neue Bewohner ziehen ein, solange Fisch und Markt vorhanden sind.",
-    drought_wool: () => "Bei Trockenheit geben die Schafe weniger Wolle. Warte auf Regen oder baue eine zweite Farm.",
+    drought_wool: () => "Die Trockenheit bremst die Schafe. Warte auf Regen, dann wächst die Wolle wieder schneller.",
     weaving: () => "Die Weberei braucht Wolle. Halte den Weg zur Schaffarm und zum Kontor frei.",
     house_fill: (p: { current: number; target: number }) =>
       `Ein Haus braucht ${p.target} Bewohner zum Aufstieg (jetzt ${p.current}).`,
@@ -433,25 +434,35 @@ export const DE = {
     upgrading: (p: { pct: number }) => `Ein Haus steigt gerade auf (${p.pct} %).`,
     first_settlers: () =>
       "Zuerst müssen Pioniere zu Siedlern aufsteigen. Volle Häuser mit Fisch und Markt schaffen das.",
-    gather_order: (p: { good: string; missing: number }) =>
-      `Für den Auftrag fehlen noch ${p.missing} ${p.good}.`,
+    skip_order: (good: string) => `Behalte lieber ${good} für die Insel. Du kannst diesen Auftrag ohne Nachteil auslassen. Beim nächsten Besuch gibt es einen neuen.`,
+    buy_material: (good: string, n: number) => `Für den Weiterbau fehlt ${good}. Kaufe beim Händler ${n} Stück.`,
+    wait_material: (good: string) => `Zum Bauen fehlt ${good}. Kaufe beim nächsten Besuch Vorrat vom Händler.`,
+    stock_arriving: (good: string) => `Der Karren bringt gerade ${good} ins Lager. Warte kurz auf die Lieferung.`,
+    input_arriving: (good: string, name: string) => `${name} wartet auf ${good}. Die Lieferung ist schon unterwegs.`,
+    input_wait: (good: string, name: string) => `${good} liegt im Lager. Der nächste freie Karren bringt es zum Betrieb „${name}“.`,
+    pickup: (good: string, name: string) => `Bei „${name}“ liegt ${good} bereit. Warte kurz auf die Abholung.`,
+    blocked_pickup: (good: string, name: string) => `${good} liegt bei „${name}“ fest. Öffne einen Weg zum Markt oder baue einen Markt näher am Betrieb.`,
+    processing: (good: string, name: string) => `${name} stellt gerade ${good} her. Warte auf die nächste Lieferung.`,
+    capacity: (good: string) => `Für alle Familien reicht die Produktion von ${good} auf Dauer nicht aus. Ein weiterer Betrieb hilft.`,
+    wait_gold: () => "Für den Bau fehlen Taler. Prüfe in der Stadtkasse, ob die Steuern den Unterhalt decken.",
+    festival_wait: () => "Alles ist bereit. Beim nächsten Festtermin teilen die Familien drei Brote und drei Krüge Most.",
     deliver_order: (p: { good: string; amount: number; gold: string }) =>
       `Der Händler wartet: Liefere ${p.amount} ${p.good} für ${p.gold} Taler.`,
     await_trader: (p: { time: string }) =>
-      `Das Schiff kommt in ${p.time}. Halte die Waren für den Auftrag bereit.`,
+      `Das Schiff kommt in ${p.time}. Dann siehst du, was der Händler braucht.`,
     order_done: () => "Auftrag erfüllt. Die Belohnung folgt sofort.",
     resume_play: () => "Ziel erreicht. Tippe auf 1×, um weiterzuspielen und die Belohnung abzuholen.",
     sandbox: () => "Jeder Schiffsbesuch bringt einen neuen Auftrag. Im Hafenbuch siehst du deine Chronik.",
     first_batch: (p: { name: string }) => `Warte auf die erste Lieferung. Bei „${p.name}“ siehst du, ob noch Rohstoffe fehlen.`,
     tavern_homes: () => "Die Taverne hat noch keine Nachbarn. Baue ein Wohnhaus in ihrer Nähe.",
     guildhall_homes: () => "Das Gildehaus erreicht noch niemanden. Baue ein Wohnhaus in seiner Nähe.",
-    festival_houses: (p: {count:number;target:number}) => `Baue Wohnhäuser für das erste Stadtfest. Taverne und Gildehaus erreichen ${p.count} von ${p.target} Häusern.`,
+    festival_houses: (p: {count:number;target:number}) => `Baue Wohnhäuser für das erste Stadtfest. Bisher liegen ${p.count} von ${p.target} Häusern im Umkreis von Taverne oder Gildehaus.`,
     prosperity_next: (p: { name: string }) =>
       `Als Nächstes lohnt sich der Bau von „${p.name}“.`,
     prosperity_goods: () =>
       "Taverne oder Gildehaus stehen. Halte Brot und Most im Lager, dann fließt der Wohlstandsbonus.",
     prosperity_flowing: (p: { bonus: number }) =>
-      `Deine Stadt lebt im Wohlstand: +${p.bonus} Taler je Steuerzyklus. Weitere Häuser in Reichweite bringen mehr.`,
+      `Deine Häuser bringen ${p.bonus} Taler extra je Steuerzyklus vor dem Familienanteil.`,
   },
 
   adviceActions: {
@@ -539,7 +550,7 @@ export const DE = {
     rateValue: (perMinute: string) => `≈ ${perMinute} je Minute`,
     stock: (good: string) => `${good} im Lager`,
     prosperityTitle: "Wohlstand",
-    prosperityBonus: "Bonus je Zyklus",
+    prosperityBonus: "Bonus vor Familienanteil",
     prosperityNote:
       "Häuser in Reichweite zahlen für Brot und für Most im Lager je einen Bonus. Bürger zahlen am meisten.",
     prosperityMissing: (goods: string) => `Im Lager fehlt: ${goods}. Ohne die Waren gibt es keinen Bonus.`,
@@ -570,7 +581,8 @@ export const DE = {
     unreachable: "Kein Karren kommt hierher. Lass eine Gasse zum Kontor frei oder baue einen Marktplatz in der Nähe.",
     awaiting_pickup: "Die Waren liegen zur Abholung bereit. Auf Feldwegen kommen die Karren schneller voran.",
     no_input_stock: (good: string) => `${good} fehlt im Lager. Die Werkstatt wartet.`,
-    awaiting_input: (good: string) => `Träger bringen ${good}.`,
+    awaiting_input: (good: string) => `${good} liegt im Lager. Der Betrieb wartet auf einen freien Karren.`,
+    incoming_input: (good: string) => `Ein Karren mit ${good} ist schon unterwegs.`,
     few_trees: "Wenig Wald in der Nähe. Ein Platz tiefer im Wald bringt mehr.",
     drought: (good: string) => `Trockenheit: Hier wächst vorerst weniger ${good}.`,
     working: "Arbeitet zuverlässig.",
@@ -621,6 +633,8 @@ export const DE = {
       chronicle: "Chronik",
     },
     goalsIntro: "Fünf Schritte zur leuchtenden Hafenstadt. Jede Belohnung kommt einmal und sofort.",
+    share: "An die Familien zurück",
+    shareHint: "Von den ersten 50 Talern Überschuss behält die Stadtkasse alles. Vom Rest gehen 90 % an die Familien zurück. Handel und Festgeschenke bleiben ganz bei dir.",
     treasuryIntro: "Steuern bringen Taler, kosten aber Zufriedenheit.",
     income: "Steuern",
     upkeep: "Unterhalt",
@@ -723,8 +737,9 @@ export const DE = {
     marketLabel: "Markt oder Kontor",
     prosperityTitle: "Wohlstand",
     prosperityIntro:
-      "Häuser im Umkreis einer Taverne oder eines Gildehauses zahlen zusätzliche Taler: einmal für Brot und einmal für Most im Lager. Sind vier Häuser versorgt und je drei Brot und Most übrig, feiert die Stadt ein Fest.",
-    prosperityBonus: (n: number) => `+${n} Taler je Steuerzyklus`,
+      "Häuser im Umkreis einer Taverne oder eines Gildehauses zahlen zusätzliche Taler: einmal für Brot und einmal für Most im Lager. Ab vier Häusern legen die Wirte für das erste Fest drei Brote und drei Krüge Most im Lager zurück. Danach feiert die Stadt nur mit Überschüssen.",
+    prosperityGross: "Wohlstand (brutto)",
+    prosperityBonus: (n: number) => `+${n} Taler je Steuerzyklus vor Familienanteil`,
     prosperityNone: "Noch kein Bonus",
     prosperityStock: (good: string, ok: boolean) => (ok ? `${good} im Lager` : `${good} fehlt`),
     tavernHouses: (n: number) => (n === 1 ? "1 Haus an einer Taverne" : `${n} Häuser an einer Taverne`),

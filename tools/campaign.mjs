@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 // Run from the repository root with Node 24. Without arguments, cover all maps.
 // Separate processes may split the run with optional zero-based shard and count.
 const load = (p) => import("../src/" + p + ".ts");
-const { createInitialState, stepSimulation, placeBuilding, tradeWithMerchant } = await load("engine/simulation");
+const { createInitialState, stepSimulation, placeBuilding, toggleBuildingPause, tradeWithMerchant } = await load("engine/simulation");
 const { fulfillHarborOrder } = await load("engine/harbor");
 const { currentGoal } = await load("ui/advice");
 const { surveySites } = await load("engine/sites");
@@ -103,11 +103,30 @@ for (let i = shard; i < DESTINATIONS; i += count) {
               if (s.trader.phase === "docked" && s.gold > 900) tradeWithMerchant(s, "buy", g, 5);
             }
           }
+          // Rest the inns while the bakers fill the exhibition order.
+          if (bakers) {
+            const needBread = goods.some(([good,n], j) => good === "bread" && s.expedition.paid[j] < n);
+            for (const b of s.buildings) {
+              if ((b.type === "tavern" || b.type === "guildhall") && b.paused !== needBread)
+                toggleBuildingPause(s,b.id);
+            }
+            if (needBread) contribute(s,0);
+          }
+          if (shipowners && currentStage(s).goals.some(([goal]) => goal === "citizens")) {
+            build("chapel",3);
+            build("sheep_farm",5);
+            build("weaver",5);
+          }
           s.expedition.automatic = true;
         }
         if (s.expedition.stage === 1) chooseCharter(s, shipowners ? "sail" : "work");
         if (ready(s)) {
           finishStage(s);
+          if (bakers && s.expedition.stage === STAGES) {
+            for (const b of s.buildings) {
+              if ((b.type === "tavern" || b.type === "guildhall") && b.paused) toggleBuildingPause(s,b.id);
+            }
+          }
           if (s.expedition.stage === STAGES) console.log({ commission: i + 1, finishedAtTick: tick });
         }
       }
@@ -129,6 +148,7 @@ for (let i = shard; i < DESTINATIONS; i += count) {
       assert.equal(other.tick, s.tick);
       assert.deepEqual(other.expedition, s.expedition);
       assert.deepEqual(other.neighborhood, s.neighborhood);
+      assert.deepEqual(other.story, s.story);
       assert.deepEqual(other.shipping, s.shipping);
       s = other;
       reloads++;

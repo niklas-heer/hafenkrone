@@ -14,6 +14,7 @@
  * Residents' names are picked from fixed pools by a pure hash of the island
  * seed, so the PRNG stream stays untouched.
  */
+import { recordFlow } from "./flows.ts";
 import type { BuildingType, GameState, GoodType } from "./types.ts";
 
 export const THREADS = ["garden", "craft", "sail"] as const;
@@ -549,7 +550,10 @@ export function decide(state: GameState, thread: Thread, option: Choice): boolea
   const def = CHAPTERS[thread][chapter(state, thread)]!;
   const c = def.options[option].cost;
   state.gold -= c.gold;
-  for (const [good, amount] of Object.entries(c.goods) as [GoodType, number][]) state.goods[good] -= amount;
+  for (const [good, amount] of Object.entries(c.goods) as [GoodType, number][]) {
+    recordFlow(state, good, "used", amount);
+    state.goods[good] -= amount;
+  }
   state.neighborhood ??= createNeighborhood();
   state.neighborhood.picks[thread].push({ option, tick: state.tick });
   return true;

@@ -1,3 +1,4 @@
+import { remember } from "./story.ts";
 import { DISCOVERY_EFFECTS, hasOperating } from "./discoveries.ts";
 import {
   PROSPERITY_GOODS,
@@ -109,6 +110,7 @@ export function advanceHarborCharter(state: GameState): void {
     state.goods.tools += tools;
     stage += 1;
     state.stats.harborStage = stage;
+    if (stage === HARBOR_STAGE_COUNT) remember(state, "light", kontor);
     pushNotice(
       state,
       "success",
@@ -162,6 +164,13 @@ function visitCount(state: GameState): number {
   return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
 }
 
+/** Keep enough for a build or the next few household and workshop deliveries. */
+export function orderReserve(state: GameState, good: GoodType): number {
+  if (good === "wood") return 6;
+  if (good === "wool") return state.buildings.some(b => b.type === "weaver") ? 2 : 0;
+  return 3;
+}
+
 /**
  * Pure order formula for a visit: rotates through the island's own goods (seeded
  * start, no repeats back to back) and grows with the charter and the visit count.
@@ -170,10 +179,24 @@ function visitCount(state: GameState): number {
 function computeOrder(state: GameState, visit: number): HarborOrder {
   const candidates = orderCandidates(state);
   const offset = Math.floor(nextRandom(state.seed | 0).value * 997);
-  const good = candidates[(offset + visit) % candidates.length]!;
+  const first = (offset + visit) % candidates.length;
+  let good = candidates[first]!;
   const stage = getHarborStage(state);
   const scale = 1 + 0.15 * stage + 0.04 * Math.min(visit, 25);
-  const amount = Math.max(1, Math.min(getStorageCapacity(state), Math.round(ORDER_BASE_AMOUNT[good] * scale)));
+  const cap = getStorageCapacity(state);
+  const quantity = (g: GoodType) => Math.max(1, Math.min(cap, Math.round(ORDER_BASE_AMOUNT[g] * scale)));
+  // For the first charter contract, look around the normal rotation for a real surplus.
+  // Already accepted port calls keep their existing quote, even if stock changes.
+  if (stage === 4 && !state.stats.contractsCompleted) {
+    for (let i = 0; i < candidates.length; i++) {
+      const offer = candidates[(first + i) % candidates.length]!;
+      if (state.goods[offer] >= quantity(offer) + orderReserve(state, offer)) {
+        good = offer;
+        break;
+      }
+    }
+  }
+  const amount = quantity(good);
   const price = TRADER_PRICES[good];
   const premium = (PROSPERITY_GOODS as readonly GoodType[]).includes(good) ? PROSPERITY_ORDER_PREMIUM : 1;
   const unit = ((price.buy + price.sell) / 2) * premium;
@@ -227,6 +250,7 @@ export function fulfillHarborOrder(state: GameState): boolean {
   state.gold += order.gold;
   state.trader.stock[order.good] += order.amount;
   order.fulfilled = true;
+  if (!state.stats.contractsCompleted) remember(state, "contract");
   state.stats.contractsCompleted = (state.stats.contractsCompleted ?? 0) + 1;
   return true;
 }

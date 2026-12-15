@@ -17,6 +17,12 @@ Mit **Freies Spiel** beginnst du ohne Anleitung im Kapland auf 128 × 128 Felder
 3. Tippe auf ein Haus, um zu sehen, was den Bewohnern zum Aufstieg fehlt. Die Schaffarm liefert Wolle für die Weberei. Für den Aufstieg zu Bürgern brauchen die Siedler auch eine Kapelle in der Nähe.
 4. Öffne das Hafenbuch. Es zeigt dir, wie weit du auf dem Weg zum Leuchtturm bist. Du kannst jederzeit frei weiterbauen.
 
+Das **Hafenbuch** schlägt dir einen nächsten Schritt vor. Tippe auf den Bauvorschlag, um einen Platz zu sehen. Du kannst ihn verschieben oder den Vorschlag abbrechen. Wenn du eine Reihe Häuser bauen willst, wähle das Wohnhaus direkt im Baumenü. Klappe das Hafenziel mit dem kleinen Pfeil ein oder aus. Unter **Ziele → Erste Schritte nachlesen** findest du die bisherigen Tipps.
+
+Tippe oben auf eine Ware. **Lager & Wirtschaft** zeigt für die letzte Minute bei einfachem Tempo, wie viel deine Insel hergestellt und verbraucht hat und wie sich der Vorrat verändert hat. Nach dem Laden beginnt die Messung neu. Eine leere Kornkammer kann ganz normal sein, wenn der Karren direkt zur Mühle fährt. Tippe auf einen Betrieb, um ihn auf der Insel zu besuchen. Die goldene Spur zeigt die aktuelle Fahrt.
+
+Der Händler kommt wieder. Wenn du das Holz gerade selbst brauchst, kannst du seinen Auftrag ohne Strafe auslassen.
+
 ## Die Hafenzeit
 
 Tippe auf die Uhr oder öffne den **Inselkalender** im Menü. Jede Insel beginnt am Knospentag um 9 Uhr im Jahr 1. Bei einfachem Tempo dauert ein voller Tag sechs Minuten. Nach zwölf Tagen beginnt ein neues Jahr. In der Chronik steht bei jeder Meldung, wann sie auf deiner Insel eintraf.
@@ -45,7 +51,21 @@ Unter **Gewerbe** findest du die neuen Werkstätten. Tippe oben auf das Lager ne
 - Der Kornhof versorgt die Windmühle. Die Bäckerei braucht ihr Mehl für Brot.
 - Im Obstgarten wachsen Äpfel. Die Mosterei presst daraus Most.
 
-Baue die Taverne und das Gildehaus zwischen Wohnhäusern. Die Bewohner zahlen mehr, wenn Brot oder Most im Lager liegt. Erreichst du mindestens vier Häuser und bleiben je drei Einheiten Brot und Most übrig, feiert die Stadt beim nächsten Festtermin. Die Gäste bringen Taler mit.
+Baue eine Taverne oder ein Gildehaus zwischen Wohnhäusern. Die Bewohner zahlen mehr, wenn Brot oder Most im Lager liegt. Ab vier Häusern legen die Wirte für das erste Stadtfest drei Brote und drei Krüge Most im Lager zurück. Du kannst sie weiter verkaufen. Für spätere Feste muss nach dem normalen Verbrauch genug übrig bleiben.
+
+## Nach dem Leuchtfeuer
+
+Öffne **Hafenbuch → Chronik**. Tippe auf den Einzug der ersten Familie, um ihr Haus zu besuchen. Auch wenn du es abreißt, bleibt das Datum in der Chronik.
+
+Unter **Ziele → Inselträume** kannst du dir nach dem Leuchtfeuer ein Ziel aussuchen. Mit **Im Blick behalten** zeigst du den Fortschritt direkt auf der Insel. Alle fünf Ziele zählen gleichzeitig. Erst wenn du eine Stadtehre stiftest und den Preis bestätigst, zahlst du einmalig Taler. Das Wappen und sein Vorteil bleiben deiner Insel erhalten.
+
+- **Stadt der Gärten** erhöht die Zufriedenheit in allen Häusern.
+- **Tor zum Meer** lässt deine Schiffe schneller segeln.
+- **Stadt der Meister** beschleunigt die Verarbeitung in den Werkstätten.
+- **Stadt der Gelehrten** bringt dem Kontor zwei weitere Karren.
+- **Aus eigener Kraft** vergrößert das Lager für jede Ware um 50 Stück.
+
+In der **Stadtkasse** siehst du den Anteil der Familien. Die ersten 50 Taler Überschuss je Steuerzyklus behält die Stadt. Vom Betrag darüber gehen 90 Prozent an die Familien zurück. Erspartes, Handelsgewinne und Festgeschenke bleiben dir.
 
 ## Gärten
 
@@ -150,6 +170,8 @@ mise run dev
 `mise run dev` startet das Gastspiel. Für Konten und Passkeys startet `mise run accounts` die gebaute Version mit einem lokalen Worker und einer lokalen D1-Datenbank. Öffne dafür `http://localhost:8787`.
 
 `mise run check` prüft die TypeScript-Typen, führt die Tests aus und erstellt die Produktionsversion in `dist/`. Mit einer angemeldeten Wrangler-CLI führt `mise run deploy` die Prüfungen aus, wendet die D1-Migrationen an und veröffentlicht den Worker samt Spiel auf der oben verlinkten Domain.
+
+Mit `mise exec -- node tools/first-hour.mjs` spielst du die ersten 20 Minuten im Kapland nach. `--full` vergleicht acht Spielweisen auf neun Karten. `mise exec -- node tools/island-dreams.mjs` prüft alle fünf Stadtehren auf einer Insel. [Ergebnisse und Grenzen der Spieltests](FIRST-HOUR.md)
 
 Mit `mise exec -- node tools/campaign.mjs` läuft auf jeder der 100 Karten mindestens eine simulierte Stunde. Der Test prüft den Weg zum Leuchtturm, lädt jede Stadt mehrmals neu und spielt je einen Auftrag der Bäcker und der Reeder bis zur Eröffnung. Mit `mise exec -- node tools/campaign.mjs --council` trifft der Test zusätzlich Entscheidungen im Hafenrat und prüft nach jedem Laden die Beschlüsse. Die Dauer einer Reise hängt von deinem Spieltempo ab.
 

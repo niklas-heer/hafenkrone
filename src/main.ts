@@ -1,3 +1,9 @@
+import { sampleStock } from "./engine/flows.ts";
+import { FIRSTS } from "./engine/story.ts";
+import { endow, followAmbition, honorSite } from "./engine/ambitions.ts";
+import { MEMORY, TITLES } from "./i18n/story.ts";
+import "./styles/story.css";
+import { kontorBeaconOffset } from "./render/coastLayout.ts";
 import { TownVisit } from "./render/townVisit.ts";
 import { councilQuay } from "./render/councilQuay.ts";
 import { VIEW } from "./i18n/islandView.ts";
@@ -10,6 +16,7 @@ import { parseName } from "./account/rules.ts";
 import "./styles/main.css";
 import "./styles/planning.css";
 import "./styles/economy.css";
+import "./styles/flows.css";
 import { isGarden, gardenImpact } from "./engine/gardens.ts";
 import { GARDEN } from "./i18n/gardens.ts";
 import { buildingAccess, planConnection } from "./engine/connections.ts";
@@ -78,6 +85,8 @@ const renderer = new ThreeIslandRenderer(canvas);
 const { user, offline } = await resumeUser();
 let profile = user ? await Profile.open(user, offline) : new Profile(null, guestArchive());
 let state = activeTown(profile.archive);
+let seenFirsts = new Set(Object.keys(state.story?.firsts ?? {}));
+sampleStock(state);
 sound.enterIsland(state.tick > 0 ? "return" : "welcome");
 let accountBusy = false;
 let simAccumulator = 0;
@@ -222,7 +231,7 @@ function checkAwards(): void {
   if (!earned.length && prev.lit.length === next.lit.length) return;
   profile.archive.progress = next;
   persist();
-  if (!earned.length) return;
+  if (!earned.length || (state.stats.harborStage ?? 0) < 2) return;
   const oldXp = xpFor(prev);
   const xp = xpFor(next);
   const lines = [ACCOUNT.earned(earned.map(achievementName).join(", "), xp - oldXp)];
@@ -247,7 +256,9 @@ function clearPlacement(): void {
   justBuilt = false;
 }
 
+let guidedPlot = false;
 function selectTool(tool: Tool | null): void {
+  guidedPlot = false;
   selectedTool = tool;
   if (tool !== "road") roadKind = "dirt";
   movingHouseId = null;
@@ -449,6 +460,7 @@ function confirmPlacement(): void {
       } else sound.playBuild();
       clearPlacement();
       justBuilt = true;
+      if (guidedPlot) selectTool(null);
       if (tutorial && (isGarden(res.building.type) || ["woodcutter","house","fishery"].includes(res.building.type))) {
         selectTool(null);
         if (!tutorialStep(state)) sound.playUpgrade();
@@ -487,6 +499,8 @@ function handleEscape(): void {
 function startNewState(next: GameState, message: string): void {
   if (next !== activeTown(profile.archive)) profile.archive = selectTown(profile.archive, next);
   state = next;
+  seenFirsts = new Set(Object.keys(state.story?.firsts ?? {}));
+  sampleStock(state);
   atTitle = false;
   returnCamera = undefined;
   libraryView = {entries: []};
@@ -842,10 +856,35 @@ const hud = new HudController(hudRoot, {
   },
   onSuggest: suggestSite,
   onTitle: handleTitle,
-  onSelectTool(tool, toggle) {
+  onDream(kind, fund) {
+    if (activeModal !== "harbor") return;
+    if (fund) {
+      if (!endow(state,kind)) return;
+      const b = honorSite(state,kind);
+      activeModal = null;
+      selectTool(null);
+      if (b) {
+        const pos = buildingCenterOf(b);
+        centerOnGrid(pos,true);
+        renderer.honors.celebrate("honor",pos.x,pos.y,(state.tick*TICK_MS+simAccumulator)/1000);
+      }
+      showToast(TITLES[kind][0],"success",4000);
+      sound.playUpgrade();
+    } else {
+      if (!followAmbition(state,kind)) return;
+      sound.playTap();
+    }
+    persist();
+    refreshHud(true);
+  },
+  onSelectTool(tool, toggle, guided) {
     sound.playTap();
     activeModal = null;
     selectTool(toggle && selectedTool === tool ? null : tool);
+    if (guided && selectedTool) {
+      guidedPlot = true;
+      suggestSite();
+    }
     refreshHud(true);
   },
   onBuilding: buildingCommand,
@@ -912,6 +951,7 @@ const hud = new HudController(hudRoot, {
     if (b) {
       selectedBuildingId = b.id;
       centerOnGrid(buildingCenterOf(b), true);
+      revealFacing(b, BUILDING_DEFS[b.type].footprint);
     } else {
       centerOnGrid(pos, true);
     }
@@ -1461,21 +1501,41 @@ function applyKeyboardCamera(dtSec: number): void {
 
 // --- Notices -----------------------------------------------------------------------------
 
+// Dialogs freeze the island. Start any new effects once the player can actually see them.
+function celebrateFirsts(timeSec:number) {
+  if (activeModal || !state.story || state.speed === 0) return;
+  let latest;
+  for (const key of FIRSTS) {
+    const entry = state.story.firsts[key];
+    if (!entry || seenFirsts.has(key)) continue;
+    seenFirsts.add(key);
+    const place = findBuilding(entry.building);
+    if (place) {
+      const {x,y} = buildingCenterOf(place);
+      if (key === "light") {
+        const offset = kontorBeaconOffset(state, {x,y}, place.id);
+        // Keep the new beacon in sight when returning from the charter trade.
+        if (!visit && !selectedTool && !selectedBuildingId) centerOnKontor(true);
+        renderer.honors.celebrate(key,x + offset.x,y + offset.z,timeSec);
+      } else renderer.honors.celebrate(key,x,y,timeSec);
+    }
+    latest = key;
+  }
+  if (!latest) return;
+  if (toast?.tone !== "error") showToast(MEMORY[latest],"success",3600);
+  if (latest === "sailing") sound.playSail();
+  else if (latest === "family") sound.playSelect("house");
+  else if (latest === "chain" || latest === "light") sound.playUpgrade();
+}
+
 function processNewNotices(): void {
   const fresh = state.notices.filter((n) => n.id > lastSeenNoticeId);
   if (fresh.length === 0) return;
   lastSeenNoticeId = Math.max(...fresh.map((n) => n.id));
   sound.narrate(fresh.map((notice) => notice.code).reverse());
 
-  if (fresh.some((n) => n.code === `harbor_5`)) {
-    sound.playUpgrade();
-    visit=null;
-    activeModal = "celebration";
-    keysHeld.clear();
-    centerOnKontor(true);
-    refreshHud(true);
-    return;
-  }
+  if (fresh.some(n => n.code === "harbor_5")) return;
+  if ((state.stats.harborStage ?? 0) < 2 && fresh.every(n => n.severity !== "danger")) return;
   if (fresh.some((n) => n.code === "trader_arrived")) sound.playShip();
   const latest = fresh[0]!;
   if (latest.code === "trader_arrived") return;
@@ -1549,6 +1609,7 @@ function loop(nowMs: number): void {
   }
 
   processNewNotices();
+  celebrateFirsts(islandMs / 1000);
   if (!atTitle && activeModal !== "audio" && !accountBusy) sound.updateNarration(nowMs);
 
   if (autosaveCounter >= 60) {

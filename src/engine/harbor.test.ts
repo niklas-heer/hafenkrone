@@ -7,6 +7,7 @@ import {
   harborGoals,
   harborOrder,
   HARBOR_REWARDS,
+  HARBOR_STAGE_COUNT,
   traderCountdown,
 } from "./harbor.ts";
 import { getTile } from "./pathfinding.ts";
@@ -108,7 +109,8 @@ describe("harbor charter", () => {
       const after = getHarborStage(state);
       for (let s = before; s < after; s++) stageTicks.push(state.tick);
       if (state.trader.order?.fulfilled && firstOrderGold === 0) firstOrderGold = state.trader.order.gold;
-      if (i === 700) {
+      // A trader with a matching surplus can now arrive before tick 700.
+      if (!reloaded && after >= 2 && after < HARBOR_STAGE_COUNT) {
         reloaded = deserializeGameState(serializeGameState(state));
         expect(reloaded).not.toBeNull();
       }

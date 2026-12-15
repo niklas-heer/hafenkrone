@@ -82,7 +82,7 @@ export function markPathsChanged(state: GameState): void {
  * Returns walkable perimeter tiles immediately bordering a multi-tile building,
  * prioritizing adjacent 1x1 roads so carriers step right onto the street.
  */
-export function getBuildingAccessTiles(state: GameState, b: Building): GridPos[] {
+export function getBuildingAccessTiles(state: GameState, b: Pick<Building, "type" | "x" | "y">): GridPos[] {
   const fp = BUILDING_DEFS[b.type].footprint;
   const roads: GridPos[] = [];
   const open: GridPos[] = [];

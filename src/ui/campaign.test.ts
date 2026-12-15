@@ -48,3 +48,15 @@ it("recommends a second flock for towns where wool is scarce", () => {
   s.stats.harborStage = 3;
   expect(currentGoal(s).advice).toEqual({ code: "sparse_wool", action: { kind: "tool", tool: "sheep_farm" } });
 });
+
+it("explains competing inn demand and the citizen requirement at the two long-run destinations", () => {
+  const town = createInitialState(CAMPAIGN_BASE + 20);
+  const view = { id: 20, browse:false, confirm:false, saved:20, seals:[] };
+  Object.assign(town.expedition!, {stage:4, charter:"work"});
+  expect(renderCampaign(town,view)).not.toContain(C.inn);
+  town.buildings.push({...town.buildings[0]!,type:"tavern", id:town.nextBuildingId++});
+  expect(renderCampaign(town,view)).toContain(C.inn);
+  const fleet = createInitialState(CAMPAIGN_BASE + 89);
+  Object.assign(fleet.expedition!, {stage:3, charter:"sail"});
+  expect(renderCampaign(fleet,{...view,id:89,saved:89})).toContain(C.citizensHint);
+});

@@ -1,3 +1,4 @@
+import { readStory } from "./story.ts";
 import { normalizeNeighborhood } from "./neighborhood.ts";
 import { normalizeShipping } from "./shipping.ts";
 import { loadExpedition } from "./campaign.ts";
@@ -274,7 +275,9 @@ function sanitizeGameState(parsed: unknown): GameState | null {
   const expedition = loadExpedition(parsed.seed as number, parsed.expedition);
   if (expedition) parsed.expedition = expedition;
   else delete parsed.expedition;
-  return parsed as unknown as GameState;
+  const state = parsed as unknown as GameState;
+  readStory(state);
+  return state;
 }
 
 function sanitizeOrder(value: unknown): HarborOrder | null {
