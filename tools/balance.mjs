@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { execFileSync } from "node:child_process";
@@ -48,16 +48,32 @@ for (const config of [settings.before, settings.after]) {
 function revision(root) {
   const git = (args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   try {
+    if (git(["rev-parse", "--show-prefix"])) return { commit: null };
     return { commit: git(["rev-parse", "HEAD"]), dirty: !!git(["status", "--porcelain"]) };
   } catch {
     return { commit: null };
   }
 }
-const root = resolve("."),
-  base = resolve(v.base ?? root);
+// Use the same driver for both engines. Only an explicit CLI argument selects executable code.
+const root = resolve(".");
+let base = resolve(v.base ?? root);
+let commit;
+if (v.base && !existsSync(base)) {
+  commit = execFileSync("git", ["rev-parse", "--verify", "--end-of-options", v.base + "^{commit}"], {
+    encoding: "utf8",
+  }).trim();
+  base = resolve(dir, "baseline");
+  mkdirSync(base);
+  const input = execFileSync("git", ["archive", commit, "src", "package.json"], { maxBuffer: 64 * 1024 ** 2 });
+  execFileSync("tar", ["-x", "-C", base], { input });
+}
 const current = await loadGame(root),
   previous = base === root ? current : await loadGame(base);
-const output = { settings, revisions: { before: revision(base), after: revision(root) }, runs: [] };
+const output = {
+  settings,
+  revisions: { before: commit ? { commit, dirty: false } : revision(base), after: revision(root) },
+  runs: [],
+};
 let maps = settings.maps;
 if (settings.raw) {
   const a = current.decodeArchive(settings.raw);

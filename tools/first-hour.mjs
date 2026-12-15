@@ -1092,7 +1092,7 @@ const HELP = `Usage: node tools/first-hour.mjs [options]
   --maps=a,b          ${Object.keys(MAPS).join(", ")}, any seed, or all
   --minutes=N         game minutes per town (default 20, with --full 60)
   --stress=N          add long runs of N minutes (default 0, with --full 150)
-  --out=FILE          where to write the JSON (default: a file in the temp directory)
+  --out=FILE          where to write the JSON (default: a new directory in .lab/first-hour/)
   --trace             print every 15-second decision and keep it in the JSON
   --jobs=N            worker threads (default: all but two cores)
   --list              describe players and maps
