@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { followAmbition } from "../engine/ambitions.ts";
 import { surveySites } from "../engine/sites.ts";
 import { TRADER_PRICES } from "../engine/buildings.ts";
 import {
@@ -6,6 +7,7 @@ import {
   computeEconomySummary,
   createInitialState,
   placeBuilding,
+  stepSimulation,
   woodcutterEfficiency,
 } from "../engine/simulation.ts";
 import type { Building, BuildingType, GameState, GridPos } from "../engine/types.ts";
@@ -15,12 +17,16 @@ import {
   buildPreview,
   currentGoal,
   demolishPreviewAt,
+  goodAdvice,
   houseUpgradeChecklist,
   productionChain,
   productionStatus,
   prosperitySteps,
   tradeRows,
 } from "./advice.ts";
+import { formatAdvice } from "./format.ts";
+import { renderGoalCard } from "./panels.ts";
+import { beginWait, waitEnded } from "./shortWait.ts";
 
 function findSpot(state: GameState, type: BuildingType): GridPos {
   for (let y = 0; y < state.mapHeight; y++) {
@@ -308,5 +314,168 @@ describe("workshop pickup advice", () => {
     expect(productionStatus(state, workshop)).toBe("unreachable");
     state.goods.wood = computeEconomySummary(state).storageCapacity;
     expect(productionStatus(state, workshop)).toBe("storage_full");
+  });
+});
+
+describe("household supply advice", () => {
+  /** A real town: 96 citizens use three cloth every 32 ticks, two farms make 2.3 wool in that time. */
+  function clothTown(farms = 2, looms = 3, residents = 96): GameState {
+    const s = createInitialState(1_240_001_492);
+    const add = (type: BuildingType) => {
+      const pos = surveySites(s, type).best!;
+      const placed = placeBuilding(s, type, pos.x, pos.y);
+      if (!placed.ok) throw Error(`${type} ${placed.reason}`);
+      placed.building.buildProgress = 100;
+      return placed.building;
+    };
+    Object.assign(s, { gold: 5000 });
+    Object.assign(s.goods, { wood: 60, tools: 60 });
+    for (let i = 0; i < 3; i++) add("fishery");
+    for (let i = 0; i < farms; i++) add("sheep_farm");
+    for (let i = 0; i < looms; i++) add("weaver").inputBuffer = 1;
+    Object.assign(add("house"), { tier: 3, residents });
+    Object.assign(s.stats, { harborStage: 5, festivals: 1, toolsProduced: 1, breadProduced: 1, ciderProduced: 1 });
+    Object.assign(s, { gold: 800 });
+    Object.assign(s.goods, { wood: 20, tools: 10, fish: 120, wool: 0, cloth: 17 });
+    return s;
+  }
+  const farmsOf = (s: GameState) => s.buildings.filter((b) => b.type === "sheep_farm");
+  const loomsOf = (s: GameState) => s.buildings.filter((b) => b.type === "weaver");
+  const needsFarm = { code: "capacity", action: { kind: "tool", tool: "sheep_farm" } };
+
+  it("names the sheep farm while bought cloth still hides the shortage", () => {
+    const s = clothTown();
+    const { advice } = currentGoal(s);
+    expect(advice).toMatchObject(needsFarm);
+    expect(formatAdvice(advice)).toBe("Deine drei Webereien brauchen mehr Wolle. Baue eine weitere Schaffarm.");
+    expect(renderGoalCard(s, false)).toContain('data-tool="sheep_farm"');
+    expect(renderGoalCard(s, true)).toContain("Engpass: Wolle");
+  });
+
+  it("keeps the advice through deliveries and over a tracked ambition", () => {
+    const s = clothTown();
+    const loom = loomsOf(s)[0]!;
+    const kontor = s.buildings.find((b) => b.type === "kontor")!;
+    const cart = { path: [], pathIndex: 0, stepProgress: 0, x: 0, y: 0, amount: 2 };
+    s.carts.push(
+      { ...cart, id: 901, role: "collect", homeBuildingId: kontor.id, targetBuildingId: loom.id, good: "cloth", state: "to_home" },
+      { ...cart, id: 902, role: "supply", homeBuildingId: farmsOf(s)[0]!.id, targetBuildingId: loom.id, good: "wool", state: "to_target" },
+    );
+    expect(currentGoal(s).advice).toMatchObject(needsFarm);
+    expect(followAmbition(s, "garden")).toBe(true);
+    expect(renderGoalCard(s, null)).toContain("Deine drei Webereien brauchen mehr Wolle.");
+    s.goods.cloth = 0;
+    expect(goodAdvice(s, "cloth")).toMatchObject(needsFarm);
+  });
+
+  it("stays on the sheep farm while the town runs dry, then clears once one is planned", () => {
+    const s = clothTown();
+    while (s.goods.cloth > 0 && s.tick < 2 * 1440) {
+      stepSimulation(s);
+      s.goods.fish = 120;
+      s.droughtTicksRemaining = 0;
+      for (const b of s.buildings) {
+        b.onFire = false;
+        if (b.type === "house") b.residents = 96;
+      }
+      expect(currentGoal(s).advice, `tick ${s.tick}`).toMatchObject(needsFarm);
+    }
+    expect(s.goods.cloth).toBe(0);
+    const site = surveySites(s, "sheep_farm").best!;
+    Object.assign(s.goods, { wood: 20, tools: 10 });
+    expect(placeBuilding(s, "sheep_farm", site.x, site.y).ok).toBe(true);
+    expect(currentGoal(s).advice.code).not.toBe("capacity");
+  });
+
+  it("warns an established town before its first festival, but not a young one", () => {
+    const s = clothTown();
+    delete s.stats.festivals;
+    expect(currentGoal(s).advice).toMatchObject(needsFarm);
+    s.buildings.find((b) => b.type === "house")!.residents = 40;
+    expect(currentGoal(s).advice.code).not.toBe("capacity");
+  });
+
+  it("keeps the cause visible when the new farm is still too expensive", () => {
+    const s = clothTown();
+    s.gold = 70;
+    const { advice } = currentGoal(s);
+    expect(advice).toMatchObject({ code: "capacity", action: { kind: "modal", modal: "harbor", tab: "treasury" } });
+    expect(formatAdvice(advice)).toBe(
+      "Deine drei Webereien brauchen mehr Wolle. Baue eine weitere Schaffarm. Dafür fehlen noch 40 Taler.",
+    );
+  });
+
+  it("offers the short wait while income covers the missing gold, until the farm is affordable", () => {
+    const s = clothTown();
+    s.gold = 109;
+    s.speed = 1;
+    const wait = beginWait(s, false);
+    expect(computeEconomySummary(s).netPerCycle > 0).toBe(wait !== null);
+    expect(wait).not.toBeNull();
+    expect(wait?.task).toMatchObject({ kind: "goal", code: "wait_gold" });
+    s.gold = 110;
+    expect(waitEnded(s, wait!)).toBe(true);
+  });
+
+  it("asks for another loom only when the looms are the tightest step", () => {
+    const { advice } = currentGoal(clothTown(3, 2));
+    expect(advice).toMatchObject({ code: "capacity", action: { kind: "tool", tool: "weaver" } });
+    expect(formatAdvice(advice)).toBe(
+      "Deine zwei Webereien schaffen nicht genug Stoff für alle Familien. Baue eine weitere Weberei.",
+    );
+  });
+
+  it("ignores idle looms when the farms already cover what families use", () => {
+    const s = clothTown(2, 5, 56);
+    for (const loom of loomsOf(s)) loom.inputBuffer = 0;
+    s.goods.cloth = 3;
+    expect(currentGoal(s).advice.code).not.toBe("capacity");
+  });
+
+  it("does not answer a drought with another farm", () => {
+    const s = clothTown(3);
+    s.droughtTicksRemaining = 100;
+    s.goods.cloth = 2;
+    expect(currentGoal(s).advice.code).not.toBe("capacity");
+  });
+
+  it("counts bonuses and lets a comfortable stock rest", () => {
+    const stocked = clothTown();
+    stocked.goods.cloth = 60;
+    expect(currentGoal(stocked).advice.code).not.toBe("capacity");
+    const skilled = clothTown(3, 2);
+    skilled.discoveries = ["craft"];
+    expect(currentGoal(skilled).advice.code).not.toBe("capacity");
+  });
+
+  it("resumes a paused step instead of adding one", () => {
+    const farm = clothTown(3);
+    farmsOf(farm)[0]!.paused = true;
+    expect(currentGoal(farm).advice).toMatchObject({ code: "unpause", params: { type: "sheep_farm" } });
+    const looms = clothTown();
+    for (const b of loomsOf(looms)) b.paused = true;
+    expect(currentGoal(looms).advice).toMatchObject({ code: "unpause", params: { type: "weaver" } });
+  });
+
+  it("reconnects a cut-off farm or loom instead of adding one", () => {
+    const cutOff = (s: GameState, b: Building) => {
+      const size = b.type === "sheep_farm" ? 3 : 2;
+      for (const t of s.tiles)
+        if (t.x >= b.x - 1 && t.x <= b.x + size && t.y >= b.y - 1 && t.y <= b.y + size && !t.buildingId)
+          t.terrain = "shallow_water";
+    };
+    const s = clothTown(3);
+    const farm = farmsOf(s)[2]!;
+    farm.outputBuffer = 4;
+    cutOff(s, farm);
+    expect(currentGoal(s).advice).toMatchObject({ code: "blocked_pickup", action: { buildingId: farm.id } });
+    const t = clothTown(3, 3);
+    const loom = loomsOf(t)[2]!;
+    loom.inputBuffer = 0;
+    t.goods.wool = 6;
+    cutOff(t, loom);
+    const { advice } = currentGoal(t);
+    expect(advice).toMatchObject({ code: "blocked_supply", action: { buildingId: loom.id } });
+    expect(formatAdvice(advice)).toContain("Weberei");
   });
 });

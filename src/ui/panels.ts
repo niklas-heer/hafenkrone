@@ -1,4 +1,12 @@
-import { aimButton, nextAim } from "./story.ts";
+import {
+  aimButton,
+  nextAim,
+  readyHonors,
+  renderCollapsedHonorPill,
+  renderGoalHonorStrip,
+  renderHarborBookButton,
+} from "./story.ts";
+import { ENDOWMENT } from "../engine/ambitions.ts";
 import { STORY, TITLES } from "../i18n/story.ts";
 import { hasPost } from "../engine/neighbors.ts";
 import { PEOPLE } from "../i18n/neighbors.ts";
@@ -111,9 +119,7 @@ export function renderTopBar(
         ${icon("ship")}<span class="ctl-label">${DE.ui.trader}</span>
         <span class="ctl-sub">${docked ? DE.hud.traderDockedBadge : countdown}</span>
       </button>
-      <button class="ctl" data-action="open-modal" data-modal="harbor" title="${DE.hud.harborBook}">
-        ${icon("book")}<span class="ctl-label">${DE.hud.harborBook}</span>
-      </button>
+      ${renderHarborBookButton(state)}
       <button class="ctl ctl-icon" data-action="open-modal" data-modal="audio" aria-haspopup="dialog" title="${audioLabel}" aria-label="${audioLabel}">
         ${icon(mix.music ? "music" : mix.effects ? "soundOn" : mix.voice ? "voice" : "musicOff")}
       </button>
@@ -128,9 +134,12 @@ export function renderGoalCard(state: GameState, collapsed: boolean | null, wait
   const goal = currentGoal(state);
   const sandbox = goal.index >= goal.total;
   // Surface a stalled supply chain without forgetting the player's chosen ambition.
-  const urgent = ["capacity", "blocked_pickup", "unpause", "build_woodcutter", "wait_material", "wait_gold", "buy_material"].includes(goal.advice.code);
+  const urgent = ["capacity", "blocked_pickup", "blocked_supply", "unpause", "build_woodcutter", "wait_material", "wait_gold", "buy_material"].includes(goal.advice.code);
+  const scarce = goal.advice.code === "capacity" && BUILDING_DEFS[goal.advice.params!.type as BuildingType].produces;
   const track = sandbox && !urgent && state.story?.focus;
   const fulfilled = sandbox && !!state.stats.festivals && goal.advice.code === "prosperity_flowing";
+  const ready = readyHonors(state);
+  const hasReady = ready.length > 0;
   const title = track ? TITLES[track][0] : sandbox ? DE.goals.sandboxTitle : (DE.goals.titles[goal.index] ?? "");
   const ratio = goal.target > 0 ? goal.current / goal.target : 1;
   const stageLabel = sandbox ? DE.goals.lighthouseLit : DE.goals.stageOf(goal.index + 1, goal.total);
@@ -144,30 +153,53 @@ export function renderGoalCard(state: GameState, collapsed: boolean | null, wait
 
   if (collapsed) {
     return `
-      <section class="panel goal-card is-collapsed" aria-label="${DE.goals.sectionLabel}">
+      <section class="panel goal-card is-collapsed${hasReady ? " has-ready-honor" : ""}" aria-label="${DE.goals.sectionLabel}">
         <div class="goal-head">
-          <span class="goal-emblem">${icon(sandbox ? "lighthouse" : "flag")}</span>
+          <span class="goal-emblem">${icon(hasReady ? "crown" : sandbox ? "lighthouse" : "flag")}</span>
           <div class="goal-head-text">
-            <span class="goal-title">${escapeHtml(sandbox && !track ? (urgent ? DE.goals.nextStep : STORY.title) : title)}</span>
-            ${sandbox ? "" : `<span class="goal-mini">${meter(ratio, "meter-brass")}<span class="num">${DE.goals.progress(goal.current, goal.target)}</span></span>`}
+            <span class="goal-title">${escapeHtml(sandbox && !track ? (scarce ? DE.goals.bottleneck(DE.goods[scarce]) : urgent ? DE.goals.nextStep : STORY.title) : title)}</span>
+            ${sandbox ? renderCollapsedHonorPill(state) : `<span class="goal-mini">${meter(ratio, "meter-brass")}<span class="num">${DE.goals.progress(goal.current, goal.target)}</span></span>`}
           </div>
           ${toggle}
         </div>
       </section>`;
   }
 
-  if (track) return `<section class="panel goal-card" aria-label="${STORY.title}">
+  if (track) {
+    const trackReady = ready.includes(track);
+    return `<section class="panel goal-card${hasReady ? " has-ready-honor" : ""}" aria-label="${STORY.title}">
       <div class="goal-head"><span class="goal-emblem">${icon("crown")}</span>
       <div class="goal-head-text"><span class="eyebrow">${STORY.title}</span><span class="goal-title">${title}</span></div>${toggle}</div>
-      <div class="goal-advice"><p>${nextAim(state,track)}</p>
-      <div class="goal-actions">${aimButton(state,track)}<button class="btn btn-teal btn-sm" data-action="open-modal" data-modal="harbor">${STORY.title}</button></div></div>
+      <div class="goal-advice"><p>${nextAim(state, track)}</p>
+      <div class="goal-actions">${
+        trackReady
+          ? `<button class="btn btn-teal btn-sm honor-claim-btn" data-action="open-modal" data-modal="harbor" data-tab="goals" data-dream="${track}">${icon("crown")}<span>${STORY.claimOne(ENDOWMENT[track])}</span></button>`
+          : `${aimButton(state, track)}<button class="btn btn-teal btn-sm" data-action="open-modal" data-modal="harbor">${STORY.title}</button>`
+      }</div></div>
+      ${renderGoalHonorStrip(state, track)}
       ${state.expedition ? campaignLink(state) : ""}</section>`;
-  if (fulfilled) return `<section class="panel goal-card" aria-label="${STORY.title}">
+  }
+  if (fulfilled) {
+    const single = ready.length === 1 ? ready[0] : undefined;
+    return `<section class="panel goal-card${hasReady ? " has-ready-honor" : ""}" aria-label="${STORY.title}">
       <div class="goal-head"><span class="goal-emblem">${icon("crown")}</span>
       <div class="goal-head-text"><span class="eyebrow">${DE.goals.lighthouseLit}</span><span class="goal-title">${STORY.title}</span></div>${toggle}</div>
-      <div class="goal-advice"><p>${STORY.lead}</p>
-      <button class="btn btn-teal btn-sm" data-action="open-modal" data-modal="harbor">${STORY.book}</button></div>
+      <div class="goal-advice"><p>${
+        single
+          ? STORY.readyOthersLabel(TITLES[single][0])
+          : hasReady
+            ? `${STORY.readyCount(ready.length)}: ${ready.map((k) => TITLES[k][0]).join(", ")}`
+            : STORY.lead
+      }</p>
+      ${
+        single
+          ? `<button class="btn btn-teal btn-sm honor-claim-btn" data-action="open-modal" data-modal="harbor" data-tab="goals" data-dream="${single}">${icon("crown")}<span>${STORY.claimOne(ENDOWMENT[single])}</span></button>`
+          : hasReady
+            ? `<button class="btn btn-teal btn-sm honor-claim-btn" data-action="open-modal" data-modal="harbor" data-tab="goals">${icon("crown")}<span>${STORY.chooseHonor}</span></button>`
+            : `<button class="btn btn-teal btn-sm" data-action="open-modal" data-modal="harbor">${STORY.book}</button>`
+      }</div>
       ${state.expedition ? campaignLink(state) : ""}</section>`;
+  }
   const wait = waitControl?.(goal) ?? "";
   const advice = goal.advice;
   const steps = sandbox ? prosperitySteps(state) : [];
@@ -177,7 +209,7 @@ export function renderGoalCard(state: GameState, collapsed: boolean | null, wait
     : "";
 
   return `
-    <section class="panel goal-card" aria-label="${DE.goals.sectionLabel}">
+    <section class="panel goal-card${hasReady ? " has-ready-honor" : ""}" aria-label="${DE.goals.sectionLabel}">
       <div class="goal-head">
         <span class="goal-emblem">${icon(sandbox ? "lighthouse" : "flag")}</span>
         <div class="goal-head-text">
@@ -195,6 +227,7 @@ export function renderGoalCard(state: GameState, collapsed: boolean | null, wait
              ${goal.reward ? `<div class="goal-reward"><span class="eyebrow">${DE.goals.reward}</span>${rewardChips(goal.reward)}</div>` : ""}`
       }
       ${state.expedition ? campaignLink(state) : ""}
+      ${renderGoalHonorStrip(state)}
       <div class="goal-advice">
         <span class="advice-label">${icon("compass")}${sandbox ? DE.economy.prosperityTitle : DE.goals.nextStep}</span>
         <p>${escapeHtml(formatAdvice(advice))}</p>
@@ -211,7 +244,7 @@ export function renderNotices(state: GameState, learning = false): string {
   const recent = state.notices
     .filter((n) => n.code !== "welcome" && state.tick - n.tick <= NOTICE_VISIBLE_TICKS)
     .filter(n => n.code !== "trader_departed" && n.code !== "harbor_5" && n.code !== "upgrade_settlers" && n.code !== "upgrade_citizens")
-    .filter(n => !quiet || n.severity === "danger" || n.severity === "warning")
+    .filter(n => !quiet || n.severity === "danger" || n.severity === "warning" || n.code === "trader_rules")
     .sort((a,b) => Number(b.severity === "danger") - Number(a.severity === "danger"))
     .slice(0, quiet ? 1 : NOTICE_LIST_MAX);
   if (recent.length === 0) return "";

@@ -39,6 +39,12 @@ In einer ruhigen Minute schlägt dir das Spiel gelegentlich einen Besuch bei ein
 
 Der Händler kommt wieder. Wenn du das Holz gerade selbst brauchst, kannst du seinen Auftrag ohne Strafe auslassen.
 
+Wähle beim Händler die **Menge je Geschäft**. Mit **Max.** handelst du so viel, wie Schiff, Lager und Kasse erlauben. Auf jeder Schaltfläche siehst du vor dem Kauf oder Verkauf die genaue Menge und den Preis.
+
+Unter **Automatisch handeln** kannst du für jede Ware eigene Grenzen setzen. Mit **Einkaufen bis 15** kaufst du zum Beispiel nur so viel Wolle, wie dir bis zu 15 Stück fehlt. Mit **Verkaufen über 30** gibst du nur den Überschuss ab. Anfangs sind alle Regeln aus.
+
+Die Regeln gelten ab dem nächsten Anlegen. Der Händler kauft zuerst deinen Überschuss und lässt dir die Ware für den offenen Lieferauftrag. Danach füllt er deine Vorräte auf, soweit er kann. Für Einkäufe bleiben 200 Taler unangetastet.
+
 ## Die Hafenzeit
 
 Tippe auf die Uhr oder öffne den **Inselkalender** im Menü. Jede Insel beginnt am Knospentag um 9 Uhr im Jahr 1. Bei einfachem Tempo dauert ein voller Tag sechs Minuten. Nach zwölf Tagen beginnt ein neues Jahr. In der Chronik steht bei jeder Meldung, wann sie auf deiner Insel eintraf.
@@ -69,6 +75,8 @@ Ein durchgehender Weg zu einem aktiven Markt oder zum Kontor erhöht die Zufried
 
 Unter **Gewerbe** findest du die neuen Werkstätten. Tippe oben auf das Lager neben dem Stoff. In **Lager & Wirtschaft** siehst du die Vorräte und erfährst, wo eine Lieferung fehlt.
 
+Geht dir der Stoff aus, achte auf den Hinweis zur Wolle. Wenn deine Webereien schon auf Nachschub warten, hilft dir eine weitere Schaffarm.
+
 - Die Erzgrube liefert Erz. Die Schmiede macht daraus Werkzeug für den nächsten Bau.
 - Der Kornhof versorgt die Windmühle. Die Bäckerei braucht ihr Mehl für Brot.
 - Im Obstgarten wachsen Äpfel. Die Mosterei presst daraus Most.
@@ -80,6 +88,8 @@ Baue eine Taverne oder ein Gildehaus zwischen Wohnhäusern. Die Bewohner zahlen 
 Öffne **Hafenbuch → Chronik**. Tippe auf den Einzug der ersten Familie, um ihr Haus zu besuchen. Auch wenn du es abreißt, bleibt das Datum in der Chronik.
 
 Unter **Ziele → Inselträume** kannst du dir nach dem Leuchtfeuer ein Ziel aussuchen. Mit **Im Blick behalten** zeigst du den Fortschritt direkt auf der Insel. Alle fünf Ziele zählen gleichzeitig. Erst wenn du eine Stadtehre stiftest und den Preis bestätigst, zahlst du einmalig Taler. Das Wappen und sein Vorteil bleiben deiner Insel erhalten.
+
+Die Krone am **Hafenbuch** zeigt dir, wie viele Stadtehren du jetzt stiften kannst. Tippe darauf, um die Vorteile und Preise zu vergleichen. Auch wenn du den Hinweis auf der Insel schließt, findest du die Stadtehren dort wieder.
 
 - **Stadt der Gärten** erhöht die Zufriedenheit in allen Häusern.
 - **Tor zum Meer** lässt deine Schiffe schneller segeln.

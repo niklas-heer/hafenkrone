@@ -72,7 +72,8 @@ export class PlaySession {
     }
     if (value !== undefined && Number.isSafeInteger(value) && Math.abs(value) <= 2147483647) event.value = value;
     const prev = this.lastGesture;
-    if (!passive.has(action)) {
+    // The merchant rules trade on their own. Keep them out of the last meaningful action.
+    if (!passive.has(action) && !(action === "trade" && input === "system")) {
       if (input !== "system") this.input();
       if (
         prev &&

@@ -15,7 +15,8 @@ import { TICK_MS } from "../engine/buildings.ts";
 import { HARBOR_STAGE_COUNT, getHarborStage, harborGoals, harborOrder, traderCountdown } from "../engine/harbor.ts";
 import type { GameState, TaxLevel } from "../engine/types.ts";
 import { DE, formatAge, formatClock, formatNotice, formatNumber, formatSigned } from "../i18n/de.ts";
-import { tradeRows, type TradeRow } from "./advice.ts";
+import { TRADE_STEP, tradeRows, type TradeRow } from "./advice.ts";
+import { renderTradeAmount, renderTradeRules } from "./trade.ts";
 import { renderCalendar } from "./calendar.ts";
 import { renderMixer } from "./audio.ts";
 import { AUDIO } from "../i18n/audio.ts";
@@ -51,6 +52,8 @@ export interface ModalUiState {
   dream?: Ambition;
   flowGood?: import("../engine/types.ts").GoodType;
   bookTab: BookTab;
+  tradeAmount?: number;
+  tradeRules?: boolean;
   confirmNewIsland: boolean;
   frontier?: FrontierSettings;
   daylightOnly?: boolean;
@@ -124,7 +127,7 @@ function renderOrder(state: GameState): string {
     </section>`;
 }
 
-function renderTrader(state: GameState): string {
+function renderTrader(state: GameState, amount = TRADE_STEP, rulesOpen = false): string {
   const phase = state.trader.phase;
   const docked = phase === "docked";
   const time = formatClock(traderCountdown(state));
@@ -134,7 +137,7 @@ function renderTrader(state: GameState): string {
       ? `${DE.trade.leavingNow} · ${DE.trade.arrivesIn(time)}`
       : DE.trade.arrivesIn(time);
 
-  const all = tradeRows(state);
+  const all = tradeRows(state, amount, true);
   const rows = all
     .map(
       (row) => `
@@ -158,7 +161,9 @@ function renderTrader(state: GameState): string {
     </div>
     <button class="btn btn-ghost" data-action="open-modal" data-modal="shipping">${icon("ship")}${C.fleet}</button>
     ${renderOrder(state)}
+    ${renderTradeRules(state, all, rulesOpen)}
     <h3 class="section-title">${DE.trade.goods}</h3>
+    ${renderTradeAmount(amount)}
     ${docked ? "" : `<p class="muted small">${DE.trade.notDocked}</p>`}
     ${all.some((r) => r.usedBy.length > 0) ? `<p class="muted small">${DE.trade.keepForWorkshops}</p>` : ""}
     <div class="table-wrap">
@@ -357,7 +362,7 @@ export function renderModal(state: GameState, econ: Economy, modal: Exclude<Moda
     case "shipping":
       return shell("shipping", "ship", C.fleet, renderShipping(state), shippingUnlocked(state) ? `<nav class="fleet-jump">${Object.entries(SHIP.jump).map(([id,label])=>`<button class="btn btn-ghost" data-action="fleet-jump" data-id="${id}">${label}</button>`).join("")}</nav>` : "", "modal-shipping");
     case "trader":
-      return renderTrader(state);
+      return renderTrader(state, ui.tradeAmount, ui.tradeRules);
     case "harbor":
       return renderBook(state, econ, ui.bookTab, ui.dream);
     case "menu":

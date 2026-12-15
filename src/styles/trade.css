@@ -1,0 +1,85 @@
+/* Trade dialog: amount per trade and standing merchant rules. */
+.trade-amount {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  font-weight: 650;
+}
+
+.trade-amount .segmented {
+  background: rgba(168, 123, 50, 0.18);
+}
+
+.trade-amount .seg {
+  color: inherit;
+}
+
+.trade-amount .seg:not(.is-active):hover {
+  background: rgba(168, 123, 50, 0.18);
+}
+
+.trade-rules {
+  margin: 14px 0;
+}
+
+.trade-rules > .btn {
+  width: 100%;
+}
+
+.trade-rules > .btn .muted {
+  margin-left: auto;
+}
+
+.trade-rules ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.trade-rules li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, 150px));
+  align-items: end;
+  gap: 4px 10px;
+  padding: 8px 2px;
+  border-bottom: 1px solid rgba(168, 123, 50, 0.25);
+}
+
+.trade-rules li > .good-cell {
+  align-self: center;
+}
+
+.trade-rule {
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.trade-rule select {
+  width: 100%;
+  min-height: var(--tap);
+  padding: 0 8px;
+  border: 1.5px solid rgba(168, 123, 50, 0.45);
+  border-radius: 9px;
+  background: rgba(253, 248, 236, 0.85);
+  color: inherit;
+  /* Safari zooms into smaller form controls. */
+  font: 16px var(--font-ui);
+}
+
+.trade-rule.is-on select {
+  border-color: var(--teal-600);
+  font-weight: 700;
+}
+
+@media (max-width: 580px) {
+  .trade-rules li {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .trade-rules li > .good-cell {
+    grid-column: 1 / -1;
+  }
+}

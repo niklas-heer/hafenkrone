@@ -242,7 +242,7 @@ describe("shortWait — actions, repairs and edge guards", () => {
     state.gold = 2000;
     state.goods.wood = 40;
     state.goods.tools = 20;
-    state.goods.fish = 40;
+    state.goods.fish = 60; // No fishery yet, but more than a day of fish.
     place(state, "woodcutter", true);
     const house = place(state, "house", true);
     house.residents = 8;

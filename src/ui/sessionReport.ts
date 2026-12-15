@@ -351,7 +351,7 @@ function signals(events: PlayEvent[]) {
       .filter((g) => !g.away)
       .map((g) => ({ at: g.from, symbol: "hourglass" as IconName, title: T.quiet(formatDuration(g.to - g.from)), text: T.quietAt(clock(g.from), clock(g.to)) })),
   ].sort((a, b) => a.at - b.at);
-  if (!rows.length) return `<p>${T.noSignals}</p>`;
+  if (!rows.length) return "";
   return `<ul class="admin-patterns">${rows
     .slice(0, 12)
     .map((r) => `<li>${icon(r.symbol)}<div><strong>${r.title}</strong><p>${r.text}</p></div></li>`)
@@ -492,7 +492,7 @@ export function renderSession(detail: SessionDetail, now = Date.now(), deferred:
             <button type="button" class="btn" data-world-export="${id}">${icon("download")}${T.worldExport}</button></div>`,
       )}
       ${block(T.counts, "", countRows.length ? batches(countRows, 8, "session-counts") : `<p>${T.noCounts}</p>`)}
-      ${events.length ? block(T.signals, T.signalsNote, parts.map(signals).join(hint(T.trimmed)), true) : ""}
+      ${events.length ? block(T.signals, T.signalsNote, parts.map(signals).filter(Boolean).join(hint(T.trimmed)) || `<p>${T.noSignals}</p>`, true) : ""}
     </div>
     <section class="session-part"><h3>${T.timeline}</h3><p class="admin-scope">${T.timelineNote}</p>${timeline(parts, s, deferred)}</section>
     ${limits()}</div>`;

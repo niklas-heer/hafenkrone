@@ -227,7 +227,8 @@ export class Recorder extends EventTarget {
     this.festivals = festivals;
     this.lesson = v.tutorial;
   }
-  private system(action: Action, target?: string, value?: number) {
+  /** Records what the game did by itself, without counting it as player input. */
+  system(action: Action, target?: string, value?: number) {
     if (!this.session) return;
     this.advance();
     this.session.note(this.view().state.tick, action, "system", target, undefined, value);

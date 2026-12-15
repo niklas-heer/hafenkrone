@@ -52,6 +52,7 @@ import "./styles/islandView.css";
 import "./styles/start.css";
 import "./styles/title.css";
 import "./styles/nudges.css";
+import "./styles/trade.css";
 import { changeGame } from "./account/playthrough.ts";
 import { SaveLibrary, SaveError } from "./account/saves.ts";
 import { encodeFrontierSeed, FRONTIER_NUMBER_MAX } from "./engine/frontiers.ts";
@@ -71,7 +72,8 @@ import { achievementName, islandName, rankName } from "./i18n/atlas.ts";
 import type { AccountAction } from "./ui/account.ts";
 import { SoundEngine } from "./audio/sound.ts";
 import {isMode} from "./engine/economyMode.ts";
-import { BUILDING_DEFS, TICK_MS } from "./engine/buildings.ts";
+import { ALL_GOODS, BUILDING_DEFS, TICK_MS } from "./engine/buildings.ts";
+import { setTradeRule } from "./engine/trade.ts";
 import { advanceHarborCharter, fulfillHarborOrder } from "./engine/harbor.ts";
 import { deserializeGameState } from "./engine/save.ts";
 import {
@@ -1144,6 +1146,9 @@ const hud = new HudController(hudRoot, {
     persist();
     refreshHud(true);
   },
+  onHonorReady() {
+    sound.playUpgrade();
+  },
   onSelectTool(tool, toggle, guided) {
     sound.playTap();
     activeModal = null;
@@ -1297,9 +1302,9 @@ const hud = new HudController(hudRoot, {
     refreshHud(true);
   },
   onTrade(dir, good, amount) {
-    const res = tradeWithMerchant(state, dir, good, amount);
+    const res = tradeWithMerchant(state, dir, good, amount, true);
     if (res.ok) {
-      recorder?.event("trade", good, undefined, dir === "buy" ? amount : -amount);
+      recorder?.event("trade", good, undefined, dir === "buy" ? res.qty : -res.qty);
       sound.playCoin();
       checkAwards();
       persist();
@@ -1307,6 +1312,12 @@ const hud = new HudController(hudRoot, {
       recorder?.event("reject", res.reason);
       showToast(DE.toasts.tradeFailed[res.reason] ?? DE.toasts.orderFailed, "error");
     }
+    refreshHud(true);
+  },
+  onTradeRule(good, side, level) {
+    sound.playTap();
+    setTradeRule(state, good, side, level);
+    persist();
     refreshHud(true);
   },
   onFulfillOrder() {
@@ -1873,12 +1884,16 @@ function processNewNotices(): void {
   if (fresh.length === 0) return;
   lastSeenNoticeId = Math.max(...fresh.map((n) => n.id));
   sound.narrate(fresh.map((notice) => notice.code).reverse());
+  for (const n of fresh) {
+    if (n.code !== "trader_rules") continue;
+    for (const good of ALL_GOODS) if (n.params?.[good]) recorder?.system("trade", good, Number(n.params[good]));
+  }
 
   if (fresh.some(n => n.code === "harbor_5")) return;
   if ((state.stats.harborStage ?? 0) < 2 && fresh.every(n => n.severity !== "danger")) return;
   if (fresh.some((n) => n.code === "trader_arrived")) sound.playShip();
   const latest = fresh[0]!;
-  if (latest.code === "trader_arrived") return;
+  if (latest.code === "trader_arrived" || latest.code === "trader_rules") return;
   if (latest.code === "festival") {
     sound.playUpgrade();
     return;

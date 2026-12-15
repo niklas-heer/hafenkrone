@@ -15,6 +15,12 @@ import {
 import { tutorialStep } from "../ui/start.ts";
 
 describe("shared lab scenarios", () => {
+  it("can finish the first commission in the classic campaign example", () => {
+    const s = generate("campaign", undefined, "classic");
+    expect(s.expedition?.stage).toBe(1);
+    expect(s.expedition?.charter).toBe("work");
+  });
+
   it("uses the actual starter seed, archive reader and tutorial", () => {
     const base = generate("fresh");
     expect([base.seed, base.mapWidth, base.tick]).toEqual([DEFAULT_SEED, 128, 0]);
