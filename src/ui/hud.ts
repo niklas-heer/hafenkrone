@@ -4,6 +4,9 @@
  * HUD, updates wait, so a button is never replaced between press and release.
  * Scroll positions and keyboard focus survive every patch.
  */
+import { renderTownLinks, type CouncilSelection } from "./council.ts";
+import { paintChart, renderVisit, chartPoint, type Visit, type VisitView, type ViewPoint } from "./islandView.ts";
+import { THREADS, type Choice, type Thread, unlockedChapters } from "../engine/neighborhood.ts";
 import { syncMixer, type MixerAction } from "./audio.ts";
 import type { AudioChannel, AudioMix } from "../audio/sound.ts";
 import { islandTime } from "../engine/calendar.ts";
@@ -72,6 +75,10 @@ export interface HudCallbacks {
   onImportSave: (json: string) => void;
   onCampaign: (command: string, id: number, guild: number | null) => void;
   onShipping: (id: string) => void;
+  onCouncil: (thread: Thread, option: Choice | null) => void;
+  onJump: (pos: GridPos, id?: number) => void;
+  onVisit: (mode: Visit) => void;
+  onVisitControl: (command: string) => void;
   onNewIsland: (seed:number) => void;
   onResearch: (id:string) => void;
   onRoadKind: (kind:RoadKind) => void;
@@ -99,11 +106,13 @@ export interface HudViewState {
   roadKind: RoadKind;
   movingHouseId: number | null;
   facing?: Facing;
+  point: ViewPoint;
+  visit?: VisitView;
   activeModal: ModalKind;
   toast: { text: string; tone: ToastTone; medal?: string } | null;
 }
 
-type RegionKey = "time" | "compass" | "top" | "toast" | "goal" | "notices" | "camera" | "place" | "inspector" | "dock" | "modal";
+type RegionKey = "town" | "visit" | "time" | "compass" | "top" | "toast" | "goal" | "notices" | "camera" | "place" | "inspector" | "dock" | "modal";
 
 const REGION_LAYOUT = `
   <header class="hud-top" data-region="top"></header>
@@ -111,6 +120,7 @@ const REGION_LAYOUT = `
   <aside class="hud-left">
     <div data-region="compass"></div>
     <div data-region="goal"></div>
+    <div data-region="town"></div>
     <div data-region="notices"></div>
   </aside>
   <div class="hud-time" data-region="time"></div>
@@ -122,6 +132,7 @@ const REGION_LAYOUT = `
     </div>
     <div data-region="dock"></div>
   </div>
+  <div class="hud-visit" data-region="visit"></div>
   <div class="hud-modal" data-region="modal"></div>
 `;
 
@@ -161,6 +172,10 @@ export class HudController {
   private confirmation: Confirmation | null = null;
   private bookTab: BookTab = "goals";
   private frontier: FrontierSettings = {shape:"cape", size:128, number:1 + Date.now() % FRONTIER_NUMBER_MAX};
+  private council:CouncilSelection = {thread:"garden",choice:null};
+  private pickedThread?:Thread;
+  private aim?:GridPos;
+  public showNeighbor(thread:Thread) { this.pickedThread=thread; }
   private mission = 0;
   private browse = false;
   private confirmMission = false;
@@ -181,6 +196,17 @@ export class HudController {
     }
 
     root.addEventListener("keydown", (ev) => {
+      if ((ev.target as HTMLElement)?.matches(".island-map") && ev.key.startsWith("Arrow") && this.lastView) {
+        const {point,state}=this.lastView;
+        const {x,y}=this.aim ?? point;
+        const step=ev.shiftKey?8:1;
+        const tx=x+(ev.key==="ArrowLeft"?-step:ev.key==="ArrowRight"?step:0);
+        const ty=y+(ev.key==="ArrowUp"?-step:ev.key==="ArrowDown"?step:0);
+        this.aim=chartPoint(state,(tx+.5)/state.mapWidth,(ty+.5)/state.mapHeight);
+        paintChart(this.root.querySelector<HTMLCanvasElement>(".island-map canvas")!,state,point,this.aim);
+        ev.preventDefault();
+        return;
+      }
       if (ev.key === "Enter" && (ev.target as HTMLElement)?.id === "frontier-number") {
         ev.preventDefault();
         root.querySelector<HTMLButtonElement>('[data-action="frontier-apply"]')?.click();
@@ -242,6 +268,11 @@ export class HudController {
   /** Clears local confirmation prompts. Returns true if one was open (Escape handling). */
   public cancelLocalPrompt(): boolean {
     if (this.lastView?.account.busy) return true;
+    if(this.lastModal==="council" && this.council.choice!==null) {
+      this.council.choice=null;
+      this.repaint();
+      return true;
+    }
     if (this.confirmMission) {
       this.confirmMission = false;
       this.repaint();
@@ -280,6 +311,11 @@ export class HudController {
       }
       if (this.lastModal === "frontier") this.confirmNewIsland = false;
       this.confirmMission = false;
+      this.aim=undefined;
+      if(view.activeModal==="council") {
+        this.council={thread:this.pickedThread ?? unlockedChapters(state)[0]?.thread ?? "garden",choice:null};
+        this.pickedThread=undefined;
+      }
       if (view.activeModal === "campaign") {
         this.mission = saved ?? 0;
         this.browse = missionIndex(state.seed) === null;
@@ -294,6 +330,7 @@ export class HudController {
     const selected =
       view.selectedBuildingId !== null ? state.buildings.find((b) => b.id === view.selectedBuildingId) : undefined;
     const ui: ModalUiState = {
+      council:this.council,point:view.point,
       campaign: { gift:this.gift, id: this.mission, browse: this.browse, confirm: this.confirmMission, saved, seals: view.seals ?? [] },
       daylightOnly: this.fixedDaylight,
       bookTab: this.bookTab,
@@ -316,10 +353,13 @@ export class HudController {
     const showToast =
       !view.activeModal ||
       view.toast?.tone === "error" ||
-      (!view.toast?.medal && !["celebration", "campaign", "shipping", "atlas", "calendar", "harbor"].includes(view.activeModal));
+      (!view.toast?.medal && !["celebration", "council", "chart", "campaign", "shipping", "atlas", "calendar", "harbor"].includes(view.activeModal));
     this.patch("toast", showToast ? renderToast(view.toast) : "");
     if (!view.selectedTool) this.expandedDuringPlacement = false;
     this.patch("goal", renderGoalCard(state, view.selectedTool ? !this.expandedDuringPlacement : this.goalCollapsed));
+    this.patch("town",view.selectedTool || selected ? "" : renderTownLinks(state));
+    this.root.classList.toggle("visiting", Boolean(view.visit));
+    this.patch("visit",view.visit?renderVisit(view.visit):"");
     this.patch("notices", renderNotices(state));
     this.patch("camera", renderCameraControls());
     this.patch(
@@ -345,12 +385,17 @@ export class HudController {
     updateBuildDock(this.regions.get("dock")!, state, view.movingHouseId ? null : tool, this.industry, this.learning);
 
     let modal = "";
-    if (view.activeModal === "atlas") modal = renderAtlas(state, view.progress, this.atlasTab, view.visited);
+    if (view.activeModal==="chart" && !dialogChanged) modal=this.lastHtml.get("modal") ?? "";
+    else if (view.activeModal === "atlas") modal = renderAtlas(state, view.progress, this.atlasTab, view.visited);
     else if (view.activeModal === "account") modal = renderAccount(view.account, view.progress, this.confirmation);
     else if (view.activeModal === "discoveries") modal = renderDiscoveries(state);
     else if (view.activeModal === "frontier") modal = this.confirmNewIsland ? renderModal(state,econ,"menu",ui) : renderFrontier(this.frontier);
     else if (view.activeModal) modal = renderModal(state, econ, view.activeModal, ui);
     this.patch("modal", modal);
+    if (dialogChanged && view.activeModal==="chart") {
+      const chart=this.root.querySelector<HTMLCanvasElement>(".island-map canvas");
+      if(chart)paintChart(chart,state,view.point);
+    }
     if (view.activeModal === "audio") syncMixer(this.root, view.mix);
     if (dialogChanged && view.activeModal) {
       this.regions.get("modal")?.querySelector<HTMLElement>(".modal [data-action]")?.focus({ preventScroll: true });
@@ -436,6 +481,40 @@ export class HudController {
       case "speed":
         this.cb.onSetSpeed(Number(d.speed) as 0 | 1 | 2 | 3);
         return;
+      case "neighbor":
+      case "council-pick":
+      case "council-back": {
+        if(d.action==="neighbor" && THREADS.includes(d.id as Thread))this.council.thread=d.id as Thread;
+        this.council.choice=d.action==="council-pick" && (d.id==="0"||d.id==="1") ? Number(d.id) as Choice:null;
+        this.repaint();
+        this.root.querySelector<HTMLElement>(".modal-council .modal-body")?.scrollTo({top:0});
+        if(d.action!=="neighbor") this.root.querySelector<HTMLElement>(this.council.choice===null?".council-tabs [aria-pressed=true]":".council-confirm button")?.focus({preventScroll:true});
+        return;
+      }
+      case "council-accept":
+      case "council-view":
+        if(d.action==="council-view" || this.council.choice!==null)
+          this.cb.onCouncil(this.council.thread,this.council.choice);
+        return;
+      case "visit":
+        if(d.id === "orbit" || d.id === "cart" || d.id === "walk" || d.id === "bay")this.cb.onVisit(d.id);
+        return;
+      case "visit-control":
+        this.cb.onVisitControl(d.id??"");
+        return;
+      case "chart-focus": {
+        const b=this.lastView?.state.buildings.find(b=>b.id===Number(d.id));
+        if(b)this.cb.onJump(b,b.id);
+        return;
+      }
+      case "chart-jump": {
+        if (!this.lastView) return;
+        const {point,state}=this.lastView;
+        const r=el.querySelector("canvas")!.getBoundingClientRect();
+        const pos=ev.detail===0?this.aim??{x:point.x,y:point.y}:chartPoint(state,(ev.clientX-r.left)/r.width,(ev.clientY-r.top)/r.height);
+        this.cb.onJump(pos);
+        return;
+      }
       case "fleet-jump": {
         const panel = this.root.querySelector<HTMLElement>(".modal-shipping .shp-" + d.id);
         if (panel) {
@@ -525,7 +604,7 @@ export class HudController {
         if (d.tab === "goals" || d.tab === "treasury" || d.tab === "chronicle") this.bookTab = d.tab;
         else if (m === "harbor") this.bookTab = "goals";
         this.cb.onOpenModal(
-          m === "campaign" || m === "shipping" || m === "audio" || m === "calendar" || m === "frontier" || m === "discoveries" || m === "economy" || m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account"
+          m === "council" || m === "chart" || m === "campaign" || m === "shipping" || m === "audio" || m === "calendar" || m === "frontier" || m === "discoveries" || m === "economy" || m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account"
             ? m
             : null,
         );

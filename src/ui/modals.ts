@@ -2,6 +2,9 @@
 import { SHIP } from "../i18n/shipping.ts";
 import { shippingUnlocked } from "../engine/shipping.ts";
 import { renderShipping } from "./shipping.ts";
+import { VIEW } from "../i18n/islandView.ts";
+import { renderCouncil, type CouncilSelection } from "./council.ts";
+import { renderIslandView, type ViewPoint } from "./islandView.ts";
 import { renderCampaign, type CampaignView } from "./campaign.ts";
 import { C } from "../i18n/campaign.ts";
 import { CAL, islandDateTimeLabel } from "../i18n/calendar.ts";
@@ -22,10 +25,12 @@ import type { Economy } from "./panels.ts";
 import type { FrontierSettings } from "../engine/frontiers.ts";
 import { FRONTIER_DE } from "../i18n/frontier.ts";
 
-export type ModalKind = "shipping" | "campaign" | "audio" | "calendar" | "frontier" | "discoveries" | "trader" | "menu" | "harbor" | "economy" | "celebration" | "atlas" | "account" | null;
+export type ModalKind = "chart" | "council" | "shipping" | "campaign" | "audio" | "calendar" | "frontier" | "discoveries" | "trader" | "menu" | "harbor" | "economy" | "celebration" | "atlas" | "account" | null;
 export type BookTab = "goals" | "treasury" | "chronicle";
 
 export interface ModalUiState {
+  council?: CouncilSelection;
+  point?: ViewPoint;
   campaign?: CampaignView;
   freeSeed?: number;
   bookTab: BookTab;
@@ -266,6 +271,8 @@ function renderMenu(ui: ModalUiState): string {
       <small>${CAL.cycleHint}</small>
     </section>
     <div class="menu-list">
+      <button class="btn" data-action="open-modal" data-modal="council">${icon("people")}<span>${VIEW.council}</span></button>
+      <button class="btn" data-action="open-modal" data-modal="chart">${icon("chart")}<span>${VIEW.title}</span></button>
       <button class="btn" data-action="open-modal" data-modal="atlas" data-tab="maps">${icon("compass")}<span>${ACCOUNT.maps}</span></button>
       ${newIsland}
       <button class="btn btn-teal" data-action="open-modal" data-modal="campaign">${icon("flag")}<span>${C.title}</span></button>
@@ -311,6 +318,10 @@ function renderCelebration(state: GameState, econ: Economy): string {
 
 export function renderModal(state: GameState, econ: Economy, modal: Exclude<ModalKind, null | "atlas" | "account" | "frontier" | "discoveries">, ui: ModalUiState): string {
   switch (modal) {
+    case "council":
+      return shell("council", "people", VIEW.council, renderCouncil(state, ui.council!), "", "modal-council");
+    case "chart":
+      return shell("chart", "chart", VIEW.title, renderIslandView(state, ui.point!), "", "modal-chart");
     case "campaign":
       return shell("campaign", "flag", C.title, renderCampaign(state, ui.campaign!), "", "modal-campaign");
     case "shipping":

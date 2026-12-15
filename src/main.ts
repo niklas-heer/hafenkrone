@@ -1,6 +1,10 @@
+import { TownVisit } from "./render/townVisit.ts";
+import { councilQuay } from "./render/councilQuay.ts";
+import { VIEW } from "./i18n/islandView.ts";
+import { chapter, decide } from "./engine/neighborhood.ts";
 import { C } from "./i18n/campaign.ts";
 import { CAMPAIGN_BASE, missionIndex } from "./engine/destinations.ts";
-import { chooseCharter, contribute, currentStage, finishStage } from "./engine/campaign.ts";
+import { purchaseForExhibition, chooseCharter, contribute, currentStage, finishStage } from "./engine/campaign.ts";
 import { shippingAction } from "./engine/shipping.ts";
 import { parseName } from "./account/rules.ts";
 import "./styles/main.css";
@@ -17,6 +21,7 @@ import "./styles/calendar.css";
 import "./styles/audio.css";
 import "./styles/campaign.css";
 import "./styles/shipping.css";
+import "./styles/islandView.css";
 import { advanceIslandClock, islandTime } from "./engine/calendar.ts";
 import { buildingFacing, moveHouse, rotateBuilding, turnFacing } from "./engine/housing.ts";
 import { research } from "./engine/discoveries.ts";
@@ -97,6 +102,19 @@ const camera: Camera3D = {
   pitchOffset: 0,
 };
 const goalCam: Camera3D = { ...camera };
+let visit: TownVisit | null = null;
+
+function leaveVisit(restore: boolean) {
+  if (!visit) return;
+  if (restore) Object.assign(goalCam, visit.origin);
+  else {
+    goalCam.pitchOffset = 0.1;
+    goalCam.distance = clampDistance(Math.max(10, goalCam.distance));
+  }
+  visit = null;
+  keysHeld.clear();
+  refreshHud(true);
+}
 
 function clampDistance(d: number): number {
   const aspect = Math.max(0.65, Math.min(1, innerWidth / innerHeight));
@@ -106,8 +124,8 @@ function clampDistance(d: number): number {
 
 function clampTarget(x: number, z: number): { x: number; z: number } {
   return {
-    x: Math.max(2, Math.min(state.mapWidth - 3, x)),
-    z: Math.max(2, Math.min(state.mapHeight + (state.expedition?.stage ? 6 : -3), z)),
+    x: Math.max(2, Math.min(state.mapWidth + (state.neighborhood ? 6 : -3), x)),
+    z: Math.max(2, Math.min(state.mapHeight + (state.neighborhood ? 12 : state.expedition?.stage ? 6 : -3), z)),
   };
 }
 
@@ -294,6 +312,7 @@ function confirmPlacement(): void {
 
 /** Escape: closes the innermost layer first (prompt, modal, preview, tool, inspector). */
 function handleEscape(): void {
+  if (visit) return leaveVisit(true);
   if (hud.cancelLocalPrompt()) return;
   if (activeModal) {
     activeModal = null;
@@ -380,6 +399,48 @@ async function handleAccount(command: AccountAction, name: string) {
 
 const hud = new HudController(hudRoot, {
   onAccount: handleAccount,
+  onCouncil(thread, option) {
+    if (activeModal !== "council") return;
+    if (option !== null) {
+      if (!decide(state,thread,option)) return;
+      sound.playUpgrade();
+      persist();
+    }
+    const stage = chapter(state,thread);
+    if (!stage) return;
+    selectTool(null);
+    const pos = councilQuay(state,thread);
+    Object.assign(goalCam, {distance:innerWidth<600 ? 12 : 9.5, pitchOffset:.16, yaw:.36});
+    centerOnGrid(pos,true);
+    openModal(null);
+    if (option !== null && !saveFailed) showToast(VIEW.gift(VIEW.landmarks[thread],stage),"success");
+  },
+  onJump(pos,id) {
+    if (activeModal!=="chart") return;
+    sound.playTap();
+    selectTool(null);
+    const b=findBuilding(id??null);
+    selectedBuildingId=b?.id??null;
+    Object.assign(goalCam,{distance:b?15:23,pitchOffset:.1});
+    centerOnGrid(b?buildingCenterOf(b):pos,true);
+    openModal(null);
+    if(b)revealFacing(b,BUILDING_DEFS[b.type].footprint);
+  },
+  onVisit(mode) {
+    if (activeModal !== "chart") return;
+    selectTool(null);
+    if (state.speed === 0) setSpeed(1);
+    else sound.playTap();
+    visit=new TownVisit(mode,state,goalCam,matchMedia("(prefers-reduced-motion: reduce)").matches);
+    visit.update(state,renderer,goalCam,(state.tick*TICK_MS+simAccumulator)/1000);
+    openModal(null);
+  },
+  onVisitControl(command) {
+    if(!visit)return;
+    if(command==="pause")setSpeed(state.speed===0?resumeSpeed:0);
+    else if(command==="next")visit.next();
+    else leaveVisit(command==="exit");
+  },
   onShipping(id) {
     if (activeModal !== "shipping" || !shippingAction(state,id)) return;
     sound.playTap();
@@ -414,6 +475,9 @@ const hud = new HudController(hudRoot, {
       if (!finishStage(state)) return;
       recordVictory(profile.archive, state);
       sound.playUpgrade();
+    } else if (command.startsWith("supply-")) {
+      if (!purchaseForExhibition(state, command)) return;
+      sound.playCoin();
     } else {
       if (command === "auto" && currentStage(state)) e.automatic = !e.automatic;
       else if (command === "deliver") {
@@ -640,6 +704,9 @@ function refreshHud(force = false): void {
     {
       state,
       progress: profile.archive.progress,
+      point: { x:camera.targetX,y:camera.targetZ,yaw:camera.yaw,distance:camera.distance,
+        pedestrians:activeModal==="chart" && renderer.pedestrians.some(p=>p.active&&p.activity!=="indoors") },
+      visit: visit?.getView(state.speed===0),
       seals: profile.archive.seals,
       visited: profile.archive.towns.map((s) => s.seed),
       account: { user: profile.user, status: profile.status, busy: accountBusy, updatedAt: profile.updatedAt },
@@ -689,6 +756,7 @@ function traderNear(grid: GridPos): boolean {
 }
 
 function handleMapTap(clientX: number, clientY: number): void {
+  if (visit) return leaveVisit(false);
   const p = canvasPoint(clientX, clientY);
 
   if (selectedTool === "demolish") {
@@ -722,6 +790,14 @@ function handleMapTap(clientX: number, clientY: number): void {
     justBuilt = false;
     sound.playTap();
     refreshHud(true);
+    return;
+  }
+
+  const thread=renderer.pickLandmark(p.x,p.y,p.w,p.h,camera);
+  if(thread){
+    sound.playTap();
+    hud.showNeighbor(thread);
+    openModal("council");
     return;
   }
 
@@ -849,6 +925,7 @@ canvas.addEventListener("pointermove", (ev) => {
   if (activePointers.size >= 2 && pinch) {
     const pair = pointerPair();
     if (!pair) return;
+    if (visit) leaveVisit(false);
     const [a, b] = pair;
     const dist = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
     const angle = Math.atan2(b.y - a.y, b.x - a.x);
@@ -873,6 +950,7 @@ canvas.addEventListener("pointermove", (ev) => {
     tapCandidate = false;
   }
   if (!dragging) return;
+  if (visit) leaveVisit(false);
 
   const dx = ev.clientX - lastPointer.x;
   const dy = ev.clientY - lastPointer.y;
@@ -916,6 +994,7 @@ canvas.addEventListener(
   "wheel",
   (ev) => {
     ev.preventDefault();
+    if (visit) leaveVisit(false);
     const delta = Math.max(-120, Math.min(120, ev.deltaY));
     goalCam.distance = clampDistance(goalCam.distance * Math.exp(delta * 0.0022));
   },
@@ -969,6 +1048,15 @@ window.addEventListener("keydown", (ev) => {
   if (key === "0" || key === "1" || key === "2" || key === "3") {
     ev.preventDefault();
     if (!ev.repeat) setSpeed(Number(key) as GameState["speed"]);
+    return;
+  }
+  if (key === "m" && !ev.repeat) {
+    if(visit) leaveVisit(false);
+    openModal("chart");
+    return;
+  }
+  if (visit) {
+    if (key==="arrowright" && !ev.repeat) visit.next();
     return;
   }
   if (key === "r" && !ev.repeat && !hud.confirmingDemolition) {
@@ -1048,6 +1136,7 @@ function processNewNotices(): void {
 
   if (fresh.some((n) => n.code === `harbor_5`)) {
     sound.playUpgrade();
+    visit=null;
     activeModal = "celebration";
     keysHeld.clear();
     centerOnKontor(true);
@@ -1093,10 +1182,11 @@ function loop(nowMs: number): void {
   const dt = Math.min(100, Math.max(0, nowMs - lastFrameMs));
   lastFrameMs = nowMs;
 
-  applyKeyboardCamera(dt / 1000);
+  if (visit) visit.update(state,renderer,goalCam,(state.tick*TICK_MS+simAccumulator)/1000);
+  else applyKeyboardCamera(dt / 1000);
 
   // Smooth spring interpolation for a calm camera.
-  const lerp = 1 - Math.exp(-dt * 0.012);
+  const lerp = 1 - Math.exp(-dt * (visit?.mode==="orbit" ? 0.0035 : 0.012));
   camera.targetX += (goalCam.targetX - camera.targetX) * lerp;
   camera.targetZ += (goalCam.targetZ - camera.targetZ) * lerp;
   camera.distance += (goalCam.distance - camera.distance) * lerp;
@@ -1133,7 +1223,7 @@ function loop(nowMs: number): void {
   sound.setNight(!hud.daylightOnly && phase === "night");
   renderer.render(
     state, camera,
-    { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites, roadKind, movingHouseId, facing },
+    { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites, roadKind, movingHouseId, facing, following: visit?.subject },
     islandMs, hud.daylightOnly ? 11 : hour, hour,
   );
 

@@ -1,0 +1,520 @@
+.town-links.bar {
+  width: min(310px, 100%);
+  gap: 0;
+  padding: 3px;
+  justify-content: space-between;
+}
+[data-region="town"] {
+  max-width: 100%;
+}
+.town-links button,
+.visit-strip button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  min-width: 44px;
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+  background: none;
+  color: var(--parchment-50);
+  border: none;
+  border-radius: 10px;
+  padding: 4px 9px;
+}
+.town-links button:hover,
+.visit-strip button:hover {
+  background: #ffffff1a;
+}
+.town-links .icon,
+.visit-strip .icon {
+  color: var(--brass-300);
+}
+.town-links b {
+  font-size: 13px;
+  border-radius: 50%;
+  min-width: 21px;
+  padding: 3px;
+  background: var(--brass-300);
+  color: var(--teal-950);
+}
+.council-faces {
+  display: flex;
+  padding-left: 9px;
+}
+.council-face {
+  display: block;
+  width: 52px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background-image: url("/sprites/council.webp");
+  background-size: 300% 100%;
+  box-shadow:
+    0 0 0 2px var(--brass-400),
+    0 3px 6px #381d1344;
+  flex: none;
+}
+.face-craft {
+  background-position: 50% center;
+}
+.face-sail {
+  background-position: 100% center;
+}
+.council-faces i {
+  width: 30px;
+  margin-left: -9px;
+  box-shadow: 0 0 0 1.5px var(--brass-300);
+}
+.modal-council {
+  width: min(790px, 100%);
+}
+.council-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+.council-tabs button,
+.island-list button {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--parchment-300);
+  border-radius: 13px;
+  padding: 11px 14px;
+  text-align: left;
+  background: #fff9e885;
+  min-height: 44px;
+  color: var(--teal-900);
+}
+.council-tabs button[aria-pressed="true"] {
+  color: var(--parchment-50);
+  background: linear-gradient(145deg, var(--teal-600), var(--teal-900));
+  border-color: var(--brass-600);
+}
+.council-tabs button:hover,
+.island-list button:hover {
+  border-color: var(--teal-600);
+  box-shadow: inset 0 0 0 1px var(--brass-400);
+}
+.council-tabs span,
+.island-list span {
+  flex: 1;
+}
+.council-tabs b,
+.island-list b,
+.council-history b {
+  display: block;
+}
+.council-tabs b {
+  font: 700 19px var(--font-display);
+}
+.council-tabs small {
+  font-size: 13px;
+}
+.council-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ffcb54;
+  box-shadow: 0 0 0 2px #936931;
+}
+.council-story {
+  display: flex;
+  align-items: center;
+  gap: 23px;
+  margin: 21px 5px;
+}
+.council-story .council-face,
+.council-confirm .council-face {
+  width: 128px;
+  box-shadow:
+    0 0 0 3px var(--parchment-50),
+    0 0 0 5px var(--brass-500),
+    0 5px 15px #47230e45;
+}
+.council-story h3,
+.council-confirm h3,
+.island-tours h3 {
+  margin: 4px 0 6px;
+  color: var(--teal-800);
+  font: 700 26px/1.1 var(--font-display);
+}
+.council-story p,
+.council-options p {
+  margin: 0;
+  line-height: 1.55;
+  font-size: 15px;
+}
+.council-story small,
+.council-confirm small {
+  font-weight: 750;
+  letter-spacing: 0.03em;
+  color: var(--brass-800);
+  font-size: 14px;
+}
+.council-options,
+.council-buttons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.council-options article,
+.council-goal {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 15px;
+  background: #fffaf0a6;
+  border: 1px solid #ccb682;
+  border-radius: 14px;
+  box-shadow: 0 3px 7px #80571d14;
+}
+.council-options article h4 {
+  margin: 0;
+  color: var(--teal-800);
+  font: 700 20px/1.1 var(--font-display);
+}
+.council-options p {
+  margin-bottom: auto;
+}
+.council-options strong,
+.council-confirm strong {
+  display: block;
+  color: #17553c;
+  font-size: 15px;
+  line-height: 1.4;
+  margin: 3px 0;
+}
+.council-options small {
+  color: #933623;
+  font-size: 14px;
+}
+.council-options .btn,
+.island-tours .btn,
+.council-confirm .btn {
+  white-space: normal;
+  height: auto;
+  min-height: 46px;
+  padding: 9px 10px;
+  line-height: 1.25;
+}
+.council-confirm {
+  max-width: 510px;
+  margin: 10px auto;
+  text-align: center;
+  padding: 12px;
+  font-size: 16px;
+}
+.council-confirm .council-face {
+  margin: 0 auto 21px;
+}
+.council-confirm p {
+  margin: 10px auto 16px;
+}
+.council-bottom {
+  margin-top: 13px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.council-history {
+  flex: 1 1 270px;
+  color: var(--teal-800);
+}
+.council-history summary {
+  cursor: pointer;
+  font-weight: 650;
+  min-height: 44px;
+  padding: 11px 4px;
+}
+.council-history > div {
+  border-top: 1px solid var(--parchment-300);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 4px;
+}
+.council-history .council-face {
+  width: 40px;
+}
+.council-goal {
+  display: grid;
+  grid-template-columns: 1fr auto;
+}
+.council-goal .meter {
+  grid-column: 1/-1;
+}
+.modal-chart {
+  width: min(900px, 100%);
+}
+.island-grid {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 20px;
+  align-items: start;
+}
+.island-paper {
+  max-width: 100%;
+  text-align: center;
+  align-self: start;
+  position: sticky;
+  top: 0;
+}
+.island-map {
+  display: block;
+  cursor: crosshair;
+  width: min(100%, 65dvh);
+  aspect-ratio: 1;
+  padding: 0;
+  overflow: hidden;
+  border: 3px solid var(--brass-500);
+  border-radius: 14px;
+  box-shadow: 0 3px 10px #49310e33;
+  margin: auto;
+  background: var(--teal-600);
+}
+.island-map canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.council-project,
+.visit-resume {
+  color: var(--teal-700);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 14px;
+  margin-top: 7px;
+}
+.council-confirm .council-project {
+  justify-content: center;
+}
+.council-project .icon {
+  flex: none;
+  width: 18px;
+}
+.map-incident {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border-radius: 50%;
+  background: #ae2419;
+  border: 2px solid #ffedbc;
+  box-shadow: 0 0 0 1px #963e27;
+}
+.map-frame {
+  position: relative;
+  display: inline-block;
+  width: 19px;
+  height: 13px;
+  border: 2px solid white;
+  background: #60969c;
+  box-shadow: 0 0 0 1px #286978;
+  transform: rotate(-18deg);
+  margin: 0 3px;
+}
+.map-frame::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: 4px;
+  border: 4px solid transparent;
+  border-top: 0;
+  border-bottom: 5px solid #286978;
+}
+.island-key {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 12px;
+}
+.island-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--teal-700);
+  font-weight: 650;
+}
+.island-key .icon {
+  width: 18px;
+}
+.island-paper p {
+  margin: 6px 0;
+}
+.island-tours {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.island-tours h3 {
+  font-size: 22px;
+}
+.island-tours small {
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+.island-list {
+  display: grid;
+  gap: 6px;
+}
+.island-list button {
+  width: 100%;
+  padding: 10px;
+}
+.island-list button .icon:first-child {
+  color: var(--bad);
+}
+#hud-root.visiting > :not(.hud-visit, .hud-modal) {
+  display: none;
+}
+.hud-visit {
+  grid-column: 1/-1;
+  grid-row: 3;
+  justify-self: center;
+  max-width: 100%;
+  min-width: 0;
+}
+.visit-strip {
+  gap: 4px;
+  max-width: 100%;
+}
+.visit-strip b {
+  padding: 0 14px;
+  color: var(--parchment-100);
+  font: 700 18px var(--font-display);
+}
+@media (max-width: 810px) {
+  .visit-strip button {
+    padding: 5px 8px;
+  }
+  .visit-strip b {
+    font-size: 15px;
+    padding-inline: 5px;
+  }
+  .council-tabs button {
+    padding: 9px;
+    gap: 9px;
+  }
+  .council-tabs .council-face {
+    width: 40px;
+  }
+}
+@media (max-width: 630px) {
+  .modal-chart .modal-body,
+  .modal-council .modal-body {
+    padding: 11px;
+  }
+  .council-tabs button {
+    flex-direction: column;
+    text-align: center;
+    position: relative;
+    gap: 5px;
+    padding: 9px 2px;
+  }
+  .council-dot,
+  .council-tabs .icon {
+    position: absolute;
+    top: 8px;
+    right: 7px;
+  }
+  .council-tabs .icon {
+    width: 15px;
+    height: 15px;
+  }
+  .council-story {
+    display: block;
+    margin: 12px 0;
+  }
+  .council-story > div:first-child {
+    display: none;
+  }
+  .council-story h3,
+  .council-confirm h3 {
+    font-size: 21px;
+  }
+  .council-options article {
+    gap: 6px;
+    padding: 10px;
+  }
+  .council-options p,
+  .council-story p {
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .council-tabs b {
+    font-size: 16px;
+  }
+  .council-tabs small {
+    font-size: 12px;
+  }
+  .council-options,
+  .island-grid {
+    grid-template-columns: 1fr;
+  }
+  .island-paper {
+    position: static;
+  }
+  .council-confirm .council-face {
+    width: 88px;
+  }
+  .town-links button {
+    font-size: 13px;
+    gap: 5px;
+    padding-inline: 7px;
+  }
+  .council-faces i {
+    width: 24px;
+  }
+  .visit-strip.bar {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    width: min(440px, calc(100vw - 24px));
+    padding: 5px;
+  }
+  .visit-strip button {
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+    line-height: 1.15;
+    padding: 3px 1px;
+    white-space: normal;
+    height: 100%;
+  }
+  .visit-strip b {
+    grid-column: 1/-1;
+    text-align: center;
+  }
+}
+@media (max-width: 375px) {
+  .town-links .council-faces i:not(:first-child) {
+    display: none;
+  }
+}
+@media (max-height: 630px) {
+  .council-confirm {
+    padding: 3px;
+    margin: 0 auto;
+    font-size: 15px;
+  }
+  .council-confirm .council-face {
+    display: none;
+  }
+  .council-confirm p {
+    margin: 6px 0 10px;
+  }
+  .modal-council .modal-foot {
+    display: none;
+  }
+  [data-region="town"] {
+    display: none;
+  }
+}

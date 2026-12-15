@@ -47,6 +47,14 @@ Tippe neben dem Seeatlas auf **Wissen**. Die erste Erkenntnis bekommst du mit de
 - **Hafenwege** bringen mehr Platz im Lager, schnellere Karren und ein größeres Baugebiet.
 - **Gewerbe** steigert den Holzertrag, das Tempo der Werkstätten und die Steuereinnahmen.
 
+## Hafenrat und Inselkarte
+
+Im **Hafenrat** lernst du die Gärtnerin, den Zimmermann und die Schifferin kennen. Die erste Wahl hast du gleich zu Beginn. Mit dem Kräuterbeet steigt die Zufriedenheit in jedem Haus um drei Punkte. Für sechs Holz kannst du stattdessen Bienenkörbe aufstellen. Damit erntest du später mehr Äpfel und Korn.
+
+Die drei erzählen dir in elf Kapiteln, was sich seit deinem letzten Besuch getan hat. Jeder Beschluss gilt dauerhaft auf dieser Insel. Lass dir Zeit, die Vorschläge bleiben offen. Unter **Bisherige Beschlüsse** findest du deine Entscheidungen und ihre Wirkung. Mit **Ansehen** springst du zum Hafengarten, zum Werkhaus mit Turmuhr oder zum Seglerheim.
+
+Öffne die **Inselkarte** mit **M** oder tippe unter dem Hafenbuch auf **Inselkarte**. Tippe auf eine Stelle der Karte oder wähle eine Meldung, um zum betroffenen Gebäude zu springen. Startest du eine Tour aus der Pause, läuft die Insel mit einfachem Tempo weiter. Du kannst jederzeit wieder anhalten. Mit **Schweinswale beobachten** folgst du den drei Tieren in der Bucht. Begleite jemanden zum Markt oder fahr auf einem Karren mit. **Hier bleiben** lässt die Kamera an Ort und Stelle. **Zurück** bringt dich zum Ausgangspunkt.
+
 ## Auf zu neuen Inseln
 
 Im **Seeatlas** kannst du von Anfang an zwischen der Heimatküste und der Silberbucht wechseln. Jede Stadt bleibt erhalten und wartet auf dich. Für den ersten Holzeinschlag, den ersten Fischfang und vierzehn weitere Erfolge bekommst du Ehrenzeichen. Mit jedem wächst dein Ruhm. So steigst du im Rang auf und schaltest drei weitere Inseln frei.
@@ -66,6 +74,8 @@ Auf der **Seekarte** siehst du, was die fünf Häfen gerade suchen. Wer immer da
 Öffne im **Menü** die **große Hafenreise**. Wähle eine von zehn Gilden und einen von zehn Häfen. Wenn du gern Produktionsketten planst, probiere die Bäcker in Lindenwerder. Für die Reeder lohnt sich eine frühe Flotte.
 
 Jede der 100 Reisen hat eine eigene Karte. Baue eine schwimmende Festhalle in fünf Etappen. **Überschuss liefern** lässt je zwölf Stück im Lager und endet nach jeder Etappe. Mit dem Festhaus entscheidest du dich für den Handwerksrat oder den Reederbund. Der Rat steigert die Produktion, der Bund zahlt für abgeschlossene Fahrten.
+
+Deine Mühlen mahlen alles Korn zu Mehl, bevor es ins Lager kommt? Sobald der Händler anlegt, kannst du in der Hafenreise fehlende Waren direkt für die Festhalle kaufen. Menge und Preis stehen auf der Schaltfläche.
 
 Zur Eröffnung erhältst du ein Siegel. Auf der nächsten Reise kannst du eine Ladung von einer Gilde mitnehmen, deren Siegel du schon hast. Weitere Siegel dieser Gilde vergrößern die Ladung.
 
@@ -114,7 +124,7 @@ mise run dev
 
 `mise run check` prüft die TypeScript-Typen, führt die Tests aus und erstellt die Produktionsversion in `dist/`. Mit einer angemeldeten Wrangler-CLI führt `mise run deploy` die Prüfungen aus, wendet die D1-Migrationen an und veröffentlicht den Worker samt Spiel auf der oben verlinkten Domain.
 
-Mit `mise exec -- node tools/campaign.mjs` läuft auf jeder der 100 Karten mindestens eine simulierte Stunde. Der Test prüft den Weg zum Leuchtturm, lädt jede Stadt mehrmals neu und spielt je einen Auftrag der Bäcker und der Reeder bis zur Eröffnung. Die Dauer einer Reise hängt von deinem Spieltempo ab.
+Mit `mise exec -- node tools/campaign.mjs` läuft auf jeder der 100 Karten mindestens eine simulierte Stunde. Der Test prüft den Weg zum Leuchtturm, lädt jede Stadt mehrmals neu und spielt je einen Auftrag der Bäcker und der Reeder bis zur Eröffnung. Mit `mise exec -- node tools/campaign.mjs --council` trifft der Test zusätzlich Entscheidungen im Hafenrat und prüft nach jedem Laden die Beschlüsse. Die Dauer einer Reise hängt von deinem Spieltempo ab.
 
 - [Simulation](src/engine/) berechnet Insel, Produktion, Handel und Bevölkerungsentwicklung mit einem reproduzierbaren Zufallsgenerator.
 - [3D-Ansicht](src/render/threeRenderer.ts) stellt die Insel mit Three.js und WebGL dar.

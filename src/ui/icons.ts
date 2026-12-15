@@ -3,6 +3,8 @@
  * round strokes and `currentColor`, so they inherit the surrounding text colour.
  */
 const PATHS = {
+  handcart: '<path d="M2 5h3l3 11h11l3-9H6m1 4h13M10 7l1 7m6-7-1 7"/><circle cx="10" cy="19" r="2"/><circle cx="18" cy="19" r="2"/>',
+  chart: '<path d="M2.5 5.5 9 3l6 2.5L21.5 3v15.5L15 21l-6-2.5L2.5 21zM9 3v15.5M15 5.5V21"/><path d="m5 10 1.5 2m0-2L5 12m12.5 2 2-1"/>',
   coin: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="5.2"/><path d="M10.4 9.8h3.2M12 9.8v4.6"/>',
   people:
     '<circle cx="9" cy="8.2" r="3"/><path d="M3.5 19.5c.5-3.3 2.7-5.3 5.5-5.3s5 2 5.5 5.3"/><circle cx="16.8" cy="9" r="2.4"/><path d="M15.8 14.3c2.5-.2 4.3 1.6 4.8 4.5"/>',

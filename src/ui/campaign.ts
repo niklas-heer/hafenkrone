@@ -1,5 +1,6 @@
 import {
   type Expedition,
+  exhibitionOffers,
   currentStage,
   GUILDS,
   metricValue,
@@ -89,6 +90,8 @@ export function renderCampaign(s: GameState, view: CampaignView) {
         <div class="journey-row">${action("deliver", C.give, false, !stage.cargo.some(([good, need], i) => s.goods[good] > 0 && e.paid[i]! < need))}
         ${action("auto", (e.automatic ? icon("check") : "") + C.auto, e.automatic)}</div>
         <div class="journey-explain"><p><b>${C.give}</b> · ${C.giveHint}</p><p><b>${C.auto}</b> · ${C.reserve}</p></div>
+        ${stage.cargo.some(([,n],i) => e.paid[i]! < n) ? `<p>${C.directHint}</p>
+        <div class="journey-row">${exhibitionOffers(s).map(o => action(o.id, goodIcon(o.good) + C.direct(o.good, o.amount, o.price), false, s.gold < o.price)).join("")}</div>` : ""}
         ${
           e.stage === 1
             ? `<p>${C.choose}</p><div class="journey-row">${action("work", C.work, e.charter === "work")}${action("sail", C.sail, e.charter === "sail")}</div>

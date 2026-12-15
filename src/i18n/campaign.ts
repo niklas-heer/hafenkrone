@@ -50,6 +50,8 @@ const local = [
   "Im Keller reift der Most. Für das Bauholz müssen wir weiter in den Wald.",
 ];
 export const C = {
+  directHint: "Solange der Händler im Hafen liegt, kann er direkt zur Festhalle liefern. Deine Vorräte bleiben im Lager.",
+  direct: (good: GoodType, count: number, price: number) => count + " " + DE.goods[good] + " für " + formatNumber(price) + " Taler kaufen",
   title: "Die große Hafenreise",
   fleet: "Reederei & Seehandel",
   short: "Hafenreise",

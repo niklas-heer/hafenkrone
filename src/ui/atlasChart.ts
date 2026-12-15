@@ -81,7 +81,7 @@ function edgePoint(x: number, y: number, edge: number): Pt {
 }
 
 /** Traces smooth closed SVG contour loops around tiles matching `pred`. */
-function traceContours(
+export function traceContours(
   width: number,
   height: number,
   pred: (x: number, y: number) => boolean,

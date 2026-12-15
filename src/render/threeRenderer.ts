@@ -1,3 +1,8 @@
+import { chapter, chapterCount, THREADS, type Thread } from "../engine/neighborhood.ts";
+import { addBoardwalk } from "./threeBoardwalk.ts";
+import { councilQuay } from "./councilQuay.ts";
+import { buildCouncilLandmark } from "./threeCouncil.ts";
+import { LivingBay } from "./threeBay.ts";
 import { createResidents, type ResidentCrowd } from "./threeResidents.ts";
 import { buildExhibition } from "./threeExhibition.ts";
 import { MerchantFleet } from "./threeMerchantFleet.ts";
@@ -78,6 +83,7 @@ export interface Camera3D {
 }
 
 export interface RenderOverlayState {
+  following?: {mode:string;id:number};
   movingHouseId?: number | null;
   facing?: Facing;
   roadKind?: RoadKind;
@@ -334,7 +340,16 @@ export class ThreeIslandRenderer {
   private lastKontorCenterKey = "";
 
   private carrierEntries = new Map<number, CarrierEntry>();
+  private readonly bay: LivingBay;
+  private readonly followRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.237, 0.263, 40),
+    new THREE.MeshBasicMaterial({color:0xffe399, transparent:true, opacity:.94, depthWrite:false})
+  );
+  private readonly landmarks = new Map<Thread, { model: AnimatedModel; stage: number; neighbor: boolean }>();
   private readonly crowd: ResidentCrowd;
+  public podPosition(timeSec: number) { return this.bay.podPosition(timeSec); }
+  public get pedestrians() { return this.crowd.agents; }
+  public carrierPosition(id: number) { return this.carrierEntries.get(id); }
   private readonly fleetShips: MerchantFleet;
   private readonly walkingHeight = (x: number, z: number) => this.sampleOverlayY(x,z,0.04);
   private exhibition: AnimatedModel | null = null;
@@ -461,6 +476,11 @@ export class ThreeIslandRenderer {
     this.scene.add(this.roadGroup);
     this.scene.add(this.buildingGroup, this.blocks.group);
     this.raycaster.layers.enable(1);
+    this.bay = new LivingBay(this.mats);
+    this.followRing.rotation.x = -Math.PI / 2;
+    this.followRing.name = "traveller-ring";
+    this.followRing.visible = false;
+    this.scene.add(this.bay.group, this.followRing);
     this.crowd = createResidents(this.mats);
     this.fleetShips = new MerchantFleet(this.mats, group => this.clearAndDisposeGroup(group));
     this.scene.add(this.crowd.group, this.fleetShips.group);
@@ -603,9 +623,58 @@ export class ThreeIslandRenderer {
     return null;
   }
 
-  /**
-   * Reliable 3D model raycast hit test against the merchant ship (hull, stern, mast, and sail).
-   */
+  public pickLandmark(x: number, y: number, w: number, h: number, cam: Camera3D): Thread | null {
+    if (!this.landmarks.size || w <= 0 || h <= 0) return null;
+    this.syncCamera(cam);
+    this.setRayFromScreen(x, y, w, h);
+    let distance = Infinity;
+    let hit: Thread | null = null;
+    for (const [thread, {model}] of this.landmarks) {
+      const first = this.raycaster.intersectObject(model.group, true)[0];
+      if (first && first.distance < distance) {
+        hit = thread;
+        distance = first.distance;
+      }
+    }
+    return hit;
+  }
+
+  private clearLandmarks() {
+    for (const {model} of this.landmarks.values()) {
+      this.scene.remove(model.group);
+      disposeObject3D(model.group, this.sharedMaterials);
+    }
+    this.landmarks.clear();
+  }
+
+  private syncLandmarks(state: GameState, t: number, reset: boolean) {
+    if (reset) this.clearLandmarks();
+    if (!state.neighborhood) return;
+    for (const thread of THREADS) {
+      const stage = chapter(state, thread);
+      if (!stage) continue;
+      let entry = this.landmarks.get(thread);
+      const prev = THREADS[THREADS.indexOf(thread)-1];
+      const neighbor = !!prev && chapter(state,prev)>0;
+      if (entry?.stage !== stage || entry.neighbor !== neighbor) {
+        if (entry) {
+          this.scene.remove(entry.model.group);
+          disposeObject3D(entry.model.group, this.sharedMaterials);
+        }
+        const {x,y} = councilQuay(state, thread);
+        const choice = state.neighborhood.picks[thread][stage - 1]!.option;
+        const level = stage === chapterCount(thread) ? 4 : stage;
+        const model = buildCouncilLandmark(this.mats, thread, level, choice);
+        addBoardwalk(model.group, this.mats, state, thread, level, x, y, (wx,wz) => this.sampleOverlayY(wx,wz,0));
+        model.group.position.set(x, WATER_LEVEL, y);
+        this.scene.add(model.group);
+        entry = {model, stage, neighbor};
+        this.landmarks.set(thread, entry);
+      }
+      entry.model.animate(t);
+    }
+  }
+
   public screenHitsTrader(
     clientX: number,
     clientY: number,
@@ -675,7 +744,22 @@ export class ThreeIslandRenderer {
     this.exhibition?.animate(timeSec);
     this.syncKontorBeacon(state, timeSec);
     this.syncCarriers(state, timeSec, dtSec, worldReset);
+    this.followRing.visible = false;
+    const follow = overlay.following;
+    if (follow) {
+      const walker = follow.mode === "walk" ? this.pedestrians[follow.id] : undefined;
+      const cart = follow.mode === "cart" ? this.carrierPosition(follow.id) : undefined;
+      if ((walker?.active && walker.activity !== "indoors") || cart) {
+        const x = walker?.x ?? cart!.displayX;
+        const z = walker?.z ?? cart!.displayZ;
+        this.followRing.position.set(x, this.sampleOverlayY(x,z,0.083), z);
+        this.followRing.scale.setScalar(cart ? 1.65 : 1);
+        this.followRing.visible = true;
+      }
+    }
     this.syncTraderAndBirds(state, timeSec, dtSec, worldReset);
+    this.syncLandmarks(state, timeSec, worldReset);
+    this.bay.update(state, timeSec, lightHour, this.traderShip.group.visible ? this.traderShip.group : null, worldReset);
     this.syncBuildHelpers(state, overlay);
     this.syncOverlay(state, overlay);
 
@@ -733,6 +817,10 @@ export class ThreeIslandRenderer {
     this.lastSkyAppliedHour = Number.NaN;
     this.removeExhibition();
     this.clearAndDisposeGroup(this.fleetShips.group);
+    this.clearLandmarks();
+    this.scene.remove(this.bay.group, this.followRing);
+    disposeObject3D(this.followRing, this.sharedMaterials);
+    this.bay.dispose();
     this.crowd.dispose();
     disposeObject3D(this.fleet.group, this.sharedMaterials);
     disposeObject3D(this.festival.mesh, this.sharedMaterials);

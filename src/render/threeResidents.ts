@@ -20,6 +20,7 @@ import {
 } from "./threeResidentsSim.ts";
 
 export interface ResidentCrowd {
+  readonly agents: readonly import("./threeResidentsSim.ts").ResidentAgent[];
   /** Root Three.js group containing all instanced resident body-part meshes. */
   group: THREE.Group;
   /**
@@ -235,6 +236,7 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
 
   return {
     group,
+    get agents() { return sim.agents; },
 
     update(
       state: GameState,
