@@ -13,6 +13,8 @@ export const DISTRICT = {
   token: "1 Einkaufstaler",
   count: (home: number, work: number, moving: number, shop: number) =>
     `${home} zu Hause · ${work} bei der Arbeit\n${moving} unterwegs · ${shop} am Markt`,
+  pantry: (n: number, empty: number) => `${n} Mahlzeiten vorrätig · ${empty} ohne Einkauf`,
+  carts: (active: number, waiting: number) => `${active} Karren unterwegs · ${waiting} warten`,
   shopping: (buys: number, deliveries: number, missing: number) =>
     `${buys} Einkäufe · ${deliveries} geliefert\n${missing} ohne vollständigen Weg`,
 };

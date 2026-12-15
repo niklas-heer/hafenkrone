@@ -1,14 +1,16 @@
 import { DE } from "../../../src/i18n/de.ts";
 import { DISTRICT as copy } from "../../../src/i18n/district.ts";
 import { buildingCenter } from "../../../src/engine/pathfinding.ts";
-import { START_HOUR, TICKS_PER_DAY } from "../../../src/engine/calendar.ts";
-import { clock, inspect, rate, totals } from "./day.mjs";
-import { districtInput } from "./plan.mjs";
+import init, { District } from "../../../.lab/engine-lab/pkg/harbor_crowd.js";
+import { DistrictEconomy } from "./economy.mjs";
+import { clock, makeDay, rate } from "./day.mjs";
+import { districtInput, planKey } from "./plan.mjs";
 
 const hhmm = t => [Math.floor(t/(60*rate)),Math.floor(t/rate)%60]
   .map(n => String(n).padStart(2,"0")).join(":");
 
-export function districtView(host) {
+export async function districtView(host) {
+  await init();
   const box = document.createElement("details");
   box.id = "district";
   box.hidden = true;
@@ -23,15 +25,16 @@ export function districtView(host) {
     <p style="white-space:pre-line;color:#cee7db"></p>`;
   document.body.append(box);
   const input = box.querySelector("input"), info = box.querySelector("p"), output = box.querySelector("output");
-  let day, slot, buildings, worker, state, signature, latest, error;
-  const selected = () => day && inspect(day,input.valueAsNumber-1,slot);
+  let day, slot, buildings, worker, economy, signature, latest, error, plans=0;
+  const selected = () => day && economy.inspect(input.valueAsNumber-1,slot);
   function show() {
     output.textContent = error ? copy.unavailable : copy.planning;
     info.textContent = "";
     if (!day || !latest) return;
     const s = latest;
     output.textContent = copy.count(s.atHome,s.working,s.walking,s.shopping) + "\n" +
-      copy.shopping(s.purchases,s.delivered,s.unserved);
+      copy.shopping(s.purchases,s.delivered,s.unserved)+"\n"+
+      copy.pantry(s.pantry,s.soldOut)+"\n"+copy.carts(s.carts,s.waiting);
     const p = selected();
     if (!p) return;
     const place = id => DE.buildings[buildings.get(id).type].short + " #" + id;
@@ -54,76 +57,107 @@ export function districtView(host) {
     }
     __hk.camera({targetX:x,targetZ:y,distance:9});
   };
-  window.districtLab = {inspect:id => day && inspect(day,id,slot), totals:() => latest};
+  window.districtLab = {
+    inspect:id => day && economy.inspect(id,slot),
+    totals:() => latest,
+    carts:() => economy?.traffic?.moving,
+  };
 
-  function plan(s) {
+  function reset(s,saved) {
     worker?.terminate();
+    worker = day = latest = error = signature = slot = null;
+    economy = s ? new DistrictEconomy(s,saved) : null;
+    box.hidden = !s;
+    show();
+  }
+
+  function accept(data) {
+    worker?.terminate();
+    worker = null;
+    if (data.error) {
+      error = data.error;
+      console.warn("District plan",error);
+      show();
+      return;
+    }
+    day = data;
+    economy.plan(day);
+    slot = undefined;
+    input.max = String(day.size);
+    host.invalidateScene();
+  }
+
+  function prepare(sync) {
+    if (!economy) return;
+    const s = economy.state;
+    const version = planKey(s);
+    if (signature===version) {
+      if (day) return economy;
+      if (!sync) return;
+    }
+    worker?.terminate();
+    signature = version;
+    plans++;
     day = latest = error = null;
     buildings = new Map(s.buildings.map(b => [b.id,b]));
+    const data = districtInput(s);
+    // __hk.step is synchronous and can cross several building changes
+    // without yielding. Use the same Wasm planner on that path.
+    if (sync) {
+      const start = performance.now();
+      const city = new District(data.roads,data.places);
+      try {
+        const plan = makeDay(city);
+        plan.planMs = performance.now()-start;
+        accept(plan);
+      } finally {
+        city.free();
+      }
+      return economy;
+    }
     show();
     const task = worker = new Worker(new URL("./worker.mjs", import.meta.url), {type:"module"});
     task.onerror = event => {
-      task.terminate();
-      if (worker !== task) return;
-      error = event.message || copy.unavailable;
-      show();
+      if (worker===task) accept({error:event.message || copy.unavailable});
     };
     task.onmessage = ({data}) => {
-      task.terminate();
-      if (task !== worker) return;
-      if (data.error) {
-        error = data.error;
-        console.warn("District plan",error);
-        show();
-        return;
-      }
-      day = data;
-      slot = undefined;
-      input.max = String(day.size);
-      host.invalidateScene();
+      if (worker===task) accept(data);
     };
-    task.postMessage(districtInput(s));
+    task.postMessage(data);
   }
 
-  return (r,s,time,items,stats) => {
-    box.hidden = __hk.scenario() !== "district";
-    if (box.hidden) {
+  function draw(r,s,time,items,stats) {
+    if (!economy) {
       stats.district = null;
-      if (state) {
-        worker?.terminate();
-        worker = state = day = latest = null;
-      }
       return false;
     }
-    // Replan on population changes, building edits, closures and the new day.
-    // Ordinary stock consumption does not retroactively reroute travelers.
-    let key = r.lastBuildingLayoutHash;
-    for (const b of s.buildings) {
-      if (b.type === "house") key = Math.imul(key ^ b.residents,16777619);
-      if (b.paused || b.onFire) key = Math.imul(key ^ b.id,16777619);
-    }
-    const version = key + "/" + Math.floor((s.tick+START_HOUR*60)/TICKS_PER_DAY);
-    if (state !== s || signature !== version) {
-      state = s;
-      signature = version;
+    prepare(false);
+    stats.plans = plans;
+    if (!day) {
       stats.district = null;
-      stats.plans = (stats.plans ?? 0)+1;
-      plan(s);
+      return true;
     }
-    if (!day) return true;
-    const now = clock(time);
-    if (slot !== Math.floor(now)) {
-      slot = Math.floor(now);
-      latest = totals(day,slot);
+    // Interpolate both groups over the same completed simulation interval.
+    const fraction = s.speed && s.tick>0 ? time-s.tick : 1;
+    const now = clock(s.tick-1+fraction);
+    if (slot !== clock(s.tick)) {
+      slot = clock(s.tick);
+      latest = economy.totals(slot);
       stats.district = {...latest, planMs:day.planMs};
       if (box.open) show();
     }
-    const frame = day.frames[slot], f = now-slot;
+    const frame = day.frames[Math.floor(now)], f = now-Math.floor(now);
     for (let i=0; i<frame.length; i+=5) {
       const x = frame[i+1]+(frame[i+3]-frame[i+1])*f;
       const z = frame[i+2]+(frame[i+4]-frame[i+2])*f;
       items.push(x,r.walkingHeight(x,z),z,5+(frame[i]%256)/256);
     }
+    for (const c of economy.traffic.moving) {
+      if (c.arrived && fraction===1) continue;
+      const x = c.x+(c.nx-c.x)*fraction, z = c.z+(c.nz-c.z)*fraction;
+      items.push(x,r.walkingHeight(x,z),z,1);
+    }
     return true;
-  };
+  }
+  return {draw,reset,prepare,save:() => economy?.save()};
 }

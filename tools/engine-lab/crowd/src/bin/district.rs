@@ -9,11 +9,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = std::path::Path::new(".lab/engine-lab");
     let roads = fs::read_to_string(dir.join("streets.txt"))?;
     let places = fs::read_to_string(dir.join("places.txt"))?;
-    let mut args = std::env::args().skip(1);
-    let bread = args.next().ok_or("missing bread stock")?.parse()?;
-    let fish = args.next().ok_or("missing fish stock")?.parse()?;
     let start = Instant::now();
-    let town = District::new(&roads, &places, bread, fish)?;
+    let town = District::new(&roads, &places)?;
     println!(
         "Planned {} routines in {:?}, {} half-minutes waiting",
         town.assigned(),

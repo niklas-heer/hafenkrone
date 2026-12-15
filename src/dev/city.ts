@@ -1,6 +1,6 @@
 import { TIER_CONFIGS } from "../engine/buildings.ts";
 import { buildingCenter } from "../engine/pathfinding.ts";
-import { canPlaceBuilding, createInitialState, getKontor, placeBuilding } from "../engine/simulation.ts";
+import { canPlaceBuilding, createInitialState, getKontor, getStorageCapacity, placeBuilding } from "../engine/simulation.ts";
 import type { BuildingType, GameState } from "../engine/types.ts";
 
 function marketTown(size: 128 | 160) {
@@ -163,6 +163,9 @@ export function buildDistrict(): GameState {
     }
   }
 
+  // Give mills real freight and leave room for bakeries to replenish the market.
+  state.goods.grain = getStorageCapacity(state);
+  state.goods.bread = 60;
   const jobs = ["bakery", "weaver", "smithy", "windmill", "cider_press"] as const;
   let homes = 0, workshops = 0;
   for (let y = 62; y <= 134; y += 5) {

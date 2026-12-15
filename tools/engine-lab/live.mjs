@@ -62,7 +62,7 @@ export async function install(host) {
   const viewer = await init_view(canvas);
   const commute = new URLSearchParams(location.search).has("commute") ? await commuters() : null;
   source.after(canvas);
-  const district = districtView(host);
+  const district = await districtView(host);
   const frame = new Float32Array(20);
   const {update, stats} = stream(viewer);
   window.engineLab = stats;
@@ -81,12 +81,12 @@ export async function install(host) {
     }
     const state = host.state();
     const items = update(r, state, frame).slice();
-    const active = district(r, state, islandTicks, items, stats);
+    const active = district.draw(r, state, islandTicks, items, stats);
     if (!active && commute) stats.moving = commute(r, state, frame[16], items);
     if (!active) for (const p of r.pedestrians) {
       if (p.active && p.activity !== "indoors") items.push(p.x, r.walkingHeight(p.x,p.z), p.z, 0);
     }
-    for (const { displayX:x, displayZ:z } of r.carrierEntries.values()) {
+    if (!active) for (const { displayX:x, displayZ:z } of r.carrierEntries.values()) {
       items.push(x, r.walkingHeight(x,z), z, 1);
     }
     for (const m of r.overlayGroup.children) {
@@ -100,4 +100,5 @@ export async function install(host) {
     stats.draws++;
   };
   host.invalidateScene();
+  return district;
 }

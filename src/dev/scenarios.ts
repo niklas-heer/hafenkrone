@@ -142,6 +142,7 @@ export function generate(id: Scenario, seed = id === "campaign" ? CAMPAIGN_BASE 
 
 export type Shot = {
   scenario: string;
+  district?: unknown;
   tutorial: boolean;
   daylightOnly: boolean;
   camera?: { targetX: number; targetZ: number; distance: number; yaw: number; pitchOffset: number };
@@ -160,6 +161,7 @@ export function restore(raw: string) {
     tutorial: data?.tutorial === true,
     daylightOnly: data?.daylightOnly === true,
   };
+  if (meta.scenario === "district") meta.district = data?.district;
   const c = data?.camera;
   if (
     c &&

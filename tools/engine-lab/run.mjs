@@ -25,10 +25,11 @@ if (only.length === 0 || only.includes("district")) {
   const roads = buildBusyCity(160,350).buildings.filter(b => b.type === "road");
   writeFileSync(out+"roads.txt",roads.map(b => b.x+" "+b.y+"\n").join(""));
   cargo("crowd","test");
+  run(process.execPath,"--test",root+"crowd/services.test.mjs");
   cargo("crowd","run");
   run(process.execPath,root+"crowd/wasm.mjs");
   const district = fixture();
-  cargo("crowd","run","--bin","district","--",String(district.input.bread),String(district.input.fish));
+  cargo("crowd","run","--bin","district");
   await verify(district);
   for (const [name,module] of [["wgpu","harbor_probe"],["bevy","harbor_bevy"]]) {
     if (name==="bevy" && only.length && !only.includes("bevy")) continue;

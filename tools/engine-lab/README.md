@@ -37,15 +37,25 @@ mise run engine-lab -- district
 mise run lab
 ```
 
-Open [the district](http://127.0.0.1:5187/?scenario=district&engine=wgpu&panel=0) and press **1×**. Expand **Wege im Viertel**, enter a person number and tap **Anzeigen** to center the camera. The panel lists the home, workplace, market and arrival times. For the afternoon rush, pause at the start and run `__hk.step(390)` in the console. Press **1×** again to watch shoppers leave work. Without `engine=wgpu`, the same island uses the ordinary game pedestrians.
+Open [the district](http://127.0.0.1:5187/?scenario=district&engine=wgpu&panel=0) and press **1×**. Expand **Wege im Viertel**, enter a person number and tap **Anzeigen** to center the camera. The panel lists the home, workplace, market and arrival times. It also shows how much food households have left and how many carts are waiting.
 
-The [planner](crowd/src/district.rs) reads the population of each house and finds reachable production buildings and markets. The lab allows up to 96 workers per workplace and 480 shoppers per market each day. Walkers reserve a lane through every turn before leaving a building. They wait indoors if another walker needs the same space. The panel counts residents without a complete route separately. Carts and traders travel independently.
+To see freight first, run `__hk.step(200)` in the console on a fresh district. Advance another 190 ticks for the shopping rush. Each step command pauses the island. Press **1×** to resume. The district uses individual shoppers only with `engine=wgpu`. Other scenarios and the production game keep the ordinary economy.
 
-Finishing a shift earns one token. At the market, a shopper spends it on bread or fish, takes the other food if necessary, or returns empty-handed if both ran out. The [ledger](crowd/day.mjs) starts with a copy of the island's stock. Purchases leave the game economy and save format unchanged.
+### How work and shopping affect the island
 
-A worker builds the whole day in Wasm. Midnight, changes to streets, buildings or population, and loading a snapshot trigger a fresh plan. A new plan can change assignments and earlier purchases. Person numbers identify routines within one plan. The lab does not preserve individual histories.
+The [planner](crowd/src/district.rs) assigns residents to reachable workplaces and markets. The lab allows up to 96 workers per workplace and 480 shoppers per market each day. Workshops produce at the fraction of their assigned crew on site. An empty workshop stops producing. The island starts with grain, 60 loaves and a large fish reserve. Carts supply the mills, bring flour to bakeries and carry finished goods to the warehouse.
 
-The [full-day check](crowd/check.mjs) compares native Rust and Wasm, checks entrances and destinations, and tests every simultaneous walking step for conflicts. The [browser check](crowd/browser.mjs) moves the camera, restores a snapshot, closes a workplace and empties both food stocks. Repeat just that check with `mise run engine-lab -- live-district` after building the Wasm packages.
+At checkout, the [district economy](crowd/economy.mjs) takes one unit of bread or fish from the live warehouse and records its use. A shopper takes the other food if necessary, or goes home empty-handed when both run out. The shopping token represents one purchase per shift. It has no cash value in the treasury.
+
+A basket counts toward household meals only after it arrives home. Every 32 ticks the town uses those meals first, then draws fish for the remaining demand. The shopping trip replaces the decorative cart delivery to the house. Taverns and festivals still consume their own supplies.
+
+### How traffic works
+
+Walkers reserve lanes before leaving a building. The [cart dispatcher](crowd/traffic.mjs) projects each trip using the engine's actual speeds. It reserves enough room for the whole cart through turns and crossings. A cart can stop for up to six ticks along a route. If it cannot find a gap, it waits at the depot with its cargo. Walkers have priority, so a busy street can delay freight for hours in game time.
+
+Street edits, closures and population changes can move a person's shift or invalidate a cart reservation. If a cart loses its space mid-trip, it waits off the street until it can resume. A worker replans while the clock waits. Explicit console steps run the same Wasm planner synchronously. A lab snapshot preserves checkout receipts, scheduled returns, meals and cart pauses. A new plan leaves completed sales intact. At midnight the town clears receipts and keeps unused meals.
+
+The [route check](crowd/check.mjs) compares native Rust and Wasm on the starting island. The [economy check](crowd/verify-economy.mjs) runs 1,440 live ticks and checks food totals and moving rectangles independently. The [browser check](crowd/browser.mjs) reloads freight and shopping trips, closes a workplace, empties the warehouse and restocks fish. Repeat that check with `mise run engine-lab -- live-district` after building the Wasm packages.
 
 ## What the tests cover
 
@@ -67,8 +77,12 @@ After one warmup day, 10,000 Rust residents completed 90,000 trips over 4,320 ti
 
 The live game recorded a 16.8 ms p95 frame interval in all three modes. Mean main-loop CPU time was 3.66 ms with Three.js, 3.19 ms with wgpu and 4.00 ms with wgpu plus commuters. The last moving frame submitted 7,588 extra people. Many were outside the camera view or overlapped. The wgpu city without extra commuters took 101 ms to pack and submit its initial buffers. The last update after finishing a house took 1.6 ms. That timer covers the adapter work and excludes the game's own construction and the GPU's execution.
 
-In the district, 10,000 residents used 418 houses, 139 workplaces and 55 markets. They finished 30,000 trips on 1,775 road tiles. Native Rust and Wasm agreed on all 818,540 walking steps. No two walkers shared a path endpoint in the same half-minute. At most 1,155 people walked at once. Each person waited an average of 8.1 game minutes across the three departures. All 10,000 brought food home.
+On the starting district plan, 10,000 residents used 418 houses, 139 workplaces and 55 markets. They finished 30,000 trips on 1,775 road tiles. Native Rust and Wasm agreed on all 818,540 walking steps. No two walkers shared a path endpoint in the same half-minute. At most 1,155 people walked at once. Each person waited an average of 8.1 game minutes across the three departures.
 
-During live play two houses upgraded, bringing the population to 10,014. The Chrome worker took 127 ms to plan the day and prepare the arrays, excluding worker startup and messaging. During 180 frames of camera movement at 1× speed, the 95th percentile frame interval was 16.7 ms. The main loop averaged 5.61 ms of CPU time. This short run sampled the afternoon rush after planning finished.
+In the live economy test two homes upgraded, raising the population to 10,014. By midnight those residents had brought home 105 loaves and 9,909 fish. The bakeries produced 150 loaves. The food balance matched all 20,475 meals across 1,440 ticks, including food still in workshops, carts, baskets and homes.
+
+The dispatcher completed 999 cart trips, counting each direction separately. The independent check found no collisions in 18,682 cart movements and 1,449 stops on the street. At most 81 carts moved at once. The longest queue held 107 carts. During a population change one cart had to wait off the street for one tick before resuming.
+
+In Chrome, the 95th percentile frame interval was 16.7 ms and the main loop averaged 4.59 ms of CPU time. The 180-frame sample captured the afternoon shopping rush after planning finished. At the end of the sample, all 105 carts were waiting. Use the midday scene for busy freight traffic.
 
 The current graphics comparison cannot justify replacing Three.js. Repeat it with comparable artwork and shadows, longer camera paths and a physical iPad before deciding.

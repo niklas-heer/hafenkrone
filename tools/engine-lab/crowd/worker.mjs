@@ -7,8 +7,8 @@ self.onmessage = async ({data}) => {
   try {
     await ready;
     const start = performance.now();
-    city = new District(data.roads, data.places, data.bread, data.fish);
-    const day = makeDay(city, data);
+    city = new District(data.roads, data.places);
+    const day = makeDay(city);
     day.planMs = performance.now() - start;
     const buffers = [...day.frames,day.routines,...Object.values(day.counts)].map(a => a.buffer);
     self.postMessage(day,buffers);

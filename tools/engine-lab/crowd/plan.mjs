@@ -24,7 +24,19 @@ export function districtInput(state) {
   return {
     roads: roads.map(b => b.x+" "+b.y).join("\n"),
     places: places.join("\n"),
-    bread: Math.floor(state.goods.bread),
-    fish: Math.floor(state.goods.fish),
   };
+}
+
+// Same check during live ticks and explicit lab steps. Stock changes do not
+// affect the street graph and never trigger a new commute.
+export function planKey(s) {
+  let key = 2166136261;
+  for (const b of s.buildings) {
+    if (b.buildProgress<100 || b.onFire || b.paused) continue;
+    if (b.type!=="road" && b.type!=="house" && b.type!=="market" &&
+        BUILDING_DEFS[b.type].category!=="production") continue;
+    key = Math.imul(key ^ b.id,16777619);
+    key = Math.imul(key ^ (b.x + b.y*256 + b.residents*65536),16777619);
+  }
+  return key;
 }

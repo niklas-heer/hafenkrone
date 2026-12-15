@@ -1976,13 +1976,13 @@ function loop(nowMs: number): void {
   // A dialog stops the island without changing the player's chosen speed.
   const stopped = activeModal || accountBusy || (trial && document.querySelector("dialog[open]")) || document.hidden;
   if (stopped) shortWait = null;
-  const speed = stopped || probe?.hold ? 0 : shortWait ? 3 : state.speed;
+  const speed = stopped || probe?.hold || probe?.planning ? 0 : shortWait ? 3 : state.speed;
   const { steps, remainderMs, islandMs } = advanceIslandClock(state.tick, simAccumulator, dt, speed);
   simAccumulator = remainderMs;
   probe?.begin(steps);
   for (let i = 0; i < steps; i++) {
     const { year, phase: previousPhase } = islandTime(state.tick);
-    stepSimulation(state);
+    stepSimulation(state, probe?.services());
     if (shortWait && waitEnded(state, shortWait)) shortWait = null;
     checkAwards();
     const now = islandTime(state.tick);

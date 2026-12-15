@@ -144,7 +144,8 @@ struct Person {
     doors: [Door; 3],
     // Leave home, arrive at work, leave work, arrive at market, leave market, arrive home.
     times: [usize; 6],
-    item: u32,
+    // Stable across job changes and omissions of unreachable households.
+    resident: u32,
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
@@ -185,12 +186,7 @@ fn choose(roads: &Roads, list: &[Place], home: Door, work: Option<Door>) -> Opti
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 impl District {
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen(constructor))]
-    pub fn new(
-        streets: &str,
-        buildings: &str,
-        mut bread: u32,
-        mut fish: u32,
-    ) -> Result<Self, String> {
+    pub fn new(streets: &str, buildings: &str) -> Result<Self, String> {
         let roads = Roads::parse(streets)?;
         let [homes, mut jobs, mut shops] = places(buildings, roads.points.len())?;
         let population: usize = homes.iter().map(|p| p.residents).sum();
@@ -221,7 +217,7 @@ impl District {
                     market: shops[k].id,
                     doors: [h, w, m],
                     times: [360 * RATE + shift, 0, 760 * RATE + shift, 0, 0, 0],
-                    item: 0,
+                    resident: i as u32,
                 });
             }
         }
@@ -289,26 +285,11 @@ impl District {
                     served[i]
                 });
             }
-            order = (0..people.len()).collect();
         }
         for (i, t) in waits.into_iter().enumerate() {
             if served[i] {
                 waiting += t;
             }
-        }
-        // Each person earns one shopping token on completing a shift. Spend
-        // it in arrival order, with a fallback if the preferred food ran out.
-        order.sort_unstable_by_key(|&i| (people[i].times[3], i));
-        for i in order {
-            people[i].item = if bread > 0 && (i % 2 == 0 || fish == 0) {
-                bread -= 1;
-                1
-            } else if fish > 0 {
-                fish -= 1;
-                2
-            } else {
-                0
-            };
         }
         Ok(Self {
             roads: roads.points,
@@ -331,7 +312,7 @@ impl District {
         let Some(p) = self.people.get(id) else {
             return vec![];
         };
-        let mut out = vec![p.home, p.job, p.market, p.item];
+        let mut out = vec![p.home, p.job, p.market, p.resident];
         out.extend(p.times.map(|t| t as u32));
         out
     }
@@ -356,16 +337,11 @@ mod tests {
     const STREET: &str = "4 5\n5 5\n6 5";
     const PLACES: &str = "1 0 8 3\n2 1 0 7\n3 2 0 11";
     #[test]
-    fn stock_lasts_until_the_first_two_customers_pay() {
-        let city = District::new(STREET, PLACES, 0, 2).unwrap();
+    fn schedules_each_occupant_once_in_household_order() {
+        let city = District::new(STREET, PLACES).unwrap();
         assert_eq!(city.assigned(), 8);
-        let mut people = city.people;
-        people.sort_by_key(|p| p.times[3]);
-        assert_eq!(
-            people.iter().map(|p| p.item).collect::<Vec<_>>(),
-            [2, 2, 0, 0, 0, 0, 0, 0]
-        );
-        for p in people {
+        for (i, p) in city.people.iter().enumerate() {
+            assert_eq!(p.resident, i as u32);
             assert!(p.times.windows(2).all(|pair| pair[0] < pair[1]));
         }
     }
@@ -373,11 +349,11 @@ mod tests {
     #[test]
     fn missing_work_and_isolated_markets_leave_people_home() {
         for places in ["1 0 8 3\n3 2 0 11", PLACES] {
-            let city = District::new("4 5\n5 5\n8 5", places, 8, 8).unwrap();
+            let city = District::new("4 5\n5 5\n8 5", places).unwrap();
             assert_eq!(city.unserved(), 8);
             assert!(city.frames.iter().all(Vec::is_empty));
         }
-        assert!(District::new(STREET, "1 0 1 12", 1, 1).is_err());
+        assert!(District::new(STREET, "1 0 1 12").is_err());
     }
 
     #[test]

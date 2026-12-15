@@ -1,7 +1,7 @@
 import { Vector3, type PerspectiveCamera, type WebGLRenderer } from "three";
 import { Profile } from "../account/profile.ts";
 import { activeTown, startArchive, type Archive } from "../account/archive.ts";
-import { createInitialState, stepSimulation, getKontor } from "../engine/simulation.ts";
+import { type TownServices, createInitialState, stepSimulation, getKontor } from "../engine/simulation.ts";
 import { buildingCenter } from "../engine/pathfinding.ts";
 import { BUILDING_DEFS } from "../engine/buildings.ts";
 import { goodFlow } from "../engine/flows.ts";
@@ -41,6 +41,12 @@ interface Host {
   load(a: Archive, m: Shot): void;
   stepped(): void;
 }
+interface District {
+  reset(state?: GameState, saved?: unknown): void;
+  prepare(sync: boolean): TownServices | undefined;
+  save(): unknown;
+}
+
 export type Lab = ReturnType<typeof attach>;
 export function attach(h: Host) {
   // Keep renderer internals out of the public game API.
@@ -51,9 +57,13 @@ export function attach(h: Host) {
   const worker = new Worker(new URL("./generator.ts", import.meta.url), { type: "module" });
   const cache = new Map<string, string>();
   const params = new URLSearchParams(location.search);
+  let district: District | undefined;
+  let installing: Promise<void> | undefined;
   if (params.get("engine") === "wgpu") {
     const adapter = "/tools/engine-lab/live.mjs";
-    void import(/* @vite-ignore */ adapter).then(module => module.install(h));
+    installing = import(/* @vite-ignore */ adapter).then(async module => {
+      district = await module.install(h);
+    });
   }
   let scenario = "fresh",
     history: string[] = [],
@@ -67,6 +77,10 @@ export function attach(h: Host) {
   const api = {
     ready: false,
     hold: false,
+    get planning() {
+      return scenario === "district" && !!district && !district.prepare(false);
+    },
+    services: () => scenario === "district" ? district?.prepare(true) : undefined,
     error: "",
     lightHour: undefined as number | undefined,
     state: h.state,
@@ -138,6 +152,7 @@ export function attach(h: Host) {
           }));
         if (cache.size >= 20) cache.delete(cache.keys().next().value!);
         cache.set(key, raw);
+        await installing;
         api.import(raw);
       } catch (error) {
         api.error = String(error);
@@ -153,6 +168,7 @@ export function attach(h: Host) {
       activeTown(archive).speed = 0;
       Object.assign(h.hud, { fixedDaylight: meta.daylightOnly });
       h.load(archive, meta);
+      district?.reset(scenario === "district" ? h.state() : undefined, meta.district);
       if (meta.camera) api.camera(meta.camera);
       else api.preset("town");
       api.ready = true;
@@ -161,6 +177,7 @@ export function attach(h: Host) {
     export() {
       return snapshot(h.archive(), {
         scenario,
+        district: district?.save(),
         tutorial: h.tutorial(),
         daylightOnly: h.hud.daylightOnly,
         camera: h.camera,
@@ -172,7 +189,7 @@ export function attach(h: Host) {
       if (!Number.isInteger(n) || n < 0 || n > 43200) throw Error("Use 0–43200 ticks");
       h.setSpeed(0);
       record("step " + n);
-      for (let i = 0; i < n; i++) stepSimulation(h.state());
+      for (let i = 0; i < n; i++) stepSimulation(h.state(), api.services());
       h.stepped();
       h.invalidateScene();
     },

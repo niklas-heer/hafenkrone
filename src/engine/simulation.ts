@@ -51,6 +51,7 @@ import type {
   Building,
   BuildingType,
   CarrierRole,
+  Cart,
   CitizenTier,
   EconomySummary,
   GameState,
@@ -602,7 +603,16 @@ export function prosperitySummary(state: GameState): ProsperitySummary {
   return { bread, cider, tavernHouses, guildhallHouses, bonus };
 }
 
-export function stepSimulation(state: GameState): void {
+/** Optional transport and meal accounting for a town with individual shoppers. */
+export interface TownServices {
+  staffing(workplace: number): number;
+  routeCarts(carts: Cart[], advance: (cart: Cart) => boolean): ReadonlySet<number>;
+  shop(state: GameState): void;
+  useMeals(needed: number): number;
+  supplied(home: number): boolean;
+}
+
+export function stepSimulation(state: GameState, services?: TownServices): void {
   sampleStock(state); // Establish a fresh baseline after loading an archive.
   state.tick += 1;
 
@@ -614,10 +624,11 @@ export function stepSimulation(state: GameState): void {
   }
 
   updateConstruction(state);
-  updateProduction(state);
-  dispatchCarriers(state);
-  updateCarts(state);
-  updateHousesAndConsumption(state);
+  updateProduction(state, services);
+  dispatchCarriers(state, !services);
+  updateCarts(state, services);
+  services?.shop(state);
+  updateHousesAndConsumption(state, services);
   updateProsperity(state);
   marketNoon(state);
   rememberTown(state);
@@ -669,7 +680,7 @@ const PRODUCTION_STATS: Partial<
   cider_press: "ciderProduced",
 };
 
-function updateProduction(state: GameState): void {
+function updateProduction(state: GameState, services?: TownServices): void {
   const extra = state.neighborhood && bonuses(state).production;
   for (const b of state.buildings) {
     if (b.buildProgress < 100) continue;
@@ -707,6 +718,7 @@ function updateProduction(state: GameState): void {
     if (state.expedition) efficiency *= expeditionYield(state, def.produces);
     if (def.consumes && state.story?.honors.craft !== undefined) efficiency *= 1.07;
     if (extra) efficiency *= 1 + (extra[def.produces] ?? 0);
+    if (services) efficiency *= services.staffing(b.id);
     b.efficiency = efficiency;
     b.productionProgress += efficiency;
 
@@ -808,7 +820,7 @@ function isActive(b: Building): boolean {
   return b.buildProgress >= 100 && !b.onFire && !b.paused;
 }
 
-function dispatchCarriers(state: GameState): void {
+function dispatchCarriers(state: GameState, deliverToHouses: boolean): void {
   const hubs = state.buildings.filter(
     (b) => (b.type === "kontor" || b.type === "market") && isActive(b),
   );
@@ -951,9 +963,9 @@ function dispatchCarriers(state: GameState): void {
       continue;
     }
 
-    // 5. Visible market deliveries to houses
+    // 5. Shoppers carry their own baskets in towns with individual trips.
     if (
-      state.tick % 24 === 0 &&
+      deliverToHouses && state.tick % 24 === 0 &&
       (state.goods.fish > 0 ||
         state.goods.cloth > 0 ||
         state.goods.bread > 0 ||
@@ -1002,17 +1014,16 @@ function isHub(b: Building | undefined): boolean {
   return b?.type === "kontor" || b?.type === "market";
 }
 
-function updateCarts(state: GameState): void {
+function updateCarts(state: GameState, services?: TownServices): void {
   const cap = getStorageCapacity(state);
   const surviving = [];
   const cartSpeed = (hasDiscovery(state, "axles") ? DISCOVERY_EFFECTS.axlesCarrierSpeed : 1)
     * (1 + (state.neighborhood ? bonuses(state).cartSpeed : 0) + .05*(state.story?.works?.academy??0));
 
-  for (const cart of state.carts) {
-    const currentPos = cart.path[cart.pathIndex];
-    const nextPos = cart.path[cart.pathIndex + 1];
-    if (!currentPos || !nextPos) continue;
-
+  // The dispatcher can project a copy through the same movement rules.
+  // Only a real arrival below transfers cargo or reverses a route.
+  function advance(cart: Cart): boolean {
+    const nextPos = cart.path[cart.pathIndex + 1]!;
     const nextTile = getTile(state, nextPos.x, nextPos.y);
     const nextBuilding =
       nextTile?.buildingId !== null && nextTile?.buildingId !== undefined
@@ -1031,10 +1042,20 @@ function updateCarts(state: GameState): void {
     const posA = cart.path[cart.pathIndex];
     const posB = cart.path[cart.pathIndex + 1];
 
-    if (!posB && posA) {
-      cart.x = posA.x;
-      cart.y = posA.y;
+    if (!posA) throw Error("Missing cart position");
+    cart.x = posB ? posA.x + (posB.x - posA.x) * cart.stepProgress : posA.x;
+    cart.y = posB ? posA.y + (posB.y - posA.y) * cart.stepProgress : posA.y;
+    return !posB;
+  }
 
+  const allowed = services?.routeCarts(state.carts, advance);
+  for (const cart of state.carts) {
+    if (!cart.path[cart.pathIndex] || !cart.path[cart.pathIndex + 1]) continue;
+    if (allowed && !allowed.has(cart.id)) {
+      surviving.push(cart);
+      continue;
+    }
+    if (advance(cart)) {
       if (cart.state === "to_target") {
         const target = buildingById(state, cart.targetBuildingId);
         if (cart.role === "collect") {
@@ -1090,9 +1111,7 @@ function updateCarts(state: GameState): void {
           home.outputBuffer += cart.amount;
         }
       }
-    } else if (posA && posB) {
-      cart.x = posA.x + (posB.x - posA.x) * cart.stepProgress;
-      cart.y = posA.y + (posB.y - posA.y) * cart.stepProgress;
+    } else {
       surviving.push(cart);
     }
   }
@@ -1100,7 +1119,7 @@ function updateCarts(state: GameState): void {
   state.carts = surviving;
 }
 
-function updateHousesAndConsumption(state: GameState): void {
+function updateHousesAndConsumption(state: GameState, services?: TownServices): void {
   const houses = state.buildings.filter((b) => b.type === "house" && b.buildProgress >= 100);
   settleNeighbors(state, houses.filter(residentHome));
   if (houses.length === 0) return;
@@ -1121,7 +1140,8 @@ function updateHousesAndConsumption(state: GameState): void {
 
   if (consumeNow && totalPop > 0) {
     // Rounded (not ceiled) so one farm chain feeds the population it was sized for.
-    const fishNeeded = Math.max(1, Math.round(totalPop / 22));
+    const meals = Math.max(1, Math.round(totalPop / 22));
+    const fishNeeded = meals - (services?.useMeals(meals) ?? 0);
     recordFlow(state, "fish", "used", Math.min(state.goods.fish, fishNeeded));
     state.goods.fish = Math.max(0, state.goods.fish - fishNeeded);
     if (clothConsumersPop > 0) {
@@ -1131,7 +1151,6 @@ function updateHousesAndConsumption(state: GameState): void {
     }
   }
 
-  const hasFish = state.goods.fish > 0;
   const hasCloth = state.goods.cloth > 0;
   const taxMod = TAX_HAPPINESS_MODIFIER[state.taxLevel];
   const gardens = gardenCoverage(state);
@@ -1146,6 +1165,7 @@ function updateHousesAndConsumption(state: GameState): void {
       continue;
     }
 
+    const hasFish = state.goods.fish > 0 || services?.supplied(house.id);
     const cfg = TIER_CONFIGS[house.tier];
     const hc = buildingCenter(house);
     const hasMarket = nearDepot(hc.x, hc.y);

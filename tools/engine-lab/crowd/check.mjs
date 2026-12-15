@@ -4,6 +4,7 @@ import { activeTown } from "../../../src/account/archive.ts";
 import { BUILDING_DEFS, TIER_CONFIGS } from "../../../src/engine/buildings.ts";
 import { getBuildingAccessTiles } from "../../../src/engine/pathfinding.ts";
 import { restore, scenarioFile } from "../../../src/dev/scenarios.ts";
+import { verifyEconomy } from "./verify-economy.mjs";
 import { districtInput } from "./plan.mjs";
 import { inspect, makeDay, slots, totals } from "./day.mjs";
 
@@ -20,8 +21,8 @@ export async function verify({town,input}) {
   const {initSync,District} = await import("../../../.lab/engine-lab/pkg/harbor_crowd.js");
   const {memory} = initSync({module:readFileSync(dir+"pkg/harbor_crowd_bg.wasm")});
   const start = performance.now();
-  const city = new District(input.roads,input.places,input.bread,input.fish);
-  const day = makeDay(city,input);
+  const city = new District(input.roads,input.places);
+  const day = makeDay(city);
   const planMs = performance.now()-start;
   city.free();
   assert.equal(day.size,10000);
@@ -38,7 +39,7 @@ export async function verify({town,input}) {
     assert.equal(buildings.get(home).type,"house");
     assert.equal(BUILDING_DEFS[buildings.get(job).type].category,"production");
     assert.equal(buildings.get(market).type,"market");
-    assert.ok(person.delivered);
+    assert.ok(person.resident<buildings.get(home).residents);
     for (const [map,key] of [[homes,home],[jobs,job],[shops,market]]) map.set(key,(map.get(key)??0)+1);
     for (let j=0; j<6; j+=2) expected[id] += times[j+1]-times[j];
   }
@@ -68,7 +69,7 @@ export async function verify({town,input}) {
     const frame = day.frames[t];
     const s = totals(day,t);
     assert.equal(s.atHome+s.walking+s.working+s.shopping,10000);
-    assert.ok(Math.min(s.atHome,s.working,s.tokens,s.bread,s.fish)>=0);
+    assert.ok(Math.min(s.atHome,s.working,s.shopping)>=0);
     peak = Math.max(peak,s.walking);
     assert.equal(bytes.readUInt32LE(offset),frame.length);
     offset+=4;
@@ -108,12 +109,11 @@ export async function verify({town,input}) {
   assert.ok(expected.every(n=>n===0));
   assert.equal(trips,30000);
   const final=totals(day,slots-1);
-  assert.equal(final.delivered,10000);
+  const economy=verifyEconomy(town,day,District);
   assert.equal(final.atHome,10000);
-  assert.equal(final.tokens,0);
-  assert.equal(final.bread+final.fish,input.bread+input.fish-10000);
+
   const result={homes:homes.size,jobs:jobs.size,markets:shops.size,roads:roads.size,peak,trips,steps,
-    planMs,wasmBytes:memory.buffer.byteLength,waitMinutes:day.wait,final};
+    planMs,wasmBytes:memory.buffer.byteLength,waitMinutes:day.wait,final,economy};
   writeFileSync(dir+"district.json",JSON.stringify(result,null,2));
   console.log(result);
 }
