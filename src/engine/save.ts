@@ -82,7 +82,12 @@ export function deserializeGameState(raw: string): GameState | null {
   }
 }
 
-function sanitizeGameState(parsed: unknown): GameState | null {
+/**
+ * Validates and repairs freshly parsed JSON in place. The caller must own the value
+ * and discard it afterwards, since the returned state reuses its objects.
+ * Hostile values may throw; both loaders treat that as an invalid save.
+ */
+export function sanitizeGameState(parsed: unknown): GameState | null {
   if (!isObj(parsed) || parsed.version !== 3) return null;
   const { mapWidth, mapHeight } = parsed;
   if (!isInt(mapWidth) || !isInt(mapHeight)) return null;
