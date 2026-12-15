@@ -208,6 +208,23 @@ export class Profile {
     });
   }
 
+  /** Commit the replacement locally before handing its town to the simulation. */
+  replaceArchive(next: Archive): boolean {
+    if (this.status === "conflict") return false;
+    const previous = this.encoded;
+    const dirty = this.dirty;
+    this.encoded = encodeArchive(next);
+    this.dirty = Boolean(this.user);
+    if (!this.writeLocal()) {
+      this.encoded = previous;
+      this.dirty = dirty;
+      return false;
+    }
+    this.archive = next;
+    if (this.user) this.status = "pending";
+    return true;
+  }
+
   save(): boolean {
     const next = encodeArchive(this.archive);
     if (this.encoded !== next) {

@@ -9,7 +9,7 @@ export const ACCOUNT = {
   placeholder: "z. B. Hein",
   intro: "Deine Inseln bleiben auf diesem Gerät. Mit einem Konto kannst du auf einem anderen Gerät weiterspielen.",
   create: "Neues Konto",
-  note: "Dein neues Konto übernimmt eine Kopie deiner Gastinseln. Dein Gerät verwaltet den Passkey. Bewahre ihn gut auf, denn ohne ihn gibt es keine Wiederherstellung per E-Mail.",
+  note: "Dein Konto übernimmt das aktive Spiel. Benannte Gastkopien findest du wieder, wenn du dich abmeldest. Dein Gerät verwaltet den Passkey. Bewahre ihn gut auf, denn ohne ihn gibt es keine Wiederherstellung per E-Mail.",
   privacy:
     "Gespeichert werden dein Kapitänsname, der öffentliche Passkey-Schlüssel, Sitzungsdaten und deine Spielstände. Dein privater Schlüssel bleibt bei dir.",
   unsupported: "Dieser Browser unterstützt hier keine Passkeys. Du kannst als Gast weiterspielen.",
@@ -19,7 +19,7 @@ export const ACCOUNT = {
   save: "Jetzt abgleichen",
   logout: "Abmelden",
   remove: "Konto löschen",
-  removeQuestion: "Alle Inseln, Ehrenzeichen und das Konto endgültig löschen? Die separate Gastkopie bleibt erhalten.",
+  removeQuestion: "Das Konto mit allen Inseln, Ehrenzeichen und den Spielkopien in diesem Browser endgültig löschen? Die separate Gastkopie bleibt erhalten.",
   removed: "Konto gelöscht. Du spielst wieder als Gast.",
   out: "Abgemeldet. Du spielst wieder als Gast.",
   failed: "Das hat nicht geklappt. Prüfe deine Verbindung und versuche es erneut.",

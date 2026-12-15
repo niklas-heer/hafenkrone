@@ -6,7 +6,11 @@ Baue aus einem kleinen Kontor am Meer eine Hafenstadt. Folge den Karren durch di
 
 ## Deine erste Insel
 
-Neue Spieler beginnen im Kapland auf 128 × 128 Feldern. Wenn du schon eine Stadt hast, spielst du dort weiter.
+Wähle im Startmenü **Einführung**. Du baust einen Holzfäller, eine Fischerhütte, ein Wohnhaus und einen Garten. Mit **Platz zeigen** siehst du einen Vorschlag. Du kannst einen anderen Platz antippen, bevor du mit **Bauen** bezahlst. Am Ende kannst du deine Siedlung im Rundflug anschauen.
+
+Mit dem Kreuz beendest du die Einführung. Alle Gebäude bleiben stehen. Über **Menü → Einführung** kannst du wieder einsteigen. Das Spiel erkennt, was du schon gebaut hast. Hast du alle vier Aufgaben erfüllt, kannst du die Einführung auf einer neuen Insel spielen.
+
+Mit **Freies Spiel** beginnst du ohne Anleitung im Kapland auf 128 × 128 Feldern. **Weiterbauen** bringt dich zurück in deine Stadt. Die Zeit ruht, solange das Startmenü offen ist.
 
 1. Wähle den Holzfäller. Grüne Ringe zeigen gute Standorte, gelbe Rauten brauchbare und rote Dreiecke ungünstige Plätze. Ein Kreuz sperrt den Platz. „Platz zeigen“ schlägt dir einen Standort vor. Die Vorschau zeigt den Holzertrag. Erst „Bauen“ kostet dich etwas.
 2. Setze eine Fischerhütte ans Ufer und baue zwei Wohnhäuser nahe dem Kontor. Feldwege verkürzen die Fahrt der Karren.
@@ -111,7 +115,18 @@ Der **Hafenmeister** begrüßt dich am Kai, meldet ankommende Händler und warnt
 
 ## Spielstand
 
-Als Gast spielst du sofort los. Der Browser speichert deine Inseln auf diesem Gerät. Über das Menü kannst du alle Inseln und Ehrenzeichen in einer Datei sichern und später wieder laden.
+Das Spiel speichert automatisch. Für eine eigene Kopie öffnest du **Spielstände** im Startmenü oder im Spielmenü. Gib einen Namen ein und wähle **Kopie speichern**. Jede Kopie enthält alle deine Inseln. Selbst bei gleichem Namen bleibt die ältere Kopie erhalten.
+
+- **Laden** setzt alle Inseln auf den Stand der Kopie zurück.
+- **Von vorn** lädt die Kopie und startet ihre aktive Insel beim Kontor. Die Kopie selbst bleibt erhalten.
+- **Insel neu starten** setzt nur deine jetzige Insel zurück.
+- **Neues Spiel** beginnt mit einer einzigen Insel. Du hast die Wahl zwischen einer neuen großen Küste und der kleinen Heimatküste.
+
+Deine Ehrenzeichen und Siegel bleiben dir erhalten. Vor jedem dieser vier Schritte legt das Spiel deine bisherigen Inseln als **Automatische Sicherung** ab. Die letzten drei Sicherungen findest du unter deinen eigenen Kopien. Wenn du eine Stadt länger behalten möchtest, gib ihr eine eigene Kopie.
+
+Deine Kopien und die automatischen Sicherungen bleiben in diesem Browser auf diesem Gerät. Gast und Kapitänskonto haben getrennte Kopien. Für eine Sicherung außerhalb des Browsers wählst du im Spielmenü **Spielstand exportieren**. Die Datei enthält das aktive Spiel mit allen Inseln.
+
+### Mit Kapitänskonto auf mehreren Geräten spielen
 
 Tippe auf **Gast**, gib einen Kapitänsnamen ein und wähle **Passkey erstellen**. Dein Konto übernimmt eine Kopie deiner Gastinseln. Bewahre den Passkey gut auf. Es gibt keine Wiederherstellung per E-Mail.
 
@@ -119,7 +134,7 @@ Wähle vor einem Gerätewechsel im Kapitänskonto **Jetzt abgleichen**. Warte, b
 
 Wenn du auf zwei Geräten unabhängig weitergespielt hast, kannst du im Kapitänskonto eine der beiden Fassungen wählen. Sichere vorher deine lokalen Inseln über **Spielstand exportieren**. Die Auswahl gilt für alle Inseln zusammen.
 
-Wenn du auf mehreren Geräten spielst, öffne das Spiel auf jedem Gerät einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Die aktuelle Fassung erkennst du am Reiter **Gärten** im Baumenü. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.
+Wenn du auf mehreren Geräten spielst, öffne das Spiel auf jedem Gerät einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Die aktuelle Fassung erkennst du am Startmenü mit **Spielstände**. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.
 
 Die veröffentlichte Version lässt sich nach dem ersten vollständigen Laden auch offline öffnen. Dafür muss der Browser die Spieldaten auf dem Gerät behalten.
 

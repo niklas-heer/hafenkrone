@@ -26,6 +26,13 @@ import "./styles/audio.css";
 import "./styles/campaign.css";
 import "./styles/shipping.css";
 import "./styles/islandView.css";
+import "./styles/start.css";
+import "./styles/title.css";
+import { changeGame } from "./account/playthrough.ts";
+import { SaveLibrary, SaveError } from "./account/saves.ts";
+import { encodeFrontierSeed, FRONTIER_NUMBER_MAX } from "./engine/frontiers.ts";
+import { tutorialStep, type LibraryView } from "./ui/start.ts";
+import { START, gameIsland } from "./i18n/start.ts";
 import { advanceIslandClock, islandTime } from "./engine/calendar.ts";
 import { buildingFacing, moveHouse, rotateBuilding, turnFacing } from "./engine/housing.ts";
 import { research } from "./engine/discoveries.ts";
@@ -89,7 +96,10 @@ let movingHouseId: number | null = null;
 let facing: Facing | undefined;
 let showSites = true;
 let selectedBuildingId: number | null = null;
-let activeModal: ModalKind = null;
+let activeModal: ModalKind = "title";
+let atTitle = true;
+let libraryView: LibraryView = { entries: [] };
+let tutorial = readTutorial();
 let toast: { text: string; tone: ToastTone; medal?: string } | null = null;
 let toastTimer: number | null = null;
 let lastSeenNoticeId = state.notices[0]?.id ?? 0;
@@ -107,6 +117,35 @@ const camera: Camera3D = {
 };
 const goalCam: Camera3D = { ...camera };
 let visit: TownVisit | null = null;
+let returnCamera: Camera3D | undefined;
+
+function frameTitle() {
+  const k = getKontor(state);
+  if (!k) return;
+  const center = buildingCenterOf(k);
+  const narrow = innerWidth <= 520 || (innerHeight > innerWidth && innerWidth < 720);
+  Object.assign(goalCam, { distance: narrow ? 14 : 12, yaw: 0.44, pitchOffset: narrow ? 0.16 : 0.04 });
+  centerOnGrid(center);
+  const target = renderer.framePoint(
+    center,
+    goalCam,
+    innerWidth,
+    innerHeight,
+    innerWidth * (narrow ? 0.5 : 0.71),
+    innerHeight * (narrow ? (innerHeight <= 620 ? 0.24 : 0.3) : 0.53),
+  );
+  // The title camera can look back from open water, beyond the normal pan bounds.
+  if (target) Object.assign(goalCam, { targetX: target.x, targetZ: target.y });
+  Object.assign(camera, goalCam);
+}
+
+function leaveTitle() {
+  atTitle = false;
+  if (returnCamera) Object.assign(goalCam, returnCamera);
+  else centerOnKontor(true);
+  returnCamera = undefined;
+  openModal(null);
+}
 
 function leaveVisit(restore: boolean) {
   if (!visit) return;
@@ -410,6 +449,10 @@ function confirmPlacement(): void {
       } else sound.playBuild();
       clearPlacement();
       justBuilt = true;
+      if (tutorial && (isGarden(res.building.type) || ["woodcutter","house","fishery"].includes(res.building.type))) {
+        selectTool(null);
+        if (!tutorialStep(state)) sound.playUpgrade();
+      }
       persist();
     } else {
       showToast(DE.placementErrors[res.reason], "error");
@@ -420,12 +463,13 @@ function confirmPlacement(): void {
 
 /** Escape: closes the innermost layer first (prompt, modal, preview, tool, inspector). */
 function handleEscape(): void {
+  if (accountBusy) return;
   if (visit) return leaveVisit(true);
   if (hud.cancelLocalPrompt()) return;
   const source = connectionSource();
   if (!activeModal && source) return returnToBuilding(source);
   if (activeModal) {
-    activeModal = null;
+    return closeScreen();
   } else if (movingHouseId !== null) {
     const id = movingHouseId;
     selectTool(null);
@@ -443,6 +487,10 @@ function handleEscape(): void {
 function startNewState(next: GameState, message: string): void {
   if (next !== activeTown(profile.archive)) profile.archive = selectTown(profile.archive, next);
   state = next;
+  atTitle = false;
+  returnCamera = undefined;
+  libraryView = {entries: []};
+  tutorial = readTutorial();
   sound.enterIsland(state.tick === 0 ? "voyage" : null);
   simAccumulator = 0;
   autosaveCounter = 0;
@@ -474,9 +522,16 @@ async function handleAccount(command: AccountAction, name: string) {
       await profile.sync();
     } else if (command === "logout" || command === "delete") {
       if (command === "logout") persist();
+      const owner = profile.user?.id;
+      let failedCleanup = false;
       await profile.signOut(command === "delete");
+      if (owner && command === "delete") {
+        setTutorial(false);
+        await new SaveLibrary(owner).clear().catch(() => { failedCleanup = true; });
+      }
       profile = new Profile(null, guestArchive());
       startNewState(activeTown(profile.archive), command === "delete" ? ACCOUNT.removed : ACCOUNT.out);
+      if (failedCleanup) showToast(START.cleanup, "error", 6500);
       return;
     } else if (command === "cloud" || command === "device") {
       if (command === "device") profile.save();
@@ -506,6 +561,175 @@ async function handleAccount(command: AccountAction, name: string) {
 }
 
 // --- HUD ------------------------------------------------------------------------------
+
+function tutorialKey() {
+  return `hafenkrone.intro.${profile.user?.id ?? "guest"}`;
+}
+
+function readTutorial() {
+  try {
+    return localStorage.getItem(tutorialKey()) === String(state.seed);
+  } catch {
+    return false;
+  }
+}
+
+function setTutorial(value: boolean) {
+  tutorial = value;
+  try {
+    if (value) localStorage.setItem(tutorialKey(), String(state.seed));
+    else localStorage.removeItem(tutorialKey());
+  } catch {
+    /* The guide also works without storage. */
+  }
+}
+
+function closeScreen() {
+  if (libraryView.prompt) {
+    libraryView.prompt = undefined;
+    libraryView.error = undefined;
+    refreshHud(true);
+    return;
+  }
+  if (activeModal === "title") return leaveTitle();
+  openModal(atTitle ? "title" : null);
+}
+
+async function handleTitle(action: string, slot?: string, name?: string, guide = false) {
+  if (accountBusy) return;
+  if (action === "lesson") {
+    const next = tutorialStep(state);
+    if (!next) return;
+    if (next.site) {
+      if (next.site.paused || next.site.onFire) returnToBuilding(next.site);
+      else if (!state.speed) setSpeed(1);
+    } else {
+      selectTool(next.type);
+      suggestSite();
+      refreshHud(true);
+    }
+    return;
+  }
+  sound.playTap();
+  if (action === "home") {
+    selectTool(null);
+    returnCamera = { ...goalCam };
+    atTitle = true;
+    frameTitle();
+    return openModal("title");
+  }
+  if (action === "continue") return leaveTitle();
+  if (action === "tutorial") {
+    if (!tutorialStep(state)) {
+      libraryView = { entries: [], guide: true };
+      return openModal("newgame");
+    }
+    setTutorial(true);
+    selectTool(null);
+    return leaveTitle();
+  }
+  if (action === "skip" || action === "tour") {
+    setTutorial(false);
+    if (action === "tour") startVisit("orbit");
+    else refreshHud(true);
+    return;
+  }
+  if (action === "audio" || action === "account") return openModal(action);
+  if (action === "new") {
+    libraryView = { entries: [] };
+    return openModal("newgame");
+  }
+  if (action === "cancel") return closeScreen();
+
+  if (action === "saves") {
+    const suggestion = gameIsland(state.seed).split(" · ")[0]!;
+    libraryView = { entries: [], name: suggestion.slice(0, 32), busy: true };
+    openModal("saves");
+  } else if (activeModal !== "saves" && activeModal !== "newgame") return;
+  libraryView.error = libraryView.message = undefined;
+  if (name !== undefined) libraryView.name = name;
+  if (action === "small" || action === "large") {
+    const seed =
+      action === "small"
+        ? 1492
+        : encodeFrontierSeed({
+            shape: "cape",
+            size: 128,
+            number: 1 + (crypto.getRandomValues(new Uint32Array(1))[0]! % FRONTIER_NUMBER_MAX),
+          });
+    libraryView.prompt = { action: "begin", seed };
+  } else if (action === "restart") libraryView.prompt = { action };
+  else if (action === "load" || action === "restartCopy" || action === "remove") {
+    const entry = libraryView.entries.find((e) => e.id === slot);
+    if (entry) libraryView.prompt = { action, entry };
+  }
+  if (!["saves", "copy", "confirm"].includes(action)) return refreshHud(true);
+
+  if (action === "confirm") libraryView.guide = guide;
+  const library = new SaveLibrary(profile.user?.id ?? null);
+  accountBusy = libraryView.busy = true;
+  refreshHud(true);
+  try {
+    const prompt = libraryView.prompt;
+    if (action === "copy") {
+      const entry = await library.save(name ?? "", profile.archive);
+      libraryView.entries.unshift(entry);
+      libraryView.message = START.saved;
+      sound.playCoin();
+    } else if (action === "saves") libraryView.entries = await library.list();
+    else if (prompt?.action === "remove") {
+      await library.remove(prompt.entry.id);
+      libraryView.entries = libraryView.entries.filter((e) => e.id !== prompt.entry.id);
+      libraryView.prompt = undefined;
+      libraryView.message = START.removed;
+    } else if (prompt) {
+      if (!(await changeGame(profile, library, prompt))) {
+        libraryView.error = profile.status === "conflict" ? START.conflict : START.failed;
+        return;
+      }
+      sound.playSail();
+      startNewState(
+        activeTown(profile.archive),
+        prompt.action === "load" ? START.loaded : prompt.action === "begin" ? DE.toasts.newIsland : START.restarted,
+      );
+      setTutorial(guide);
+      if (guide && !saveFailed) toast = null;
+      void profile.sync();
+    }
+  } catch (error) {
+    libraryView.error = error instanceof SaveError && error.reason === "name" ? START.invalid : START.failed;
+  } finally {
+    accountBusy = libraryView.busy = false;
+    refreshHud(true);
+  }
+}
+
+function suggestSite() {
+  if (!selectedTool || selectedTool === "demolish" || selectedTool === "road") return;
+  const site = surveySites(state, selectedTool, movingHouseId).best;
+  if (!site) return;
+  previewPos = { x: site.x, y: site.y };
+  const off = (BUILDING_DEFS[selectedTool].footprint - 1) / 2;
+  // Pull back from street level so neighbouring roofs don't obscure the suggested site.
+  const center = { x: site.x + off, y: site.y + off };
+  goalCam.distance = Math.max(goalCam.distance, 18);
+  centerOnGrid(center, true);
+  sound.playTap();
+  refreshHud(true);
+  if (isGarden(selectedTool)) {
+    const affected = new Set(gardenImpact(state, selectedTool, site).ids);
+    frameGarden(center, state.buildings.filter((b) => affected.has(b.id)).map(buildingCenterOf));
+  }
+}
+
+function startVisit(mode: ConstructorParameters<typeof TownVisit>[0]) {
+  selectTool(null);
+  if (state.speed === 0) setSpeed(1);
+  else sound.playTap();
+  visit = new TownVisit(mode, state, goalCam, matchMedia("(prefers-reduced-motion: reduce)").matches);
+  visit.update(state, renderer, goalCam, (state.tick * TICK_MS + simAccumulator) / 1000);
+  openModal(null);
+}
 
 const hud = new HudController(hudRoot, {
   onAccount: handleAccount,
@@ -537,13 +761,7 @@ const hud = new HudController(hudRoot, {
     if(b)revealFacing(b,BUILDING_DEFS[b.type].footprint);
   },
   onVisit(mode) {
-    if (activeModal !== "chart") return;
-    selectTool(null);
-    if (state.speed === 0) setSpeed(1);
-    else sound.playTap();
-    visit=new TownVisit(mode,state,goalCam,matchMedia("(prefers-reduced-motion: reduce)").matches);
-    visit.update(state,renderer,goalCam,(state.tick*TICK_MS+simAccumulator)/1000);
-    openModal(null);
+    if (activeModal === "chart") startVisit(mode);
   },
   onVisitControl(command) {
     if(!visit)return;
@@ -622,23 +840,8 @@ const hud = new HudController(hudRoot, {
     showSites = !showSites;
     refreshHud(true);
   },
-  onSuggest() {
-    if (!selectedTool || selectedTool === "demolish" || selectedTool === "road") return;
-    const site = surveySites(state, selectedTool, movingHouseId).best;
-    if (!site) return;
-    previewPos = { x: site.x, y: site.y };
-    const off = (BUILDING_DEFS[selectedTool].footprint - 1) / 2;
-    // Pull back from street level so neighbouring roofs don't obscure the suggested site.
-    const center = { x: site.x + off, y: site.y + off };
-    goalCam.distance = Math.max(goalCam.distance, 18);
-    centerOnGrid(center, true);
-    sound.playTap();
-    refreshHud(true);
-    if (isGarden(selectedTool)) {
-      const affected = new Set(gardenImpact(state, selectedTool, site).ids);
-      frameGarden(center, state.buildings.filter(b => affected.has(b.id)).map(buildingCenterOf));
-    }
-  },
+  onSuggest: suggestSite,
+  onTitle: handleTitle,
   onSelectTool(tool, toggle) {
     sound.playTap();
     activeModal = null;
@@ -690,7 +893,8 @@ const hud = new HudController(hudRoot, {
   onOpenModal(modal) {
     if (modal === "audio") sound.unlock();
     sound.playTap();
-    openModal(modal);
+    if (!modal) closeScreen();
+    else openModal(modal);
   },
   onFocusNotice(id) {
     const notice = state.notices.find((n) => n.id === id);
@@ -827,6 +1031,7 @@ function refreshHud(force = false): void {
   hud.render(
     {
       state,
+      tutorial, library: libraryView,
       progress: profile.archive.progress,
       point: { x:camera.targetX,y:camera.targetZ,yaw:camera.yaw,distance:camera.distance,
         pedestrians:activeModal==="chart" && renderer.pedestrians.some(p=>p.active&&p.activity!=="indoors") },
@@ -1148,8 +1353,8 @@ function isTextInput(target: EventTarget | null): boolean {
 }
 
 window.addEventListener("keydown", (ev) => {
-  if (isTextInput(ev.target)) return;
   const key = ev.key.toLowerCase();
+  if (isTextInput(ev.target) && !(activeModal === "saves" && key === "escape" && !ev.isComposing)) return;
 
   if (key === "escape") {
     ev.preventDefault();
@@ -1292,6 +1497,7 @@ function handleResize(): void {
   renderer.resize(window.innerWidth, window.innerHeight);
   const turned = portrait !== (innerHeight > innerWidth);
   portrait = innerHeight > innerWidth;
+  if (atTitle) frameTitle();
   if (turned && roadPlan?.connection) frameConnection(roadPlan);
 }
 
@@ -1299,7 +1505,6 @@ window.addEventListener("resize", handleResize);
 window.addEventListener("pagehide", () => persist());
 
 handleResize();
-centerOnKontor(false);
 refreshHud(true);
 
 // Camera hook for automated visual verification and debugging.
@@ -1344,7 +1549,7 @@ function loop(nowMs: number): void {
   }
 
   processNewNotices();
-  if (activeModal !== "audio" && !accountBusy) sound.updateNarration(nowMs);
+  if (!atTitle && activeModal !== "audio" && !accountBusy) sound.updateNarration(nowMs);
 
   if (autosaveCounter >= 60) {
     autosaveCounter = 0;

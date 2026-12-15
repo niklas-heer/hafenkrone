@@ -25,7 +25,8 @@ import type { Economy } from "./panels.ts";
 import type { FrontierSettings } from "../engine/frontiers.ts";
 import { FRONTIER_DE } from "../i18n/frontier.ts";
 
-export type ModalKind = "chart" | "council" | "shipping" | "campaign" | "audio" | "calendar" | "frontier" | "discoveries" | "trader" | "menu" | "harbor" | "economy" | "celebration" | "atlas" | "account" | null;
+import { START } from "../i18n/start.ts";
+export type ModalKind = "title" | "newgame" | "saves" | "chart" | "council" | "shipping" | "campaign" | "audio" | "calendar" | "frontier" | "discoveries" | "trader" | "menu" | "harbor" | "economy" | "celebration" | "atlas" | "account" | null;
 export type BookTab = "goals" | "treasury" | "chronicle";
 
 export interface ModalUiState {
@@ -40,7 +41,7 @@ export interface ModalUiState {
   daylightOnly?: boolean;
 }
 
-function shell(id: string, iconName: IconName, title: string, body: string, footer = "", cls = ""): string {
+export function shell(id: string, iconName: IconName, title: string, body: string, footer = "", cls = ""): string {
   return `
     <div class="modal-backdrop" data-action="close-modal-bg">
       <div class="modal ${cls}" role="dialog" aria-modal="true" aria-labelledby="modal-title-${id}">
@@ -272,6 +273,10 @@ function renderMenu(ui: ModalUiState): string {
       <small>${CAL.cycleHint}</small>
     </section>
     <div class="menu-list">
+      <button class="btn" data-action="title" data-id="home">${icon("anchor")}<span>${START.title}</span></button>
+      <button class="btn" data-action="title" data-id="saves">${icon("save")}<span>${START.saves}</span></button>
+      <button class="btn" data-action="title" data-id="tutorial">${icon("book")}<span>${START.intro}</span></button>
+      <button class="btn" data-action="title" data-id="new">${icon("island")}<span>${START.newGame}</span></button>
       <button class="btn" data-action="open-modal" data-modal="council">${icon("people")}<span>${VIEW.council}</span></button>
       <button class="btn" data-action="open-modal" data-modal="chart">${icon("chart")}<span>${VIEW.title}</span></button>
       <button class="btn" data-action="open-modal" data-modal="atlas" data-tab="maps">${icon("compass")}<span>${ACCOUNT.maps}</span></button>
@@ -317,7 +322,7 @@ function renderCelebration(state: GameState, econ: Economy): string {
     </div>`;
 }
 
-export function renderModal(state: GameState, econ: Economy, modal: Exclude<ModalKind, null | "atlas" | "account" | "frontier" | "discoveries">, ui: ModalUiState): string {
+export function renderModal(state: GameState, econ: Economy, modal: Exclude<ModalKind, null | "newgame" | "saves" | "title" | "atlas" | "account" | "frontier" | "discoveries">, ui: ModalUiState): string {
   switch (modal) {
     case "council":
       return shell("council", "people", VIEW.council, renderCouncil(state, ui.council!), "", "modal-council");

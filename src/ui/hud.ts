@@ -30,7 +30,10 @@ import { computeEconomySummary, getBuildingAt } from "../engine/simulation.ts";
 import type { GameState, GoodType, GridPos, TaxLevel } from "../engine/types.ts";
 import { TRADE_STEP } from "./advice.ts";
 import { renderInspector } from "./inspector.ts";
-import { renderModal, type BookTab, type ModalKind, type ModalUiState } from "./modals.ts";
+import { renderTitle } from "./title.ts";
+import { renderLibrary, renderSaveActions, renderTutorial, type LibraryView } from "./start.ts";
+import { START } from "../i18n/start.ts";
+import { shell, renderModal, type BookTab, type ModalKind, type ModalUiState } from "./modals.ts";
 import {
   toolPage,
   type DockPage,
@@ -57,6 +60,7 @@ export interface HudCallbacks {
   onSetSpeed: (speed: 0 | 1 | 2 | 3) => void;
   onMixer: (action: MixerAction) => void;
   onMapToggle: () => void;
+  onTitle: (action: string, slot?: string, name?: string, guide?: boolean) => void;
   onSuggest: () => void;
   onVolume: (channel: AudioChannel, volume: number, commit: boolean) => AudioMix;
   onOpenModal: (modal: ModalKind) => void;
@@ -92,6 +96,8 @@ export interface HudCallbacks {
 }
 
 export interface HudViewState {
+  tutorial: boolean;
+  library: LibraryView;
   state: GameState;
   seals?: readonly number[];
   progress: Progress;
@@ -232,6 +238,10 @@ export class HudController {
         paintChart(this.root.querySelector<HTMLCanvasElement>(".island-map canvas")!,state,point,this.aim,this.streets);
         ev.preventDefault();
         return;
+      }
+      if (ev.key === "Enter" && (ev.target as HTMLElement)?.id === "save-name" && !ev.isComposing) {
+        ev.preventDefault();
+        if (!ev.repeat) root.querySelector<HTMLButtonElement>('[data-action="title"][data-id="copy"]')?.click();
       }
       if (ev.key === "Enter" && (ev.target as HTMLElement)?.id === "frontier-number") {
         ev.preventDefault();
@@ -380,11 +390,12 @@ export class HudController {
     const showToast =
       !view.activeModal ||
       view.toast?.tone === "error" ||
-      (!view.toast?.medal && !["celebration", "council", "chart", "campaign", "shipping", "atlas", "calendar", "harbor"].includes(view.activeModal));
+      (!view.toast?.medal && !["title", "saves", "newgame", "celebration", "council", "chart", "campaign", "shipping", "atlas", "calendar", "harbor"].includes(view.activeModal));
     this.patch("toast", showToast ? renderToast(view.toast) : "");
     if (!view.selectedTool) this.expandedDuringPlacement = false;
-    this.patch("goal", renderGoalCard(state, view.selectedTool ? !this.expandedDuringPlacement : this.goalCollapsed));
-    this.patch("town",view.selectedTool || selected ? "" : renderTownLinks(state));
+    const lesson = view.tutorial && !view.selectedTool && !selected;
+    this.patch("goal", lesson ? renderTutorial(state) : renderGoalCard(state, view.selectedTool ? !this.expandedDuringPlacement : this.goalCollapsed));
+    this.patch("town",lesson || view.selectedTool || selected ? "" : renderTownLinks(state));
     this.root.classList.toggle("visiting", Boolean(view.visit));
     this.patch("visit",view.visit?renderVisit(view.visit):"");
     this.patch("notices", renderNotices(state));
@@ -410,15 +421,25 @@ export class HudController {
     }
     updateBuildDock(this.regions.get("dock")!, state, view.movingHouseId ? null : tool, this.dockPage);
 
+    this.root.classList.toggle("on-title", view.activeModal === "title");
     let modal = "";
     const redrawChart = dialogChanged || this.streets !== this.paintedStreets;
     if (view.activeModal==="chart" && !redrawChart) modal=this.lastHtml.get("modal") ?? "";
+    else if (view.activeModal === "title") modal = renderTitle(state, state.tick === 0 && state.buildings.length <= 5 && view.visited.length === 1, view.account.user?.name ?? null, view.tutorial);
+    else if (view.activeModal === "saves" || view.activeModal === "newgame") {
+      const fresh = view.activeModal === "newgame";
+      modal = shell(view.library.prompt ? "save-confirm" : view.activeModal, fresh ? "island" : "save",
+        fresh ? START.newGame : START.saves, renderLibrary(state,view.library,fresh),
+        view.library.prompt ? renderSaveActions(view.library.prompt) : "", "modal-saves");
+    }
     else if (view.activeModal === "atlas") modal = renderAtlas(state, view.progress, this.atlasTab, view.visited);
     else if (view.activeModal === "account") modal = renderAccount(view.account, view.progress, this.confirmation);
     else if (view.activeModal === "discoveries") modal = renderDiscoveries(state);
     else if (view.activeModal === "frontier") modal = this.confirmNewIsland ? renderModal(state,econ,"menu",ui) : renderFrontier(this.frontier);
     else if (view.activeModal) modal = renderModal(state, econ, view.activeModal, ui);
+    const asking = !!this.root.querySelector(".save-question");
     this.patch("modal", modal);
+    if (!asking && view.library.prompt) this.root.querySelector<HTMLElement>(".modal-saves [data-id=cancel]")?.focus({preventScroll:true});
     if (redrawChart && view.activeModal==="chart") {
       this.paintedStreets = this.streets;
       const chart=this.root.querySelector<HTMLCanvasElement>(".island-map canvas");
@@ -505,6 +526,10 @@ export class HudController {
         return;
       case "cancel-placement":
         this.cb.onCancelPlacement();
+        return;
+      case "title":
+        this.cb.onTitle(d.id ?? "",d.slot,this.root.querySelector<HTMLInputElement>("#save-name")?.value,
+          this.root.querySelector<HTMLInputElement>("#start-guide")?.checked);
         return;
       case "speed":
         this.cb.onSetSpeed(Number(d.speed) as 0 | 1 | 2 | 3);
