@@ -58,7 +58,7 @@ const {
 } = parseArgs({ options: { url: { type: "string" } } });
 const start = performance.now();
 let server,
-  old = true,
+  releasePrefix = "previous-",
   browser;
 try {
   if (!url) {
@@ -85,12 +85,12 @@ try {
                 res.end(JSON.stringify({ allowed: true, closed: false, guest: false, account: false, until: Date.now() + 86400000 }));
                 return;
               }
-              if (req.url !== "/sw.js" || !old) return next();
+              if (req.url !== "/sw.js" || !releasePrefix) return next();
               res.setHeader("Content-Type", "text/javascript");
               res.end(
                 sw.replace(
                   'const CACHE_NAME = "hafenkrone-precache-',
-                  'const CACHE_NAME = "hafenkrone-precache-previous-',
+                  'const CACHE_NAME = "hafenkrone-precache-' + releasePrefix,
                 ),
               );
             });
@@ -115,13 +115,15 @@ try {
     });
     return p;
   };
-  let p = await page();
+  const p = await page();
   if (!url) {
     const legacy = JSON.parse(scenarioFile("town"));
     delete legacy.lab;
     legacy.version = ARCHIVE_VERSION - 1;
     await p.addInitScript(
       ({ version, archive }) => {
+        if (sessionStorage.getItem("seeded")) return;
+        sessionStorage.setItem("seeded", "1");
         localStorage.setItem(
           "hafenkrone.voyage.v" + version + ".guest",
           JSON.stringify({ archive, revision: 0, dirty: true, updatedAt: 123 }),
@@ -157,23 +159,76 @@ try {
         }, ARCHIVE_VERSION),
         "legacy save migration",
       );
-      old = false;
-      await p.evaluate(async () => {
-        await (await navigator.serviceWorker.ready).update();
-      });
-      await p.waitForFunction(async () => !!(await navigator.serviceWorker.ready).waiting);
+      await p.locator(title).click();
+      await p.locator('[data-speed="1"]').click();
+      await context.setOffline(true);
+      await p.waitForFunction(() => !navigator.onLine);
+      releasePrefix = "";
+      // Reconnecting alone must discover the update. Never call update() from the test.
+      await context.setOffline(false);
+      const registration = await p.evaluateHandle(() => navigator.serviceWorker.ready);
+      await p.waitForFunction((reg) => !!reg.waiting, registration);
       assert.ok((await keys()).length === 2, "previous cache retained during play");
-      // Let the previous worker retire before opening the next client.
-      const oldWorker = context.serviceWorkers()[0];
-      const closed = oldWorker.waitForEvent("close", { timeout: 15000 });
-      await p.close();
-      await closed;
-      p = await page();
-      await p.goto(target.href);
+      await p.locator('[data-speed="0"]').click();
+      assert.equal(await p.locator(title).count(), 0);
+
+      // A second tab at its title cannot take over a running island.
+      const second = await page();
+      await second.goto(target.href);
+      await second.locator(title).waitFor();
+      assert.equal(await second.evaluate(async () => {
+        const worker = (await navigator.serviceWorker.ready).waiting;
+        if (!worker) return "unexpected activation";
+        const { port1, port2 } = new MessageChannel();
+        return new Promise((resolve) => {
+          port1.onmessage = (event) => resolve(event.data);
+          worker.postMessage({ type: "hk:alone" }, [port2]);
+        });
+      }), false);
+      await second.close();
+
+      // A failed local write must leave the previous version usable.
+      await p.evaluate(() => {
+        const put = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (key.startsWith("hafenkrone.voyage.")) throw new DOMException("Full", "QuotaExceededError");
+          put.call(this, key, value);
+        };
+        window.restoreStorage = () => { Storage.prototype.setItem = put; };
+      });
+      const home = async () => {
+        await p.locator('[data-modal="menu"]').click();
+        await p.locator('[data-action="title"][data-id="home"]').click();
+      };
+      await home();
+      await p.locator(".toast-error").waitFor();
+      assert.equal((await keys()).length, 2);
+      await p.evaluate(() => window.restoreStorage());
+      await p.locator(title).click();
+      await p.locator('[data-speed="2"]').click();
+      const reloaded = p.waitForEvent("framenavigated", (frame) => frame === p.mainFrame());
+      await home();
+      await reloaded;
       await p.locator(title).waitFor();
+      await p.locator("#launch").waitFor({ state: "detached" });
       await p.evaluate(() => navigator.serviceWorker.ready.then(() => true));
       const next = await keys();
       assert.equal(next.length, 1, JSON.stringify(next));
+      assert.ok(!next[0].includes("previous-"));
+
+      // Another release while the captain stays on the title should load
+      // without a tap, without closing the app and without a manual refresh.
+      await context.setOffline(true);
+      await p.waitForFunction(() => !navigator.onLine);
+      releasePrefix = "next-";
+      const automatic = p.waitForEvent("framenavigated", (frame) => frame === p.mainFrame());
+      await context.setOffline(false);
+      await automatic;
+      await p.locator(title).waitFor();
+      await p.locator("#launch").waitFor({ state: "detached" });
+      assert.ok((await keys()).some((key) => key.includes("next-")));
+      await p.locator(title).click();
+      await p.locator('[data-speed="2"][aria-pressed="true"]').waitFor();
     }
     await context.setOffline(true);
     await p.reload({ waitUntil: "domcontentloaded" });
@@ -194,7 +249,7 @@ try {
     console.log(
       url
         ? "Deployment offline smoke passed"
-        : "Production isolation, save migration, worker update, offline play and pause passed",
+        : "Production isolation, save migration, reconnect, deferred update, offline play and pause passed",
       Math.round(performance.now() - start),
       "ms",
     );

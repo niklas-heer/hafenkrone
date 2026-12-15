@@ -1,5 +1,6 @@
 import { checkAccess, forgetAccess, offlineAccess } from "./account/admission.ts";
 import { revealIsland } from "./ui/launch.ts";
+import { registerServiceWorker } from "./pwa/register.ts";
 import { Recorder } from "./recording/recorder.ts";
 import { previewHouseMove } from "./engine/housing.ts";
 import { openTrial } from "./account/trial.ts";
@@ -145,6 +146,8 @@ let showSites = true;
 let selectedBuildingId: number | null = null;
 let activeModal: ModalKind = "title";
 let atTitle = true;
+let updating = false;
+let applyUpdate: (() => void) | undefined;
 let libraryView: LibraryView = { entries: [] };
 let tutorial = readTutorial();
 // A brief acceleration belongs to this view. The archive keeps the chosen speed.
@@ -361,6 +364,7 @@ function openModal(modal: ModalKind): void {
   if (modal) recorder?.event("open", modal);
   keysHeld.clear();
   refreshHud(true);
+  if (modal === "title") applyUpdate?.();
 }
 
 function setSpeed(speed: 0 | 1 | 2 | 3): void {
@@ -1718,6 +1722,7 @@ function isTextInput(target: EventTarget | null): boolean {
 }
 
 window.addEventListener("keydown", (ev) => {
+  if (updating) return;
   if (document.querySelector("dialog[open]")) return;
   const key = ev.key.toLowerCase();
   if (isTextInput(ev.target) && !(activeModal === "saves" && key === "escape" && !ev.isComposing)) return;
@@ -2033,6 +2038,23 @@ await new Promise<void>((resolve, reject) => {
       reject(error);
     }
   });
+});
+
+// Registration stays behind admission. Trials may download an update but
+// must never reload or write a real game to activate it.
+applyUpdate = registerServiceWorker({
+  game: trial ? undefined : {
+    atMenu: () => atTitle && activeModal === "title" && !accountBusy &&
+      !document.querySelector("dialog[open]") && !["conflict", "expired", "saving"].includes(profile.status),
+    save: () => persist() && profile.status !== "saving",
+    available() {
+      if (!atTitle && !toast) showToast(START.updateReady, "info", 6000);
+    },
+    busy(value) {
+      updating = value;
+      document.getElementById("app")!.inert = value;
+    },
+  },
 });
 
 // Preserve local saves on a lost connection. A revoked guest returns to the

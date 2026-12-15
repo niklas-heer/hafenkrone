@@ -1,62 +1,129 @@
 /// <reference types="vite/client" />
 
-const UPDATE_CHECK_MIN_INTERVAL_MS = 30 * 60 * 1000;
+const CHECK_INTERVAL = 15 * 60_000;
+
+interface UpdateHooks {
+  atMenu(): boolean;
+  save(): boolean;
+  available(): void;
+  busy(updating: boolean): void;
+}
 
 export interface RegisterServiceWorkerOptions {
   isProd?: boolean;
   baseUrl?: string;
+  game?: UpdateHooks;
 }
 
-/**
- * Registers the generated production Service Worker (`sw.js`) strictly within the
- * app's base scope. No-ops cleanly in dev, tests, or unsupported browsers.
- */
-export function registerServiceWorker(options: RegisterServiceWorkerOptions = {}): void {
-  const isProd = options.isProd ?? import.meta.env.PROD;
-  if (!isProd) return;
-  if (typeof window === "undefined" || typeof navigator === "undefined") return;
-  if (!("serviceWorker" in navigator) || !navigator.serviceWorker) return;
-
-  const baseUrl = options.baseUrl ?? import.meta.env.BASE_URL ?? "/";
-
-  const register = (): void => {
+// A waiting worker can see all windows, including ones controlled by the
+// previous release. Never leave the menu locked if a worker goes away.
+function ask(worker: ServiceWorker, type: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    const finish = (ok: boolean) => {
+      clearTimeout(timer);
+      port1.close();
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), 5000);
+    port1.onmessage = (event) => finish(event.data === true);
     try {
-      const scopeUrl = new URL(baseUrl, window.location.href);
-      const swUrl = new URL("sw.js", scopeUrl);
-      let lastUpdateCheck = Date.now();
-
-      void navigator.serviceWorker
-        .register(swUrl.href, {
-          scope: scopeUrl.href,
-          updateViaCache: "none",
-        })
-        .then((registration) => {
-          if (typeof document === "undefined") return;
-          document.addEventListener("visibilitychange", () => {
-            if (document.visibilityState !== "visible") return;
-            if (navigator.onLine === false) return;
-            const now = Date.now();
-            if (now - lastUpdateCheck < UPDATE_CHECK_MIN_INTERVAL_MS) return;
-            lastUpdateCheck = now;
-            void registration.update().catch(() => {
-              // Ignore offline or transient update check errors
-            });
-          });
-        })
-        .catch(() => {
-          // Never interrupt gameplay if SW registration is unavailable (e.g. HTTP LAN dev preview)
-        });
+      worker.postMessage({ type }, [port2]);
     } catch {
-      // Ignore invalid URL or restricted browser environments
+      finish(false);
     }
-  };
-
-  if (typeof document !== "undefined" && document.readyState === "complete") {
-    register();
-  } else {
-    window.addEventListener("load", register, { once: true });
-  }
+  });
 }
 
-// Auto-register when loaded as a browser module in production builds only.
-registerServiceWorker();
+/** Register after admission. The returned function also runs on return to the title. */
+export function registerServiceWorker(options: RegisterServiceWorkerOptions = {}): () => void {
+  if (!(options.isProd ?? import.meta.env.PROD) || typeof window === "undefined" ||
+      typeof navigator === "undefined" || !navigator.serviceWorker) return () => {};
+
+  const { game } = options;
+  const workers = navigator.serviceWorker;
+  const online = () => !document.hidden && navigator.onLine !== false;
+  const scope = new URL(options.baseUrl ?? import.meta.env.BASE_URL, window.location.href);
+  let registration: ServiceWorkerRegistration | undefined;
+  let checking = false;
+  let lastCheck = 0;
+  let announced: ServiceWorker | undefined;
+  let preparing = false;
+  let activating: ServiceWorker | undefined;
+  let timeout: ReturnType<typeof setTimeout>;
+
+  const unlock = () => {
+    clearTimeout(timeout);
+    activating = undefined;
+    game?.busy(false);
+  };
+  workers.addEventListener("controllerchange", () => {
+    // First install also claims its page. Only reload for our own handoff.
+    if (!activating || workers.controller !== activating) return;
+    clearTimeout(timeout);
+    activating = undefined;
+    location.reload();
+  });
+
+  async function apply() {
+    const worker = registration?.waiting;
+    if (!worker || !game || !workers.controller || preparing || activating || !online()) return;
+    if (worker !== announced) {
+      announced = worker;
+      game.available();
+    }
+    if (!game.atMenu()) return;
+    preparing = true;
+    try {
+      // Check for other windows before writing a potentially stale local save.
+      if (!(await ask(worker, "hk:alone")) || worker !== registration?.waiting ||
+          !online() || !game.atMenu() || !game.save()) return;
+      activating = worker;
+      game.busy(true);
+      timeout = setTimeout(unlock, 8000);
+      if (!(await ask(worker, "hk:activate")) && activating === worker) unlock();
+    } finally {
+      preparing = false;
+    }
+  }
+
+  function watchInstall() {
+    const installing = registration?.installing;
+    installing?.addEventListener("statechange", () => {
+      if (installing.state === "installed") void apply();
+    });
+    void apply();
+  }
+
+  async function check(force = false) {
+    if (checking || activating || !online()) return;
+    void apply();
+    if (!force && registration && Date.now() - lastCheck < CHECK_INTERVAL) return;
+    checking = true;
+    try {
+      if (!registration) {
+        registration = await workers.register(new URL("sw.js", scope).href, {
+          scope: scope.href, updateViaCache: "none",
+        });
+        registration.addEventListener("updatefound", watchInstall);
+        watchInstall();
+      }
+      if (registration.active && !registration.installing) await registration.update();
+      lastCheck = Date.now();
+    } catch {
+      // Offline launches and transient failures keep the current release.
+    } finally {
+      checking = false;
+    }
+  }
+
+  window.addEventListener("online", () => void check(true));
+  document.addEventListener("visibilitychange", () => void check(true));
+  window.addEventListener("pageshow", (event) => { if (event.persisted) void check(true); });
+  window.addEventListener("focus", () => void apply());
+  // Retry a deferred activation after another window closes, even on a tablet
+  // which never emits focus. Only a due check contacts the server.
+  window.setInterval(() => void check(), 60_000);
+  void check();
+  return () => void apply();
+}

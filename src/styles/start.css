@@ -1,4 +1,4 @@
-#hud-root.on-title > :not(.hud-modal) {
+#hud-root.on-title > :not(.hud-modal, .hud-toast) {
   display: none !important;
 }
 .modal-saves {

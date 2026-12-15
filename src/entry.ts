@@ -65,7 +65,6 @@ async function play() {
   // module separately even if someone skips this page.
   document.getElementById("game-canvas")!.hidden = false;
   document.querySelector("#launch .launch-name span")!.textContent = ENTRANCE.island;
-  await import("./pwa/register.ts");
   await import("./main.ts");
 }
 

@@ -85,10 +85,8 @@ export interface ServiceWorkerTemplateOptions {
  *   but only when the SHA-256 of the cached bytes equals this build's. The app shell is
  *   always downloaded, because its cached response headers carry the security policy.
  * - API requests are never intercepted, and nothing is cached outside install.
- * - No automatic `skipWaiting()` during upgrades: an active tab continues using its
- *   consistent build snapshot while the new build installs cleanly into its own cache,
- *   preventing mixed cached builds. Once all tabs close/reopen, the new SW activates
- *   and deletes only older `hafenkrone-precache-*` caches (never unrelated caches).
+ * - Wait for old windows to close unless a single saved title screen requests
+ *   activation. Never replace the worker underneath a running island.
  * - Strictly restricted to same-origin GET requests within `self.registration.scope`
  *   and known precached assets (plus in-scope SPA navigations to the app shell).
  */
@@ -227,6 +225,20 @@ self.addEventListener("install", (event) => {
       }
     })(),
   );
+});
+
+// A waiting worker controls no clients yet. Include the old worker's windows
+// and check again at activation in case a second window opened during save.
+self.addEventListener("message", (event) => {
+  const type = event.data?.type;
+  const reply = event.ports[0];
+  if (!reply || !event.source?.id || (type !== "hk:alone" && type !== "hk:activate")) return;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const alone = windows.length === 1 && windows[0].id === event.source.id;
+    if (alone && type === "hk:activate") await self.skipWaiting();
+    reply.postMessage(alone);
+  })());
 });
 
 self.addEventListener("activate", (event) => {

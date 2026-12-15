@@ -496,8 +496,13 @@ describe("PWA precache filtering and Service Worker behavior", () => {
     expect(await cachedBodies(caches, "api")).toEqual({ "./": "shell" });
   });
 
-  it("registers service worker only in production builds", () => {
-    const registerMock = vi.fn(async () => ({ update: vi.fn(async () => {}) }));
+  it("registers only in production and checks on reconnect, foreground and during long sessions", async () => {
+    vi.useFakeTimers();
+    const update = vi.fn(async () => {});
+    const registerMock = vi.fn(async () => ({ update, active: {}, addEventListener: vi.fn() }));
+    const events = new EventTarget();
+    const connection = { onLine: true, serviceWorker: { register: registerMock, addEventListener: vi.fn() } };
+    const page = Object.assign(new EventTarget(), { hidden: false });
     const originalWindow = globalThis.window;
     const originalNavigator = globalThis.navigator;
     const originalDocument = globalThis.document;
@@ -507,23 +512,17 @@ describe("PWA precache filtering and Service Worker behavior", () => {
         configurable: true,
         value: {
           location: { href: "https://hafenkrone.example/" },
-          addEventListener: vi.fn(),
+          addEventListener: events.addEventListener.bind(events),
+          setInterval,
         },
       });
       Object.defineProperty(globalThis, "navigator", {
         configurable: true,
-        value: {
-          onLine: true,
-          serviceWorker: { register: registerMock },
-        },
+        value: connection,
       });
       Object.defineProperty(globalThis, "document", {
         configurable: true,
-        value: {
-          readyState: "complete",
-          visibilityState: "visible",
-          addEventListener: vi.fn(),
-        },
+        value: page,
       });
 
       registerServiceWorker({ isProd: false });
@@ -534,7 +533,27 @@ describe("PWA precache filtering and Service Worker behavior", () => {
         scope: "https://hafenkrone.example/",
         updateViaCache: "none",
       });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(update).toHaveBeenCalledTimes(1);
+      page.hidden = true;
+      page.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(16 * 60_000);
+      expect(update).toHaveBeenCalledTimes(1);
+      page.hidden = false;
+      page.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(update).toHaveBeenCalledTimes(2);
+      connection.onLine = false;
+      await vi.advanceTimersByTimeAsync(16 * 60_000);
+      expect(update).toHaveBeenCalledTimes(2);
+      connection.onLine = true;
+      events.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(update).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+      expect(update).toHaveBeenCalledTimes(4);
     } finally {
+      vi.useRealTimers();
       Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
       Object.defineProperty(globalThis, "navigator", {
         configurable: true,

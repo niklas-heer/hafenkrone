@@ -15,6 +15,7 @@ export const saveDate = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", 
 
 export const START = {
   title: "Startmenü",
+  updateReady: "Ein Update ist bereit. Spiel in Ruhe weiter oder kehre ins Startmenü zurück.",
   saves: "Spielstände",
   newGame: "Neues Spiel",
   intro: "Einführung",

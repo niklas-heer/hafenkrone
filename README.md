@@ -190,9 +190,13 @@ Wähle vor einem Gerätewechsel im Kapitänskonto **Jetzt abgleichen**. Warte, b
 
 Wenn du auf zwei Geräten unabhängig weitergespielt hast, kannst du im Kapitänskonto eine der beiden Fassungen wählen. Sichere vorher deine lokalen Inseln über **Spielstand exportieren**. Die Auswahl gilt für alle Inseln zusammen.
 
-Wenn du auf mehreren Geräten spielst, öffne das Spiel auf jedem Gerät einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.
-
 Wenn dein Browser die Spieldaten gespeichert hat, kannst du bis zu sieben Tage nach der letzten Online-Prüfung offline spielen. Danach brauchst du wieder eine Verbindung. Deine lokalen Inseln bleiben erhalten.
+
+### Updates
+
+Hafenkrone sucht beim Öffnen, bei der Rückkehr ins Spiel und nach einer neuen Internetverbindung nach Updates. Du kannst während des Downloads weiterbauen. Über **Menü → Startmenü** kommst du zurück zum Startbildschirm. Dort speichert Hafenkrone deine Inseln und lädt die neue Version automatisch. Lass dafür nur ein Hafenkrone-Fenster auf diesem Gerät offen.
+
+Falls du noch eine ältere Version hast, öffne das Spiel einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Lass die App auf dem Gerät installiert. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.
 
 ### Mit Einladung spielen
 
