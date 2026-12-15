@@ -27,7 +27,6 @@ import {
   TRADER_AWAY_TICKS,
   TRADER_DEPART_TICKS,
   TRADER_DOCK_TICKS,
-  TRADER_PRICES,
   TRADER_STOCK,
   UPGRADE_SATISFACTION,
 } from "./buildings.ts";
@@ -43,6 +42,7 @@ import { gardenCoverage, isGarden } from "./gardens.ts";
 import { streetBonus, streetNetwork } from "./streetNetwork.ts";
 import { DISCOVERY_EFFECTS, hasDiscovery, hasOperating, unlockedBuilding } from "./discoveries.ts";
 import { merchantPosition } from "./merchantRoute.ts";
+import { runTradeRules } from "./trade.ts";
 import { DEFAULT_MAP_SIZE, generateIsland } from "./mapgen.ts";
 import { buildingById, buildingCenter, findBuildingPath, getTile, isLandTile, isWaterTile, pathRevision } from "./pathfinding.ts";
 import { nextRandom, randomInt } from "./rng.ts";
@@ -61,6 +61,7 @@ import type {
 } from "./types.ts";
 
 export { getStorageCapacity, pushNotice } from "./common.ts";
+export { merchantProceeds, tradeWithMerchant } from "./trade.ts";
 
 const CART_STEP_ON_ROAD = 0.68;
 const CART_STEP_PAVED = 0.8;
@@ -448,45 +449,6 @@ export function extinguishFire(
 
 export function setTaxLevel(state: GameState, level: TaxLevel): void {
   state.taxLevel = level;
-}
-
-export function merchantProceeds(state: GameState, good: GoodType, qty: number): number {
-  return Math.round(qty * TRADER_PRICES[good].sell * (1 + (state.neighborhood ? bonuses(state).tradeIncome : 0)));
-}
-
-export function tradeWithMerchant(
-  state: GameState,
-  action: "buy" | "sell",
-  good: GoodType,
-  amount: number,
-): { ok: boolean; reason?: "trader_away" | "not_enough_gold" | "not_enough_goods" | "storage_full" } {
-  if (state.trader.phase !== "docked") return { ok: false, reason: "trader_away" };
-  const qty = Math.max(1, Math.floor(amount));
-  const price = TRADER_PRICES[good];
-  const cap = getStorageCapacity(state);
-
-  if (action === "buy") {
-    const available = state.trader.stock[good];
-    const actualQty = Math.min(qty, available);
-    if (actualQty <= 0) return { ok: false, reason: "not_enough_goods" };
-    if (state.goods[good] >= cap) return { ok: false, reason: "storage_full" };
-    const room = Math.min(actualQty, cap - state.goods[good]);
-    const totalCost = room * price.buy;
-    if (state.gold < totalCost) return { ok: false, reason: "not_enough_gold" };
-
-    state.gold -= totalCost;
-    state.goods[good] += room;
-    state.trader.stock[good] -= room;
-    state.stats.tradesCompleted += 1;
-    return { ok: true };
-  } else {
-    if (state.goods[good] < qty) return { ok: false, reason: "not_enough_goods" };
-    state.goods[good] -= qty;
-    state.gold += merchantProceeds(state, good, qty);
-    state.trader.stock[good] += qty;
-    state.stats.tradesCompleted += 1;
-    return { ok: true };
-  }
 }
 
 export function computeEconomySummary(state: GameState): EconomySummary {
@@ -1381,6 +1343,10 @@ function updateTraderShip(state: GameState): void {
         state.trader.phaseTicks = 0;
         openHarborVisit(state);
         pushNotice(state, "info", "trader_arrived", undefined, { x: kontor.x + 1, y: kontor.y + 1 });
+        const trades = runTradeRules(state);
+        if (trades) {
+          pushNotice(state, "info", "trader_rules", { ...trades.moved, gold: trades.gold }, { x: kontor.x + 1, y: kontor.y + 1 });
+        }
       }
       break;
     }

@@ -56,7 +56,8 @@ export function dreamTurn(s: GameState) {
   const ships = s.shipping?.ships ?? [];
   if (ships.length < 2 && shippingAction(s, "build:jolle")) return;
   for (const [i, ship] of ships.entries()) {
-    if (ship.status !== "docked") continue;
+    // Set the next destination even at sea. Automatic departures can fall
+    // entirely between the lab captain's turns.
     const port = i ? "birkenholm" : portOpen(s.shipping!, "sonnenkap") ? "sonnenkap" : "salzwiek";
     const good = i ? "tools" : "wood";
     if (ship.route.port !== port) return shippingAction(s, "port:" + ship.id + ":" + port);

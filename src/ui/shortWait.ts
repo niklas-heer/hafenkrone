@@ -4,7 +4,7 @@
  */
 import { computeEconomySummary } from "../engine/simulation.ts";
 import type { Building, BuildingType, GameState, GoodType } from "../engine/types.ts";
-import { currentGoal, type Advice, type AdviceCode, type GoalView } from "./advice.ts";
+import { currentGoal, currentStep, type Advice, type AdviceCode, type GoalView } from "./advice.ts";
 import { tutorialStep } from "./start.ts";
 
 /** At 3×, 240 ticks take 20 seconds and advance the island calendar by four hours. */
@@ -64,7 +64,7 @@ function isWorking(b: Building): boolean {
 }
 
 function isValidWaitAdvice(state: GameState, advice: Advice): boolean {
-  switch (advice.code) {
+  switch (currentStep(advice)) {
     case "under_construction": {
       const b = focusedBuilding(state, advice);
       return b !== undefined && b.buildProgress < 100 && !b.paused && !b.onFire;
@@ -121,10 +121,12 @@ function currentWaitTask(state: GameState, tutorial: boolean, shownGoal?: GoalVi
   return {
     kind: "goal",
     stage: goal.index,
-    code: advice.code,
+    code: currentStep(advice),
     buildingId: advice.action?.kind === "focus" ? advice.action.buildingId : undefined,
     buildingType: typeof params?.type === "string" ? (params.type as BuildingType) : undefined,
-    good: typeof params?.good === "string" ? (params.good as GoodType) : undefined,
+    good: params?.lack === "wood" || params?.lack === "tools"
+      ? params.lack
+      : typeof params?.good === "string" ? (params.good as GoodType) : undefined,
   };
 }
 

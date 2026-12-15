@@ -175,6 +175,8 @@ export interface TraderShip {
   visits?: number;
   /** The merchant contract of the current docked visit (absent while away). */
   order?: HarborOrder;
+  /** The player's standing orders for every arrival (absent until one is set). */
+  rules?: import("./trade.ts").TradeRules;
 }
 
 export type NoticeSeverity = "info" | "success" | "warning" | "danger";

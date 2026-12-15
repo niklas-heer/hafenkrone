@@ -5,6 +5,7 @@ import { normalizeShipping } from "./shipping.ts";
 import { loadExpedition } from "./campaign.ts";
 import { ALL_GOODS, BUILDING_DEFS } from "./buildings.ts";
 import { normalizeDiscoveries } from "./discoveries.ts";
+import { normalizeTradeRules } from "./trade.ts";
 import { MAX_NOTICES } from "./common.ts";
 import type {
   AdvisorNotice,
@@ -227,6 +228,9 @@ export function sanitizeGameState(parsed: unknown): GameState | null {
     if (order && trader.phase === "docked") trader.order = order;
     else delete trader.order;
   }
+  const rules = normalizeTradeRules(trader.rules);
+  if (rules) trader.rules = rules;
+  else delete trader.rules;
 
   // Advisor notices
   const notices: AdvisorNotice[] = [];

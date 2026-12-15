@@ -7,8 +7,9 @@
 import { beginWait } from "./shortWait.ts";
 import { icon } from "./icons.ts";
 import { buildingCenter } from "../engine/pathfinding.ts";
-import { isAmbition } from "../engine/ambitions.ts";
+import { ambitionReady, isAmbition } from "../engine/ambitions.ts";
 import type { Ambition } from "../engine/story.ts";
+import { HonorReadinessTracker, renderHonorBanner } from "./story.ts";
 import { renderTownLinks, type CouncilSelection } from "./council.ts";
 import { paintChart, renderVisit, chartPoint, type Visit, type VisitView, type ViewPoint } from "./islandView.ts";
 import { THREADS, type Choice, type Thread, unlockedChapters } from "../engine/neighborhood.ts";
@@ -71,6 +72,7 @@ export interface HudCallbacks {
   onCommission:(id:string)=>void;
   onStall:(id:string)=>void;
   onDream: (kind: Ambition, fund: boolean) => void;
+  onHonorReady?: (honors: readonly Ambition[]) => void;
   onTitle: (action: string, slot?: string, name?: string, guide?: boolean, mode?: string) => void;
   onSuggest: () => void;
   onVolume: (channel: AudioChannel, volume: number, commit: boolean) => AudioMix;
@@ -87,6 +89,7 @@ export interface HudCallbacks {
   onDemolishBuilding: (buildingId: number) => void;
   onSetTaxLevel: (level: TaxLevel) => void;
   onTrade: (action: "buy" | "sell", good: GoodType, amount: number) => void;
+  onTradeRule: (good: GoodType, side: "buy" | "sell", level: number | null) => void;
   onFulfillOrder: () => void;
   onSaveNow: () => void;
   onExportSave: () => void;
@@ -137,7 +140,7 @@ export interface HudViewState {
   toast: { text: string; tone: ToastTone; medal?: string } | null;
 }
 
-type RegionKey = "town" | "visit" | "time" | "compass" | "top" | "toast" | "goal" | "notices" | "nudge" | "camera" | "place" | "inspector" | "dock" | "modal";
+type RegionKey = "town" | "visit" | "time" | "compass" | "top" | "toast" | "goal" | "honor" | "notices" | "nudge" | "camera" | "place" | "inspector" | "dock" | "modal";
 
 const REGION_LAYOUT = `
   <header class="hud-top" data-region="top"></header>
@@ -146,6 +149,7 @@ const REGION_LAYOUT = `
     <div data-region="compass"></div>
     <div data-region="goal"></div>
     <div data-region="town"></div>
+    <div data-region="honor" aria-live="polite"></div>
     <div data-region="notices"></div>
     <div data-region="nudge" aria-live="polite"></div>
   </aside>
@@ -197,12 +201,16 @@ export class HudController {
     readFlag(GOAL_COLLAPSED_KEY) ?? (window.matchMedia("(max-width: 580px), (max-height: 580px)").matches ? true : null);
   private expandedDuringPlacement = false;
   private readonly nudges: NudgeGuide;
+  private readonly honorTracker = new HonorReadinessTracker();
   private atlasTab: "maps" | "medals" = "maps";
   private confirmation: Confirmation | null = null;
   private person?: number;
   private dream?: Ambition;
+  private pickedDream?: Ambition;
   private flowGood: GoodType = "wood";
   private bookTab: BookTab = "goals";
+  private tradeAmount = TRADE_STEP;
+  private tradeRules = false;
   private frontier: FrontierSettings = {shape:"cape", size:128, number:1 + Date.now() % FRONTIER_NUMBER_MAX};
   private council:CouncilSelection = {thread:"garden",choice:null};
   private pickedThread?:Thread;
@@ -275,7 +283,7 @@ export class HudController {
       }
       if (ev.key !== "Tab" || !this.lastModal) return;
       const buttons = root.querySelectorAll<HTMLButtonElement>(
-        ".modal button:enabled, .modal input:enabled, .modal a[href]",
+        ".modal button:enabled, .modal input:enabled, .modal select:enabled, .modal a[href]",
       );
       const first = buttons[0];
       const last = buttons[buttons.length - 1];
@@ -293,8 +301,22 @@ export class HudController {
     };
     root.addEventListener("input", adjustVolume);
     root.addEventListener("change", adjustVolume);
+    root.addEventListener("change", (event) => {
+      const picker = event.target;
+      if (!(picker instanceof HTMLSelectElement) || picker.dataset.action !== "trade-rule") return;
+      // Native pickers can swallow the release of the press that opened them.
+      this.pointerHeld = false;
+      this.holdUntil = 0;
+      this.cb.onTradeRule(
+        picker.dataset.good as GoodType,
+        picker.dataset.side as "buy" | "sell",
+        picker.value ? Number(picker.value) : null,
+      );
+    });
     root.addEventListener("click", (ev) => this.handleClick(ev));
-    root.addEventListener("pointerdown", () => {
+    root.addEventListener("pointerdown", (event) => {
+      // Cancelling a native picker may send neither pointerup nor change.
+      if (event.target instanceof Element && event.target.closest("select")) return;
       this.pointerHeld = true;
     });
     const release = () => {
@@ -391,6 +413,10 @@ export class HudController {
         if (region !== "modal") el.inert = view.activeModal !== null;
       }
       if (this.lastModal === "frontier") this.confirmNewIsland = false;
+      if (view.activeModal === "trader") {
+        this.tradeAmount = TRADE_STEP;
+        this.tradeRules = false;
+      }
       this.confirmMission = false;
       this.aim=undefined;
       this.streets=false;
@@ -411,7 +437,13 @@ export class HudController {
 
     const selected =
       view.selectedBuildingId !== null ? state.buildings.find((b) => b.id === view.selectedBuildingId) : undefined;
-    if (dialogChanged || this.bookTab !== "goals") this.dream = undefined;
+    if (dialogChanged || this.bookTab !== "goals") {
+      this.dream =
+        view.activeModal === "harbor" && this.bookTab === "goals" && this.pickedDream && ambitionReady(state, this.pickedDream)
+          ? this.pickedDream
+          : undefined;
+      this.pickedDream = undefined;
+    }
     const ui: ModalUiState = {
       trial: this.trial,
       person:this.person, walking:view.walking,
@@ -420,6 +452,8 @@ export class HudController {
       campaign: { gift:this.gift, id: this.mission, browse: this.browse, confirm: this.confirmMission, saved, seals: view.seals ?? [] },
       daylightOnly: this.fixedDaylight,
       bookTab: this.bookTab,
+      tradeAmount: this.tradeAmount,
+      tradeRules: this.tradeRules,
       flowGood: this.flowGood,
       confirmNewIsland: this.confirmNewIsland,
       frontier: this.frontier,
@@ -458,11 +492,19 @@ export class HudController {
     this.patch("town",lesson || view.selectedTool || selected || (!state.stats.peakPopulation && state.tick < 240) ? "" : renderTownLinks(state));
     this.root.classList.toggle("visiting", Boolean(view.visit));
     this.patch("visit",view.visit?renderVisit(view.visit):"");
+    const canShowHonor = !view.tutorial && !tool && !selected && !view.visit && !view.activeModal;
+    const honorState = this.honorTracker.sync(state, canShowHonor);
+    // The expanded goal already offers the same title, price and action.
+    const goalOpen = !this.lastHtml.get("goal")?.includes("is-collapsed");
+    const honorBanner = !goalOpen && honorState.bannerHonors.length
+      ? renderHonorBanner(state, honorState.bannerHonors, honorState.ready.length)
+      : "";
+    this.patch("honor", honorBanner);
+    if (honorState.newlyReady.length) this.cb.onHonorReady?.(honorState.newlyReady);
     const notices = renderNotices(state, view.tutorial);
     this.patch("notices", notices);
     // News and toasts come first. The suggestion waits until the player has free hands.
-    const free = !view.tutorial && !tool && !selected && !view.visit && !view.activeModal && !view.toast && !notices;
-    const goalOpen = !this.lastHtml.get("goal")?.includes("is-collapsed");
+    const free = !view.tutorial && !tool && !selected && !view.visit && !view.activeModal && !view.toast && !notices && !honorBanner;
     this.patch("nudge", renderNudge(state, this.nudges.update(state, free, goalOpen)));
     this.patch("camera", renderCameraControls());
     this.patch(
@@ -512,7 +554,12 @@ export class HudController {
     }
     if (view.activeModal === "audio") syncMixer(this.root, view.mix);
     if (dialogChanged && view.activeModal) {
-      this.regions.get("modal")?.querySelector<HTMLElement>(".modal [data-action]")?.focus({ preventScroll: true });
+      const modalRegion = this.regions.get("modal");
+      const target =
+        view.activeModal === "harbor" && this.dream
+          ? modalRegion?.querySelector<HTMLElement>('[data-action="dream"][data-id="back"]')
+          : null;
+      (target ?? modalRegion?.querySelector<HTMLElement>(".modal [data-action]"))?.focus({ preventScroll: true });
     }
     this.root.classList.toggle("has-modal", view.activeModal !== null);
     this.root.classList.toggle(
@@ -589,6 +636,10 @@ export class HudController {
     switch (d.action) {
       case "nudge-close":
         this.nudges.settle(false);
+        this.repaint();
+        return;
+      case "honor-dismiss":
+        if (this.lastView) this.honorTracker.dismiss(this.lastView.state);
         this.repaint();
         return;
       case "close-modal-bg":
@@ -777,6 +828,7 @@ export class HudController {
         if (m === "atlas") this.atlasTab = d.tab === "medals" ? "medals" : "maps";
         if (d.tab === "goals" || d.tab === "treasury" || d.tab === "chronicle") this.bookTab = d.tab;
         else if (m === "harbor") this.bookTab = "goals";
+        this.pickedDream = m === "harbor" && isAmbition(d.dream) ? d.dream : undefined;
         this.cb.onOpenModal(
           m === "neighbors" || m === "celebration" || m === "council" || m === "chart" || m === "campaign" || m === "shipping" || m === "audio" || m === "calendar" || m === "frontier" || m === "discoveries" || m === "economy" || m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account"
             ? m
@@ -816,7 +868,10 @@ export class HudController {
         if (d.id === "follow") this.goalCollapsed = false;
         if (d.id === "follow" || fund) this.cb.onDream(kind, fund);
         this.repaint();
-        if (this.dream) this.root.querySelector<HTMLElement>('[data-action="dream"][data-id="back"]')?.focus({preventScroll:true});
+        if (this.dream) {
+          this.root.querySelector<HTMLElement>(".modal .modal-body")?.scrollTo({ top: 0 });
+          this.root.querySelector<HTMLElement>('[data-action="dream"][data-id="back"]')?.focus({ preventScroll: true });
+        }
         return;
       }
       case "book-tab":
@@ -885,7 +940,15 @@ export class HudController {
         this.cb.onSetTaxLevel(d.level as TaxLevel);
         return;
       case "trade":
-        this.cb.onTrade(d.dir as "buy" | "sell", d.good as GoodType, TRADE_STEP);
+        this.cb.onTrade(d.dir as "buy" | "sell", d.good as GoodType, this.tradeAmount);
+        return;
+      case "trade-amount":
+        this.tradeAmount = Number(d.amount) || TRADE_STEP;
+        this.repaint();
+        return;
+      case "trade-rules":
+        this.tradeRules = !this.tradeRules;
+        this.repaint();
         return;
       case "fulfill-order":
         this.cb.onFulfillOrder();

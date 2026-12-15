@@ -142,7 +142,6 @@ export function formatAdvice(advice: Advice): string {
       return a.buy_material(goodName(p.good), num("amount"));
     case "skip_order":
     case "stock_arriving":
-    case "capacity":
     case "wait_material":
       return a[advice.code](goodName(p.good));
     case "input_wait":
@@ -151,6 +150,13 @@ export function formatAdvice(advice: Advice): string {
     case "blocked_pickup":
     case "processing":
       return a[advice.code](goodName(p.good), buildingName(p.type));
+    case "blocked_supply":
+      return a.blocked_supply(buildingName(p.type));
+    case "capacity": {
+      const text = a.capacity({ type: String(p.type), count: num("count"), users: num("users") });
+      const lack = p.lack === "gold" ? DE.ui.gold : goodName(p.lack);
+      return p.lack ? `${text} ${a.capacity_lack(num("missing"), lack)}` : text;
+    }
     case "deliver_order":
       return a.deliver_order({ good: goodName(p.good), amount: num("amount"), gold: formatNumber(num("gold")) });
     case "await_trader":

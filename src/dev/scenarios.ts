@@ -122,7 +122,9 @@ export function generate(id: Scenario, seed = id === "campaign" ? CAMPAIGN_BASE 
         s = activeTown(decodeArchive(encodeArchive(startArchive(s)))!);
       if (id === "research" && s.stats.festivals) research(s, "survey");
       if (id === "campaign" && s.stats.festivals) {
-        contribute(s, 6);
+        // Use the player's manual delivery. Growing towns can eat the bread
+        // before a six-loaf surplus ever reaches the warehouse.
+        contribute(s, 0);
         finishStage(s);
         chooseCharter(s, "work");
       }

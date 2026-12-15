@@ -7,6 +7,7 @@ import type {
   TaxLevel,
   TraderPhase,
 } from "../engine/types.ts";
+import { tradeNotice } from "./trade.ts";
 
 const NUMBER_FORMAT = new Intl.NumberFormat("de-DE");
 
@@ -37,6 +38,13 @@ export function formatAge(seconds: number): string {
   if (seconds < 60) return `vor ${Math.floor(seconds / 5) * 5} s`;
   const minutes = Math.floor(seconds / 60);
   return `vor ${minutes} min`;
+}
+
+const COUNT_WORDS = ["zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf", "zwölf"];
+
+/** "Deine Weberei braucht", "Deine drei Webereien brauchen". The noun brings its verb along. */
+function howMany(n: number, one: string, many: string): string {
+  return n === 1 ? `Deine ${one}` : `Deine ${COUNT_WORDS[n - 2] ?? formatNumber(n)} ${many}`;
 }
 
 export const DE = {
@@ -399,6 +407,7 @@ export const DE = {
       "Schmiede Werkzeug, backe Brot und keltere Most. Mit Taverne und Gildehaus steigt dein Wohlstand.",
     lighthouseLit: "Leuchtturm entzündet",
     nextStep: "Nächster Schritt",
+    bottleneck: (good: string) => `Engpass: ${good}`,
   },
 
   advice: {
@@ -443,7 +452,23 @@ export const DE = {
     pickup: (good: string, name: string) => `Bei „${name}“ liegt ${good} bereit. Warte kurz auf die Abholung.`,
     blocked_pickup: (good: string, name: string) => `${good} liegt bei „${name}“ fest. Öffne einen Weg zum Markt oder baue einen Markt näher am Betrieb.`,
     processing: (good: string, name: string) => `${name} stellt gerade ${good} her. Warte auf die nächste Lieferung.`,
-    capacity: (good: string) => `Für alle Familien reicht die Produktion von ${good} auf Dauer nicht aus. Ein weiterer Betrieb hilft.`,
+    blocked_supply: (name: string) => `Kein Karren erreicht den Betrieb „${name}“. Öffne einen Weg zum Markt oder baue einen Markt näher am Betrieb.`,
+    /** `count`: workshops of this type. `users`: looms that wait for the wool. */
+    capacity: (p: { type: string; count: number; users: number }) => {
+      if (p.type === "fishery")
+        return p.count
+          ? `${howMany(p.count, "Fischerhütte fängt", "Fischerhütten fangen")} nicht genug Fisch für alle Familien. Baue eine weitere Fischerhütte.`
+          : "Deine Familien brauchen Fisch. Baue eine Fischerhütte am Ufer.";
+      if (p.type === "weaver")
+        return p.count
+          ? `${howMany(p.count, "Weberei schafft", "Webereien schaffen")} nicht genug Stoff für alle Familien. Baue eine weitere Weberei.`
+          : "Deine Familien brauchen Stoff. Baue eine Weberei.";
+      const need = p.users
+        ? `${howMany(p.users, "Weberei braucht", "Webereien brauchen")} mehr Wolle.`
+        : "Für neuen Stoff brauchst du Wolle.";
+      return `${need} Baue eine ${p.count ? "weitere " : ""}Schaffarm.`;
+    },
+    capacity_lack: (missing: number, what: string) => `Dafür ${missing === 1 ? "fehlt" : "fehlen"} noch ${formatNumber(missing)} ${what}.`,
     wait_gold: () => "Für den Bau fehlen Taler. Prüfe in der Stadtkasse, ob die Steuern den Unterhalt decken.",
     festival_wait: () => "Alles ist bereit. Beim nächsten Festtermin teilen die Familien drei Brote und drei Krüge Most.",
     deliver_order: (p: { good: string; amount: number; gold: string }) =>
@@ -783,6 +808,7 @@ export const DE = {
     extinguishNoGold: "Nicht genügend Taler für die Eimerkette.",
     tradeFailed: {
       trader_away: "Das Schiff liegt nicht am Kontor.",
+      ship_empty: "Das Schiff hat nichts mehr davon.",
       not_enough_gold: "Nicht genügend Taler.",
       not_enough_goods: "Nicht genügend Waren vorhanden.",
       storage_full: "Dein Lager ist voll. Baue einen weiteren Marktplatz.",
@@ -807,6 +833,7 @@ function rewardSuffix(params: Record<string, string | number> | undefined): stri
 }
 
 export function formatNotice(code: string, params?: Record<string, string | number>): string {
+  if (code === "trader_rules") return tradeNotice(DE.goods, params, formatSigned(Number(params?.gold ?? 0)), formatNumber);
   if (code === "festival") return DE.economy.festivalNotice(Number(params?.gold ?? 0));
   const text = Object.hasOwn(DE.notices, code) ? DE.notices[code]! : DE.noticeFallback;
   return code.startsWith("harbor_") ? `${text}${rewardSuffix(params)}` : text;

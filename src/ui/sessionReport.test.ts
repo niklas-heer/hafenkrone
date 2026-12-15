@@ -146,6 +146,7 @@ it("does not mistake trimmed history for a pause", () => {
   const events = [event(0, "start"), event(400, "place")];
   const html = renderSession({ version: 1, session: row("a", 1), events, breakAt: 1 }, NOW);
   expect(html).toContain(SESSIONS.trimmed);
+  expect(html.split(SESSIONS.noSignals)).toHaveLength(2);
   expect(html).not.toContain("ohne aufgezeichnete Aktion");
   expect(html).not.toContain("ohne Aktion");
 });

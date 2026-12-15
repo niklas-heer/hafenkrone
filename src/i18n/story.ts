@@ -68,6 +68,31 @@ export const STORY = {
   price: (n: number) => `${formatNumber(n)} Taler`,
   cost: (n: number) => `Für die Stiftung fehlen noch ${formatNumber(n)} Taler.`,
   confirm: (n: number) => `Die Stiftung kostet einmalig ${formatNumber(n)} Taler. Das Wappen bleibt auf deiner Insel.`,
+  readyLabel: "Bereite Stadtehren",
+  readyTag: "Bereit zur Stiftung",
+  readyEyebrow: "Stadtehre bereit!",
+  readyCount: (n: number) => (n === 1 ? "1 Stadtehre bereit" : `${formatNumber(n)} Stadtehren bereit`),
+  readyCountBang: (n: number) => `${formatNumber(n)} Stadtehren bereit!`,
+  readyBannerShort: (name: string) => `${name} bereit`,
+  readyOne: (cost: number) => `Alle Ziele erfüllt · Stiftung für ${formatNumber(cost)} Taler`,
+  readyMany: "Im Hafenbuch siehst du die Vorteile und Kosten.",
+  readyAlso: (n: number) =>
+    n === 1 ? "Eine weitere Stadtehre ist bereit." : `${formatNumber(n)} weitere Stadtehren sind bereit.`,
+  readyCalloutOne: "Stadtehre bereit zur Stiftung!",
+  readyCalloutMany: (n: number) => `${formatNumber(n)} Stadtehren bereit zur Stiftung!`,
+  readyCalloutLeadOne: "Deine Stadt hat alle Ziele erfüllt. Prüfe die Kosten und stifte das Wappen.",
+  readyCalloutLeadMany:
+    "Deine Stadt hat mehrere Titel verdient. Wähle eine Stadtehre, prüfe die Kosten und stifte ihr Wappen.",
+  confirmHeading: "Stadtehre stiften",
+  confirmOpenAbove: "Bestätigung oben geöffnet",
+  claimOne: (cost: number) => `Stadtehre stiften · ${formatNumber(cost)} Taler`,
+  chooseHonor: "Stadtehre auswählen",
+  readyOthersLabel: (names: string) => `Bereit zur Stiftung: ${names}`,
+  harborReadyTitle: (names: string, count: number) =>
+    count === 1
+      ? `Hafenbuch · Stadtehre bereit: ${names}`
+      : `Hafenbuch · ${formatNumber(count)} Stadtehren bereit: ${names}`,
+  later: "Hinweis schließen",
   steps: [
     ["Warenwege", "Tippe oben auf Holz. Im Lager siehst du, was fertig ist und was der Karren noch bringt."],
     [

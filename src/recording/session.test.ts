@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { parsePacket } from "../../worker/packet.ts";
 import { validWorld } from "../../worker/recordings.ts";
 import { createInitialState } from "../engine/simulation.ts";
+import { setTradeRule } from "../engine/trade.ts";
 import { activeTown, decodeArchive } from "../account/archive.ts";
 import { PlaySession } from "./session.ts";
 import { captureTown } from "./recorder.ts";
@@ -102,4 +103,26 @@ it("counts a repeated blocked preview once and keeps the reason for the last ref
     lastTarget: "occupied",
     counts: { repeat: 1, reject: 2, preview: 2 },
   });
+});
+
+it("shares merchant rules with a town and keeps automatic trades apart from the player's actions", () => {
+  const town = createInitialState(1492);
+  setTradeRule(town, "tools", "buy", 20);
+  setTradeRule(town, "cloth", "sell", 40);
+  const archive = captureTown(town);
+  expect(validWorld(archive)).toBe(true);
+  expect(activeTown(decodeArchive(archive)!).trader.rules).toEqual(town.trader.rules);
+
+  const session = new PlaySession(0, "phone", "local");
+  session.note(1, "trade", "touch", "wood", undefined, -37);
+  session.note(2, "open", "touch", "trader");
+  session.note(3, "trade", "system", "tools", undefined, 8);
+  const packet = session.packet(town);
+  expect(packet.events.map((e) => [e.action, e.input, e.target, e.value])).toEqual([
+    ["trade", "touch", "wood", -37],
+    ["open", "touch", "trader", undefined],
+    ["trade", "system", "tools", 8],
+  ]);
+  expect(packet.stats).toMatchObject({ last: "open", lastTarget: "trader", counts: { trade: 2 } });
+  expect(parsePacket(packet)).toBe(packet);
 });
