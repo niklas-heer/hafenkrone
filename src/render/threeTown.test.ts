@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
 import { createInitialState, pushNotice } from "../engine/simulation.ts";
-import { batchArchitecture, TownBlocks } from "./threeBatch.ts";
+import { batchArchitecture, MergedTownLayer, TownBlocks } from "./threeBatch.ts";
 import { FestivalStreamers } from "./threeFestival.ts";
 import { buildIndustry3D } from "./threeIndustries.ts";
 import { createPaintedMaterialBank, disposePaintedMaterialBank } from "./threeTextures.ts";
@@ -42,6 +42,49 @@ describe("town rendering", () => {
     town.clear();
     expect(town.group.children).toHaveLength(0);
     disposePaintedMaterialBank(mats);
+  });
+
+  it("keeps unchanged district buffers and removes old triangles from both passes", () => {
+    const town = new TownBlocks();
+    const layer = new MergedTownLayer();
+    const material = new THREE.MeshStandardMaterial();
+    const geometry = new THREE.BoxGeometry();
+    const roots = [1, 13, 25, 37, 49].map(x => {
+      const root = new THREE.Group();
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.userData.architecture = true;
+      mesh.castShadow = true;
+      root.add(mesh);
+      root.position.x = x;
+      town.change(root, true);
+      return root;
+    });
+    const view = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().makeScale(0.01, 0.01, 0.01));
+    const sync = (count: number) => {
+      town.flush();
+      layer.syncFrom(town);
+      layer.cull(view, view);
+      const meshes = layer.group.children as THREE.Mesh[];
+      const indices = () => meshes.reduce((n, m) => n + m.geometry.drawRange.count, 0);
+      expect(indices()).toBe(36 * count);
+      for (const mesh of meshes) (mesh.onBeforeShadow as () => void)();
+      expect(indices()).toBe(36 * count);
+      for (const mesh of meshes) (mesh.onAfterShadow as () => void)();
+    };
+    sync(5);
+    const original = layer.group.children[0];
+    town.change(roots[0]!, false);
+    sync(4);
+    town.change(roots[0]!, true);
+    sync(5);
+    expect(layer.group.children[0]).toBe(original);
+    town.change(roots[1]!, false);
+    sync(4);
+    expect(layer.group.children[0]).not.toBe(original);
+    layer.clear();
+    town.clear();
+    material.dispose();
+    geometry.dispose();
   });
 
   it("celebrates a fresh festival even beside another notice, without replaying on reload", () => {

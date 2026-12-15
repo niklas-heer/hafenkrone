@@ -110,8 +110,12 @@ const renderer = new ThreeIslandRenderer(canvas);
 // change that picture even while the clock is stopped.
 let sceneDirty = true;
 const invalidateScene = () => { sceneDirty = true; };
-canvas.addEventListener("webglcontextrestored", invalidateScene);
-window.addEventListener("pageshow", invalidateScene);
+function restoreView() {
+  renderer.restoreView();
+  invalidateScene();
+}
+canvas.addEventListener("webglcontextrestored", restoreView);
+window.addEventListener("pageshow", restoreView);
 
 const { user, offline } = await session;
 const trial = exampleId === null ? null : await openTrial(user, exampleId).catch(() => null);
@@ -1792,7 +1796,7 @@ window.addEventListener("blur", () => {
 document.addEventListener("visibilitychange", () => {
   // A background tab has no reliable frame cadence. Discard its elapsed wall time.
   lastFrameMs = performance.now();
-  invalidateScene();
+  restoreView();
   if (document.hidden) {
     shortWait = null;
     keysHeld.clear();
@@ -2009,10 +2013,11 @@ function loop(nowMs: number): void {
       Math.abs(camera.distance - drawnCamera.distance) > 1e-5 ||
       Math.abs(camera.yaw - drawnCamera.yaw) > 1e-6 ||
       Math.abs(camera.pitchOffset - drawnCamera.pitchOffset) > 1e-6) {
+    if (speed) renderer.sampleFrame(dt);
     renderer.render(
       state, camera,
       { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites, roadKind, movingHouseId, gardenHome, facing, following: visit?.subject },
-      islandMs, probe?.lightHour ?? (hud.daylightOnly ? 11 : hour), hour,
+      islandMs, probe?.lightHour ?? (hud.daylightOnly ? 11 : hour), hour, !speed,
     );
     probe?.drawn();
     Object.assign(drawnCamera, camera);

@@ -46,7 +46,7 @@ export function applyTerrainSurfaceShader(material: THREE.MeshStandardMaterial, 
   const seedOffZ = ((Math.imul(seed ^ 0x9e3779b9, 2246822519) >>> 0) % 1024) * 0.0625;
   const uSeedOffset = { value: new THREE.Vector2(seedOffX, seedOffZ) };
 
-  material.customProgramCacheKey = () => "hk-terrain-surface-v1";
+  material.customProgramCacheKey = () => "hk-terrain-surface-v2";
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTerrainSeedOffset = uSeedOffset;
 
@@ -56,8 +56,11 @@ export function applyTerrainSurfaceShader(material: THREE.MeshStandardMaterial, 
         /* glsl */ `
         #include <common>
         attribute vec4 aTerrainMask;
+        uniform vec2 uTerrainSeedOffset;
+        ${GLSL_NOISE_HELPERS}
         varying vec3 vTerrainWorldPos;
         varying vec4 vTerrainMask;
+        varying vec3 vTerrainWash;
         `,
       )
       .replace(
@@ -66,6 +69,15 @@ export function applyTerrainSurfaceShader(material: THREE.MeshStandardMaterial, 
         #include <begin_vertex>
         vTerrainWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
         vTerrainMask = aTerrainMask;
+        // These pigments vary over several tiles. Interpolate the broad wash
+        // across the mesh and keep the fine brush strokes per pixel.
+        vec2 hkGround = vTerrainWorldPos.xz + uTerrainSeedOffset;
+        mat2 hkGrainRot = mat2( 0.7986355, -0.6018150, 0.6018150, 0.7986355 );
+        vTerrainWash = vec3(
+          hkValueNoise( hkGround * 0.085 ),
+          hkValueNoise( hkGround * 0.14 ),
+          hkValueNoise( ( hkGrainRot * hkGround ) * 0.36 + vec2( 5.3, 2.7 ) )
+        );
         `,
       );
 
@@ -77,6 +89,7 @@ export function applyTerrainSurfaceShader(material: THREE.MeshStandardMaterial, 
         uniform vec2 uTerrainSeedOffset;
         varying vec3 vTerrainWorldPos;
         varying vec4 vTerrainMask;
+        varying vec3 vTerrainWash;
         ${GLSL_NOISE_HELPERS}
         `,
       )
@@ -95,7 +108,7 @@ export function applyTerrainSurfaceShader(material: THREE.MeshStandardMaterial, 
           // Dual-scale rotated map lookup removes axis-aligned grid repetition across large islands
           vec2 hkUvA = hkWp / 10.5;
           vec2 hkUvB = hkWpRot / 23.5 + vec2( 0.37, 0.71 );
-          float hkTileMix = smoothstep( 0.22, 0.78, hkValueNoise( hkWp * 0.085 ) );
+          float hkTileMix = smoothstep( 0.22, 0.78, vTerrainWash.x );
           vec4 hkSampleA = texture2D( map, hkUvA );
           vec4 hkSampleB = texture2D( map, hkUvB );
           vec4 sampledDiffuseColor = mix( hkSampleA, hkSampleB, hkTileMix );
@@ -109,8 +122,8 @@ export function applyTerrainSurfaceShader(material: THREE.MeshStandardMaterial, 
           float hkMeadow = clamp( 1.0 - hkSand - hkRock * 0.9, 0.0, 1.0 );
 
           // Organic multi-scale surface relief and painterly pigment variation
-          float hkMacroA = hkValueNoise( hkWp * 0.14 );
-          float hkMacroB = hkValueNoise( hkWpRot * 0.36 + vec2( 5.3, 2.7 ) );
+          float hkMacroA = vTerrainWash.y;
+          float hkMacroB = vTerrainWash.z;
           float hkMicro = hkValueNoise( hkWp * 1.65 + vec2( hkMacroA * 0.8, -hkMacroB * 0.8 ) );
           float hkTurf = hkValueNoise( vec2( hkWp.x * 3.9 + hkMacroA * 1.3, hkWp.y * 5.2 - hkMacroB * 1.3 ) );
 

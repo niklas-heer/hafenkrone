@@ -175,6 +175,7 @@ export class TownBlocks {
 // ============================================================================
 
 export interface SpatialIndexChunk {
+  retired?: boolean;
   readonly box: THREE.Box3;
   readonly start: number;
   readonly count: number;
@@ -209,6 +210,7 @@ export class SpatialIndexChunks {
     castShadow: boolean,
   ) {
     this.mesh = mesh;
+    mesh.geometry.index?.setUsage(THREE.DynamicDrawUsage);
     this.chunks = chunks;
     this.fullIndices = fullIndices;
     this.castShadow = castShadow;
@@ -228,20 +230,22 @@ export class SpatialIndexChunks {
     }
   }
 
-  cull(camFrustum: THREE.Frustum, shadowFrustum: THREE.Frustum | null): void {
+  cull(camFrustum: THREE.Frustum, shadowFrustum: THREE.Frustum | null, reuseShadow = false): void {
     const chunks = this.chunks;
     const nextCam = this.nextCamMask;
     const nextShd = this.nextShdMask;
     nextCam.fill(0);
-    nextShd.fill(0);
+    if (reuseShadow) nextShd.set(this.lastShdMask);
+    else nextShd.fill(0);
 
     const checkShadow = this.castShadow && shadowFrustum !== null;
     for (let i = 0; i < chunks.length; i++) {
+      if (chunks[i]!.retired) continue;
       const box = chunks[i]!.box;
       const word = i >>> 5;
       const bit = 1 << (i & 31);
       if (camFrustum.intersectsBox(box)) nextCam[word]! |= bit;
-      if (checkShadow && shadowFrustum.intersectsBox(box)) nextShd[word]! |= bit;
+      if (checkShadow && !reuseShadow && shadowFrustum.intersectsBox(box)) nextShd[word]! |= bit;
     }
 
     if (this.initialized) {
@@ -481,51 +485,68 @@ interface TownBucketSource {
 export class MergedTownLayer {
   readonly group = new THREE.Group();
   private chunkers: SpatialIndexChunks[] = [];
+  private base = new Map<number, SpatialIndexChunk>();
+  private baseCount = 0;
 
   constructor() {
     this.group.name = "merged-town-architecture";
   }
 
   syncFrom(blocks: TownBlocks): void {
-    this.clear();
+    const sources = Array.from(blocks.entries(), block => block.mesh.children).flat();
+    const changed = sources.filter(obj => !this.base.has(obj.id));
+    const retained = sources.length - changed.length;
+    // Keep an immutable city and a smaller batch for edited districts.
+    // Once a quarter of the city changes, compact back to one batch.
+    const compact = !this.base.size || retained < 0.75 * Math.max(this.base.size, sources.length);
+    if (compact) {
+      this.clear();
+    } else {
+      for (const chunk of this.base.values()) chunk.retired = true;
+      for (const source of sources) {
+        const chunk = this.base.get(source.id);
+        if (chunk) chunk.retired = false;
+      }
+      for (const { mesh } of this.chunkers.splice(this.baseCount)) {
+        this.group.remove(mesh);
+        mesh.geometry.dispose();
+      }
+    }
 
     const matIds = new Map<THREE.Material, number>();
     let nextId = 1;
     const buckets = new Map<string, TownBucketSource>();
 
-    for (const block of blocks.entries()) {
-      for (let i = 0; i < block.mesh.children.length; i++) {
-        const obj = block.mesh.children[i]!;
-        if (!(obj instanceof THREE.Mesh) || Array.isArray(obj.material)) continue;
-        const pos = obj.geometry.getAttribute("position");
-        const idx = obj.geometry.getIndex();
-        if (!pos || pos.count === 0 || !idx || idx.count === 0) continue;
+    for (const obj of compact ? sources : changed) {
+      if (!(obj instanceof THREE.Mesh) || Array.isArray(obj.material)) continue;
+      const pos = obj.geometry.getAttribute("position");
+      const idx = obj.geometry.getIndex();
+      if (!pos || pos.count === 0 || !idx || idx.count === 0) continue;
 
-        let mid = matIds.get(obj.material);
-        if (mid === undefined) {
-          mid = nextId++;
-          matIds.set(obj.material, mid);
-        }
-        const key = `${mid}:${obj.castShadow ? 1 : 0}:${obj.receiveShadow ? 1 : 0}`;
-        let bucket = buckets.get(key);
-        if (!bucket) {
-          bucket = {
-            material: obj.material,
-            castShadow: obj.castShadow,
-            receiveShadow: obj.receiveShadow,
-            meshes: [],
-            totalVerts: 0,
-            totalIndices: 0,
-          };
-          buckets.set(key, bucket);
-        }
-        bucket.meshes.push(obj);
-        bucket.totalVerts += pos.count;
-        bucket.totalIndices += idx.count;
+      let mid = matIds.get(obj.material);
+      if (mid === undefined) {
+        mid = nextId++;
+        matIds.set(obj.material, mid);
       }
+      const key = `${mid}:${obj.castShadow ? 1 : 0}:${obj.receiveShadow ? 1 : 0}`;
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = {
+          material: obj.material,
+          castShadow: obj.castShadow,
+          receiveShadow: obj.receiveShadow,
+          meshes: [],
+          totalVerts: 0,
+          totalIndices: 0,
+        };
+        buckets.set(key, bucket);
+      }
+      bucket.meshes.push(obj);
+      bucket.totalVerts += pos.count;
+      bucket.totalIndices += idx.count;
     }
 
-    let meshIdx = 0;
+    let meshIdx = this.chunkers.length;
     for (const bucket of buckets.values()) {
       const positions = new Float32Array(bucket.totalVerts * 3);
       const normals = new Float32Array(bucket.totalVerts * 3);
@@ -541,6 +562,7 @@ export class MergedTownLayer {
         : new Uint16Array(bucket.totalIndices);
 
       const chunks: SpatialIndexChunk[] = [];
+      const bounds = new THREE.Box3();
       let vOff = 0;
       let iOff = 0;
 
@@ -572,12 +594,14 @@ export class MergedTownLayer {
         }
 
         if (!g.boundingBox) g.computeBoundingBox();
+        bounds.union(g.boundingBox!);
         chunks.push({
           box: g.boundingBox!.clone(),
           start: iOff,
           count: idx.count,
         });
 
+        if (compact) this.base.set(src.id, chunks[chunks.length - 1]!);
         vOff += pos.count;
         iOff += idx.count;
       }
@@ -590,7 +614,10 @@ export class MergedTownLayer {
       geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
       if (colors) geo.setAttribute("color", new THREE.BufferAttribute(colors, 4, true));
       geo.setIndex(new THREE.BufferAttribute(gpuIndices, 1));
-      geo.computeBoundingSphere();
+      // The district boxes already cover every vertex. Reuse them for
+      // sorting instead of scanning the entire city twice after each edit.
+      geo.boundingBox = bounds;
+      geo.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
 
       const mesh = new THREE.Mesh(geo, painted ? paintedMaterial(bucket.material) : bucket.material);
       mesh.name = `town-merged-${meshIdx++}`;
@@ -603,12 +630,13 @@ export class MergedTownLayer {
 
       this.chunkers.push(new SpatialIndexChunks(mesh, chunks, fullIndices, bucket.castShadow));
     }
+    if (compact) this.baseCount = this.chunkers.length;
   }
 
-  cull(camFrustum: THREE.Frustum, shadowFrustum: THREE.Frustum | null): void {
+  cull(camFrustum: THREE.Frustum, shadowFrustum: THREE.Frustum | null, reuseShadow = false): void {
     for (let i = 0; i < this.chunkers.length; i++) {
       const ch = this.chunkers[i]!;
-      ch.cull(camFrustum, ch.castShadow ? shadowFrustum : null);
+      ch.cull(camFrustum, ch.castShadow ? shadowFrustum : null, reuseShadow);
     }
   }
 
@@ -619,6 +647,8 @@ export class MergedTownLayer {
     }
     this.group.clear();
     this.chunkers = [];
+    this.base.clear();
+    this.baseCount = 0;
   }
 }
 
@@ -655,7 +685,7 @@ export class SmokePool {
   constructor(initialCapacity = 512) {
     this.group.name = "instanced-smoke-pool";
     this.capacity = initialCapacity;
-    this.geometry = new THREE.DodecahedronGeometry(1, 1);
+    this.geometry = new THREE.IcosahedronGeometry(1, 1);
     this.material = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       transparent: true,
@@ -995,9 +1025,9 @@ export class VillagerBatch {
     }
   }
 
-  syncBuilding(buildingId: number, visible: boolean): void {
+  syncBuilding(buildingId: number, visible: boolean, changed = true): void {
     const rec = this.records.get(buildingId);
-    if (!rec) return;
+    if (!rec || (!changed && rec.visible === visible)) return;
     if (this.pool) {
       if (rec.visible !== visible) this.pool.setVisible(rec.poolGroup, (rec.visible = visible));
       if (visible) this.pool.pose(rec.poolGroup, rec.meshes);
@@ -1028,6 +1058,10 @@ export class VillagerBatch {
     for (let i = 0; i < rec.meshes.length; i++) {
       bm.setMatrixAt(rec.instanceIds[i]!, rec.meshes[i]!.matrixWorld);
     }
+  }
+
+  finish() {
+    this.pool?.finish();
   }
 
   clear(): void {

@@ -1,3 +1,4 @@
+import { sampleWaveY } from "./threeWaves.ts";
 import { START_HOUR } from "../engine/calendar.ts";
 import { harborModel } from "./threeHarbor.ts";
 import * as THREE from "three";
@@ -3242,6 +3243,7 @@ function buildJib(head: THREE.Vector3, tack: THREE.Vector3, clew: THREE.Vector3,
 export function buildTraderShip3D(mats: PaintedMaterialBank): AnimatedModel {
   const g = new THREE.Group();
 
+  g.rotation.order = "YXZ";
   g.add(harborModel("cog", mats));
 
   // Angled bowsprit extending proudly past the bow (+X)
@@ -3320,9 +3322,17 @@ export function buildTraderShip3D(mats: PaintedMaterialBank): AnimatedModel {
   return {
     group: g,
     animate(timeSec: number) {
-      g.position.y = Math.sin(timeSec * 2.1) * 0.07;
-      g.rotation.z = Math.sin(timeSec * 1.5) * 0.04;
-      g.rotation.x = Math.cos(timeSec * 1.3) * 0.045;
+      // Sample the swell at both ends of the keel and across the beam.
+      // Local +X is the bow. Yaw stays in the hands of the navigation rig.
+      const { x, z } = g.position;
+      const c = Math.cos(g.rotation.y), s = Math.sin(g.rotation.y);
+      const bow = sampleWaveY(x + 1.5 * c, z - 1.5 * s, timeSec);
+      const stern = sampleWaveY(x - 1.5 * c, z + 1.5 * s, timeSec);
+      const port = sampleWaveY(x - 0.55 * s, z - 0.55 * c, timeSec);
+      const starboard = sampleWaveY(x + 0.55 * s, z + 0.55 * c, timeSec);
+      g.position.y = (bow + stern + port + starboard) / 4;
+      g.rotation.z = Math.atan2(bow - stern, 3);
+      g.rotation.x = Math.atan2(port - starboard, 1.1);
       pennant.rotation.y = Math.PI + Math.sin(timeSec * 5.2) * 0.28;
       // Gentle living wind-fill breathing on the billowed mainsail
       sail.scale.z = 1 + Math.sin(timeSec * 2.4) * 0.055;

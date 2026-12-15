@@ -100,7 +100,7 @@ export default defineConfig({
           // Terrain and models share the batcher and texture library. Keep those
           // below both chunks to avoid a cycle when one of the two changes.
           if (/\/src\/render\/(instanceUpdates|three(Batch|Textures|LimbPool))\.ts$/.test(id)) return "render-base";
-          if (/\/src\/render\/three(Terrain|Woodland|Bay|Seasons|Daylight)/.test(id)) return "landscape";
+          if (/\/src\/render\/three(Terrain|Woodland|Bay|Seasons|Daylight|Waves)/.test(id)) return "landscape";
           if (id.includes("/src/render/three")) return "island";
           if (id.endsWith("/three/build/three.core.js")) return "three-core";
           if (id.endsWith("/three/build/three.module.js")) return "three-webgl";

@@ -43,6 +43,7 @@ export interface ResidentCrowd {
     sampleHeight: (x: number, z: number) => number,
     hour: number,
     inView?: (x: number, y: number, z: number) => boolean,
+    detailedShadows?: boolean,
   ): void;
   /** Disposes all resident-owned geometries, materials, and instanced buffers (leaves `mats` intact). */
   dispose(): void;
@@ -182,6 +183,8 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
     group.add(allPools[i]!);
   }
 
+  const casters = allPools.filter(pool => pool.castShadow);
+
   // Scratch math objects reused every frame (zero heap allocations in update())
   const rootMat = new THREE.Matrix4();
   const shadowMat = new THREE.Matrix4();
@@ -246,10 +249,14 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
       sampleHeight: (x: number, z: number) => number,
       hour: number,
       inView?: (x: number, y: number, z: number) => boolean,
+      detailedShadows = true,
     ): void {
       if (disposed) return;
 
       sim.update(state, timeSec, hour);
+      if (!group.visible) return;
+      // The ground contact discs remain visible at overview scale.
+      for (const pool of casters) pool.castShadow = detailedShadows;
 
       for (let i = 0; i < allPools.length; i++) {
         allPools[i]!.count = 0;

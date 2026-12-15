@@ -1,3 +1,4 @@
+import { sampleWaveY, waveGrid } from "./threeWaves.ts";
 import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
 import { TICK_MS } from "../engine/buildings.ts";
@@ -172,7 +173,55 @@ function port() {
   return { renderer, state, view, center, ship, frame, move, spot, build };
 }
 
+it("keeps the fixed water grid in phase with moving hulls and wakes", () => {
+  const points = [{ x: 57, z: 42, amp: 1 }, { x: 17, z: -5, amp: 0.3 }];
+  const update = waveGrid(points);
+  const heights = new Float32Array(9);
+  for (const t of [0, 1, 17.4, 3600]) {
+    update(t, new Uint32Array([0, 2]), new Float32Array([1, 0, 1]), heights);
+    expect(heights[1]).toBeCloseTo(1 + sampleWaveY(57, 42, t), 6);
+    expect(heights[7]).toBeCloseTo(1 + sampleWaveY(17, -5, t) * 0.3, 6);
+    expect(heights[4]).toBe(0);
+  }
+});
+
 describe("ThreeIslandRenderer simulation time", () => {
+  it("reuses the depth map between updates and refreshes on edits, restore, pause and camera jumps", () => {
+    const { renderer, frame, build, center, state } = port();
+    const { shadowMap } = (renderer as unknown as { renderer: THREE.WebGLRenderer }).renderer;
+    frame(1000);
+    expect(shadowMap.autoUpdate).toBe(false);
+    expect(shadowMap.needsUpdate).toBe(true);
+    frame(1016);
+    expect(shadowMap.needsUpdate).toBe(false);
+    frame(1050);
+    expect(shadowMap.needsUpdate).toBe(true);
+    renderer.invalidateShadows();
+    frame(1060);
+    expect(shadowMap.needsUpdate).toBe(true);
+    build("house");
+    frame(1070);
+    expect(shadowMap.needsUpdate).toBe(true);
+    frame(1070);
+    expect(shadowMap.needsUpdate).toBe(true);
+    renderer.render(state, makeCamera(center.x + 5, center.y), EMPTY_OVERLAY, 1080, 18.5);
+    expect(shadowMap.needsUpdate).toBe(true);
+    renderer.dispose();
+  });
+
+  it("resubmits distant poses on the first paused frame after a graphics reset", () => {
+    const { renderer, frame, view, state } = port();
+    frame(1000);
+    const root = view.buildingGroup.children.find(obj => obj.userData.buildingId === getKontor(state)!.id)!;
+    const pose = vi.spyOn(root, "updateWorldMatrix");
+    frame(1000);
+    expect(pose).not.toHaveBeenCalled();
+    renderer.restoreView();
+    frame(1000);
+    expect(pose).toHaveBeenCalled();
+    renderer.dispose();
+  });
+
   it("holds the entire scene during pause and dialogs while placement stays interactive", () => {
     const { renderer, state, view, ship, center, frame, move, build, spot } = port();
     build("windmill");

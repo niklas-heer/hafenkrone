@@ -1,3 +1,4 @@
+import { sampleWaveY, waveGrid } from "./threeWaves.ts";
 import * as THREE from "three";
 import type { GameState } from "../engine/types.ts";
 import { SpatialIndexChunks, type SpatialIndexChunk } from "./threeBatch.ts";
@@ -118,9 +119,7 @@ export interface TerrainRig {
   waterMesh: THREE.Mesh;
   waterBaseY: Float32Array;
   waterAnimatedIndices: Uint32Array;
-  waterAnimX?: Float32Array;
-  waterAnimZ?: Float32Array;
-  waterAnimAmp?: Float32Array;
+  updateWaves: ReturnType<typeof waveGrid>;
   waterTexture?: THREE.Texture | null;
   waterBumpTexture?: THREE.Texture | null;
   waterTimeUniform?: ShaderTimeHandle;
@@ -246,7 +245,8 @@ function buildSkyDome(centerX: number, centerZ: number): { mesh: THREE.Mesh; dir
   });
   const mesh = new THREE.Mesh(skyGeo, skyMat);
   mesh.position.set(centerX, 0, centerZ);
-  mesh.renderOrder = -2;
+  // Draw opaque foreground first so depth testing rejects hidden sky and seabed.
+  mesh.renderOrder = 2;
   return { mesh, dirs };
 }
 
@@ -402,7 +402,7 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
     metalness: 0.0,
   });
   const seabedMesh = new THREE.Mesh(seabedGeo, seabedMat);
-  seabedMesh.renderOrder = -1;
+  seabedMesh.renderOrder = 1;
   group.add(seabedMesh);
 
   // Adaptive terrain subdivision keeps crisp coastal detail on 48-96 maps while bounding
@@ -865,18 +865,8 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
     }
   }
 
-  const animCount = finalAnim.length;
-  const waterAnimatedIndices = new Uint32Array(animCount);
-  const waterAnimX = new Float32Array(animCount);
-  const waterAnimZ = new Float32Array(animCount);
-  const waterAnimAmp = new Float32Array(animCount);
-  for (let i = 0; i < animCount; i++) {
-    const item = finalAnim[i]!;
-    waterAnimatedIndices[i] = item.idx;
-    waterAnimX[i] = item.x;
-    waterAnimZ[i] = item.z;
-    waterAnimAmp[i] = item.amp;
-  }
+  const waterAnimatedIndices = Uint32Array.from(finalAnim, item => item.idx);
+  const updateWaves = waveGrid(finalAnim);
 
   waterGeo.setAttribute("color", new THREE.BufferAttribute(wColors, 3));
   waterGeo.computeVertexNormals();
@@ -996,9 +986,7 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
     waterMesh,
     waterBaseY,
     waterAnimatedIndices,
-    waterAnimX,
-    waterAnimZ,
-    waterAnimAmp,
+    updateWaves,
     waterTexture,
     waterBumpTexture,
     waterTimeUniform,
@@ -1034,40 +1022,7 @@ export function animateWater(rig: TerrainRig, timeSec: number, foamOpacityScale 
   }
 
   const pos = rig.waterMesh.geometry.attributes.position as THREE.BufferAttribute;
-  const posArr = pos.array as Float32Array;
-  const indices = rig.waterAnimatedIndices;
-  const animX = rig.waterAnimX;
-  const animZ = rig.waterAnimZ;
-  const animAmp = rig.waterAnimAmp;
-  const baseY = rig.waterBaseY;
-
-  const t1 = timeSec * 1.35;
-  const t2 = timeSec * 1.05;
-  const t3 = timeSec * 0.85;
-
-  if (animX && animZ && animAmp) {
-    for (let idx = 0; idx < indices.length; idx++) {
-      const i = indices[idx]!;
-      const x = animX[idx]!;
-      const z = animZ[idx]!;
-      const wave =
-        Math.sin(x * 0.44 + t1) * 0.032 +
-        Math.cos(z * 0.36 + t2) * 0.024 +
-        Math.sin((x + z) * 0.28 - t3) * 0.014;
-      posArr[i * 3 + 1] = (baseY[i] ?? 0) + wave * animAmp[idx]!;
-    }
-  } else {
-    for (let idx = 0; idx < indices.length; idx++) {
-      const i = indices[idx]!;
-      const x = posArr[i * 3]!;
-      const z = posArr[i * 3 + 2]!;
-      const wave =
-        Math.sin(x * 0.44 + t1) * 0.032 +
-        Math.cos(z * 0.36 + t2) * 0.024 +
-        Math.sin((x + z) * 0.28 - t3) * 0.014;
-      posArr[i * 3 + 1] = (baseY[i] ?? 0) + wave;
-    }
-  }
+  rig.updateWaves(timeSec, rig.waterAnimatedIndices, rig.waterBaseY, pos.array as Float32Array);
   pos.needsUpdate = true;
 
   if (rig.waterTexture) {
@@ -1121,9 +1076,7 @@ export function animateWater(rig: TerrainRig, timeSec: number, foamOpacityScale 
     const specs = rig.sparkleSpecs;
     for (let i = 0; i < specs.length; i++) {
       const sp = specs[i]!;
-      const waveY =
-        Math.sin(sp.x * 0.44 + t1) * 0.03 +
-        Math.cos(sp.z * 0.36 + t2) * 0.02;
+      const waveY = sampleWaveY(sp.x, sp.z, timeSec);
       const g = 0.5 + 0.5 * Math.sin(timeSec * sp.speed + sp.phase);
       const g2 = g * g;
       const scale = sp.baseScale * (0.06 + g2 * g2 * 1.15);

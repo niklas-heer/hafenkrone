@@ -25,6 +25,7 @@ function workers(n: number) {
       rig.group.parent!.updateMatrixWorld(true);
       batch.syncBuilding(id, visible(id));
     });
+    batch.finish();
     batch.group.updateMatrixWorld(true);
   };
   return { batch, rigs, frame, pool: () => batch.group.children[0] as THREE.SkinnedMesh };
@@ -112,8 +113,10 @@ it("uploads every shown limb, few hidden ones, and never a range across texture 
   texture.clearUpdateRanges();
   index.clearUpdateRanges();
   const version = index.version;
+  const previousUpload = texture.version;
 
   frame(1, () => true);
+  expect(texture.version).toBe(previousUpload + 1);
   expect(index.version).toBe(version); // Walking alone leaves the index buffer untouched.
   expect(texture.updateRanges.length).toBeLessThanOrEqual(texture.image.height!);
   expect(texture.updateRanges.reduce((sum, r) => sum + r.count, 0)).toBe(n * perWorker * 16);

@@ -44,7 +44,7 @@ class LimbPalette extends THREE.Skeleton {
       const start = this.rowStart[row]!;
       if (start !== Infinity) this.texture.addUpdateRange(start, this.rowEnd[row]! - start);
     }
-    this.texture.needsUpdate = true;
+    if (this.texture.updateRanges.length) this.texture.needsUpdate = true;
   }
 }
 
@@ -52,6 +52,7 @@ interface LimbGroup {
   readonly firstLimb: number;
   readonly sourceStart: number;
   readonly indexCount: number;
+  visible: boolean;
 }
 
 /**
@@ -82,7 +83,8 @@ export class LimbPool {
 
     const positions = new Float32Array(vertices * 3);
     const normals = new Float32Array(vertices * 3);
-    const colors = new Float32Array(vertices * 3);
+    const colors = material.vertexColors ? new Float32Array(vertices * 3) : null;
+    const uvs = colors ? null : new Float32Array(vertices * 2);
     const skinIndices = limbs > 65_536 ? new Float32Array(vertices * 4) : new Uint16Array(vertices * 4);
     const skinWeights = new Uint8Array(vertices * 4);
     this.sourceIndices = new Uint32Array(indices);
@@ -94,7 +96,8 @@ export class LimbPool {
         const count = geometry.getAttribute("position").count;
         positions.set(geometry.getAttribute("position").array, vertex * 3);
         normals.set(geometry.getAttribute("normal").array, vertex * 3);
-        colors.set(geometry.getAttribute("color").array, vertex * 3);
+        colors?.set(geometry.getAttribute("color").array, vertex * 3);
+        if (uvs && geometry.hasAttribute("uv")) uvs.set(geometry.getAttribute("uv").array, vertex * 2);
         for (let v = vertex; v < vertex + count; v++) {
           skinIndices[v * 4] = limb;
           skinWeights[v * 4] = 255;
@@ -104,13 +107,14 @@ export class LimbPool {
         vertex += count;
         limb++;
       }
-      this.groups.push({ firstLimb, sourceStart, indexCount: write - sourceStart });
+      this.groups.push({ firstLimb, sourceStart, indexCount: write - sourceStart, visible: false });
     }
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
-    geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    if (colors) geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    if (uvs) geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
     geometry.setAttribute("skinIndex", new THREE.BufferAttribute(skinIndices, 4));
     geometry.setAttribute("skinWeight", new THREE.BufferAttribute(skinWeights, 4, true));
     this.index = new THREE.BufferAttribute(vertices > 65_535 ? new Uint32Array(indices) : new Uint16Array(indices), 1);
@@ -129,21 +133,23 @@ export class LimbPool {
     this.mesh.visible = false;
   }
 
-  /** Start a frame. Every shown group must be posed again before it is drawn. */
+  /** Start a frame. Unchanged groups keep their previous matrices. */
   begin(): void {
     this.palette.begin();
   }
 
   setVisible(group: number, visible: boolean): void {
-    const at = this.shown.indexOf(group);
-    if (visible === at >= 0) return;
-    const { sourceStart, indexCount } = this.groups[group]!;
+    const info = this.groups[group]!;
+    if (visible === info.visible) return;
+    info.visible = visible;
+    const { sourceStart, indexCount } = info;
     let from = this.drawn;
     if (visible) {
       this.index.array.set(this.sourceIndices.subarray(sourceStart, sourceStart + indexCount), from);
       this.shown.push(group);
       this.drawn += indexCount;
     } else {
+      const at = this.shown.indexOf(group);
       from = 0;
       for (let i = 0; i < at; i++) from += this.groups[this.shown[i]!]!.indexCount;
       this.index.array.copyWithin(from, from + indexCount, this.drawn);
@@ -164,7 +170,24 @@ export class LimbPool {
   pose(group: number, limbs: readonly THREE.Object3D[]): void {
     const { firstLimb } = this.groups[group]!;
     for (let i = 0; i < limbs.length; i++) this.palette.write(firstLimb + i, limbs[i]!.matrixWorld);
-    this.palette.commit();
+  }
+
+  finish() {
+    if (this.drawn) this.palette.commit();
+  }
+
+  /** One rigid mesh per group, all sharing a textured material. */
+  poseParts(parts: readonly THREE.Mesh[], roots: readonly THREE.Group[], changed?: ReadonlySet<THREE.Group>): void {
+    this.begin();
+    for (let i = 0; i < parts.length; i++) {
+      if (changed && !changed.has(roots[i]!)) continue;
+      const part = parts[i]!;
+      let node: THREE.Object3D | null = part;
+      while (node && node.visible) node = node.parent;
+      this.setVisible(i, !node);
+      if (!node) this.palette.write(i, part.matrixWorld);
+    }
+    this.finish();
   }
 
   dispose(): void {

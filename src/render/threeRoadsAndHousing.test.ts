@@ -14,6 +14,7 @@ import type { Building, Facing, GameState } from "../engine/types.ts";
 import { buildBuilding3D, facingToYaw } from "./threeModels.ts";
 import {
   buildRoadNetwork,
+  roadDistricts,
   createRoadMaterials,
   disposeRoadMaterials,
 } from "./threeRoads.ts";
@@ -234,6 +235,52 @@ it.each(["chapel", "windmill", "observatory"] as const)(
 );
 
 describe("Dirt roads vs dressed stone streets (threeRoads & ThreeIslandRenderer)", () => {
+  it("updates curb joins across district boundaries without invalidating distant streets", () => {
+    const state = createInitialState(1492);
+    state.buildings = [15, 16, 34].map((x, id) => ({
+      ...getKontor(state)!, id, x, y: 7, type: "road", roadKind: "stone",
+    }));
+    for (const road of state.buildings) getTile(state, road.x, road.y)!.buildingId = road.id;
+    const signatures = () => Array.from(roadDistricts(state).districts.values(), d => d.signature);
+    const before = signatures();
+    const mats = createRoadMaterials();
+    const height = (_x: number, _y: number, lift: number) => LAND_ELEVATION + lift;
+    const original = buildRoadNetwork(state, state.buildings, height, mats);
+    state.buildings[1]!.roadKind = "dirt";
+    const after = signatures();
+    expect(after[0]).not.toBe(before[0]);
+    expect(after[1]).not.toBe(before[1]);
+    expect(after[2]).toBe(before[2]);
+    const tile = getTile(state, 16, 8)!;
+    tile.buildingId = tile.buildingId === null ? 42 : null;
+    expect(signatures()[0]).not.toBe(after[0]);
+
+    // The remaining original streets and both replacements must draw
+    // the same indices as a complete rebuild, including cross-border joins.
+    const { districts, roads } = roadDistricts(state);
+    const edited = [original];
+    for (const [key, district] of districts) {
+      if (district.members[0]!.x === 34) continue;
+      original.retireDistrict!(key);
+      edited.push(buildRoadNetwork(state, district.members, height, mats, roads));
+    }
+    const rebuilt = buildRoadNetwork(state, state.buildings, height, mats);
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().makeScale(0.01, 0.01, 0.01));
+    const drawn = (networks: typeof edited) => {
+      const counts: Record<string, number> = {};
+      for (const net of networks) {
+        net.cullToFrusta!(frustum, frustum);
+        for (const mesh of net.group.children as THREE.Mesh[]) {
+          counts[mesh.name] = (counts[mesh.name] ?? 0) + mesh.geometry.drawRange.count;
+          mesh.geometry.dispose();
+        }
+      }
+      return counts;
+    };
+    expect(drawn(edited)).toEqual(drawn([rebuilt]));
+    disposeRoadMaterials(mats);
+  });
+
   it("batches dirt roads with wheel ruts and stone streets with curbstones into <= 4 meshes and invalidates on roadKind change", () => {
     const state = createInitialState(1492);
     state.gold = 5000;

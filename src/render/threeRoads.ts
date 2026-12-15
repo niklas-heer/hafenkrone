@@ -21,6 +21,7 @@ export interface RoadMaterialSet {
 
 export interface RoadNetworkMeshes {
   group: THREE.Group;
+  retireDistrict?: (key: number) => void;
   dirtCount: number;
   stoneCount: number;
   cullToFrusta?: (camFrustum: THREE.Frustum, shadowFrustum: THREE.Frustum | null) => void;
@@ -732,8 +733,40 @@ function appendStoneCurbs(
   }
 }
 
+function roadDistrict(r: Building) {
+  return Math.floor(r.y / 16) * 1024 + Math.floor(r.x / 16);
+}
+
+export function roadDistricts(state: GameState) {
+  const roads = new Map<number, RoadKind>();
+  const districts = new Map<number, { members: Building[]; signature: string }>();
+  for (const road of state.buildings) {
+    if (road.type !== "road") continue;
+    roads.set(road.y * state.mapWidth + road.x, normalizeRoadKind(road));
+    const key = roadDistrict(road);
+    let district = districts.get(key);
+    if (!district) districts.set(key, district = { members: [], signature: "" });
+    district.members.push(road);
+  }
+  // An apron also depends on entrances and curb joins across district borders.
+  for (const district of districts.values()) {
+    for (const road of district.members) {
+      let neighbours = 0;
+      for (let y = road.y - 1; y <= road.y + 1; y++) {
+        for (let x = road.x - 1; x <= road.x + 1; x++) {
+          const tile = getTile(state, x, y);
+          const kind = tile && roads.get(y * state.mapWidth + x);
+          neighbours = neighbours * 4 + (kind === "stone" ? 3 : kind === "dirt" ? 2 : tile?.buildingId != null ? 1 : 0);
+        }
+      }
+      district.signature += road.y * state.mapWidth + road.x + "/" + neighbours + ",";
+    }
+  }
+  return { districts, roads };
+}
+
 /**
- * Builds the entire island's road network in at most 4 batched draw calls:
+ * Builds a road network in at most 4 batched draw calls:
  * - Warm worn dirt road bed (`dirt-roads`)
  * - Sculpted wagon wheel ruts (`dirt-road-ruts`)
  * - Cambered dressed stone streets (`stone-streets`)
@@ -744,6 +777,7 @@ export function buildRoadNetwork(
   roads: Building[],
   height: (x: number, z: number, lift: number) => number,
   mats: RoadMaterialSet,
+  roadKindByCell: ReadonlyMap<number, RoadKind> = new Map(roads.map(r => [r.y * state.mapWidth + r.x, normalizeRoadKind(r)])),
 ): RoadNetworkMeshes {
   const group = new THREE.Group();
   group.name = "road-network";
@@ -753,12 +787,6 @@ export function buildRoadNetwork(
   }
 
   const mw = state.mapWidth;
-  const roadKindByCell = new Map<number, RoadKind>();
-  for (let i = 0; i < roads.length; i++) {
-    const r = roads[i]!;
-    roadKindByCell.set(r.y * mw + r.x, normalizeRoadKind(r));
-  }
-
   const dirtBed = createAccumulator();
   const dirtRuts = createAccumulator();
   const stoneBed = createAccumulator();
@@ -773,9 +801,8 @@ export function buildRoadNetwork(
     return roadKindByCell.get(ty * mw + tx) ?? null;
   };
 
-  // Group roads into 12x12 world cells with tight Box3 bounds for exact frustum/shadow compaction
-  const CELL_SIZE = 12;
-  const cellOf = (r: Building) => Math.floor(r.y / CELL_SIZE) * 1024 + Math.floor(r.x / CELL_SIZE);
+  const byDistrict = new Map<number, SpatialIndexChunk[]>();
+  const cellOf = roadDistrict;
   const sortedRoads = roads.slice().sort((a, b) => cellOf(a) - cellOf(b));
 
   const dirtChunks: SpatialIndexChunk[] = [];
@@ -852,17 +879,23 @@ export function buildRoadNetwork(
       new THREE.Vector3(maxX + 0.65, cy + 0.5, maxZ + 0.65),
     );
 
+    const district: SpatialIndexChunk[] = [];
+    byDistrict.set(key, district);
+    const attach = (chunks: SpatialIndexChunk[], chunk: SpatialIndexChunk) => {
+      district.push(chunk);
+      chunks.push(chunk);
+    };
     if (dirtBed.indices.length > dirtStart) {
-      dirtChunks.push({ box, start: dirtStart, count: dirtBed.indices.length - dirtStart });
+      attach(dirtChunks, { box, start: dirtStart, count: dirtBed.indices.length - dirtStart });
     }
     if (dirtRuts.indices.length > rutStart) {
-      rutChunks.push({ box, start: rutStart, count: dirtRuts.indices.length - rutStart });
+      attach(rutChunks, { box, start: rutStart, count: dirtRuts.indices.length - rutStart });
     }
     if (stoneBed.indices.length > stoneStart) {
-      stoneChunks.push({ box, start: stoneStart, count: stoneBed.indices.length - stoneStart });
+      attach(stoneChunks, { box, start: stoneStart, count: stoneBed.indices.length - stoneStart });
     }
     if (stoneCurbs.indices.length > curbStart) {
-      curbChunks.push({ box, start: curbStart, count: stoneCurbs.indices.length - curbStart });
+      attach(curbChunks, { box, start: curbStart, count: stoneCurbs.indices.length - curbStart });
     }
   }
 
@@ -884,7 +917,7 @@ export function buildRoadNetwork(
     mesh.updateMatrix();
     group.add(mesh);
     const idxAttr = geo.getIndex();
-    if (idxAttr && chunks.length > 1) {
+    if (idxAttr && chunks.length > 0) {
       const src = idxAttr.array as Uint16Array | Uint32Array;
       const fullCopy = src instanceof Uint32Array ? new Uint32Array(src) : new Uint16Array(src);
       chunkers.push(new SpatialIndexChunks(mesh, chunks, fullCopy, castShadow));
@@ -900,6 +933,10 @@ export function buildRoadNetwork(
     group,
     dirtCount,
     stoneCount,
+    retireDistrict(key) {
+      for (const chunk of byDistrict.get(key) ?? []) chunk.retired = true;
+      byDistrict.delete(key);
+    },
     cullToFrusta(camFrustum, shadowFrustum) {
       for (let i = 0; i < chunkers.length; i++) {
         const ch = chunkers[i]!;

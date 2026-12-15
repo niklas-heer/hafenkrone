@@ -1,3 +1,4 @@
+import { sampleWaveY } from "./threeWaves.ts";
 import * as THREE from "three";
 import { buildingCenter, getTile, isWaterTile } from "../engine/pathfinding.ts";
 import type { Building, GameState } from "../engine/types.ts";
@@ -115,15 +116,6 @@ function clamp(v: number, lo: number, hi: number): number {
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);
-}
-
-/** Matches `animateWater` in `threeTerrain.ts` so bay effects ride the animated ocean surface cleanly. */
-function sampleWaveY(x: number, z: number, timeSec: number): number {
-  return (
-    Math.sin(x * 0.44 + timeSec * 1.35) * 0.032 +
-    Math.cos(z * 0.36 + timeSec * 1.05) * 0.024 +
-    Math.sin((x + z) * 0.28 - timeSec * 0.85) * 0.014
-  );
 }
 
 function makeInstancedPool(
