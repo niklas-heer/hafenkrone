@@ -407,6 +407,7 @@ export class HudController {
       view.selectedBuildingId !== null ? state.buildings.find((b) => b.id === view.selectedBuildingId) : undefined;
     if (dialogChanged || this.bookTab !== "goals") this.dream = undefined;
     const ui: ModalUiState = {
+      trial: this.trial,
       person:this.person, walking:view.walking,
       dream: this.dream,
       council:this.council,point:view.point,streets:this.streets,

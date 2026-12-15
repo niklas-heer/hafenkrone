@@ -6,6 +6,7 @@ import { encodeFrontierSeed } from "../engine/frontiers.ts";
 import { ARCHIVE_VERSION, decodeArchive, encodeArchive, startArchive, type Archive } from "./archive.ts";
 
 export interface User {
+  admin?: boolean;
   id: string;
   name: string;
 }
@@ -19,6 +20,7 @@ interface LocalSnapshot extends Snapshot {
 }
 export type SyncState = "guest" | "ready" | "pending" | "saving" | "offline" | "conflict" | "expired" | "tooLarge" | "failed";
 export interface AccountView {
+  trial?: boolean;
   user: User | null;
   status: SyncState;
   updatedAt: number;
@@ -31,7 +33,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, method = "GET", data?: unknown, user?: User): Promise<T> {
+export async function request<T>(path: string, method = "GET", data?: unknown, user?: User, timeoutMs = 12000): Promise<T> {
   const res = await fetch("/api/" + path, {
     method,
     headers: {
@@ -40,7 +42,7 @@ async function request<T>(path: string, method = "GET", data?: unknown, user?: U
     },
     body: data === undefined ? undefined : JSON.stringify(data),
     cache: "no-store",
-    signal: AbortSignal.timeout(path === "session" ? 3500 : 12000),
+    signal: AbortSignal.timeout(path === "session" ? 2200 : timeoutMs),
   });
   if (!res.ok) throw new ApiError(res.status);
   if (!res.headers.get("content-type")?.includes("application/json")) throw new ApiError(503);
@@ -91,7 +93,7 @@ function localSnapshot(user: User | null): LocalSnapshot | null {
   }
   return null;
 }
-const lastPlayer = "hafenkrone.player.v1";
+export const lastPlayer = "hafenkrone.player.v1";
 
 function read<T>(key: string): T | null {
   try {
@@ -123,14 +125,15 @@ export function guestArchive(): Archive {
   );
 }
 
-export async function resumeUser(): Promise<{ user: User | null; offline: boolean }> {
+export async function resumeUser(remember = true): Promise<{ user: User | null; offline: boolean }> {
   try {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) throw new TypeError("offline");
     const { user } = await request<{ user: User | null }>("session");
-    store(lastPlayer, user);
+    if (remember) store(lastPlayer, user && { id:user.id, name:user.name });
     return { user, offline: false };
   } catch {
-    const user = read<User>(lastPlayer);
-    return { user: user && typeof user.id === "string" && typeof user.name === "string" ? user : null, offline: true };
+    const user = remember ? read<User>(lastPlayer) : null;
+    return { user: user && typeof user.id === "string" && typeof user.name === "string" ? { id:user.id, name:user.name } : null, offline: true };
   }
 }
 
@@ -161,11 +164,13 @@ export class Profile {
       profile.updatedAt = local.updatedAt;
       profile.dirty = local.dirty;
     }
-    store(lastPlayer, user);
+    store(lastPlayer, { id:user.id, name:user.name });
     if (offline) profile.status = "offline";
     else {
       try {
-        const remote = await profile.fetchArchive();
+        // A returning captain with a valid local copy can play offline on a slow
+        // connection. First device sign-in still gets the full download window.
+        const remote = await profile.fetchArchive(saved ? 2400 : 12000);
         if (profile.dirty && profile.encoded === remote.archive) profile.apply(remote);
         else if (remote.revision !== profile.revision && profile.dirty) profile.status = "conflict";
         else if (remote.archive && (!saved || remote.revision > profile.revision)) profile.apply(remote);
@@ -177,8 +182,8 @@ export class Profile {
     return profile;
   }
 
-  private fetchArchive() {
-    return request<Snapshot>("archive", "GET", undefined, this.user!);
+  private fetchArchive(timeoutMs?: number) {
+    return request<Snapshot>("archive", "GET", undefined, this.user!, timeoutMs);
   }
 
   private apply(snapshot: Snapshot) {
@@ -237,7 +242,16 @@ export class Profile {
     return ok;
   }
 
+  expire() {
+    this.status = "expired";
+    if (this.user) {
+      delete this.user.admin;
+      if (read<User>(lastPlayer)?.id === this.user.id) store(lastPlayer, null);
+    }
+  }
+
   private handleFailure(error: unknown) {
+    if (error instanceof ApiError && error.status === 401) return this.expire();
     if (error instanceof ApiError && error.status === 413) {
       this.status = "tooLarge";
       return;
@@ -246,9 +260,7 @@ export class Profile {
       error instanceof ApiError
         ? error.status === 409
           ? "conflict"
-          : error.status === 401
-            ? "expired"
-            : "failed"
+          : "failed"
         : "offline";
   }
 
@@ -318,6 +330,6 @@ export class Profile {
     if (remove || !this.dirty) {
       for (let v = ARCHIVE_VERSION; v >= 1; v--) store(storageKey(this.user,v), null);
     }
-    store(lastPlayer, null);
+    if (read<User>(lastPlayer)?.id === this.user.id) store(lastPlayer, null);
   }
 }

@@ -1,3 +1,5 @@
+import { cutoff, settings, share, feedback, report, recordDay } from "./reports.ts";
+import { examples } from "../src/account/insights.ts";
 import { isArchiveVersion, MAX_ARCHIVE_BYTES, parseName } from "../src/account/rules.ts";
 // Hafenkrone accounts API: passkey-only sign-in and one private, versioned save archive per account.
 // Serves /api/* only. State lives in D1 (see migrations/0001_accounts.sql); no email or password.
@@ -14,6 +16,7 @@ import { isoBase64URL } from "@simplewebauthn/server/helpers";
 
 export interface Env {
   DB: D1Database;
+  samples?: Record<string, string>;
   /** Exact app origin, e.g. https://hafenkrone.example. Plain http is accepted only for localhost. */
   APP_ORIGIN: string;
 }
@@ -35,7 +38,7 @@ const RATE_WINDOW = 10 * MINUTE;
 const RP_NAME = "Hafenkrone";
 
 type Config = { origin: string; rpID: string; secure: boolean };
-type Session = { userId: string; name: string; tokenHash: string; expiresAt: number };
+type Session = { createdAt: number; admin: number; sharing: number | null; userId: string; name: string; tokenHash: string; expiresAt: number };
 
 class HttpError extends Error {
   constructor(
@@ -65,6 +68,9 @@ export default {
 type Handler = (request: Request, env: Env, cfg: Config, ctx: Ctx) => Promise<Response>;
 
 const routes: Record<string, Partial<Record<string, Handler>>> = {
+  "/api/playtest": { GET: playtest, PUT: playtest },
+  "/api/admin": { GET: dashboard },
+  "/api/admin/example": { GET: example },
   "/api/session": { GET: getSession },
   "/api/register/options": { POST: registerOptions },
   "/api/register/verify": { POST: registerVerify },
@@ -210,9 +216,11 @@ async function rateLimit(env: Env, scope: string, id: string, limit: number): Pr
 
 const clientIp = (request: Request) => request.headers.get("CF-Connecting-IP") ?? "unknown";
 
-function cleanup(env: Env): Promise<unknown> {
+export function cleanup(env: Env): Promise<unknown> {
   const now = Date.now();
   return env.DB.batch([
+    env.DB.prepare("DELETE FROM play_days WHERE day < ?").bind(cutoff(now)),
+    env.DB.prepare("DELETE FROM playtest WHERE sharing=0 AND feedback IS NULL"),
     env.DB.prepare("DELETE FROM challenges WHERE expires_at <= ?").bind(now),
     env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
     env.DB.prepare("DELETE FROM rate_limits WHERE window_start < ?").bind(now - 2 * RATE_WINDOW),
@@ -226,8 +234,9 @@ async function currentSession(request: Request, env: Env, cfg: Config): Promise<
   if (!token) return null;
   const tokenHash = await sha256Hex(token);
   const row = await env.DB.prepare(
-    `SELECT s.user_id AS userId, s.expires_at AS expiresAt, u.name AS name
-     FROM sessions s JOIN users u ON u.id = s.user_id
+    `SELECT s.user_id AS userId, s.created_at AS createdAt, s.expires_at AS expiresAt, u.name AS name,
+       EXISTS(SELECT 1 FROM harbor_admin WHERE user_id = u.id) AS admin, p.sharing
+     FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN playtest p ON p.user_id = u.id
      WHERE s.token_hash = ? AND s.expires_at > ?`,
   )
     .bind(tokenHash, Date.now())
@@ -277,7 +286,7 @@ async function getSession(request: Request, env: Env, cfg: Config): Promise<Resp
     const token = readCookie(request, sessionCookieName(cfg));
     if (token) cookies.push(setCookie(cfg, sessionCookieName(cfg), token, SESSION_TTL));
   }
-  return json(200, { user: { id: session.userId, name: session.name } }, cookies);
+  return json(200, { user: { id: session.userId, name: session.name, ...(session.admin ? { admin: true } : {}) } }, cookies);
 }
 
 async function logout(request: Request, env: Env, cfg: Config): Promise<Response> {
@@ -293,7 +302,7 @@ async function logout(request: Request, env: Env, cfg: Config): Promise<Response
 async function deleteAccount(request: Request, env: Env, cfg: Config): Promise<Response> {
   const { userId } = await requireSession(request, env, cfg);
   await env.DB.batch(
-    ["archives", "credentials", "sessions", "challenges"]
+    ["play_days", "playtest", "harbor_admin", "archives", "credentials", "sessions", "challenges"]
       .map((table) => env.DB.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(userId))
       .concat(env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId)),
   );
@@ -492,7 +501,8 @@ async function loginVerify(request: Request, env: Env, cfg: Config): Promise<Res
     ),
     ...session.statements,
   ]);
-  return json(200, { user: { id: stored.userId, name: stored.name } }, [clear, session.cookie]);
+  const admin = await env.DB.prepare("SELECT 1 FROM harbor_admin WHERE user_id=?").bind(stored.userId).first();
+  return json(200, { user: { id: stored.userId, name: stored.name, ...(admin ? { admin: true } : {}) } }, [clear, session.cookie]);
 }
 
 // --- Archive ---
@@ -506,8 +516,8 @@ async function getArchive(request: Request, env: Env, cfg: Config): Promise<Resp
   return json(200, row ?? { revision: 0, archive: null, updatedAt: 0 });
 }
 
-async function putArchive(request: Request, env: Env, cfg: Config): Promise<Response> {
-  const { userId } = await requireSession(request, env, cfg);
+async function putArchive(request: Request, env: Env, cfg: Config, ctx: Ctx): Promise<Response> {
+  const { userId, sharing } = await requireSession(request, env, cfg);
   await rateLimit(env, "archive-write", userId, 120);
   const body = await readJson(request, MAX_ARCHIVE_BODY);
   if (!isRecord(body)) throw new HttpError(400, "bad_request");
@@ -520,8 +530,9 @@ async function putArchive(request: Request, env: Env, cfg: Config): Promise<Resp
   // A stale client can pick "keep my device" after a conflict. Check the
   // archive format in the same write as the revision, even in that case.
   let format = 1;
+  let data: unknown;
   try {
-    const data: unknown = JSON.parse(archive);
+    data = JSON.parse(archive);
     if (isRecord(data) && data.version !== undefined) {
       if (!isArchiveVersion(data.version)) throw new HttpError(400, "invalid_archive");
       format = data.version;
@@ -546,10 +557,52 @@ async function putArchive(request: Request, env: Env, cfg: Config): Promise<Resp
          RETURNING revision, updated_at AS updatedAt`,
         ).bind(archive, now, userId, revision, format)
   ).first<{ revision: number; updatedAt: number }>();
-  if (saved) return json(200, saved);
+  if (saved) {
+    if (sharing) ctx.waitUntil(recordDay(env.DB,userId,data,saved.revision,now)
+      .catch(() => console.error("Could not update playtest summary")));
+    return json(200, saved);
+  }
 
   const current = await env.DB.prepare("SELECT revision FROM archives WHERE user_id = ?")
     .bind(userId)
     .first<{ revision: number }>();
   return json(409, { error: "conflict", revision: current?.revision ?? 0 });
+}
+
+async function playtest(request: Request, env: Env, cfg: Config) {
+  const { userId } = await requireSession(request, env, cfg);
+  if (request.headers.get("X-Hafenkrone-User") !== userId) throw new HttpError(401, "account_changed");
+  await rateLimit(env, "playtest", userId, 60);
+  if (request.method === "PUT") {
+    const body = await readJson(request, 8192);
+    if (!isRecord(body) || Object.keys(body).length !== 1) throw new HttpError(400, "bad_request");
+    if (typeof body.sharing === "boolean") {
+      await share(env.DB, userId, body.sharing);
+    } else if (typeof body.feedback === "string" && body.feedback.length <= 1000 && !/[\p{Cs}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(body.feedback)) {
+      await feedback(env.DB, userId, body.feedback.trim());
+    } else throw new HttpError(400, "bad_request");
+  }
+  return json(200, await settings(env.DB, userId));
+}
+
+async function requireAdmin(request: Request, env: Env, cfg: Config) {
+  await rateLimit(env, "admin", clientIp(request), 120);
+  const session = await requireSession(request, env, cfg);
+  if (request.headers.get("X-Hafenkrone-User") !== session.userId || session.admin !== 1)
+    throw new HttpError(403, "forbidden");
+  if (Date.now() - session.createdAt >= DAY) throw new HttpError(428, "reauthenticate");
+}
+
+async function dashboard(request: Request, env: Env, cfg: Config) {
+  await requireAdmin(request, env, cfg);
+  const offset = Number(new URL(request.url).searchParams.get("offset") ?? 0);
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) throw new HttpError(400, "bad_request");
+  return json(200, await report(env.DB, offset));
+}
+
+async function example(request: Request, env: Env, cfg: Config) {
+  await requireAdmin(request, env, cfg);
+  const id = new URL(request.url).searchParams.get("id");
+  if (!id || !examples.some(name => name === id) || !env.samples?.[id]) throw new HttpError(404, "not_found");
+  return json(200, { archive: env.samples[id] });
 }

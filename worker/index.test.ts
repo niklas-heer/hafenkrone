@@ -1,10 +1,13 @@
+import { recordDay } from "./reports.ts";
+import { createInitialState } from "../src/engine/simulation.ts";
+import { startArchive, encodeArchive } from "../src/account/archive.ts";
 import { MAX_ARCHIVE_BYTES, parseName } from "../src/account/rules.ts";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { isoBase64URL, isoCBOR } from "@simplewebauthn/server/helpers";
 import type { D1Database } from "@cloudflare/workers-types";
-import worker, { type Env } from "./index";
+import worker, { cleanup, type Env } from "./index";
 
 const ORIGIN = "http://localhost:8787";
 const ctx = { waitUntil: (promise: Promise<unknown>) => void promise };
@@ -14,6 +17,7 @@ function fakeD1(): D1Database {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
   db.exec(readFileSync(new URL("../migrations/0001_accounts.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("../migrations/0002_playtest.sql", import.meta.url), "utf8"));
   const statement = (sql: string, params: unknown[] = []) => {
     const exec = () =>
       db
@@ -194,6 +198,78 @@ describe("accounts worker", () => {
     expect(verified.status).toBe(200);
     return { passkey, credential, challengeCookie, user: verified.body.user };
   }
+
+  it("uses the passkey account, never the name or a stale tab, for reports and examples", async () => {
+    env.samples = { town: "fixture" };
+    expect((await browser.call("GET", "/api/admin")).status).toBe(401);
+    const owner = await register("Niklas");
+    const headers = { "X-Hafenkrone-User": owner.user.id };
+    await env.DB.prepare("INSERT INTO harbor_admin VALUES (1,?)").bind(owner.user.id).run();
+    const admin = browser;
+    browser = new Browser(env);
+    const other = await register("Niklas");
+    const plain = { "X-Hafenkrone-User": other.user.id };
+    const example = "/api/admin/example?id=town";
+    for (const url of ["/api/admin",example]) {
+      expect((await browser.call("GET",url,undefined,plain)).status).toBe(403);
+      expect((await browser.call("GET",url,undefined,headers)).status).toBe(401);
+      expect((await admin.call("GET",url)).status).toBe(403);
+      expect((await admin.call("GET",url,undefined,{...headers,Origin:"https://another.invalid"})).status).toBe(403);
+    }
+    expect((await admin.call("GET","/api/session")).body.user.admin).toBe(true);
+    expect((await admin.call("GET",example,undefined,headers)).body.archive).toBe("fixture");
+    expect((await admin.call("GET","/api/admin/example?id=__proto__",undefined,headers)).status).toBe(404);
+    const report = await admin.call("GET","/api/admin",undefined,headers);
+    expect(report.body.total).toBe(2);
+    expect(report.body.accounts.every((a: {name:string})=>a.name==="Niklas")).toBe(true);
+    expect(JSON.stringify(report.body)).not.toContain(owner.user.id);
+    expect(JSON.stringify(report.body)).not.toContain(other.user.id);
+    expect((await admin.call("GET","/api/admin?offset=25",undefined,headers)).body.accounts).toEqual([]);
+    await env.DB.prepare("UPDATE sessions SET created_at=0").run();
+    expect((await admin.call("GET","/api/admin",undefined,headers)).status).toBe(428);
+    expect((await admin.call("GET",example,undefined,headers)).status).toBe(428);
+    expect((await admin.call("GET","/api/archive",undefined,headers)).status).toBe(200);
+    await env.DB.prepare("DELETE FROM harbor_admin").run();
+    expect((await admin.call("GET","/api/admin",undefined,headers)).status).toBe(403);
+  });
+
+  it("keeps feedback separate from opt-in summaries and deletes withdrawn data", async () => {
+    const {user} = await register();
+    const h = {"X-Hafenkrone-User":user.id};
+    await env.DB.prepare("INSERT INTO harbor_admin VALUES (1,?)").bind(user.id).run();
+    const update = (body:unknown) => browser.call("PUT","/api/playtest",body,h);
+    const account = async () => (await browser.call("GET","/api/admin",undefined,h)).body.accounts[0];
+    const state = createInitialState(1492, undefined, "classic");
+    const archive=encodeArchive(startArchive(state));
+    const sync = (revision:number) => browser.call("PUT","/api/archive",{archive,revision},h);
+    expect((await sync(0)).status).toBe(200);
+    expect(await account()).toMatchObject({sharing:false, history:[], feedback:null});
+    expect((await update({feedback:"x".repeat(1001)})).status).toBe(400);
+    expect((await update({feedback:"  Mehr Möwen! "})).status).toBe(200);
+    expect(await account()).toMatchObject({sharing:false, history:[], feedback:{text:"Mehr Möwen!"}});
+    expect((await update({sharing:true,feedback:""})).status).toBe(400);
+    expect((await update({sharing:true})).status).toBe(200);
+    expect((await account()).history[0].sample.seed).toBe(1492);
+    expect((await sync(1)).status).toBe(200);
+    expect((await sync(1)).status).toBe(409);
+    expect((await account()).history).toMatchObject([{saves:1,sample:{mode:"classic"}}]);
+    expect(JSON.stringify(await account())).not.toContain("tiles");
+    await env.DB.prepare("INSERT INTO play_days VALUES (?, '2000-01-01', 1, '{}')").bind(user.id).run();
+    await cleanup(env);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM play_days").first())?.n).toBe(1);
+    expect((await update({sharing:false})).status).toBe(200);
+    await recordDay(env.DB,user.id,JSON.parse(archive),2,Date.now());
+    expect(await account()).toMatchObject({sharing:false, history:[], feedback:{text:"Mehr Möwen!"}});
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM play_days").first())?.n).toBe(0);
+    expect((await update({feedback:""})).status).toBe(200);
+    expect((await account()).feedback).toBeNull();
+    expect((await browser.call("GET","/api/archive")).body.archive).toEqual(archive);
+    await update({sharing:true});
+    await update({feedback:"Danke"});
+    await browser.call("POST","/api/delete",{},h);
+    for(const table of ["harbor_admin","playtest","play_days"])
+      expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM "+table).first())?.n).toBe(0);
+  });
 
   it("rejects account actions from a tab that belongs to a different captain", async () => {
     const { user } = await register();

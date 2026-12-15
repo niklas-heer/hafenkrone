@@ -104,11 +104,12 @@ function reached(s: GameState, id: Scenario) {
   }
 }
 
-export function generate(id: Scenario, seed = id === "campaign" ? CAMPAIGN_BASE + 20 : DEFAULT_SEED) {
+export function generate(id: Scenario, seed = id === "campaign" ? CAMPAIGN_BASE + 20 : DEFAULT_SEED,
+  mode: GameState["mode"] = id === "market" ? "classic" : undefined) {
   if (!Object.hasOwn(scenarios, id) || !Number.isSafeInteger(seed) || seed < 0 || seed > 2147483647)
     throw Error("Unknown scenario or invalid seed: " + id + " / " + seed);
   if (id === "city") return buildBusyCity(160, 350);
-  let s = createInitialState(seed,undefined,id==="market"?"classic":undefined);
+  let s = createInitialState(seed, undefined, mode);
   if (id === "campaign" && !s.expedition) throw Error("Campaign requires a destination seed");
   while (!reached(s, id)) {
     if (s.tick >= 150 * 240) throw Error(`Unreached scenario ${id} on seed ${seed} after ${s.tick} ticks`);

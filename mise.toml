@@ -41,6 +41,18 @@ pnpm exec wrangler d1 migrations apply hafenkrone --local
 pnpm exec wrangler dev --local --port 8787 --host localhost:8787 --var APP_ORIGIN:http://localhost:8787
 """
 
+[tasks.playtest-server]
+description = "Serve a disposable local account database for the Hafenamt browser test"
+depends = ["build"]
+run = """
+pnpm exec wrangler d1 migrations apply hafenkrone --local --persist-to .lab/account-check
+pnpm exec wrangler dev --local --persist-to .lab/account-check --port 8791 --host localhost:8791 --var APP_ORIGIN:http://localhost:8791
+"""
+
+[tasks.playtest-check]
+description = "Check feedback, reports and temporary islands against playtest-server"
+run = "node tools/playtest.mjs"
+
 [tasks.deploy]
 description = "Verify and deploy the game and account migrations to Cloudflare"
 depends = ["check"]

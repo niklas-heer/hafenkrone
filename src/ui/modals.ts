@@ -36,7 +36,10 @@ import { START } from "../i18n/start.ts";
 export type ModalKind = "neighbors" | "title" | "newgame" | "saves" | "chart" | "council" | "shipping" | "campaign" | "audio" | "calendar" | "frontier" | "discoveries" | "trader" | "menu" | "harbor" | "economy" | "celebration" | "atlas" | "account" | null;
 export type BookTab = "goals" | "treasury" | "chronicle";
 
+import { PLAY } from "../i18n/playtest.ts";
+
 export interface ModalUiState {
+  trial?: boolean;
   council?: CouncilSelection;
   point?: ViewPoint;
   streets?: boolean;
@@ -303,7 +306,7 @@ function renderMenu(ui: ModalUiState): string {
       <button class="btn" data-action="open-modal" data-modal="discoveries">${icon("sparkle")}<span>${DE.ui.discoveries}</span></button>
       ${ui.freeSeed === undefined ? "" : `<button class="btn" data-action="sail" data-seed="${ui.freeSeed}">${icon("ship")}<span>${ACCOUNT.resumeExtra}</span></button>`}
       <button class="btn" data-action="open-modal" data-modal="economy">${icon("warehouse")}<span>${DE.menu.economy}</span></button>
-      <button class="btn" data-action="open-modal" data-modal="account">${icon("people")}<span>${ACCOUNT.title}</span></button>
+      <button class="btn" data-action="open-modal" data-modal="account">${icon("people")}<span>${ui.trial ? PLAY.controls : ACCOUNT.title}</span></button>
       <button class="btn" data-action="open-modal" data-modal="calendar">${icon("clock")}<span>${CAL.title}</span></button>
       <button class="btn" data-action="open-modal" data-modal="audio">${icon("music")}<span>${escapeHtml(AUDIO.title)}</span></button>
       <button class="btn" data-action="save-now">${icon("save")}<span>${DE.ui.saveNow}</span></button>

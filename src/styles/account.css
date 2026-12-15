@@ -194,3 +194,43 @@
     }
   }
 }
+
+.playtest-panel {
+  width: min(520px, 100vw - var(--safe-left) - var(--safe-right) - 24px);
+  max-width: none;
+  max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 24px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid var(--brass-400);
+  border-radius: 17px;
+  color: var(--ink);
+  background: var(--parchment-50);
+  box-shadow: var(--shadow-panel);
+  font: 15px/1.45 var(--font-ui);
+}
+.playtest-panel[open] { display:flex; flex-direction:column; }
+.playtest-panel::backdrop { background:#04171ecc; }
+.playtest-wide { width: min(1020px, 100vw - var(--safe-left) - var(--safe-right) - 24px); }
+.playtest-scroll { padding: clamp(12px, 2vw, 22px); overflow:auto; overscroll-behavior:contain; }
+.playtest-panel:not(.playtest-wide) h3 { margin: 0 0 10px; font: bold 20px var(--font-display); color:var(--teal-700); }
+.playtest-panel:not(.playtest-wide) :is(textarea,input) {
+  display:block; width:100%; min-height:44px; margin:5px 0; padding: 8px;
+  user-select:text; -webkit-user-select:text; font:16px var(--font-ui);
+  border-radius:8px; border:1px solid var(--brass-600); background:white; color:var(--ink);
+}
+.playtest-panel fieldset { display:grid; grid-template-columns:repeat(auto-fit,minmax(115px,1fr)); gap:8px; border:1px solid var(--parchment-300); min-width:0; }
+.playtest-panel form { margin-bottom:16px; }
+.playtest-panel form .btn { width:100%; margin-top:10px; }
+.playtest-panel .row { display:flex; flex-wrap:wrap; gap:8px; }
+.voyage-bar .trial-button { background:var(--brass-300); color: var(--teal-950); }
+.voyage-bar .trial-button:hover { background:var(--brass-100); }
+.trial .menu-list :is([data-id="home"],[data-id="new"],[data-id="saves"],[data-action="save-now"],[data-id="tutorial"],[data-action="export-save"],[data-action="import-save"]) { display:none; }
+
+.voyage-loading.trial-unavailable {
+  padding: 24px;
+  pointer-events: auto;
+  text-align: center;
+  font: 600 18px/1.5 var(--font-body, system-ui);
+}
+.trial-unavailable p { max-width: 38ch; }

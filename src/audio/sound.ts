@@ -198,8 +198,8 @@ export class SoundEngine {
 
   private readonly onPageHide = (): void => this.halt();
 
-  constructor() {
-    writeSetting(VOICE_STORAGE_KEY, this._voiceEnabled);
+  constructor(private readonly persistSettings = true) {
+    if (this.persistSettings) writeSetting(VOICE_STORAGE_KEY, this._voiceEnabled);
     document.addEventListener("visibilitychange", this.onVisibilityChange);
     window.addEventListener("pagehide", this.onPageHide);
   }
@@ -211,7 +211,7 @@ export class SoundEngine {
 
   public set enabled(value: boolean) {
     this._enabled = value;
-    writeSetting(SOUND_STORAGE_KEY, value);
+    if (this.persistSettings) writeSetting(SOUND_STORAGE_KEY, value);
     if (value) this.resume(MUSIC_TOGGLE_DELAY_MS);
     else this.halt();
   }
@@ -224,7 +224,7 @@ export class SoundEngine {
   public set musicEnabled(value: boolean) {
     if (value === this._musicEnabled) return;
     this._musicEnabled = value;
-    writeSetting(MUSIC_STORAGE_KEY, value);
+    if (this.persistSettings) writeSetting(MUSIC_STORAGE_KEY, value);
     if (!value) this.stopMusic(true);
     this.syncChannels();
   }
@@ -247,7 +247,7 @@ export class SoundEngine {
   private setEffects(active: boolean): void {
     if (this._effectsEnabled === active) return;
     this._effectsEnabled = active;
-    writeSetting(EFFECTS_STORAGE_KEY, active);
+    if (this.persistSettings) writeSetting(EFFECTS_STORAGE_KEY, active);
     if (!active) {
       this.cancel(this.gullTimer);
       if (this.duck && this.ctx) {
@@ -267,7 +267,7 @@ export class SoundEngine {
   private setVoice(active: boolean): void {
     if (this._voiceEnabled === active) return;
     this._voiceEnabled = active;
-    writeSetting(VOICE_STORAGE_KEY, active);
+    if (this.persistSettings) writeSetting(VOICE_STORAGE_KEY, active);
     if (!active) {
       this.greeting = null;
       this.narrator?.stop();
@@ -308,7 +308,7 @@ export class SoundEngine {
     // Dragging to silence and tapping "on" restores the setting before the drag.
     if (commit && level && level !== this.remembered[channel]) {
       this.remembered[channel] = level;
-      writeSetting(volumeKey(channel), level);
+      if (this.persistSettings) writeSetting(volumeKey(channel), level);
     }
     if (level && level !== this.levels[channel]) {
       this.levels[channel] = level;

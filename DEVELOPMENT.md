@@ -48,6 +48,16 @@ Replace `BASELINE` with a previous run directory name. Use the same browser and 
 
 [The browser workflow](tools/browser.mjs) tests the real clock first. Then it holds automatic ticks and advances the engine explicitly between interactions. It checks control size and clickability along the path, visible control centers and dialog bounds at checkpoints, browser errors and state changes. The full run also downloads and reopens a lab snapshot. Find screenshots and failure archives under `.lab/browser/`. Comparisons reduce each image to roughly one sample per 8×8 pixels. Review a failure when at least 5% of samples differ by more than 36 in any color channel.
 
+## Check the Hafenamt
+
+Run `mise run playtest-server` and wait for `http://localhost:8791`. In another terminal run `mise run playtest-check`. This uses Chromium with a virtual passkey and a separate local D1 database in `.lab/account-check`. The test assigns the single local admin slot to its own test captain. Keep personal accounts out of that database. The test saves screenshots in `.lab/playtest-*`.
+
+In the live game, open **Kapitänskonto → Hafenamt → Testinseln** with the designated passkey. After 24 hours the Hafenamt asks you to sign in again. Open **Engpass** to restart production or **Dank an die Nachbarn** to fund the first gift under **Hafenbuch → Ziele**. Each example opens paused in its own tab. Change the treasury and stock with **Testinsel**. Reload to reset the town.
+
+Wrangler runs `tools/examples.mjs` to build eight archives from simulated towns. The gift example starts with all nine civic stages and enough supplies. The five honours example uses the original economy. The Worker checks the account ID in `harbor_admin` for each request. Display names can repeat. The migration leaves the role empty on new deployments. Assign the slot only after verifying the owner's existing account ID. Deleting the account removes the grant.
+
+The report covers the 25 captains on the current page. Sharing starts off. A captain can share progress and leave a message independently. Daily summaries use UTC and the last synced active island. A switch of islands or a clock reset starts a new comparison. Missing days can mean offline play. An empty store can mean a cart is on its way.
+
 ## Compare economies
 
 ```sh

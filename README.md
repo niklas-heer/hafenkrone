@@ -188,9 +188,17 @@ Wähle vor einem Gerätewechsel im Kapitänskonto **Jetzt abgleichen**. Warte, b
 
 Wenn du auf zwei Geräten unabhängig weitergespielt hast, kannst du im Kapitänskonto eine der beiden Fassungen wählen. Sichere vorher deine lokalen Inseln über **Spielstand exportieren**. Die Auswahl gilt für alle Inseln zusammen.
 
-Wenn du auf mehreren Geräten spielst, öffne das Spiel auf jedem Gerät einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Die aktuelle Fassung erkennst du am Startmenü mit **Spielstände**. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.
+Wenn du auf mehreren Geräten spielst, öffne das Spiel auf jedem Gerät einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.
 
 Die veröffentlichte Version lässt sich nach dem ersten vollständigen Laden auch offline öffnen. Dafür muss der Browser die Spieldaten auf dem Gerät behalten.
+
+### Niklas eine Rückmeldung geben
+
+Öffne dein **Kapitänskonto → Rückmeldung & Spielverlauf**. Dort kannst du Niklas schreiben, was dir gefällt oder wo du festhängst. Deine Nachricht bleibt bei deinem Konto, bis du sie ersetzt oder löschst.
+
+Niklas sieht im Hafenamt deinen Kapitänsnamen, wann du das Konto angelegt hast und wann du zuletzt online gespeichert hast. Als Gast spielst du ohne Konto. Deinen Spielverlauf teilst du nur, wenn du das ausdrücklich einschaltest. Das geht unabhängig von der Nachricht.
+
+Beim Teilen sieht Niklas für bis zu 28 Tage eine Zusammenfassung pro Tag. Dafür zählt jeweils der letzte Online-Spielstand deiner aktiven Insel, auch beim Einschalten. Die Zusammenfassung zeigt zum Beispiel Einwohnerzahl, Baufortschritt und leere Lager. Mit **Teilen beenden und Verlauf löschen** entfernst du den Verlauf. Deine Inseln und deine Nachricht bleiben erhalten.
 
 ## Entwicklung
 

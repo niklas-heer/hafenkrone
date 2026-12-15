@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SAVE_STORAGE_KEY, serializeGameState } from "../engine/save.ts";
 import { createInitialState } from "../engine/simulation.ts";
 import { activeTown, encodeArchive, startArchive } from "./archive.ts";
-import { guestArchive, Profile, resumeUser } from "./profile.ts";
+import { lastPlayer, guestArchive, Profile, resumeUser } from "./profile.ts";
 
 const user = { id: "test-player", name: "Emma" };
 const cloud = (revision: number, seed: number) =>
@@ -24,6 +24,20 @@ describe("device and cloud saves", () => {
     vi.stubGlobal("fetch", request.mockReset());
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it("never caches privileges or signs another tab out", async () => {
+    const owner = { ...user, admin:true };
+    const profile = await Profile.open(owner, true);
+    expect(JSON.parse(localStorage.getItem(lastPlayer)!)).toEqual(user);
+    const next = { id:"other", name:"Emma" };
+    localStorage.setItem(lastPlayer, JSON.stringify(next));
+    profile.expire();
+    await profile.signOut(false);
+    expect(JSON.parse(localStorage.getItem(lastPlayer)!)).toEqual(next);
+    request.mockResolvedValueOnce(Response.json({user:owner}));
+    await resumeUser(false);
+    expect(JSON.parse(localStorage.getItem(lastPlayer)!)).toEqual(next);
+  });
 
   it("brings an existing v3 guest island forward without mixing in cloud data", async () => {
     localStorage.setItem(SAVE_STORAGE_KEY, serializeGameState(createInitialState(73)));

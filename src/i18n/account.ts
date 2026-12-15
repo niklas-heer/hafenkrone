@@ -11,7 +11,7 @@ export const ACCOUNT = {
   create: "Neues Konto",
   note: "Dein Konto übernimmt das aktive Spiel. Benannte Gastkopien findest du wieder, wenn du dich abmeldest. Dein Gerät verwaltet den Passkey. Bewahre ihn gut auf, denn ohne ihn gibt es keine Wiederherstellung per E-Mail.",
   privacy:
-    "Gespeichert werden dein Kapitänsname, der öffentliche Passkey-Schlüssel, Sitzungsdaten und deine Spielstände. Dein privater Schlüssel bleibt bei dir.",
+    "Gespeichert werden dein Kapitänsname, der öffentliche Passkey-Schlüssel, Sitzungsdaten und deine Spielstände. Dein privater Schlüssel bleibt bei dir. Niklas sieht deinen Kapitänsnamen. Er sieht auch, wann du das Konto angelegt und wann du zuletzt online gespeichert hast. Rückmeldungen und Angaben zu deiner Insel teilst du freiwillig.",
   unsupported: "Dieser Browser unterstützt hier keine Passkeys. Du kannst als Gast weiterspielen.",
   canonical:
     "Für dein Konto öffne die Hauptadresse. Deine lokalen Gastinseln bleiben unter dieser Adresse gespeichert.",

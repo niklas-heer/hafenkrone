@@ -1,3 +1,4 @@
+import { PLAY } from "../i18n/playtest.ts";
 import { missionIndex } from "../engine/destinations.ts";
 import { C } from "../i18n/campaign.ts";
 import { frontierSettings } from "../engine/frontiers.ts";
@@ -11,7 +12,7 @@ import { DE } from "../i18n/de.ts";
 import { escapeHtml } from "./format.ts";
 import { icon, type IconName } from "./icons.ts";
 
-export type AccountAction = "login" | "register" | "sync" | "logout" | "delete" | "cloud" | "device";
+export type AccountAction = "trial" | "playtest" | "admin" | "login" | "register" | "sync" | "logout" | "delete" | "cloud" | "device";
 export type Confirmation = "delete" | "cloud" | "device";
 export const home = "https://hafenkrone.heer.family";
 
@@ -31,9 +32,9 @@ export function renderCompass(seed: number, progress: Progress, account: Account
     <button class="voyage-research ${points > 0 ? "can-discover" : ""}" data-action="open-modal" data-modal="discoveries" title="${DE.ui.discoveryHint(points)}" aria-label="${DE.ui.discoveryHint(points)}">
       ${icon("sparkle")}<span><small>${DE.ui.knowledge}</small>${points}</span>
     </button>
-    <button class="voyage-user ${warn ? "is-warning" : ""}" data-action="open-modal" data-modal="account" title="${T.title}" aria-label="${T.title}">
+    ${account.trial ? `<button class="trial-button" data-action="account" data-command="trial">${PLAY.label}</button>` : `<button class="voyage-user ${warn ? "is-warning" : ""}" data-action="open-modal" data-modal="account" title="${T.title}" aria-label="${T.title}">
       ${icon(warn ? "warning" : "people")}<span>${escapeHtml(name)}</span>
-    </button>
+    </button>`}
   </nav>`;
 }
 
@@ -61,6 +62,7 @@ export function renderAccount(view: AccountView, progress: Progress, confirm: Co
       <span>${rankName(rankFor(progress))} · ${T.xp(xpFor(progress))}</span></div></div>
       <p class="account-status">${T.status[status]}${updatedAt ? `<br><small>${T.online(new Date(updatedAt).toLocaleString("de-DE"))}</small>` : ""}</p>
       ${status==="tooLarge" ? "" : `<p>${status === "conflict" ? T.conflict : status === "expired" ? T.expired : T.syncNote}</p>`}
+      ${status==="expired" ? "" : (user.admin ? button("admin", PLAY.office, "compass", "btn-teal") : "") + button("playtest",PLAY.share,"book")}
       ${controls}${button("logout", T.logout, "ship")}
       ${status !== "expired" ? button("delete", T.remove, "trash", "btn-ghost btn-danger-text") : ""}`;
   } else if (location.origin !== home && location.hostname !== "localhost") {

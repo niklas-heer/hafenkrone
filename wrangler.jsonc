@@ -1,7 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "hafenkrone",
-  "main": "worker/index.ts",
+  "main": "worker/production.ts",
+  "build": { "command": "node tools/examples.mjs", "watch_dir": ["src/engine", "src/dev", "tools/examples.mjs"] },
+  "triggers": { "crons": ["5 0 * * *"] },
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,

@@ -1,3 +1,6 @@
+import { openTrial } from "./account/trial.ts";
+import { PLAY } from "./i18n/playtest.ts";
+import { showReport, showPlaytest, trialControls } from "./ui/playtest.ts";
 import { sampleStock } from "./engine/flows.ts";
 import { FIRSTS } from "./engine/story.ts";
 import { commission } from "./engine/works.ts";
@@ -55,7 +58,7 @@ import { buildingFacing, moveHouse, rotateBuilding, turnFacing } from "./engine/
 import { research } from "./engine/discoveries.ts";
 import type { RoadKind, Facing } from "./engine/types.ts";
 import { activeTown, recordVictory, canVisit, decodeArchive, encodeArchive, selectTown } from "./account/archive.ts";
-import { ApiError, authenticate, guestArchive, Profile, resumeUser } from "./account/profile.ts";
+import { ApiError, authenticate, guestArchive, Profile, lastPlayer, resumeUser } from "./account/profile.ts";
 import { ISLANDS, rankFor, updateProgress, xpFor } from "./engine/voyages.ts";
 import { ACCOUNT } from "./i18n/account.ts";
 import { achievementName, islandName, rankName } from "./i18n/atlas.ts";
@@ -90,7 +93,11 @@ if (!canvas || !hudRoot) {
   throw new Error("Missing #game-canvas or #hud-root");
 }
 
-const sound = new SoundEngine();
+// Overlap the session check with texture generation and WebGL setup.
+const lab = import.meta.env.DEV && import.meta.env.MODE === "lab" ? await import("./dev/lab.ts") : null;
+const exampleId = lab ? null : new URLSearchParams(location.search).get("spielprobe");
+const session = lab ? { user: null, offline: false } : resumeUser(exampleId === null);
+const sound = new SoundEngine(exampleId === null);
 const renderer = new ThreeIslandRenderer(canvas);
 // WebGL keeps the last presented picture until the next draw. Edits can
 // change that picture even while the clock is stopped.
@@ -99,9 +106,14 @@ const invalidateScene = () => { sceneDirty = true; };
 canvas.addEventListener("webglcontextrestored", invalidateScene);
 window.addEventListener("pageshow", invalidateScene);
 
-const lab = import.meta.env.DEV && import.meta.env.MODE === "lab" ? await import("./dev/lab.ts") : null;
-const { user, offline } = lab ? { user: null, offline: false } : await resumeUser();
-let profile: Profile = lab ? lab.createProfile() : user ? await Profile.open(user, offline) : new Profile(null, guestArchive());
+const { user, offline } = await session;
+const trial = exampleId === null ? null : await openTrial(user, exampleId).catch(() => null);
+if (exampleId !== null && !trial) {
+  hudRoot.innerHTML = `<div class="voyage-loading trial-unavailable" role="alert"><p>${PLAY.failed}</p><a class="btn" href="/">${PLAY.retry}</a></div>`;
+  // Stop before opening any real profile. A failed trial must never lead to edits on a real island.
+  await new Promise<never>(() => {});
+}
+let profile: Profile = trial ?? (lab ? lab.createProfile() : user ? await Profile.open(user, offline) : new Profile(null, guestArchive()));
 let state = activeTown(profile.archive);
 let seenFirsts = new Set(Object.keys(state.story?.firsts ?? {}));
 sampleStock(state);
@@ -286,6 +298,7 @@ function selectTool(tool: Tool | null): void {
 }
 
 function openModal(modal: ModalKind): void {
+  if (trial && modal === "account") return manageTrial();
   if (modal === "neighbors" && toast?.text === PEOPLE.welcome) toast = null;
   activeModal = modal;
   keysHeld.clear();
@@ -546,8 +559,31 @@ function startNewState(next: GameState, message: string): void {
   refreshHud(true);
 }
 
+function manageTrial() {
+  if (!trial || document.querySelector("dialog[open]")) return;
+  trialControls(state, () => {
+    if (activeModal === "menu") openModal(null);
+    refreshHud(true);
+  });
+}
+
 async function handleAccount(command: AccountAction, name: string) {
   if (lab || accountBusy) return;
+  if (trial) return manageTrial();
+  if (command === "admin" || command === "playtest") {
+    if (!profile.user || activeModal !== "account") return;
+    const current = profile;
+    const onDenied = (status: number) => {
+      if (profile !== current || !profile.user) return;
+      if (status === 401) profile.expire();
+      if (status === 403) delete profile.user.admin;
+      if (status === 428) return void handleAccount("login", "");
+      refreshHud(true);
+    };
+    if (command === "admin" && profile.user.admin) showReport(profile.user, onDenied);
+    else if (command === "playtest") showPlaytest(profile.user, onDenied);
+    return;
+  }
   if (command === "register" && !parseName(name)) {
     showToast(ACCOUNT.nameRequired, "error");
     return;
@@ -611,6 +647,7 @@ function tutorialKey() {
 }
 
 function readTutorial() {
+  if (trial) return false;
   try {
     return localStorage.getItem(tutorialKey()) === String(state.seed);
   } catch {
@@ -620,6 +657,7 @@ function readTutorial() {
 
 function setTutorial(value: boolean) {
   tutorial = value;
+  if (trial) return;
   try {
     if (value) localStorage.setItem(tutorialKey(), String(state.seed));
     else localStorage.removeItem(tutorialKey());
@@ -641,6 +679,7 @@ function closeScreen() {
 
 async function handleTitle(action: string, slot?: string, name?: string, guide = false, mode?: string) {
   if (accountBusy) return;
+  if (trial && !["tour", "skip", "lesson", "audio", "cancel"].includes(action)) return manageTrial();
   if (action === "lesson") {
     const next = tutorialStep(state);
     if (!next) return;
@@ -1137,11 +1176,13 @@ const hud = new HudController(hudRoot, {
     refreshHud(true);
   },
   onSaveNow() {
+    if (trial) return manageTrial();
     sound.playTap();
     if (persist(true)) activeModal = null;
     refreshHud(true);
   },
   onExportSave() {
+    if (trial) return manageTrial();
     const blob = new Blob([encodeArchive(profile.archive)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -1152,6 +1193,7 @@ const hud = new HudController(hudRoot, {
     showToast(DE.toasts.exported, "success");
   },
   onImportSave(json) {
+    if (trial) return manageTrial();
     const archive = decodeArchive(json);
     const loaded = archive ? activeTown(archive) : deserializeGameState(json);
     if (!loaded) {
@@ -1163,11 +1205,12 @@ const hud = new HudController(hudRoot, {
     startNewState(loaded, DE.toasts.imported);
   },
   onNewIsland(seed) {
+    if (trial) return manageTrial();
     sound.playSail();
     startNewState(createInitialState(seed, undefined, state.mode ?? "classic"), DE.toasts.newIsland);
     void profile.sync();
   },
-}, state.tick === 0);
+}, state.tick === 0, !!trial);
 
 function refreshHud(force = false): void {
   if (force) invalidateScene();
@@ -1184,7 +1227,7 @@ function refreshHud(force = false): void {
       visit: visit?.getView(state.speed===0),
       seals: profile.archive.seals,
       visited: profile.archive.towns.map((s) => s.seed),
-      account: { user: profile.user, status: profile.status, busy: accountBusy, updatedAt: profile.updatedAt },
+      account: { trial: !!trial, user: profile.user, status: profile.status, busy: accountBusy, updatedAt: profile.updatedAt },
       selectedTool,
       previewPos,
       selectedBuildingId,
@@ -1500,6 +1543,7 @@ function isTextInput(target: EventTarget | null): boolean {
 }
 
 window.addEventListener("keydown", (ev) => {
+  if (document.querySelector("dialog[open]")) return;
   const key = ev.key.toLowerCase();
   if (isTextInput(ev.target) && !(activeModal === "saves" && key === "escape" && !ev.isComposing)) return;
 
@@ -1673,7 +1717,26 @@ function handleResize(): void {
 
 window.addEventListener("resize", handleResize);
 window.addEventListener("pagehide", () => persist());
+window.addEventListener("storage", (event) => {
+  if (!profile.user || (event.key !== lastPlayer && event.key !== null)) return;
+  try {
+    if (JSON.parse(event.newValue ?? "null")?.id === profile.user.id) return;
+  } catch { /* Treat corrupt account metadata as signed out. */ }
+  for (const box of document.querySelectorAll<HTMLDialogElement>("dialog.playtest-panel")) {
+    box.close();
+    box.remove();
+  }
+  profile.expire();
+  refreshHud(true);
+});
 
+if (trial) {
+  document.body.classList.add("trial");
+  atTitle = false;
+  activeModal = null;
+  centerOnKontor();
+  showToast(PLAY.start, "info", 4600);
+}
 handleResize();
 refreshHud(true);
 
@@ -1723,7 +1786,7 @@ function loop(nowMs: number): void {
   camera.pitchOffset += (goalCam.pitchOffset - camera.pitchOffset) * lerp;
 
   // A dialog stops the island without changing the player's chosen speed.
-  const speed = activeModal || accountBusy || probe?.hold || document.hidden ? 0 : state.speed;
+  const speed = activeModal || accountBusy || (trial && document.querySelector("dialog[open]")) || probe?.hold || document.hidden ? 0 : state.speed;
   const { steps, remainderMs, islandMs } = advanceIslandClock(state.tick, simAccumulator, dt, speed);
   simAccumulator = remainderMs;
   probe?.begin(steps);
