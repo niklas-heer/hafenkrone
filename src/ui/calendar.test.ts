@@ -6,6 +6,18 @@ import { computeEconomySummary, createInitialState, stepSimulation } from "../en
 import { CAL, formatIslandClock, islandDateTimeLabel } from "../i18n/calendar.ts";
 import { renderCalendar, renderTimeBadge } from "./calendar.ts";
 
+it("names the first three supplies, then keeps textiles visible through shortages", () => {
+  const town = createInitialState();
+  const bar = () => renderTopBar(town, computeEconomySummary(town), { music: 75, effects: 65, voice: 80 });
+  expect(bar().match(/class="stock-name"/g)).toHaveLength(3);
+  expect(bar()).not.toContain('data-good="cloth"');
+  town.goods.wool = 1;
+  expect(bar()).toContain('data-good="cloth"');
+  town.goods.wool = 0;
+  town.stats.harborStage = 3;
+  expect(bar()).toContain('data-good="wool"');
+});
+
 it("marks the current speed and advertises the pause and number shortcuts", () => {
   const town = createInitialState();
   for (const speed of [0, 1, 2, 3] as const) {

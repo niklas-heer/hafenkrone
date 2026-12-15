@@ -13,8 +13,12 @@ export const POLICIES = {
   challenge: { gold: 1850, wood: 32, tools: 20, fish: 12, upkeep: 1.2, limit: 23 },
 } as const;
 
+export function upkeepShare(mode: Mode | undefined, cost: number) {
+  return mode ? cost * POLICIES[mode].upkeep : cost;
+}
+
 export function operatingCosts(mode: Mode | undefined, cost: number) {
-  return mode ? Math.round(cost * POLICIES[mode].upkeep) : cost;
+  return Math.round(upkeepShare(mode,cost));
 }
 
 export function householdShare(mode: Mode | undefined, balance: number) {

@@ -556,7 +556,7 @@ export const DE = {
     prosperityMissing: (goods: string) => `Im Lager fehlt: ${goods}. Ohne die Waren gibt es keinen Bonus.`,
     openEconomy: "Lager & Wirtschaft",
     upkeep: "Unterhalt",
-    upkeepValue: (n: number) => `${n} Taler`,
+    upkeepValue: (n: number) => `${n.toLocaleString("de-DE", {maximumFractionDigits: 1})} Taler`,
     radius: "Reichweite",
     radiusValue: (n: number) => `${n} Felder`,
     housesInRange: "Wohnhäuser in Reichweite",

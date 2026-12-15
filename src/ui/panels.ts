@@ -15,7 +15,7 @@ import { renderMedalBadge } from "./atlasBadges.ts";
 import { gardenImpact, isGarden } from "../engine/gardens.ts";
 import { GARDEN } from "../i18n/gardens.ts";
 import { DISCOVERY_BUILDINGS, unlockedBuilding } from "../engine/discoveries.ts";
-import { ALL_GOODS, BUILD_MENU_ORDER, TICK_MS } from "../engine/buildings.ts";
+import { BUILD_MENU_ORDER, TICK_MS } from "../engine/buildings.ts";
 import { traderCountdown } from "../engine/harbor.ts";
 import type { computeEconomySummary } from "../engine/simulation.ts";
 import type { BuildingType, GameState, GridPos } from "../engine/types.ts";
@@ -56,13 +56,17 @@ export function renderTopBar(
   const post=hasPost(state);
   const audioLabel = escapeHtml(`${AUDIO.title} · ${AUDIO.status(!!mix.music, !!mix.effects, !!mix.voice)}`);
   const cap = econ.storageCapacity;
-  const goods = ALL_GOODS.filter((g) => ["wood", "tools", "fish", "wool", "cloth"].includes(g))
+  // Introduce textiles together, and keep both counters visible through a shortage.
+  const textiles = (state.stats.harborStage ?? 0) >= 3 || state.goods.cloth > 0 || state.goods.wool > 0 ||
+    state.buildings.some(b => b.type === "sheep_farm" || b.type === "weaver" || (b.type === "house" && b.tier > 1));
+  const stocks = textiles ? ["wood", "tools", "fish", "wool", "cloth"] as const : ["wood", "tools", "fish"] as const;
+  const goods = stocks
     .map((g) => {
       const have = state.goods[g];
       const full = have >= cap;
       const low = have === 0;
       return `<button data-action="open-modal" data-modal="economy" data-good="${g}" aria-label="${escapeHtml(DE.hud.goodTitle(DE.goods[g], have, cap))}" class="res stock-chip ${full ? "is-full" : ""} ${low ? "is-empty" : ""}" title="${escapeHtml(DE.hud.goodTitle(DE.goods[g], have, cap))}">
-      ${goodIcon(g)}<span class="num">${formatNumber(have)}</span>
+      ${goodIcon(g)}${textiles ? "" : `<small class="stock-name">${DE.goods[g]}</small>`}<span class="num">${formatNumber(have)}</span>
     </button>`;
     })
     .join("");

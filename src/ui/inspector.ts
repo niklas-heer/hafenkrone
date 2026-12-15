@@ -1,4 +1,5 @@
 /** Building inspector: status, house upgrade checklist, production bottlenecks and actions. */
+import { upkeepShare } from "../engine/economyMode.ts";
 import { GARDENS, gardenImpact, gardenCoverage, isGarden } from "../engine/gardens.ts";
 import { householdLink } from "./neighbors.ts";
 import { GARDEN } from "../i18n/gardens.ts";
@@ -110,7 +111,7 @@ function houseBody(state: GameState, b: Building): string {
     ${mats ? `<div class="mats"><span class="small muted">${DE.inspector.materials}</span>${mats}</div>` : ""}`;
 }
 
-function productionBody(state: GameState, b: Building): string {
+function productionBody(state: GameState, b: Building, includeStatus = true): string {
   const def = BUILDING_DEFS[b.type];
   const status = productionStatus(state, b);
   const tone = statusTone(status);
@@ -131,9 +132,12 @@ function productionBody(state: GameState, b: Building): string {
   if (b.type === "woodcutter") {
     stats.push(stat(DE.inspector.forestYield, `${Math.round(woodcutterEfficiency(state, b.x, b.y) * 100)} %`));
   }
-  stats.push(stat(DE.inspector.upkeep, DE.inspector.upkeepValue(def.upkeep)));
+  stats.push(stat(DE.inspector.upkeep, DE.inspector.upkeepValue(b.paused ? 0 : upkeepShare(state.mode,def.upkeep))));
+  const statusLine = includeStatus
+    ? `<div class="status-line tone-${tone}">${icon(tone === "good" ? "check" : tone === "neutral" ? "hourglass" : "warning")}<span>${escapeHtml(productionStatusText(status, b.type))}</span></div>`
+    : "";
   return `
-    <div class="status-line tone-${tone}">${icon(tone === "good" ? "check" : tone === "neutral" ? "hourglass" : "warning")}<span>${escapeHtml(productionStatusText(status, b.type))}</span></div>
+    ${statusLine}
     ${out ? `<div class="workshop-link"><button class="btn btn-ghost btn-sm" data-action="open-modal" data-modal="economy" data-good="${def.consumes && b.inputBuffer < 1 ? def.consumes : out}">${icon("warehouse")}${DE.economy.title}</button>
       ${workshopRoute(state,b) ? `<small>${STORY.routes}</small>` : ""}</div>` : ""}
     <div class="stats">${stats.join("")}</div>`;
@@ -154,7 +158,7 @@ function serviceBody(state: GameState, b: Building, gardener: boolean): string {
     stats.push(stat(DE.inspector.housesInRange, String(cov.count)));
   }
   if (def.influenceRadius) stats.push(stat(DE.inspector.territory, DE.inspector.radiusValue(territoryRadius(state,b.type))));
-  if (def.upkeep > 0) stats.push(stat(DE.inspector.upkeep, DE.inspector.upkeepValue(def.upkeep)));
+  if (def.upkeep > 0) stats.push(stat(DE.inspector.upkeep, DE.inspector.upkeepValue(b.paused ? 0 : upkeepShare(state.mode,def.upkeep))));
   const note = b.type === "kontor" ? `<p class="muted small">${DE.inspector.kontorNote}</p>` : "";
   const prosperity = b.type === "tavern" || b.type === "guildhall" ? prosperityBody(state) : "";
   return `${note}${stats.length ? `<div class="stats">${stats.join("")}</div>` : ""}${prosperity}`;
@@ -187,6 +191,7 @@ export function renderInspector(state: GameState, b: Building, confirmingDemolis
   if (b.paused) badges.push(`<span class="badge badge-warn">${icon("pause")}${DE.inspector.paused}</span>`);
   if (b.buildProgress < 100) badges.push(`<span class="badge">${icon("hourglass")}${DE.inspector.underConstruction}</span>`);
 
+  const inlineResume = Boolean(def.produces) && b.buildProgress >= 100 && b.paused && !b.onFire && !confirmingDemolish;
   let body: string;
   if (b.buildProgress < 100) {
     body = `
@@ -199,7 +204,7 @@ export function renderInspector(state: GameState, b: Building, confirmingDemolis
   } else if (b.type === "house") {
     body = houseBody(state, b);
   } else if (def.produces) {
-    body = productionBody(state, b);
+    body = productionBody(state, b, !inlineResume);
   } else {
     body = serviceBody(state, b, gardener);
   }
@@ -215,6 +220,14 @@ export function renderInspector(state: GameState, b: Building, confirmingDemolis
       }
     }
     body = facingControls(state, b.type, b, b.facing, link, status) + body;
+  }
+
+  if (inlineResume) {
+    body = `
+      <div class="status-line tone-warn is-paused">
+        <div class="status-msg">${icon("warning")}<span>${escapeHtml(productionStatusText("paused", b.type))}</span></div>
+        <button class="btn btn-teal status-action" data-action="toggle-pause" data-id="${b.id}">${icon("play")}<span>${DE.inspector.resume}</span></button>
+      </div>` + body;
   }
 
   const actions: string[] = [];
@@ -233,9 +246,9 @@ export function renderInspector(state: GameState, b: Building, confirmingDemolis
     if (b.type === "house" && !b.onFire && b.buildProgress >= 100) {
       actions.push(`<button class="btn btn-teal" data-action="house-move">${icon("pin")}${DE.ui.moveHouse}</button>`);
     }
-    if (!isGarden(b.type) && b.type !== "house" && b.type !== "road" && b.type !== "kontor") {
+    if (!inlineResume && !isGarden(b.type) && b.type !== "house" && b.type !== "road" && b.type !== "kontor") {
       actions.push(
-        `<button class="btn" data-action="toggle-pause" data-id="${b.id}">${icon(b.paused ? "play" : "pause")}<span>${b.paused ? DE.inspector.resume : DE.inspector.pause}</span></button>`,
+        `<button class="btn${b.paused && !b.onFire ? " btn-teal" : ""}" data-action="toggle-pause" data-id="${b.id}">${icon(b.paused ? "play" : "pause")}<span>${b.paused ? DE.inspector.resume : DE.inspector.pause}</span></button>`,
       );
     }
     if (b.type !== "kontor") {
@@ -246,7 +259,7 @@ export function renderInspector(state: GameState, b: Building, confirmingDemolis
   }
 
   return `
-    <section class="panel inspector ${b.onFire ? "is-burning" : ""}" aria-label="${escapeHtml(title)}">
+    <section class="panel inspector${b.onFire ? " is-burning" : ""}${inlineResume ? " is-paused" : ""}" aria-label="${escapeHtml(title)}">
       <header class="inspector-head">
         <span class="inspector-visual">${buildingVisual(b.type, "inspector-img", b.tier)}</span>
         <div class="inspector-titles">

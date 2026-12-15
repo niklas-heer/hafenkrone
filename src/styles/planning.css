@@ -405,6 +405,10 @@
   line-height: 1.15;
   gap: 4px;
 }
+.inspector.is-paused .facing-controls .connection-button {
+  background: linear-gradient(180deg, var(--parchment-50) 0%, var(--parchment-200) 100%);
+  color: var(--ink);
+}
 .inspector .facing-controls:has(.connection-button) .btn {
   padding-inline: 3px;
 }
