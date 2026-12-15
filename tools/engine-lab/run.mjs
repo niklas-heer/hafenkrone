@@ -6,6 +6,8 @@ import { withLab } from "../browser-kit.mjs";
 import { extract, out } from "./extract.mjs";
 import { compare } from "./replay.mjs";
 import { play } from "./play.mjs";
+import { fixture, verify } from "./crowd/check.mjs";
+import { playDistrict } from "./crowd/browser.mjs";
 
 const root = "tools/engine-lab/";
 function run(command,...args) {
@@ -18,25 +20,33 @@ function cargo(name,action,...args) {
 
 const modes = ["three","wgpu","bevy","cpu","gpu","cpu-wide","gpu-wide"];
 const only = process.argv.slice(2);
-if (only.length === 0) {
+if (only.length === 0 || only.includes("district")) {
   mkdirSync(out+"pkg",{recursive:true});
   const roads = buildBusyCity(160,350).buildings.filter(b => b.type === "road");
   writeFileSync(out+"roads.txt",roads.map(b => b.x+" "+b.y+"\n").join(""));
   cargo("crowd","test");
   cargo("crowd","run");
   run(process.execPath,root+"crowd/wasm.mjs");
+  const district = fixture();
+  cargo("crowd","run","--bin","district","--",String(district.input.bread),String(district.input.fish));
+  await verify(district);
   for (const [name,module] of [["wgpu","harbor_probe"],["bevy","harbor_bevy"]]) {
+    if (name==="bevy" && only.length && !only.includes("bevy")) continue;
     cargo(name,"build","--target","wasm32-unknown-unknown");
     run("wasm-bindgen","--target","web","--out-dir",out+"pkg",
       out+name+"-target/wasm32-unknown-unknown/release/"+module+".wasm");
   }
-  run(process.execPath,root+"gpu/check.mjs");
+  if (!only.length || only.some(m => m.startsWith("gpu"))) run(process.execPath,root+"gpu/check.mjs");
 }
 await withLab(async (browser,url) => {
   if (!only.length || only.includes("extract")) await extract(browser,url);
-  const runs = only.length ? only.filter(m => m !== "extract") : [...modes,"live-three","live-wgpu","live-crowd"];
+  const runs = only.length ? only.filter(m => m !== "extract") : [...modes,"live-three","live-wgpu","live-crowd","district"];
   const reports = new Map();
   for (const mode of runs) {
+    if (mode === "district" || mode === "live-district") {
+      await playDistrict(browser,url);
+      continue;
+    }
     if (mode === "live-three" || mode === "live-wgpu" || mode === "live-crowd") {
       await play(browser,url,mode.slice(5));
       continue;

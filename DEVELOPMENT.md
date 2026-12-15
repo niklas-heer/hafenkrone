@@ -25,6 +25,7 @@ Run `mise run scenario` for the list. A seed override applies when you load a sc
 | `winter`, `night` | Seasonal evening and dark streets |
 | `campaign`, `honors` | Commission underway and all five honors |
 | `crisis`, `city` | Injected shortage and a synthetic 160×160 rendering load with staged carts |
+| `district` | 10,000 residents in 418 houses. Use the [district experiment](tools/engine-lab/README.md#follow-a-resident) to see them walk to work and shop. |
 
 ```sh
 mise run scenario town --out=.lab/town.json

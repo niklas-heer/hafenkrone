@@ -28,6 +28,25 @@ mise run clean-engine-lab
 
 The cleanup command removes the Cargo builds. It leaves the generated Wasm packages and results available. Run the full command again after a source or fixture change.
 
+## Follow a resident
+
+Run the district experiment on its own with the Rust and browser setup above. It skips the Bevy build.
+
+```sh
+mise run engine-lab -- district
+mise run lab
+```
+
+Open [the district](http://127.0.0.1:5187/?scenario=district&engine=wgpu&panel=0) and press **1×**. Expand **Wege im Viertel**, enter a person number and tap **Anzeigen** to center the camera. The panel lists the home, workplace, market and arrival times. For the afternoon rush, pause at the start and run `__hk.step(390)` in the console. Press **1×** again to watch shoppers leave work. Without `engine=wgpu`, the same island uses the ordinary game pedestrians.
+
+The [planner](crowd/src/district.rs) reads the population of each house and finds reachable production buildings and markets. The lab allows up to 96 workers per workplace and 480 shoppers per market each day. Walkers reserve a lane through every turn before leaving a building. They wait indoors if another walker needs the same space. The panel counts residents without a complete route separately. Carts and traders travel independently.
+
+Finishing a shift earns one token. At the market, a shopper spends it on bread or fish, takes the other food if necessary, or returns empty-handed if both ran out. The [ledger](crowd/day.mjs) starts with a copy of the island's stock. Purchases leave the game economy and save format unchanged.
+
+A worker builds the whole day in Wasm. Midnight, changes to streets, buildings or population, and loading a snapshot trigger a fresh plan. A new plan can change assignments and earlier purchases. Person numbers identify routines within one plan. The lab does not preserve individual histories.
+
+The [full-day check](crowd/check.mjs) compares native Rust and Wasm, checks entrances and destinations, and tests every simultaneous walking step for conflicts. The [browser check](crowd/browser.mjs) moves the camera, restores a snapshot, closes a workplace and empties both food stocks. Repeat just that check with `mise run engine-lab -- live-district` after building the Wasm packages.
+
 ## What the tests cover
 
 - [Commuters](crowd/src/lib.rs) use 454 actual road tiles from the synthetic city. Each person has a seeded shift, speed, lane and reachable stops for home, work and the market. They can overlap. They do not consume goods or compete for jobs. A table of next steps between every pair of road tiles makes each move cheap. Its memory grows with the square of the road count. The prototype stops at 2,048 tiles.
@@ -48,4 +67,8 @@ After one warmup day, 10,000 Rust residents completed 90,000 trips over 4,320 ti
 
 The live game recorded a 16.8 ms p95 frame interval in all three modes. Mean main-loop CPU time was 3.66 ms with Three.js, 3.19 ms with wgpu and 4.00 ms with wgpu plus commuters. The last moving frame submitted 7,588 extra people. Many were outside the camera view or overlapped. The wgpu city without extra commuters took 101 ms to pack and submit its initial buffers. The last update after finishing a house took 1.6 ms. That timer covers the adapter work and excludes the game's own construction and the GPU's execution.
 
-I would test collision avoidance and real destinations next. The current graphics comparison cannot justify replacing Three.js. Repeat it with comparable artwork and shadows, longer camera paths and a physical iPad before deciding.
+In the district, 10,000 residents used 418 houses, 139 workplaces and 55 markets. They finished 30,000 trips on 1,775 road tiles. Native Rust and Wasm agreed on all 818,540 walking steps. No two walkers shared a path endpoint in the same half-minute. At most 1,155 people walked at once. Each person waited an average of 8.1 game minutes across the three departures. All 10,000 brought food home.
+
+During live play two houses upgraded, bringing the population to 10,014. The Chrome worker took 127 ms to plan the day and prepare the arrays, excluding worker startup and messaging. During 180 frames of camera movement at 1× speed, the 95th percentile frame interval was 16.7 ms. The main loop averaged 5.61 ms of CPU time. This short run sampled the afternoon rush after planning finished.
+
+The current graphics comparison cannot justify replacing Three.js. Repeat it with comparable artwork and shadows, longer camera paths and a physical iPad before deciding.

@@ -78,7 +78,7 @@ let maps = settings.maps;
 if (settings.raw) {
   const a = current.decodeArchive(settings.raw);
   assert.ok(a, "Unreadable input");
-  assert.notEqual(JSON.parse(settings.raw).lab?.scenario, "city", "Stress towns are unsuitable for balance");
+  assert.ok(!["city", "district"].includes(JSON.parse(settings.raw).lab?.scenario), "Stress towns are unsuitable for balance");
   maps = [String(current.activeTown(a).seed)];
 }
 for (const map of maps)

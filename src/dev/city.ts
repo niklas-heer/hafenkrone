@@ -1,9 +1,9 @@
+import { TIER_CONFIGS } from "../engine/buildings.ts";
 import { buildingCenter } from "../engine/pathfinding.ts";
 import { canPlaceBuilding, createInitialState, getKontor, placeBuilding } from "../engine/simulation.ts";
 import type { BuildingType, GameState } from "../engine/types.ts";
 
-// Synthetic GPU workload. Buildings and cargo are staged, never used for balance.
-export function buildBusyCity(size: 128 | 160, maxBuildings = size === 160 ? 200 : 150): GameState {
+function marketTown(size: 128 | 160) {
   const state = createInitialState(1492, size);
   state.gold = 9_999_999;
   state.goods.wood = 99_999;
@@ -30,6 +30,12 @@ export function buildBusyCity(size: 128 | 160, maxBuildings = size === 160 ? 200
     }
   }
 
+  return { state, kontor, kc };
+}
+
+// Synthetic GPU workload. Buildings and cargo are staged, never used for balance.
+export function buildBusyCity(size: 128 | 160, maxBuildings = size === 160 ? 200 : 150): GameState {
+  const { state, kontor, kc } = marketTown(size);
   let roadCount = 0;
   for (let y = 10; y < size - 10; y++) {
     for (let x = 10; x < size - 10; x++) {
@@ -136,4 +142,48 @@ export function buildBusyCity(size: 128 | 160, maxBuildings = size === 160 ? 200
   state.trader.y = kc.y + 5;
 
   return state;
+}
+
+// Full apartment houses along parallel streets, with cross streets at markets.
+// Keep the original city intact for renderer comparisons.
+export function buildDistrict(): GameState {
+  const { state } = marketTown(160);
+  for (let y = 122; y >= 62; y -= 10) {
+    for (let x = 22; x < 140; x += 10) {
+      const result = placeBuilding(state, "market", x, y);
+      if (result.ok) result.building.buildProgress = 100;
+    }
+  }
+  const roads = new Set<number>();
+  for (let y = 60; y <= 135; y++) {
+    for (let x = 20; x <= 140; x++) {
+      if (x % 10 !== 1 && y % 5 !== 1) continue;
+      const result = placeBuilding(state, "road", x, y);
+      if (result.ok) roads.add(y * 160 + x);
+    }
+  }
+
+  const jobs = ["bakery", "weaver", "smithy", "windmill", "cider_press"] as const;
+  let homes = 0, workshops = 0;
+  for (let y = 62; y <= 134; y += 5) {
+    for (const z of [y, y + 2]) {
+      for (let x = 22; x < 140; x += 2) {
+        const street = (z === y ? y - 1 : y + 4) * 160 + x;
+        if (!roads.has(street) || !roads.has(street + 1)) continue;
+        const work = (homes + workshops) % 4 === 1;
+        const result = placeBuilding(state, work ? jobs[workshops % jobs.length]! : "house", x, z);
+        if (!result.ok) continue;
+        const b = result.building;
+        b.buildProgress = 100;
+        if (work) {
+          workshops++;
+          continue;
+        }
+        b.tier = homes < 416 ? 3 : 1;
+        b.residents = TIER_CONFIGS[b.tier].maxResidents;
+        if (++homes === 418) return state;
+      }
+    }
+  }
+  throw Error("Insufficient homes: " + homes);
 }

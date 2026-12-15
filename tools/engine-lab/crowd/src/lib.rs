@@ -1,4 +1,6 @@
-//! An isolated city stress test. Anchors are road stops, not simulated buildings.
+//! The original road-only replay and a separate building-based population.
+mod district;
+pub use district::{District, RATE, SLOTS};
 use std::collections::{BTreeMap, VecDeque};
 
 #[cfg(target_arch = "wasm32")]

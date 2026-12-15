@@ -1,4 +1,6 @@
 import init, { init_view } from "../../.lab/engine-lab/pkg/harbor_probe.js";
+import { TICK_MS } from "../../src/engine/buildings.ts";
+import { districtView } from "./crowd/view.mjs";
 import { stream, project } from "./scene.mjs";
 
 // Separate commuting clock, starting at morning rush hour. Restart the
@@ -60,11 +62,14 @@ export async function install(host) {
   const viewer = await init_view(canvas);
   const commute = new URLSearchParams(location.search).has("commute") ? await commuters() : null;
   source.after(canvas);
+  const district = districtView(host);
   const frame = new Float32Array(20);
   const {update, stats} = stream(viewer);
   window.engineLab = stats;
   const render = r.render.bind(r);
+  let islandTicks = 0;
   r.render = (...args) => {
+    islandTicks = args[3] / TICK_MS;
     frame[16] = args[3] / 1000;
     render(...args);
   };
@@ -76,8 +81,9 @@ export async function install(host) {
     }
     const state = host.state();
     const items = update(r, state, frame).slice();
-    if (commute) stats.moving = commute(r, state, frame[16], items);
-    for (const p of r.pedestrians) {
+    const active = district(r, state, islandTicks, items, stats);
+    if (!active && commute) stats.moving = commute(r, state, frame[16], items);
+    if (!active) for (const p of r.pedestrians) {
       if (p.active && p.activity !== "indoors") items.push(p.x, r.walkingHeight(p.x,p.z), p.z, 0);
     }
     for (const { displayX:x, displayZ:z } of r.carrierEntries.values()) {

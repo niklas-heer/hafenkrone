@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { activeTown, decodeArchive } from "../account/archive.ts";
+import { TIER_CONFIGS } from "../engine/buildings.ts";
+import { getBuildingAccessTiles } from "../engine/pathfinding.ts";
 import { stepSimulation } from "../engine/simulation.ts";
 import {
   generate,
@@ -49,6 +51,17 @@ describe("shared lab scenarios", () => {
     expect(s.nextCartId).toBeGreaterThan(Math.max(...s.carts.map((c) => c.id)));
     expect(scenarioKind("city")).toBe("synthetic");
     expect(scenarioKind("crisis")).toBe("fault injection");
+  });
+  it("houses the district population on actual streets after loading a snapshot", () => {
+    const town = activeTown(restore(scenarioFile("district")).archive);
+    expect(scenarioKind("district")).toBe("synthetic");
+    const homes = town.buildings.filter(b => b.type === "house");
+    const roads = new Set(town.buildings.filter(b => b.type === "road").map(b => b.y * town.mapWidth + b.x));
+    expect(homes.reduce((sum, b) => sum + b.residents, 0)).toBe(10_000);
+    for (const home of homes) {
+      expect(home.residents).toBeLessThanOrEqual(TIER_CONFIGS[home.tier].maxResidents);
+      expect(getBuildingAccessTiles(town, home).some(p => roads.has(p.y * town.mapWidth + p.x))).toBe(true);
+    }
   });
   it("rejects foreign inputs and ignores malformed optional view settings", () => {
     expect(() => restore("{}")).toThrow();

@@ -7,7 +7,7 @@ import { contribute, finishStage, chooseCharter } from "../engine/campaign.ts";
 import { CAMPAIGN_BASE } from "../engine/destinations.ts";
 import { islandTime } from "../engine/calendar.ts";
 import type { GameState } from "../engine/types.ts";
-import { buildBusyCity } from "./city.ts";
+import { buildBusyCity, buildDistrict } from "./city.ts";
 import { dreamTurn } from "./dreamTurn.ts";
 
 export const DEFAULT_SEED = 1_240_001_492;
@@ -29,10 +29,11 @@ export const scenarios = {
   campaign: "Guild commission underway",
   honors: "All five honors",
   city: "160×160 rendering stress test",
+  district: "10,000 residents with homes, workplaces and markets",
 } as const;
 export type Scenario = keyof typeof scenarios;
 export function scenarioKind(id: Scenario) {
-  return id === "city" ? "synthetic" : id === "crisis" ? "fault injection" : "simulated";
+  return id === "city" || id === "district" ? "synthetic" : id === "crisis" ? "fault injection" : "simulated";
 }
 
 export function inject(s: GameState, event: string, building?: number) {
@@ -108,6 +109,7 @@ export function generate(id: Scenario, seed = id === "campaign" ? CAMPAIGN_BASE 
   mode: GameState["mode"] = id === "market" ? "classic" : undefined) {
   if (!Object.hasOwn(scenarios, id) || !Number.isSafeInteger(seed) || seed < 0 || seed > 2147483647)
     throw Error("Unknown scenario or invalid seed: " + id + " / " + seed);
+  if (id === "district") return buildDistrict();
   if (id === "city") return buildBusyCity(160, 350);
   let s = createInitialState(seed, undefined, mode);
   if (id === "campaign" && !s.expedition) throw Error("Campaign requires a destination seed");

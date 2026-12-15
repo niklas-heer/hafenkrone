@@ -70,6 +70,7 @@ export function attach(h: Host) {
     error: "",
     lightHour: undefined as number | undefined,
     state: h.state,
+    scenario: () => scenario,
     selected: h.selected,
     open: h.openModal,
     speed: h.setSpeed,
