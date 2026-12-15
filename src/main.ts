@@ -678,6 +678,7 @@ function handleMapTap(clientX: number, clientY: number): void {
     selectedBuildingId = null;
   }
   refreshHud(true);
+  if (b && selectedBuildingId === b.id && b.type !== "road") revealFacing(b, BUILDING_DEFS[b.type].footprint);
 }
 
 // --- Pointer gestures: pan, orbit, pinch-zoom, twist-rotate ------------------------------

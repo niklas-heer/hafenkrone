@@ -9,7 +9,7 @@ import {
 } from "./threeRoads.ts";
 import { surveySites } from "../engine/sites.ts";
 import type { RoadPlan } from "../engine/roads.ts";
-import { siteMarkers, previewRoad, facingMarker } from "./threePlanning.ts";
+import { siteMarkers, previewRoad, FacingMarker } from "./threePlanning.ts";
 import { buildIndustry3D } from "./threeIndustries.ts";
 import * as THREE from "three";
 import { BUILDING_DEFS, TICK_MS } from "../engine/buildings.ts";
@@ -356,6 +356,8 @@ export class ThreeIslandRenderer {
   private lastSurvey = "";
 
   private overlayGroup = new THREE.Group();
+  private facingMarker?: FacingMarker;
+  private viewportHeight = 820;
   private lastOverlaySig = "";
 
   private raycaster = new THREE.Raycaster();
@@ -474,6 +476,7 @@ export class ThreeIslandRenderer {
   }
 
   public resize(width: number, height: number): void {
+    this.viewportHeight = Math.max(1, height);
     this.renderer.setSize(width, height, false);
     this.camera.aspect = Math.max(0.1, width / Math.max(1, height));
     this.camera.updateProjectionMatrix();
@@ -535,7 +538,7 @@ export class ThreeIslandRenderer {
     const x = (1 + ndc.x) * width / 2;
     const y = (1 - ndc.y) * height / 2;
     const view = this.camera.getViewSize(center.distanceTo(this.camera.position), new THREE.Vector2());
-    const radius = (footprint / 2 + 0.85) * height / view.y;
+    const radius = (footprint / 2 + 0.65) * height / view.y + 32;
     if (x + radius < panel.left || x - radius > panel.right || y + radius < panel.top) return null;
     const aimX = sidePanel ? Math.max(panel.left / 2, panel.left - radius) : x;
     const aimY = sidePanel ? y : Math.max(panel.top / 2, panel.top - radius);
@@ -666,6 +669,7 @@ export class ThreeIslandRenderer {
     }
 
     this.syncCamera(cam);
+    this.facingMarker?.align(this.camera, this.viewportHeight);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -696,6 +700,7 @@ export class ThreeIslandRenderer {
     this.lastRenderTimeMs = null;
     this.clearAndDisposeGroup(this.buildGridGroup);
     this.clearAndDisposeGroup(this.siteGroup);
+    this.facingMarker = undefined;
     this.clearAndDisposeGroup(this.overlayGroup);
 
     this.scene.remove(this.traderShip.group);
@@ -1486,7 +1491,12 @@ export class ThreeIslandRenderer {
 
     if (sig === this.lastOverlaySig) return;
     this.lastOverlaySig = sig;
+    this.facingMarker = undefined;
     this.clearAndDisposeGroup(this.overlayGroup);
+    const markFront = (x: number, z: number, footprint: number, facing: Facing) => {
+      this.facingMarker = new FacingMarker(x, z, footprint, facingToYaw(facing));
+      this.overlayGroup.add(this.facingMarker);
+    };
 
     const addRing = (cx: number, cz: number, radius: number, color: number): void => {
       const ring = new THREE.Mesh(
@@ -1624,7 +1634,7 @@ export class ThreeIslandRenderer {
 
         ghost.group.position.set(cx, ghostY, cz);
         this.overlayGroup.add(ghost.group);
-        if (facing !== undefined) this.overlayGroup.add(facingMarker(cx, cz, def.footprint, facingToYaw(facing)));
+        if (facing !== undefined) markFront(cx, cz, def.footprint, facing);
       }
     };
 
@@ -1673,7 +1683,7 @@ export class ThreeIslandRenderer {
       this.overlayGroup.add(pad);
       addBorderFrame(bc.x, bc.y, def.footprint, 0xffe88c, 0.095);
       if (selectedFacing !== undefined && !overlay.previewPos) {
-        this.overlayGroup.add(facingMarker(bc.x, bc.y, def.footprint, facingToYaw(selectedFacing)));
+        markFront(bc.x, bc.y, def.footprint, selectedFacing);
       }
 
       const r = def.serviceRadius ?? def.workRadius ?? def.influenceRadius;

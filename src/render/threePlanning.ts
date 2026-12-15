@@ -7,30 +7,49 @@ import type { BuildingType, GridPos } from "../engine/types.ts";
 type Height = (x: number, y: number, lift: number) => number;
 const shades = { prime: 0x0affaf, fair: 0xffce56, poor: 0xff7048, blocked: 0x512d49 };
 
-/** A small brass chevron just beyond the front edge, visible even behind a tall roof. */
-export function facingMarker(x: number, z: number, size: number, yaw: number): THREE.Group {
-  const marker = new THREE.Group();
-  marker.name = "building-facing";
-  marker.position.set(x, 0.6, z);
-  marker.rotation.y = yaw;
-  const arrow = new THREE.Shape();
-  arrow.moveTo(-0.41, -0.18);
-  arrow.lineTo(0, 0.02);
-  arrow.lineTo(0.41, -0.18);
-  arrow.lineTo(0, 0.28);
-  arrow.closePath();
-  const geometry = new THREE.ShapeGeometry(arrow).rotateX(Math.PI / 2);
-  for (const outline of [true, false]) {
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
-      color: outline ? 0x103538 : 0xffdc76,
-      transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
-    }));
-    mesh.position.z = size / 2 + 0.36;
-    mesh.scale.setScalar(outline ? 1.28 : 1);
-    mesh.renderOrder = outline ? 8 : 9;
-    marker.add(mesh);
+/** Keep the sign legible over roofs, even at a low camera angle or high zoom. */
+export class FacingMarker extends THREE.Group {
+  private sign = new THREE.Group();
+  private origin = new THREE.Vector3();
+  private tip = new THREE.Vector3();
+
+  constructor(x: number, z: number, size: number, yaw: number) {
+    super();
+    this.name = "building-facing";
+    this.position.set(x, 0.6, z);
+    this.rotation.y = yaw;
+    this.sign.position.z = size / 2 + 0.36;
+    this.sign.renderOrder = 20;
+    this.add(this.sign);
+    const layer = (geometry: THREE.BufferGeometry, color: number, order: number) => {
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+        color, transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false,
+      }));
+      mesh.renderOrder = order;
+      this.sign.add(mesh);
+    };
+    layer(new THREE.CircleGeometry(1, 32), 0xffda82, 1);
+    layer(new THREE.CircleGeometry(0.88, 32), 0x073938, 2);
+    const arrow = new THREE.Shape();
+    arrow.moveTo(0, 0.71);
+    arrow.lineTo(-0.57, -0.5);
+    arrow.lineTo(0, -0.22);
+    arrow.lineTo(0.57, -0.5);
+    arrow.closePath();
+    layer(new THREE.ShapeGeometry(arrow), 0xffe399, 3);
   }
-  return marker;
+
+  align(camera: THREE.PerspectiveCamera, height: number): void {
+    this.origin.copy(this.position).project(camera);
+    this.tip.copy(this.sign.position).applyQuaternion(this.quaternion).add(this.position);
+    const depth = -this.tip.applyMatrix4(camera.matrixWorldInverse).z;
+    this.tip.applyMatrix4(camera.projectionMatrix).sub(this.origin);
+    const angle = Math.atan2(-this.tip.x * camera.aspect, this.tip.y);
+    this.sign.quaternion.copy(this.quaternion).invert().multiply(camera.quaternion);
+    this.sign.rotateZ(angle);
+    // Convert the desired 17 CSS pixel radius to world units at the sign's depth.
+    this.sign.scale.setScalar(34 * depth / (height * camera.projectionMatrix.elements[5]));
+  }
 }
 
 export function siteMarkers(type: BuildingType, sites: Iterable<Site>, height: Height): THREE.Group {

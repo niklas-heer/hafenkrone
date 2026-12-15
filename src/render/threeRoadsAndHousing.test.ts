@@ -154,6 +154,35 @@ function createSizedIslandState(seed: number, size: number): GameState {
   return base;
 }
 
+it("points the sign away from the building and keeps it readable across camera angles and zoom", () => {
+  const renderer = new ThreeIslandRenderer(DUMMY_CANVAS);
+  const state = createInitialState();
+  const quay = getKontor(state)!;
+  const center = buildingCenter(quay);
+  const { scene, camera } = renderer as unknown as { scene: THREE.Scene; camera: THREE.PerspectiveCamera };
+  renderer.resize(1180, 820);
+  for (const facing of [0, 1, 2, 3] as const) {
+    quay.facing = facing;
+    for (const distance of [8, 24, 40]) {
+      const cam = { ...makeCam(center.x, center.y, distance), yaw: distance * 0.3 };
+      renderer.render(state, cam, { ...emptyOverlay(), selectedBuildingId: quay.id }, 0);
+      const marker = scene.getObjectByName("building-facing")!;
+      const sign = marker.children[0]!;
+      const project = (v: THREE.Vector3) => {
+        v.project(camera);
+        return new THREE.Vector2(v.x * 590, v.y * 410);
+      };
+      const from = project(marker.position.clone());
+      const at = project(sign.localToWorld(new THREE.Vector3()));
+      const top = project(sign.localToWorld(new THREE.Vector3(0, 1, 0)));
+      expect(top.distanceTo(at)).toBeCloseTo(17);
+      expect(top.sub(at).normalize().dot(at.sub(from).normalize())).toBeCloseTo(1);
+      for (const part of sign.children) expect((part as THREE.Mesh<THREE.BufferGeometry, THREE.Material>).material.depthTest).toBe(false);
+    }
+  }
+  renderer.dispose();
+});
+
 it("keeps the direction marker clear of the inspector without changing a clear view", () => {
   const renderer = new ThreeIslandRenderer(DUMMY_CANVAS);
   const pos = { x: 23, y: 23 };
