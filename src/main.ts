@@ -84,6 +84,12 @@ if (!canvas || !hudRoot) {
 
 const sound = new SoundEngine();
 const renderer = new ThreeIslandRenderer(canvas);
+// WebGL keeps the last presented picture until the next draw. Edits can
+// change that picture even while the clock is stopped.
+let sceneDirty = true;
+const invalidateScene = () => { sceneDirty = true; };
+canvas.addEventListener("webglcontextrestored", invalidateScene);
+window.addEventListener("pageshow", invalidateScene);
 
 const { user, offline } = await resumeUser();
 let profile = user ? await Profile.open(user, offline) : new Profile(null, guestArchive());
@@ -1114,6 +1120,7 @@ const hud = new HudController(hudRoot, {
 }, state.tick === 0);
 
 function refreshHud(force = false): void {
+  if (force) invalidateScene();
   sound.setMusicIntensity(Math.min(1, state.stats.peakPopulation / 130));
   hud.render(
     {
@@ -1508,6 +1515,7 @@ window.addEventListener("blur", () => {
 document.addEventListener("visibilitychange", () => {
   // A background tab has no reliable frame cadence. Discard its elapsed wall time.
   lastFrameMs = performance.now();
+  invalidateScene();
   if (document.hidden) {
     keysHeld.clear();
     resetGesture();
@@ -1603,6 +1611,7 @@ function processNewNotices(): void {
 
 let portrait = innerHeight > innerWidth;
 function handleResize(): void {
+  invalidateScene();
   renderer.resize(window.innerWidth, window.innerHeight);
   const turned = portrait !== (innerHeight > innerWidth);
   portrait = innerHeight > innerWidth;
@@ -1623,6 +1632,9 @@ refreshHud(true);
 };
 
 let lastFrameMs = performance.now();
+let lastIslandMs = -1;
+let lastDaylight = false;
+const drawnCamera = { ...camera };
 
 function loop(nowMs: number): void {
   const dt = Math.min(100, Math.max(0, nowMs - lastFrameMs));
@@ -1668,11 +1680,23 @@ function loop(nowMs: number): void {
 
   const { hour, phase } = islandTime(islandMs / TICK_MS);
   sound.setNight(!hud.daylightOnly && phase === "night");
-  renderer.render(
-    state, camera,
-    { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites, roadKind, movingHouseId, facing, following: visit?.subject },
-    islandMs, hud.daylightOnly ? 11 : hour, hour,
-  );
+  // Compare against the last *drawn* camera, so even tiny drags accumulate.
+  if (sceneDirty || lastIslandMs !== islandMs || lastDaylight !== hud.daylightOnly ||
+      Math.abs(camera.targetX - drawnCamera.targetX) > 1e-5 ||
+      Math.abs(camera.targetZ - drawnCamera.targetZ) > 1e-5 ||
+      Math.abs(camera.distance - drawnCamera.distance) > 1e-5 ||
+      Math.abs(camera.yaw - drawnCamera.yaw) > 1e-6 ||
+      Math.abs(camera.pitchOffset - drawnCamera.pitchOffset) > 1e-6) {
+    renderer.render(
+      state, camera,
+      { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites, roadKind, movingHouseId, facing, following: visit?.subject },
+      islandMs, hud.daylightOnly ? 11 : hour, hour,
+    );
+    Object.assign(drawnCamera, camera);
+    lastIslandMs = islandMs;
+    lastDaylight = hud.daylightOnly;
+    sceneDirty = false;
+  }
 
   refreshHud();
   hud.syncTraderPulse(islandMs);

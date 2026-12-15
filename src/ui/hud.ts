@@ -169,6 +169,8 @@ export class HudController {
   private pointerHeld = false;
   private holdUntil = 0;
   private lastRenderAt = 0;
+  private paintedTick = -1;
+  private paintedAccount?: AccountView;
   private pendingView: HudViewState | null = null;
   private lastView: HudViewState | null = null;
 
@@ -302,8 +304,23 @@ export class HudController {
     }
     // A render deferred by a press is flushed right away; routine ticks are throttled.
     if (!force && this.pendingView === null && now - this.lastRenderAt < RENDER_INTERVAL_MS) return;
+    // Most camera frames share a simulation tick. The visit caption follows
+    // sub-tick movement, but the ledger, building list and goals do not.
+    const account = this.paintedAccount;
+    if (!force && !this.pendingView && view.activeModal === this.lastModal &&
+        view.activeModal !== "audio" && view.activeModal !== "neighbors" &&
+        this.paintedTick === view.state.tick && account?.status === view.account.status &&
+        account.updatedAt === view.account.updatedAt && account.busy === view.account.busy) {
+      if (view.visit) {
+        this.lastRenderAt = now;
+        this.patch("visit", renderVisit(view.visit));
+      }
+      return;
+    }
     this.pendingView = null;
     this.lastRenderAt = now;
+    this.paintedTick = view.state.tick;
+    this.paintedAccount = view.account;
     this.paint(view);
   }
 
@@ -477,8 +494,11 @@ export class HudController {
 
   // The top bar is replaced when stock changes. Sample the pulse from the
   // same absolute clock as the ship so a redraw never restarts it.
+  private pulseTime = -1;
   public syncTraderPulse(islandMs: number): void {
-    if (this.traderPulse) this.traderPulse.style.animationDelay = `-${islandMs % 2400}ms`;
+    if (!this.traderPulse || islandMs === this.pulseTime) return;
+    this.pulseTime = islandMs;
+    this.traderPulse.style.animationDelay = `-${islandMs % 2400}ms`;
   }
 
   private paintClock(tick: number): void {
@@ -509,7 +529,10 @@ export class HudController {
     const focusSelector = active instanceof HTMLElement && el.contains(active) ? selectorFor(active) : null;
 
     el.innerHTML = html;
-    if (key === "top") this.traderPulse = el.querySelector(".ctl-trader.is-docked");
+    if (key === "top") {
+      this.traderPulse = el.querySelector(".ctl-trader.is-docked");
+      this.pulseTime = -1;
+    }
 
     for (const s of el.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
       const saved = scrolls.get(s.dataset.scrollKey ?? "");
