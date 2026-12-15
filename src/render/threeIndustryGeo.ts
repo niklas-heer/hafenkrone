@@ -9,6 +9,8 @@ export interface AddPartOptions {
   receiveShadow?: boolean;
   /** Keep input geometry alive instead of disposing it after baking. */
   keepGeometry?: boolean;
+  /** Number of leading indices to keep at overview zoom. Defaults to all. */
+  overviewCount?: number;
 }
 
 interface MergeBucket {
@@ -19,6 +21,7 @@ interface MergeBucket {
   normals: number[];
   uvs: number[];
   indices: number[];
+  detailIndices?: number[];
   vertexCount: number;
 }
 
@@ -146,30 +149,17 @@ export class StaticMeshBuilder {
       }
     }
 
-    const indexAttr = geometry.getIndex();
-    if (indexAttr) {
-      const idxCount = indexAttr.count;
-      for (let i = 0; i + 2 < idxCount; i += 3) {
-        const a = baseVertex + indexAttr.getX(i);
-        const b = baseVertex + indexAttr.getX(i + 1);
-        const c = baseVertex + indexAttr.getX(i + 2);
-        if (flipWinding) {
-          bucket.indices.push(a, c, b);
-        } else {
-          bucket.indices.push(a, b, c);
-        }
-      }
-    } else {
-      for (let i = 0; i + 2 < count; i += 3) {
-        const a = baseVertex + i;
-        const b = baseVertex + i + 1;
-        const c = baseVertex + i + 2;
-        if (flipWinding) {
-          bucket.indices.push(a, c, b);
-        } else {
-          bucket.indices.push(a, b, c);
-        }
-      }
+    // Keep detail at the end even when combining several already-batched models.
+    const index = geometry.getIndex();
+    const length = index?.count ?? count;
+    const overviewCount = options.overviewCount ?? length;
+    for (let i = 0; i + 2 < length; i += 3) {
+      const indices = i < overviewCount ? bucket.indices : (bucket.detailIndices ??= []);
+      const a = baseVertex + (index ? index.getX(i) : i);
+      const b = baseVertex + (index ? index.getX(i + 1) : i + 1);
+      const c = baseVertex + (index ? index.getX(i + 2) : i + 2);
+      if (flipWinding) indices.push(a, c, b);
+      else indices.push(a, b, c);
     }
 
     bucket.vertexCount += count;
@@ -215,16 +205,19 @@ export class StaticMeshBuilder {
     const meshes: THREE.Mesh[] = [];
     let idx = 0;
     for (const bucket of this.buckets.values()) {
-      if (bucket.vertexCount === 0 || bucket.indices.length === 0) continue;
+      const count = bucket.indices.length + (bucket.detailIndices?.length ?? 0);
+      if (bucket.vertexCount === 0 || count === 0) continue;
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.Float32BufferAttribute(bucket.positions, 3));
       geo.setAttribute("normal", new THREE.Float32BufferAttribute(bucket.normals, 3));
       geo.setAttribute("uv", new THREE.Float32BufferAttribute(bucket.uvs, 2));
-      if (bucket.vertexCount <= 65535) {
-        geo.setIndex(new THREE.Uint16BufferAttribute(bucket.indices, 1));
-      } else {
-        geo.setIndex(new THREE.Uint32BufferAttribute(bucket.indices, 1));
+      const indices = bucket.vertexCount <= 65535 ? new Uint16Array(count) : new Uint32Array(count);
+      indices.set(bucket.indices);
+      if (bucket.detailIndices) {
+        indices.set(bucket.detailIndices, bucket.indices.length);
+        geo.userData.overviewCount = bucket.indices.length;
       }
+      geo.setIndex(new THREE.BufferAttribute(indices, 1));
       geo.computeBoundingBox();
       geo.computeBoundingSphere();
 

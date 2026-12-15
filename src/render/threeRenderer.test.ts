@@ -223,6 +223,43 @@ describe("Coastal lighthouse (buildBeacon3D)", () => {
 describe("ThreeIslandRenderer picking, overlays, harborStage beacon, smoothing, and disposal", () => {
   const dummyCanvas = {} as HTMLCanvasElement;
 
+  it("restores yard residents and shadows after a pinch without flickering near the threshold", () => {
+    const state = createInitialState(1492);
+    const k = getKontor(state)!;
+    const site = placeBuilding(state, "house", k.x - 3, k.y - 6);
+    if (!site.ok) throw Error("Expected space for a house");
+    const house = site.building;
+    house.buildProgress = 100;
+    const center = buildingCenter(house);
+    const renderer = new ThreeIslandRenderer(dummyCanvas);
+    renderer.resize(1180, 820);
+    const { scene, renderer: gpu } = renderer as unknown as { scene: THREE.Scene; renderer: THREE.WebGLRenderer };
+    const cam = makeTestCamera(center.x, center.y);
+    const overlay = { selectedTool: null, previewPos: null, selectedBuildingId: null };
+    let ms = 1000;
+    const zoom = (distance: number) => {
+      cam.distance = distance;
+      renderer.render(state, cam, overlay, ms++);
+      const workers = scene.getObjectByName("building-villagers-batch") as THREE.Mesh;
+      return workers.visible ? workers.geometry.drawRange.count : 0;
+    };
+    const full = zoom(46);
+    expect(zoom(47.9)).toBe(full);
+    expect(zoom(48)).toBeLessThan(full);
+    expect(gpu.shadowMap.needsUpdate).toBe(true);
+    const reduced = zoom(46);
+    expect(reduced).toBeLessThan(full);
+    expect(renderer.screenToBuildingId(590, 410, 1180, 820, cam)).toBe(house.id);
+    house.onFire = true;
+    expect(zoom(46)).toBe(full);
+    house.onFire = false;
+    expect(zoom(44.1)).toBe(reduced);
+    expect(zoom(44)).toBe(full);
+    expect(gpu.shadowMap.needsUpdate).toBe(true);
+    expect(zoom(46)).toBe(full);
+    renderer.dispose();
+  });
+
   it("uses PCFShadowMap (not removed PCFSoftShadowMap) and supports reliable 3D building & trader picking", () => {
     const renderer = new ThreeIslandRenderer(dummyCanvas);
     expect(capturedRendererConfig.shadowMapType).toBe(THREE.PCFShadowMap);

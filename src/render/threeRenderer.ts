@@ -166,7 +166,7 @@ interface BuildingEntry {
   fireMesh?: THREE.Mesh;
   smokeEmitters: SmokeEmitterSpec[];
   hasVillagers: boolean;
-  isVisible: boolean;
+  poseVisible: boolean;
   lastPose?: number;
   moving?: THREE.Object3D[];
   seenFrame: number;
@@ -383,6 +383,7 @@ export class ThreeIslandRenderer {
   private buildingEntries = new Map<number, BuildingEntry>();
   private blocks = new TownBlocks();
   private mergedTown = new MergedTownLayer();
+  private townOverview = false;
   private life = new IslandLife();
   private flock = new Flock();
   private machinery = new Machinery();
@@ -971,6 +972,12 @@ export class ThreeIslandRenderer {
     const rain = this.life.begin(state, timeSec, cam, this.camera, this.walkingHeight, layoutChanged, this.lanterns);
     this.sun.intensity = this.daylight.keyIntensity * (1 - 0.42 * rain);
     this.renderer.toneMappingExposure = this.daylight.exposure * (1 - 0.09 * rain);
+    // Leave room for small pinch reversals before restoring the fine detail.
+    const overview = !worldReset && this.townOverview ? cam.distance > 44 : cam.distance >= 48;
+    if (overview !== this.townOverview) {
+      this.townOverview = overview;
+      this.invalidateShadows();
+    }
     // The depth map is in world space. Keep sampling its original light
     // matrix while the camera moves. Refresh sooner near animated subjects.
     const prev = this.shadowView;
@@ -1525,13 +1532,13 @@ export class ThreeIslandRenderer {
             roadTopologyVersion: this.roadTopologyVersion,
             smokeEmitters: [],
             hasVillagers: false,
-            isVisible: true,
+            poseVisible: true,
             seenFrame: frame,
           };
         } else {
           const model = this.buildPlacedModel(state, b.type, b.tier, b.id, b.x, b.y, groundY, resolvedFacing);
           if (skirtDepth > 0) addGroundSkirt(model.group, fp, skirtDepth, this.mats.stoneMasonry);
-          batchArchitecture(model);
+          batchArchitecture(model, { splitDetail: true });
           model.group.position.set(cx, groundY, cz);
           model.group.userData.buildingId = b.id;
           model.group.updateMatrixWorld(true);
@@ -1557,7 +1564,7 @@ export class ThreeIslandRenderer {
             smokeEmitters,
             hasVillagers,
             moving: model.group.children.filter(child => !child.userData.architecture),
-            isVisible: true,
+            poseVisible: true,
             seenFrame: frame,
           };
         }
@@ -1594,11 +1601,15 @@ export class ThreeIslandRenderer {
       const distance = this.camera.position.distanceToSquared(this.cullSphere.center);
       const hz = distance > 32 ** 2 ? 20 : distance > 14 ** 2 ? 30 : 0;
       const phase = (b.id * 0.61803398875) % 1;
-      const pose = !entry.isVisible || entry.lastPose === undefined || entry.isSite ||
-        b.onFire || !!entry.fireMesh || ((inView || refresh) &&
-          (!hz || Math.floor(timeSec * hz + phase) !== Math.floor(entry.lastPose * hz + phase)));
-      if (visible !== entry.isVisible || (visible && pose)) this.changedPoses.add(entry.model.group);
-      entry.isVisible = visible;
+      // House smoke has its own pool. Only the yard resident needs this pose.
+      const hideResident = this.townOverview && b.type === "house" && !entry.isSite && !b.onFire;
+      const poseVisible = visible && !hideResident;
+      const pose = !hideResident && (
+        !entry.poseVisible || entry.lastPose === undefined || entry.isSite || b.onFire || !!entry.fireMesh ||
+        ((inView || refresh) && (!hz || Math.floor(timeSec * hz + phase) !== Math.floor(entry.lastPose * hz + phase)))
+      );
+      if (poseVisible !== entry.poseVisible || (poseVisible && pose)) this.changedPoses.add(entry.model.group);
+      entry.poseVisible = poseVisible;
       entry.model.group.visible = visible;
 
       const working = !b.paused && !b.onFire;
@@ -1658,7 +1669,7 @@ export class ThreeIslandRenderer {
     this.villagerBatch.rebuildIfDirty();
     for (const [id, entry] of this.buildingEntries) {
       if (entry.hasVillagers) {
-        this.villagerBatch.syncBuilding(id, entry.isVisible, this.changedPoses.has(entry.model.group));
+        this.villagerBatch.syncBuilding(id, entry.poseVisible, this.changedPoses.has(entry.model.group));
       }
     }
 
@@ -1677,7 +1688,7 @@ export class ThreeIslandRenderer {
     this.machinery.hideBatchedSources();
     const reuseShadow = !refresh && !!this.shadowView;
     if (!reuseShadow || !this.townView.equals(this.camera.matrixWorld)) {
-      this.mergedTown.cull(this.camFrustum, this.shadowFrustum, reuseShadow);
+      this.mergedTown.cull(this.camFrustum, this.shadowFrustum, reuseShadow, this.townOverview);
       this.townView.copy(this.camera.matrixWorld);
     }
   }

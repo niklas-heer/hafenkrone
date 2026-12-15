@@ -7,6 +7,57 @@ import { buildIndustry3D } from "./threeIndustries.ts";
 import { createPaintedMaterialBank, disposePaintedMaterialBank } from "./threeTextures.ts";
 
 describe("town rendering", () => {
+  it("keeps the large parts of every house in both passes through zoom and edits", () => {
+    const town = new TownBlocks();
+    const layer = new MergedTownLayer();
+    const box = new THREE.BoxGeometry();
+    const paint = new THREE.MeshStandardMaterial();
+    const trim = new THREE.MeshStandardMaterial();
+    const houses = [0, 3].map(x => {
+      const group = new THREE.Group();
+      // Same material for the wall and some fittings. The second material is all detail.
+      for (let i = 0; i < 10; i++) {
+        const mesh = new THREE.Mesh(box, i < 8 ? paint : trim);
+        mesh.castShadow = true;
+        if (i !== 4) mesh.scale.setScalar(0.1);
+        group.add(mesh);
+      }
+      batchArchitecture({ group, animate() {} }, { splitDetail: true });
+      group.position.x = x;
+      town.change(group, true);
+      return group;
+    });
+    const view = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().makeScale(0.1, 0.1, 0.1));
+    const draw = (overview: boolean, count: number) => {
+      if (town.flush()) layer.syncFrom(town);
+      layer.cull(view, view, false, overview);
+      const meshes = layer.group.children as THREE.Mesh[];
+      const indices = () => meshes.reduce((n, m) => n + m.geometry.drawRange.count, 0);
+      expect(indices()).toBe(count * 36);
+      for (const mesh of meshes) (mesh.onBeforeShadow as () => void)();
+      expect(indices()).toBe(count * 36);
+      for (const mesh of meshes) (mesh.onAfterShadow as () => void)();
+    };
+    draw(false, 20);
+    const wall = layer.group.children[0] as THREE.Mesh;
+    const buffer = wall.geometry.index!;
+    draw(true, 2);
+    expect(layer.group.children[1]!.visible).toBe(false);
+    const x = Array.from(buffer.array.slice(0, 72), i => wall.geometry.getAttribute("position").getX(i));
+    expect(new Set(x)).toEqual(new Set([-0.5, 0.5, 2.5, 3.5]));
+    draw(false, 20);
+    expect((layer.group.children[0] as THREE.Mesh).geometry.index).toBe(buffer);
+    draw(true, 2);
+    town.change(houses[0]!, false);
+    draw(true, 1);
+    draw(false, 10);
+    layer.clear();
+    town.clear();
+    box.dispose();
+    paint.dispose();
+    trim.dispose();
+  });
+
   it("shares stationary masonry, keeps moving sails and only replaces a changed block", () => {
     const mats = createPaintedMaterialBank();
     const town = new TownBlocks();

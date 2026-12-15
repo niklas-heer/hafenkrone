@@ -43,10 +43,13 @@ function paintedMaterial(source: THREE.Material): THREE.Material {
   return painted;
 }
 
+// World-space radius of small fittings that disappear at overview zoom.
+const DETAIL_RADIUS = 0.145;
+
 /** Bake fixed architecture into one mesh per material. The model still owns
  * its moving parts, named picking targets, material lifetimes and world pose.
  * Compare local transforms at two phases to exclude legacy animation rigs. */
-export function batchArchitecture(model: AnimatedModel): void {
+export function batchArchitecture(model: AnimatedModel, { splitDetail = false } = {}): void {
   const { group } = model;
   const before = new Map<THREE.Object3D, THREE.Matrix4>();
   const versions = new Map<THREE.Object3D, number>();
@@ -84,7 +87,11 @@ export function batchArchitecture(model: AnimatedModel): void {
     const batch = new TintedBuilders();
     for (const mesh of fixed) {
       if (Array.isArray(mesh.material)) continue;
-      batch.for(mesh).add(mesh.geometry, mesh.material, {
+      const geometry = mesh.geometry;
+      if (splitDetail && !geometry.boundingSphere) geometry.computeBoundingSphere();
+      const detail = splitDetail && geometry.boundingSphere!.radius * mesh.matrixWorld.getMaxScaleOnAxis() < DETAIL_RADIUS;
+      batch.for(mesh).add(geometry, mesh.material, {
+        overviewCount: detail ? 0 : undefined,
         matrix: new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld),
         castShadow: mesh.castShadow,
         receiveShadow: true,
@@ -136,6 +143,7 @@ export class TownBlocks {
         for (const m of model.children) {
           if (!(m instanceof THREE.Mesh) || !m.userData.architecture) continue;
           batch.for(m).add(m.geometry, m.material, {
+            overviewCount: m.geometry.userData.overviewCount,
             matrix: m.matrixWorld,
             castShadow: m.castShadow,
             receiveShadow: m.receiveShadow,
@@ -176,6 +184,7 @@ export class TownBlocks {
 
 export interface SpatialIndexChunk {
   retired?: boolean;
+  readonly overviewCount?: number;
   readonly box: THREE.Box3;
   readonly start: number;
   readonly count: number;
@@ -201,6 +210,7 @@ export class SpatialIndexChunks {
   private mainCount = 0;
   private shadowStart = 0;
   private shadowCount = 0;
+  private overview = false;
   private initialized = false;
 
   constructor(
@@ -230,7 +240,7 @@ export class SpatialIndexChunks {
     }
   }
 
-  cull(camFrustum: THREE.Frustum, shadowFrustum: THREE.Frustum | null, reuseShadow = false): void {
+  cull(camFrustum: THREE.Frustum, shadowFrustum: THREE.Frustum | null, reuseShadow = false, overview = false): void {
     const chunks = this.chunks;
     const nextCam = this.nextCamMask;
     const nextShd = this.nextShdMask;
@@ -248,7 +258,7 @@ export class SpatialIndexChunks {
       if (checkShadow && !reuseShadow && shadowFrustum.intersectsBox(box)) nextShd[word]! |= bit;
     }
 
-    if (this.initialized) {
+    if (this.initialized && overview === this.overview) {
       let same = true;
       for (let w = 0; w < nextCam.length; w++) {
         if (nextCam[w] !== this.lastCamMask[w] || nextShd[w] !== this.lastShdMask[w]) {
@@ -261,6 +271,7 @@ export class SpatialIndexChunks {
 
     this.lastCamMask.set(nextCam);
     this.lastShdMask.set(nextShd);
+    this.overview = overview;
     this.initialized = true;
 
     const indexAttr = this.mesh.geometry.getIndex();
@@ -269,14 +280,18 @@ export class SpatialIndexChunks {
     const src = this.fullIndices;
 
     let write = 0;
+    const append = (ch: SpatialIndexChunk) => {
+      const count = overview ? ch.overviewCount ?? ch.count : ch.count;
+      if (!count) return;
+      dst.set(src.subarray(ch.start, ch.start + count), write);
+      write += count;
+    };
     // Segment 1: camOnly (in camFrustum && !shadowFrustum)
     for (let i = 0; i < chunks.length; i++) {
       const word = i >>> 5;
       const bit = 1 << (i & 31);
       if ((nextCam[word]! & bit) !== 0 && (nextShd[word]! & bit) === 0) {
-        const ch = chunks[i]!;
-        dst.set(src.subarray(ch.start, ch.start + ch.count), write);
-        write += ch.count;
+        append(chunks[i]!);
       }
     }
     const shadowStart = write;
@@ -286,9 +301,7 @@ export class SpatialIndexChunks {
       const word = i >>> 5;
       const bit = 1 << (i & 31);
       if ((nextCam[word]! & bit) !== 0 && (nextShd[word]! & bit) !== 0) {
-        const ch = chunks[i]!;
-        dst.set(src.subarray(ch.start, ch.start + ch.count), write);
-        write += ch.count;
+        append(chunks[i]!);
       }
     }
     const mainCount = write;
@@ -299,9 +312,7 @@ export class SpatialIndexChunks {
         const word = i >>> 5;
         const bit = 1 << (i & 31);
         if ((nextCam[word]! & bit) === 0 && (nextShd[word]! & bit) !== 0) {
-          const ch = chunks[i]!;
-          dst.set(src.subarray(ch.start, ch.start + ch.count), write);
-          write += ch.count;
+          append(chunks[i]!);
         }
       }
     }
@@ -597,6 +608,7 @@ export class MergedTownLayer {
         bounds.union(g.boundingBox!);
         chunks.push({
           box: g.boundingBox!.clone(),
+          overviewCount: g.userData.overviewCount,
           start: iOff,
           count: idx.count,
         });
@@ -633,10 +645,10 @@ export class MergedTownLayer {
     if (compact) this.baseCount = this.chunkers.length;
   }
 
-  cull(camFrustum: THREE.Frustum, shadowFrustum: THREE.Frustum | null, reuseShadow = false): void {
+  cull(camFrustum: THREE.Frustum, shadowFrustum: THREE.Frustum | null, reuseShadow = false, overview = false): void {
     for (let i = 0; i < this.chunkers.length; i++) {
       const ch = this.chunkers[i]!;
-      ch.cull(camFrustum, ch.castShadow ? shadowFrustum : null, reuseShadow);
+      ch.cull(camFrustum, ch.castShadow ? shadowFrustum : null, reuseShadow, overview);
     }
   }
 
