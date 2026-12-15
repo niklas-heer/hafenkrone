@@ -111,6 +111,8 @@ class FakeAudioContext {
     FakeAudioContext.instances.push(this);
   }
 
+  public decodeAudioData = vi.fn(async () => this.createBuffer(1, 12000, 24000));
+
   public createGain(): FakeGainNode {
     const g = new FakeGainNode();
     this.gains.push(g);
@@ -239,6 +241,7 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.useRealTimers();
     Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
     Object.defineProperty(globalThis, "document", { configurable: true, value: originalDocument });
@@ -453,6 +456,113 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     }
   }
 
+  it("plays the voice alone after unlocking and stops immediately on narrator mute", async () => {
+    const get = vi.fn(async () => new Response(new Uint8Array([1])));
+    vi.stubGlobal("fetch", get);
+    const sound = new SoundEngine();
+    sound.enterIsland("welcome");
+    sound.updateNarration(0);
+    expect(get).not.toHaveBeenCalled();
+    sound.setVolume("music", 0);
+    sound.setVolume("effects", 0);
+    sound.setVolume("voice", 53);
+    sound.unlock();
+    const ctx = FakeAudioContext.instances[0]!;
+    sound.updateNarration(100);
+    sound.updateNarration(150);
+    await vi.waitFor(() => expect(ctx.bufferSources).toHaveLength(1));
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get.mock.calls[0]).toContain("/voice/de/welcome-0.mp3");
+    expect(ctx.gains.some(g => g.gain.value === 0.46)).toBe(true);
+    sound.toggleChannel("voice");
+    expect(ctx.bufferSources[0]?.stopped).toBe(true);
+    expect(ctx.state).toBe("suspended");
+    expect(ctx.gains.every(g => g.gain.value !== 0.46)).toBe(true);
+    sound.previewVoice();
+    expect(get).toHaveBeenCalledTimes(1);
+    sound.dispose();
+    const reload = new SoundEngine();
+    expect(reload.mix).toMatchObject({voice:0,effects:0,music:0});
+    reload.toggleChannel("voice");
+    expect(reload.mix).toMatchObject({voice:53,effects:0,music:0});
+    reload.dispose();
+  });
+
+  it.each(["hide", "master", "voice"])("keeps narration history but clears pending lines on %s", async (mode) => {
+    const get = vi.fn(async () => new Response(new Uint8Array([1])));
+    vi.stubGlobal("fetch", get);
+    const sound = new SoundEngine();
+    sound.unlock();
+    const ctx = FakeAudioContext.instances[0]!;
+    const interrupt = () => {
+      if (mode === "hide") {
+        emitVisibility(true);
+        emitVisibility(false);
+      } else if (mode === "master") {
+        sound.toggle();
+        sound.toggle();
+      } else {
+        sound.toggleChannel("voice");
+        sound.toggleChannel("voice");
+      }
+    };
+    const arrival = () => {
+      sound.narrate(["trader_arrived"]);
+      sound.updateNarration(performance.now());
+    };
+    arrival();
+    await vi.waitFor(() => expect(ctx.decodeAudioData).toHaveBeenCalledTimes(1));
+    expect(get.mock.calls[0]).toContain("/voice/de/trader_arrived-0.mp3");
+    sound.narrate(["harbor_5"]);
+    interrupt();
+    vi.advanceTimersByTime(5000);
+    arrival();
+    expect(get).toHaveBeenCalledTimes(1);
+    // After the original cooldown, the next arrival uses a different line.
+    vi.advanceTimersByTime(300_000);
+    arrival();
+    expect(get.mock.calls[1]).toContain("/voice/de/trader_arrived-1.mp3");
+    sound.enterIsland(null);
+    arrival();
+    expect(get.mock.calls[2]).toContain("/voice/de/trader_arrived-0.mp3");
+    sound.dispose();
+  });
+
+  it("preserves music-only preferences when older installations gain a narrator", () => {
+    storage.setItem("hafenkrone.effects.enabled.v1", "false");
+    const sound = new SoundEngine();
+    expect(sound.mix.voice).toBe(0);
+    sound.toggleChannel("effects");
+    sound.dispose();
+    const next = new SoundEngine();
+    expect(next.mix.voice).toBe(0);
+    next.dispose();
+  });
+
+  it("discards a pending voice download on switch, master mute or hiding the game", async () => {
+    for (const stop of ["switch", "mute", "hide"]) {
+      const sound = new SoundEngine();
+      sound.unlock();
+      const ctx = FakeAudioContext.instances.at(-1)!;
+      const before = ctx.bufferSources.length;
+      let finish!: (buffer: AudioBuffer) => void;
+      ctx.decodeAudioData.mockImplementationOnce(() => new Promise(resolve => {finish = resolve;}));
+      vi.stubGlobal("fetch", async () => new Response(new Uint8Array([1])));
+      sound.narrate(["harbor_5"]);
+      sound.updateNarration(performance.now());
+      await vi.waitFor(() => expect(ctx.decodeAudioData).toHaveBeenCalled());
+      if (stop === "switch") sound.enterIsland("voyage");
+      if (stop === "mute") sound.toggle();
+      if (stop === "hide") emitVisibility(true);
+      finish(ctx.createBuffer(1,12000,24000));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(ctx.bufferSources).toHaveLength(before);
+      sound.dispose();
+      storage.setItem(SOUND_STORAGE_KEY, "true");
+    }
+  });
+
   it("runs a music-only session without harbor sounds, scheduled gulls or effect ducking", async () => {
     const { sound, ctx } = await unlocked();
     sound.toggleChannel("effects");
@@ -512,6 +622,7 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     sound.setVolume("music", 0);
     sound.toggleChannel("music");
     expect(sound.mix.music).toBe(67);
+    sound.toggleChannel("voice");
     sound.setVolume("music", 2, false);
     sound.setVolume("music", 0);
     sound.toggleChannel("effects");

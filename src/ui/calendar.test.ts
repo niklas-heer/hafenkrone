@@ -10,7 +10,7 @@ it("marks the current speed and advertises the pause and number shortcuts", () =
   const town = createInitialState();
   for (const speed of [0, 1, 2, 3] as const) {
     town.speed = speed;
-    const bar = renderTopBar(town, computeEconomySummary(town), {music: 75, effects: 65});
+    const bar = renderTopBar(town, computeEconomySummary(town), { music: 75, effects: 65, voice: 80 });
     const buttons = bar.match(/<button [^>]*data-speed="\d"[^>]*>/g)!;
     expect(buttons).toHaveLength(4);
     expect(buttons.filter((b) => b.includes('aria-pressed="true"'))).toEqual([buttons[speed]]);

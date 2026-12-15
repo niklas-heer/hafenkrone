@@ -40,8 +40,12 @@ const NOTICE_LIST_MAX = 1;
 /** Notices younger than this slide in; older ones re-render without animating. */
 const NOTICE_FRESH_TICKS = 6;
 
-export function renderTopBar(state: GameState, econ: Economy, mix: Pick<AudioMix, "music" | "effects">): string {
-  const audioLabel = escapeHtml(`${AUDIO.title} · ${AUDIO.status(!!mix.music, !!mix.effects)}`);
+export function renderTopBar(
+  state: GameState,
+  econ: Economy,
+  mix: Pick<AudioMix, "music" | "effects" | "voice">,
+): string {
+  const audioLabel = escapeHtml(`${AUDIO.title} · ${AUDIO.status(!!mix.music, !!mix.effects, !!mix.voice)}`);
   const cap = econ.storageCapacity;
   const goods = ALL_GOODS.filter((g) => ["wood", "tools", "fish", "wool", "cloth"].includes(g))
     .map((g) => {
@@ -89,7 +93,7 @@ export function renderTopBar(state: GameState, econ: Economy, mix: Pick<AudioMix
         ${icon("book")}<span class="ctl-label">${DE.hud.harborBook}</span>
       </button>
       <button class="ctl ctl-icon" data-action="open-modal" data-modal="audio" aria-haspopup="dialog" title="${audioLabel}" aria-label="${audioLabel}">
-        ${icon(mix.music ? "music" : mix.effects ? "soundOn" : "musicOff")}
+        ${icon(mix.music ? "music" : mix.effects ? "soundOn" : mix.voice ? "voice" : "musicOff")}
       </button>
       <button class="ctl ctl-icon" data-action="open-modal" data-modal="menu" title="${DE.hud.menu}" aria-label="${DE.hud.menu}">
         ${icon("menu")}

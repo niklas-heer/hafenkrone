@@ -55,6 +55,7 @@ const renderer = new ThreeIslandRenderer(canvas);
 const { user, offline } = await resumeUser();
 let profile = user ? await Profile.open(user, offline) : new Profile(null, guestArchive());
 let state = activeTown(profile.archive);
+sound.enterIsland(state.tick > 0 ? "return" : "welcome");
 let accountBusy = false;
 let simAccumulator = 0;
 let autosaveCounter = 0;
@@ -306,6 +307,7 @@ function handleEscape(): void {
 function startNewState(next: GameState, message: string): void {
   if (next !== activeTown(profile.archive)) profile.archive = selectTown(profile.archive, next);
   state = next;
+  sound.enterIsland(state.tick === 0 ? "voyage" : null);
   simAccumulator = 0;
   autosaveCounter = 0;
   lastSeenNoticeId = state.notices[0]?.id ?? 0;
@@ -382,6 +384,7 @@ const hud = new HudController(hudRoot, {
     if (action === "master") sound.toggle();
     else if (action === "next") sound.nextPiece();
     else if (action === "sample") sound.playShip();
+    else if (action === "preview") sound.previewVoice();
     else {
       sound.toggleChannel(action);
       if (action === "effects") sound.playTap();
@@ -420,6 +423,7 @@ const hud = new HudController(hudRoot, {
   onResearch(id) {
     if (research(state,id)) {
       sound.playUpgrade();
+      sound.narrate(["discovery"]);
       persist();
     } else showToast(DE.ui.researchFailed, "error");
     refreshHud(true);
@@ -535,6 +539,7 @@ const hud = new HudController(hudRoot, {
     if (fulfillHarborOrder(state)) {
       // Credit a completed harbor goal now, even though time rests while the dialog is open.
       advanceHarborCharter(state);
+      sound.narrate(["order"]);
       checkAwards();
       sound.playCoin();
       persist();
@@ -985,6 +990,7 @@ function processNewNotices(): void {
   const fresh = state.notices.filter((n) => n.id > lastSeenNoticeId);
   if (fresh.length === 0) return;
   lastSeenNoticeId = Math.max(...fresh.map((n) => n.id));
+  sound.narrate(fresh.map((notice) => notice.code).reverse());
 
   if (fresh.some((n) => n.code === `harbor_5`)) {
     sound.playUpgrade();
@@ -1048,10 +1054,13 @@ function loop(nowMs: number): void {
   const { steps, remainderMs, islandMs } = advanceIslandClock(state.tick, simAccumulator, dt, speed);
   simAccumulator = remainderMs;
   for (let i = 0; i < steps; i++) {
-    const year = islandTime(state.tick).year;
+    const { year, phase: previousPhase } = islandTime(state.tick);
     stepSimulation(state);
     checkAwards();
-    if ((!toast || toast.tone === "info") && islandTime(state.tick).year > year) {
+    const now = islandTime(state.tick);
+    if (previousPhase !== "dusk" && now.phase === "dusk") sound.narrate(["sunset"]);
+    if (now.year > year) sound.narrate(["new_year"]);
+    if ((!toast || toast.tone === "info") && now.year > year) {
       showToast(DE.toasts.newYear(year + 1), "success", 4200);
       sound.playUpgrade();
     }
@@ -1059,6 +1068,7 @@ function loop(nowMs: number): void {
   }
 
   processNewNotices();
+  if (activeModal !== "audio" && !accountBusy) sound.updateNarration(nowMs);
 
   if (autosaveCounter >= 60) {
     autosaveCounter = 0;

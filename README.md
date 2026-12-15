@@ -63,7 +63,9 @@ Erst mit **Insel besiedeln** ersetzt du die bisherige freie Insel. Die fünf St�
 | Gebäude ansehen | Anklicken | Antippen |
 | Gebäude drehen | R oder Umschalt + R | **Links** oder **Rechts** antippen |
 
-Tippe oben auf die Note oder wähle im Menü **Musik & Ton**. Du kannst Musik und Geräusche einzeln ein- und ausschalten und die Lautstärke für beide einstellen. Zu den Geräuschen gehören auch Wellen und Möwen. Mit **Nächstes Stück** wechselst du die Musik. Mit **Schiffsglocke** hörst du zur Probe, wie ein Schiff anlegt.
+Tippe oben auf die Note oder wähle im Menü **Musik & Ton**. Musik, Geräusche und die Stimme des Hafenmeisters haben jeweils einen eigenen Schalter und Lautstärkeregler. Zu den Geräuschen gehören auch Wellen und Möwen. Mit **Nächstes Stück** wechselst du die Musik. Mit **Schiffsglocke** hörst du zur Probe, wie ein Schiff anlegt.
+
+Der **Hafenmeister** begrüßt dich am Kai, meldet ankommende Händler und warnt vor Feuer. Bei **Anhören** kannst du seine Stimme testen. Die deutschen Aufnahmen wurden mit einer KI-Stimme erzeugt und gehören zum Spiel. Sie funktionieren auch offline.
 
 **Alles stummschalten** merkt sich deine Mischung. Mit **Ton einschalten** holst du sie zurück. Die Einstellungen bleiben auf diesem Gerät.
 
@@ -77,7 +79,7 @@ Wähle vor einem Gerätewechsel im Kapitänskonto **Jetzt abgleichen**. Warte, b
 
 Wenn du auf zwei Geräten unabhängig weitergespielt hast, kannst du im Kapitänskonto eine der beiden Fassungen wählen. Sichere vorher deine lokalen Inseln über **Spielstand exportieren**. Die Auswahl gilt für alle Inseln zusammen.
 
-Wenn du auf mehreren Geräten spielst, öffne das Spiel auf jedem Gerät einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Die aktuelle Fassung erkennst du am Eintrag **Musik & Ton** im Menü. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.
+Wenn du auf mehreren Geräten spielst, öffne das Spiel auf jedem Gerät einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Die aktuelle Fassung erkennst du am Regler **Hafenmeister** unter **Musik & Ton**. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.
 
 Die veröffentlichte Version lässt sich nach dem ersten vollständigen Laden auch offline öffnen. Dafür muss der Browser die Spieldaten auf dem Gerät behalten.
 

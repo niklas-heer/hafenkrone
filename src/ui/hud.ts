@@ -190,7 +190,7 @@ export class HudController {
       const slider = event.target;
       if (!(slider instanceof HTMLInputElement) || this.lastModal !== "audio") return;
       const channel = slider.dataset.volume;
-      if (channel === "music" || channel === "effects") {
+      if (channel === "music" || channel === "effects" || channel === "voice") {
         syncMixer(root, this.cb.onVolume(channel, slider.valueAsNumber, event.type === "change"));
       }
     };
@@ -420,7 +420,7 @@ export class HudController {
         this.repaint();
         return;
       case "mix":
-        if (d.id === "music" || d.id === "effects" || d.id === "master" || d.id === "next" || d.id === "sample") {
+        if (d.id === "music" || d.id === "effects" || d.id === "voice" || d.id === "preview" || d.id === "master" || d.id === "next" || d.id === "sample") {
           this.cb.onMixer(d.id);
         }
         return;

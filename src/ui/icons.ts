@@ -86,6 +86,8 @@ const PATHS = {
   music: '<path d="M9 17.8V5.6l10.5-2.1v11.9"/><path d="M9 9.4l10.5-2.1"/><circle cx="6.5" cy="17.8" r="2.5"/><circle cx="17" cy="15.4" r="2.5"/>',
   musicOff:
     '<path d="M9 17.8V5.6l10.5-2.1v11.9"/><path d="M9 9.4l10.5-2.1"/><circle cx="6.5" cy="17.8" r="2.5"/><circle cx="17" cy="15.4" r="2.5"/><path d="M3.5 3.5l17 17"/>',
+  voice:
+    '<path d="M3 14.8Q8.3 12.5 11.7 6.9l4.1 10.1Q10.3 15.5 4.2 17.8z"/><path d="M5.6 13.5l1.6 3.4"/><path d="M16.4 8.4a4 4 0 0 1 1.6 4.7M18.2 6.1a7 7 0 0 1 2.7 8.4"/>',
 } as const;
 
 export type IconName = keyof typeof PATHS;

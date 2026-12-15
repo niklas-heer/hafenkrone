@@ -1,11 +1,13 @@
 .modal-audio { width: min(460px, 100%); }
 .modal-audio .modal-body {
   display: grid;
-  gap: 12px;
+  gap: 10px;
+  padding: 14px 16px 16px;
 }
 .mix-strip {
+  min-width: 0;
   border-radius: 12px;
-  padding: 10px 14px;
+  padding: 8px 14px;
   border: 1px solid var(--parchment-300);
   background: #fffcf3ad;
   box-shadow: inset 0 1px white, 0 2px 3px #5235100c;
@@ -17,11 +19,13 @@
   gap: 10px;
 }
 .mix-row strong {
+  min-width: 0;
   font: bold 21px var(--font-display);
   color: var(--teal-800);
 }
-.mix-row strong .icon { color: var(--brass-800); }
+.mix-row strong .icon { color: var(--brass-800); flex-shrink: 0; }
 .mix-switch {
+  flex-shrink: 0;
   min-height: 44px;
   min-width: 82px;
   cursor: pointer;
@@ -92,16 +96,41 @@
   font-variant-numeric: tabular-nums;
 }
 .mix-preview { font-size: 14px; color: var(--ink-soft); }
-.mix-preview button { padding: 0 10px; font-size: 14px; flex-shrink: 0; }
-.mix-preview span { line-height: 1.25; }
-.mix-master { width: 100%; }
-@media (max-width: 450px), (max-height: 625px) {
-  .modal-audio .modal-body { gap: 8px; padding: 10px; }
+.mix-preview button { min-height: 44px; padding: 0 10px; font-size: 14px; flex-shrink: 0; white-space: nowrap; }
+.mix-preview span { min-width: 0; line-height: 1.25; overflow-wrap: break-word; }
+.mix-master { width: 100%; min-height: 44px; }
+@media (max-width: 450px), (max-height: 720px) {
+  .modal-audio .modal-head { padding: 6px 8px 6px 14px; }
+  .modal-audio .modal-foot { padding: 5px 14px; }
+  .modal-audio .modal-body { gap: 8px; padding: 10px 12px; }
   .mix-strip { padding: 6px 10px; }
+  .mix-row { gap: 8px; }
+  .mix-row strong { font-size: 19px; gap: 8px; }
   .mix-preview { font-size: 13px; }
-  .mix-preview button { font-size: 13px; padding: 0 6px; }
+  .mix-preview button { font-size: 13px; padding: 0 8px; }
+}
+@media (max-height: 520px) and (min-width: 560px) {
+  .modal-audio { width: min(640px, 100%); }
+  .modal-audio .modal-body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .modal-audio [data-strip="voice"],
+  .modal-audio .mix-master { grid-column: 1 / -1; }
+}
+@media (max-height: 520px) and (min-width: 740px) {
+  .modal-audio { width: min(860px, 100%); }
+  .modal-audio .modal-body { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .modal-audio [data-strip="voice"] { grid-column: auto; }
+  .modal-audio .mix-row strong { font-size: 18px; }
+  .modal-audio .mix-preview button .icon { display: none; }
 }
 @media (max-width: 360px) {
   .mix-preview button .icon { display: none; }
   .mix-row strong { font-size: 18px; }
+  .mix-percent { min-width: 46px; font-size: 13px; }
+}
+/* Keep preview and mute on screen at 320 × 568. The game still pauses. */
+@media (max-width: 559px) and (max-height: 655px) {
+  .modal-audio .modal-head { padding-block: 2px; }
+  .modal-audio .modal-foot { display: none; }
+  .modal-audio .modal-body { gap: 4px; padding: 5px 8px; }
+  .mix-strip { padding: 2px 8px; }
 }

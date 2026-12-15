@@ -1,11 +1,11 @@
 /**
  * Hafenkrone's sound: original synthesized music, layered tactile sound effects and a
- * quiet coastal ambience (lapping waves, distant gulls) via Web Audio. Needs no audio
- * assets: instruments and effects are rendered from code on first use and replayed
- * from memory. Starts only after a user gesture, remembers the sound and music
- * preferences, and stops everything while muted or while the page is hidden.
+ * quiet coastal ambience (lapping waves, distant gulls) via Web Audio. Music and effects are
+ * synthesized locally. The harbor master's recorded lines ship with the game.
+ * Starts after a gesture and stops while muted or while the page is hidden.
  */
 
+import { HarborVoice, type Greeting } from "./harborVoice.ts";
 import { Rng } from "./dsp.ts";
 import { INSTRUMENTS, INSTRUMENT_MIX, renderReverbImpulse, sampleFor, type InstrumentName, type RenderedSample } from "./instruments.ts";
 import { composePiece, nextTheme, THEME_IDS, type NoteEvent, type Piece, type ThemeId } from "./music.ts";
@@ -15,10 +15,12 @@ export const SOUND_STORAGE_KEY = "hafenkrone.sound.enabled.v1";
 export const MUSIC_STORAGE_KEY = "hafenkrone.music.enabled.v1";
 
 export const EFFECTS_STORAGE_KEY = "hafenkrone.effects.enabled.v1";
-export type AudioChannel = "music" | "effects";
+export const VOICE_STORAGE_KEY = "hafenkrone.voice.enabled.v1";
+export type AudioChannel = "music" | "effects" | "voice";
 export interface AudioMix {
   music: number;
   effects: number;
+  voice: number;
   theme: ThemeId | null;
 }
 
@@ -28,7 +30,7 @@ function readLevel(channel: AudioChannel): number {
     const n = Number(localStorage.getItem(volumeKey(channel)));
     if (Number.isInteger(n) && n > 0 && n <= 100) return n;
   } catch { /* Session-only settings. */ }
-  return channel === "music" ? 75 : 65;
+  return channel === "effects" ? 65 : 75;
 }
 
 // Gentle low end for headphone listening, with unity at 75%.
@@ -93,11 +95,12 @@ const WAVE_LAYERS: WaveLayer[] = [
   { rate: 1.08, filter: "bandpass", freq: 680, q: 1.15, level: 0.012, lfoHz: 0.173, sweep: 175, swell: 0.007, offset: 1.75 },
 ];
 
-function readFlag(key: string): boolean {
+function readFlag(key: string, fallback = true): boolean {
   try {
-    return localStorage.getItem(key) !== "false";
+    const value = localStorage.getItem(key);
+    return value == null ? fallback : value !== "false";
   } catch {
-    return true; // Storage can be blocked (private browsing); default to on.
+    return fallback; // Storage can be blocked (private browsing); default to on.
   }
 }
 
@@ -147,7 +150,7 @@ export class SoundEngine {
   private sfxBus: GainNode | null = null;
   private musicBus: GainNode | null = null;
   private readonly faders: Partial<Record<AudioChannel, GainNode>> = {};
-  private readonly levels = { music: readLevel("music"), effects: readLevel("effects") };
+  private readonly levels = { music: readLevel("music"), effects: readLevel("effects"), voice: readLevel("voice") };
   private readonly remembered = { ...this.levels };
   private fadingUntil = 0;
   private gullTimer: ReturnType<typeof setTimeout> | null = null;
@@ -165,6 +168,10 @@ export class SoundEngine {
   private _enabled = readFlag(SOUND_STORAGE_KEY);
   private _effectsEnabled = readFlag(EFFECTS_STORAGE_KEY);
   private _musicEnabled = readFlag(MUSIC_STORAGE_KEY);
+  // Respect music-only and silent installs on the first update with a narrator.
+  private _voiceEnabled = readFlag(VOICE_STORAGE_KEY, this._effectsEnabled);
+  private narrator?: HarborVoice;
+  private greeting: Greeting | null = null;
   private unlocked = false;
   private disposed = false;
   private broken = false;
@@ -192,11 +199,12 @@ export class SoundEngine {
   private readonly onPageHide = (): void => this.halt();
 
   constructor() {
+    writeSetting(VOICE_STORAGE_KEY, this._voiceEnabled);
     document.addEventListener("visibilitychange", this.onVisibilityChange);
     window.addEventListener("pagehide", this.onPageHide);
   }
 
-  /** Master sound switch: music, effects and ambience. */
+  /** Master switch for music, effects, ambience and narration. */
   public get enabled(): boolean {
     return this._enabled;
   }
@@ -226,6 +234,7 @@ export class SoundEngine {
     return {
       music: this.enabled && this._musicEnabled ? this.levels.music : 0,
       effects: this.enabled && this._effectsEnabled ? this.levels.effects : 0,
+      voice: this.enabled && this._voiceEnabled ? this.levels.voice : 0,
       theme: this.music?.piece.themeId ?? null,
     };
   }
@@ -255,6 +264,43 @@ export class SoundEngine {
     this.syncChannels();
   }
 
+  private setVoice(active: boolean): void {
+    if (this._voiceEnabled === active) return;
+    this._voiceEnabled = active;
+    writeSetting(VOICE_STORAGE_KEY, active);
+    if (!active) {
+      this.greeting = null;
+      this.narrator?.stop();
+    }
+    this.syncChannels();
+  }
+
+  public enterIsland(greeting: Greeting | null): void {
+    this.narrator?.reset();
+    this.greeting = this.enabled && this._voiceEnabled ? greeting : null;
+  }
+
+  public narrate(codes: readonly string[]): void {
+    if (this._voiceEnabled && this.canPlay()) this.narrator?.offer(codes, performance.now());
+  }
+
+  public updateNarration(now: number): void {
+    if (!this._voiceEnabled || !this.canPlay() || !this.narrator || this.ctx?.state !== "running") return;
+    if (this.greeting) {
+      this.narrator.offer([this.greeting], now);
+      this.greeting = null;
+    }
+    this.narrator.update(now);
+  }
+
+  public previewVoice(): void {
+    this.unlock();
+    if (this._voiceEnabled && this.canPlay()) {
+      this.greeting = null;
+      this.narrator?.preview();
+    }
+  }
+
   public setVolume(channel: AudioChannel, percent: number, commit = true): void {
     if (!Number.isFinite(percent)) return;
     const level = Math.min(100, Math.max(0, Math.round(percent)));
@@ -276,11 +322,13 @@ export class SoundEngine {
     }
     // Moving one fader out of master mute should bring up only that channel.
     if (!this.enabled && level) {
-      if (channel === "music") this.setEffects(false);
-      else this.musicEnabled = false;
+      if (channel !== "music") this.musicEnabled = false;
+      if (channel !== "effects") this.setEffects(false);
+      if (channel !== "voice") this.setVoice(false);
     }
     if (channel === "music") this.musicEnabled = level > 0;
-    else this.setEffects(level > 0);
+    else if (channel === "effects") this.setEffects(level > 0);
+    else this.setVoice(level > 0);
     if (level) {
       if (!this.enabled) this.enabled = true;
       this.unlockFromGesture();
@@ -305,9 +353,10 @@ export class SoundEngine {
   }
 
   public toggle(): boolean {
-    if (!this._musicEnabled && !this._effectsEnabled) {
+    if (!this._musicEnabled && !this._effectsEnabled && !this._voiceEnabled) {
       this.setVolume("music", this.remembered.music);
       this.setVolume("effects", this.remembered.effects);
+      this.setVolume("voice", this.remembered.voice);
     } else this.enabled = !this._enabled;
     if (this._enabled) {
       this.unlock();
@@ -438,7 +487,7 @@ export class SoundEngine {
   }
 
   private canPlay(): boolean {
-    return this._enabled && (this._effectsEnabled || this._musicEnabled) && this.unlocked && !document.hidden;
+    return this._enabled && (this._effectsEnabled || this._musicEnabled || this._voiceEnabled) && this.unlocked && !document.hidden;
   }
 
   private musicAllowed(): boolean {
@@ -491,10 +540,18 @@ export class SoundEngine {
       master.connect(ctx.destination);
     }
 
+    const background = ctx.createGain();
+    background.connect(master);
+    const speech = ctx.createGain();
+    speech.gain.value = gainFor(this.levels.voice);
+    speech.connect(master);
+    this.faders.voice = speech;
+    this.narrator = new HarborVoice(ctx, speech, background);
+
     const effectsLevel = ctx.createGain();
     this.faders.effects = effectsLevel;
     effectsLevel.gain.value = gainFor(this.levels.effects);
-    effectsLevel.connect(master);
+    effectsLevel.connect(background);
     const musicLevel = ctx.createGain();
     this.faders.music = musicLevel;
     musicLevel.gain.value = gainFor(this.levels.music);
@@ -504,7 +561,7 @@ export class SoundEngine {
     sfx.gain.value = SFX_LEVEL;
     sfx.connect(effectsLevel);
     const duck = ctx.createGain();
-    duck.connect(master);
+    duck.connect(background);
     const music = ctx.createGain();
     music.gain.value = 0;
     music.connect(musicLevel);
@@ -520,7 +577,7 @@ export class SoundEngine {
       const wet = ctx.createGain();
       wet.gain.value = 0.55;
       reverb.connect(wet);
-      wet.connect(master);
+      wet.connect(background);
       const musicSend = ctx.createGain();
       musicSend.gain.value = 0.55;
       musicLevel.connect(musicSend);
@@ -567,6 +624,7 @@ export class SoundEngine {
 
   /** Stops every sound and pending timer and suspends the context. */
   private halt(): void {
+    this.narrator?.stop();
     for (const id of this.timers) clearTimeout(id);
     this.timers.clear();
     this.gullTimer = null;
