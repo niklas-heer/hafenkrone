@@ -204,7 +204,8 @@ function setSpeed(speed: 0 | 1 | 2 | 3): void {
 function revealFacing(pos: GridPos, footprint: number): void {
   const panel = hudRoot!.querySelector(".facing-controls")?.closest(".panel")?.getBoundingClientRect();
   if (!panel) return;
-  const target = renderer.frameFacing(pos, footprint, goalCam, innerWidth, innerHeight, panel, !selectedTool && innerWidth > 760);
+  const sidePanel = panel.left > innerWidth * 0.3 && panel.right > innerWidth * 0.85;
+  const target = renderer.frameFacing(pos, footprint, goalCam, innerWidth, innerHeight, panel, sidePanel);
   if (target) centerOnGrid(target, true);
 }
 

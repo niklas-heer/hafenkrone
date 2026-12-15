@@ -297,7 +297,7 @@
   }
 }
 
-@media (max-width: 580px), (max-width: 760px) and (max-height: 700px) {
+@media (max-width: 580px), (max-width: 760px) and (max-height: 700px), (max-height: 520px) {
   /* Leave room above the sheet to see which way the facade points. */
   #hud-root:has(.facing-sheet) [data-region="goal"] {
     display: none;
@@ -307,5 +307,46 @@
   }
   .inspector:has(.facing-controls) {
     max-height: clamp(280px, 40dvh, 390px);
+  }
+}
+
+@media (max-height: 640px) {
+  .hud-left > [data-region="compass"]:has(.site-survey) {
+    display: block;
+  }
+  .facing-sheet .place-text > .muted.small,
+  #hud-root:has(.facing-sheet) .grade-key {
+    display: none;
+  }
+}
+
+/* On a landscape phone, keep the centre of the island open beside the controls. */
+@media (min-width: 640px) and (max-height: 520px) {
+  #hud-root.has-sheet .hud-right {
+    display: none;
+  }
+  .hud-sheet > [data-region="place"]:has(.facing-sheet),
+  .hud-sheet > [data-region="inspector"]:not(:empty) {
+    flex: 0 0 min(340px, 44vw);
+    margin: 0 0 0 auto;
+  }
+  .facing-sheet,
+  .inspector:has(.facing-controls) {
+    flex-flow: column nowrap;
+    align-items: stretch;
+    max-height: calc(100dvh - 92px);
+    overflow-y: auto;
+  }
+  .facing-sheet .place-main,
+  .facing-sheet .facing-controls {
+    flex: none;
+  }
+  .facing-controls > div {
+    flex-basis: 100%;
+  }
+  .facing-sheet .btn {
+    flex: 1;
+    padding-inline: 4px;
+    min-width: 44px;
   }
 }
