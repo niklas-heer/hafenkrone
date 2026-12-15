@@ -35,6 +35,8 @@ export const VIEW = {
   illness: "Hier braucht jemand den Medicus.",
   watch: "Auf der Insel unterwegs",
   wander: "Bewohner begleiten",
+  follow: (name: string) => "Mit " + name + " weitergehen",
+  listen: "Gerade plaudern zwei Nachbarn. Geh mit und hör zu.",
   ride: "Auf dem Karren mitfahren",
   tour: "Rundflug starten",
   next: "Weiter",

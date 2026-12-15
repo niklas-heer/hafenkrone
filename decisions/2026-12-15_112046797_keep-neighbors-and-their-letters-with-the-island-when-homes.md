@@ -23,3 +23,9 @@ The street scene has a limited number of walkers. Who goes outside changes with 
 ## Consequences
 
 Archive version 9 protects letters from writes by older clients. Existing towns can meet the cast without restarting. The simulation owns the home assignments. The renderer owns the clothes, routes and gestures. Only an outdoor walker can be followed. Tests cover all twelve endings, visits to a garden and a friend, older archives and rehousing.
+
+## Street encounters
+
+Two walkers can stop together on a clear stretch of street or meet at a destination. They face each other, take turns speaking and leave room for carts. Use island time for both gestures and the two lines of dialogue. Only show the exchange during a walk. A character can refer to a shared letter only after the player has read both friends' letters.
+
+Keep the encounter in the street scene. A load can end a passing conversation, but it preserves the friendship and the town. Watching, pausing or skipping an encounter must never affect deliveries, the economy or the simulation's random stream.

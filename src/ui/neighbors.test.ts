@@ -12,7 +12,13 @@ import type { GameState, BuildingType } from "../engine/types.ts";
 import { LETTERS, PEOPLE } from "../i18n/neighbors.ts";
 import { renderNeighbors, householdLink } from "./neighbors.ts";
 import { renderMemories } from "./story.ts";
-import { ResidentSimulation } from "../render/threeResidentsSim.ts";
+import { streetTalk } from "../i18n/streetTalk.ts";
+import {
+  computeResidentPose,
+  type ResidentPose,
+  ResidentSimulation,
+  SPEAK_SECONDS,
+} from "../render/threeResidentsSim.ts";
 import { TownVisit } from "../render/townVisit.ts";
 import { renderVisit } from "./islandView.ts";
 
@@ -131,6 +137,85 @@ describe("letters from the neighborhood", () => {
     expect(replyToNeighbor(s, 0, homes[1]!.id, 0)).toBe(false);
     expect(replyToNeighbor(s, 8, homes[0]!.id, 0)).toBe(false);
   });
+  it("shares a real conversation, takes turns, and resumes the errands without touching island state", () => {
+    const { s, homes } = village();
+    for (const home of homes) home.residents = 8;
+    const green = add(s, "linden", homes[0]!.id);
+    const original = JSON.stringify(s);
+    const crowd = new ResidentSimulation();
+    const seen = new Set<number>();
+    let heardBoth = false;
+    const cam = { targetX: 0, targetZ: 0, pitchOffset: 0, yaw: 0, distance: 20 };
+    const guide = { pedestrians: crowd.agents, carrierPosition: () => undefined, podPosition: () => ({ x: 0, z: 0 }) };
+    for (let frame = 0; frame < 320; frame++) {
+      const t = frame / 4;
+      crowd.update(s, t, 17);
+      for (const a of crowd.agents) {
+        if (a.active && a.destBuildingId === green.id && a.destCategory === "social") seen.add(a.slot);
+      }
+      if (heardBoth) continue;
+      const a = crowd.agents.find((p) => p.encounter && p.encounter.first === p.slot && p.encounter.elapsed < 0.3);
+      if (!a?.encounter) continue;
+      const chat = a.encounter;
+      const b = crowd.agents[chat.second]!;
+      expect(b.encounter).toBe(chat);
+      expect([a.gesture, b.gesture]).toEqual(["chat", "chat"]);
+      expect(Math.cos(a.targetYaw - b.targetYaw)).toBeCloseTo(-1);
+      const walk = new TownVisit("walk", s, cam, false, b.slot);
+      walk.update(s, guide, cam, t);
+      const line = walk.getView(false).chat!;
+      expect(line.replying).toBe(false);
+      expect(renderVisit(walk.getView(false))).toContain(line.lines[0]);
+      expect(walk.followPartner(guide, b.slot)).toBe(false);
+      expect(walk.followPartner(guide, a.slot)).toBe(true);
+      walk.update(s, guide, cam, t);
+      expect(walk.subject?.id).toBe(a.slot);
+      expect(walk.followPartner(guide, b.slot)).toBe(true);
+      walk.update(s, guide, cam, t);
+      const then = chat.elapsed;
+      crowd.update(s, t, 17);
+      expect(chat.elapsed).toBe(then);
+      crowd.update(s, t + 2, 17);
+      crowd.update(s, t + SPEAK_SECONDS + 0.2, 17);
+      walk.update(s, guide, cam, t + SPEAK_SECONDS + 0.2);
+      expect(walk.getView(false).chat).toEqual({ ...line, replying: true });
+      crowd.update(s, t + 5, 17);
+      crowd.update(s, t + 7, 17);
+      expect(walk.followPartner(guide, a.slot)).toBe(false);
+      expect(a.encounter).toBeUndefined();
+      expect(b.encounter).toBeUndefined();
+      expect(a.activity).not.toBe("pausing");
+      heardBoth = true;
+      frame += 28;
+    }
+    expect(heardBoth).toBe(true);
+    expect(seen.size).toBeGreaterThan(1);
+    expect(JSON.stringify(s)).toBe(original);
+  });
+
+  it("keeps friends' letter callbacks private until both letters have been read", () => {
+    expect(streetTalk("linden", 1, false, 0, false).join(" ")).not.toContain("Garnrolle");
+    expect(streetTalk("linden", 1, false, 0, true).join(" ")).toContain("Garnrolle");
+    expect(streetTalk("fountain", 0, false, undefined, false)[0]).toContain("Tropfen");
+    expect(streetTalk(undefined, 0, true, undefined, false)[0]).toContain("Leuchtest");
+  });
+
+  it("greets a passing ship with the free arm but never waves at an empty quay or behind its back", () => {
+    const { s } = village();
+    const crowd = new ResidentSimulation();
+    crowd.update(s, 0, 10);
+    const a = crowd.agents[0]!;
+    Object.assign(a, { x: 10, z: 10, yaw: 0, prop: "basket", gesture: "browse" });
+    const pose = () => computeResidentPose(a, {} as ResidentPose, s.trader);
+    Object.assign(s.trader, { x: 10, y: 15, phase: "docked", phaseTicks: 6 });
+    const still = pose();
+    s.trader.phase = "departing";
+    expect(pose().leftArmX).toBeLessThan(-2);
+    expect(pose().rightArmX).toBe(still.rightArmX);
+    s.trader.y = 5;
+    expect(pose()).toEqual(still);
+  });
+
   it("visits a specific neighbor in matching colors, walks to a chosen garden, and visits a friend", () => {
     const { s, homes } = village(2);
     const park = add(s, "linden", homes[0]!.id);
@@ -140,6 +225,7 @@ describe("letters from the neighborhood", () => {
       replyToNeighbor(s, i, h.id, i === 0 ? 1 : 0);
       replyToNeighbor(s, i, h.id, "open");
     }
+    expect(renderNeighbors(s, 1)).toContain("zwischen 16 und 18 Uhr unter der Dorflinde");
     const crowd = new ResidentSimulation();
     crowd.update(s, 0, 10);
     const jette = crowd.agents.find((a) => a.neighbor === 0)!;
@@ -155,6 +241,22 @@ describe("letters from the neighborhood", () => {
       crowd.update(s, i / 4, 11);
       positions.add(jette.destBuildingId);
     }
+    let met = false;
+    const together = new Set<number>();
+    for (let frame = 0; frame < 120; frame++) {
+      s.tick++;
+      crowd.update(s, 600 + (frame + 1) / 4, 16 + frame / 60);
+      for (const a of crowd.agents) {
+        if (a.rendezvous && a.destBuildingId === park.id && a.neighbor !== undefined) together.add(a.neighbor);
+      }
+      if (jette.encounter) {
+        const partner =
+          crowd.agents[jette.encounter.first === jette.slot ? jette.encounter.second : jette.encounter.first]!;
+        if (partner.neighbor === 1) met = true;
+      }
+    }
+    expect(together).toEqual(new Set([0, 1]));
+    expect(met).toBe(true);
     expect(positions.has(park.id)).toBe(true);
     expect(positions.has(homes[1]!.id)).toBe(true);
     expect(crowd.agents.filter((a) => a.active && a.neighbor === 0)).toHaveLength(1);

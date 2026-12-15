@@ -177,6 +177,71 @@ button.res-pop:hover {
 .folk-link .folk-face {
   width: 36px;
 }
+.hud-visit {
+  position: relative;
+}
+.street-talk {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(460px, 100%);
+  border: 1px solid var(--brass-300);
+  border-radius: 14px;
+  padding: 6px 10px;
+  background: #10373af2;
+  color: var(--parchment-100);
+  font-size: 15px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+.street-talk button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  width: 100%;
+  margin-top: 3px;
+  background: var(--teal-700);
+  color: var(--parchment-100);
+  border: 1px solid var(--brass-300);
+  border-radius: 9px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.street-talk button .icon {
+  width: 20px;
+  height: 20px;
+}
+.street-talk button:hover { background: var(--teal-600); }
+.street-talk div {
+  padding: 3px 7px;
+  border-left: 3px solid transparent;
+}
+.street-talk strong {
+  color: var(--brass-300);
+  margin-right: 4px;
+}
+.street-talk .speaking {
+  border-color: var(--brass-300);
+  background: #ffe6aa15;
+}
+@media (max-width: 500px), (max-height: 500px) {
+  .street-talk {
+    padding: 3px;
+    font-size: 13px;
+  }
+}
+@media (max-height: 500px) {
+  .street-talk {
+    position: fixed;
+    top: max(6px, var(--safe-top));
+    bottom: auto;
+    max-width: calc(100vw - 24px);
+  }
+}
 .visit-strip.bar .folk-visit {
   display: flex;
   flex-direction: row;

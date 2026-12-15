@@ -114,7 +114,16 @@ export function renderNeighbors(s: GameState, selected?: number, walking: number
   if (n.opened !== undefined && key) {
     body = `<div class="folk-letter"><small>${islandDateTimeLabel(n.opened)}</small><p>${LETTERS[key][3]}</p><em>${name}</em>
    <strong>${keepsake(key)}${P.keepsake} · ${LETTERS[key][2]}</strong></div>`;
-    if (cast[index ^ 1]?.opened !== undefined) body += `<p class="folk-aside">${person.sequel}</p>`;
+    if (cast[index ^ 1]?.opened !== undefined) {
+      body += `<p class="folk-aside">${person.sequel}</p>`;
+      const host = index & ~1;
+      const path = cast[host]?.path;
+      const place = path === undefined ? undefined : PROJECTS[host]![path];
+      if (b && homes[index ^ 1] && place && s.buildings.some(site =>
+          site.type === place && site.buildProgress >= 100 && !site.onFire && !site.paused)) {
+        body += `<p class="folk-aside">${P.meeting(P.people[index ^ 1]!.name.split(" ")[0]!, place)}</p>`;
+      }
+    }
   } else if (!b || b.onFire) body = `<p>${b ? P.fire : P.move}</p>`;
   else if (!key)
     body = `<strong>${P.answer}</strong><div class="folk-options">${options}</div><small>${P.note}</small>`;

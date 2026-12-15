@@ -1,5 +1,5 @@
 import { OUTFITS } from "./neighborLooks.ts";
-import { BUILDING_DEFS } from "../engine/buildings.ts";
+import { BUILDING_DEFS, TICK_MS } from "../engine/buildings.ts";
 import { neighbors, PROJECTS, type Neighbor } from "../engine/neighbors.ts";
 import { houseFacing } from "../engine/housing.ts";
 import { buildingById, buildingCenter, isLandTile, roadKindOf } from "../engine/pathfinding.ts";
@@ -47,7 +47,18 @@ export type ResidentActivity = "indoors" | "walking" | "pausing" | "dwelling" | 
 export type ResidentGesture = "none" | "chat" | "browse" | "cheer";
 export type DestinationCategory = "home" | "market" | "job" | "civic" | "social" | "festival" | "stroll";
 
+export const SPEAK_SECONDS = 3.4;
+export interface Encounter {
+  first: number;
+  second: number;
+  elapsed: number;
+  place?: BuildingType;
+  variant: number;
+}
+
 export interface ResidentAgent {
+  encounter?: Encounter;
+  rendezvous?: boolean;
   slot: number;
   seed: number;
   active: boolean;
@@ -116,6 +127,7 @@ export interface ResidentPose {
 
 export interface BuildingEntryInfo {
   id: number;
+  paused: boolean;
   type: BuildingType;
   tier: CitizenTier;
   residents: number;
@@ -604,6 +616,7 @@ export function buildTownNavGrid(state: GameState, version: number, hash: string
     const c = buildingCenter(b);
     const info: BuildingEntryInfo = {
       id: b.id,
+      paused: !!b.paused,
       type: b.type,
       tier: b.tier,
       residents: b.residents,
@@ -860,7 +873,7 @@ function propForErrand(
  * Pure articulated pose solver driven by resident speed, gait phase, idle timer,
  * carried prop, and social/festival gesture. Zero allocations.
  */
-export function computeResidentPose(agent: ResidentAgent, out: ResidentPose): ResidentPose {
+export function computeResidentPose(agent: ResidentAgent, out: ResidentPose, trader?: GameState["trader"]): ResidentPose {
   const walkBlend = Math.min(1, agent.speed / Math.max(0.2, agent.baseSpeed * 0.72));
   const idleBlend = 1 - walkBlend;
   const g = agent.gaitPhase;
@@ -920,7 +933,9 @@ export function computeResidentPose(agent: ResidentAgent, out: ResidentPose): Re
       }
       torsoPitch -= 0.05 * idleBlend;
     } else if (agent.gesture === "chat") {
-      const talk = Math.sin(t * 4.4 + agent.slot * 2.1);
+      const pair = agent.encounter;
+      const speaking = pair && (pair.elapsed < SPEAK_SECONDS ? pair.first : pair.second) === agent.slot;
+      const talk = Math.sin(t * 4.4 + agent.slot * 2.1) * (speaking ? 1 : 0.24);
       const nod = Math.sin(t * 2.7 + agent.slot);
       leftArmX = leftArmX * walkBlend + (-0.52 + talk * 0.24) * idleBlend;
       leftArmZ = leftArmZ * walkBlend + (0.18 + Math.abs(talk) * 0.1) * idleBlend;
@@ -928,7 +943,12 @@ export function computeResidentPose(agent: ResidentAgent, out: ResidentPose): Re
         rightArmX = rightArmX * walkBlend + (-0.42 - talk * 0.2) * idleBlend;
         rightArmZ = rightArmZ * walkBlend - 0.16 * idleBlend;
       }
-      torsoPitch += (0.04 + nod * 0.02) * idleBlend;
+      if (!speaking) {
+        leftArmX *= 0.38;
+        leftArmZ *= 0.55;
+        if (agent.prop === "none") rightArmX *= 0.38;
+      }
+      torsoPitch += (0.04 + nod * (speaking ? 0.01 : 0.045)) * idleBlend;
     } else if (agent.gesture === "browse") {
       // Looking over a market stall or workshop porch
       const inspect = Math.sin(t * 2.2 + agent.slot * 1.3);
@@ -949,6 +969,24 @@ export function computeResidentPose(agent: ResidentAgent, out: ResidentPose): Re
   out.rightArmZ = rightArmZ;
   out.headYaw = agent.headYaw;
   out.headPitch = agent.headPitch;
+
+  // Wave with the free hand only when the moving ship is in sight. Stagger
+  // the greetings by household and ease the arm back into its normal swing.
+  if (trader && (trader.phase === "approaching" || trader.phase === "departing") &&
+      !agent.encounter && agent.gesture !== "cheer" && agent.slot % 3 !== 2) {
+    const dx = trader.x - agent.x, dz = trader.y - agent.z;
+    const distanceSq = dx * dx + dz * dz;
+    if (distanceSq < 64) {
+      const turn = shortestAngleDiff(Math.atan2(dx, dz), agent.yaw);
+      const age = trader.phaseTicks * TICK_MS / 1000 - (trader.phase === "approaching" ? 6 : 0) - (agent.slot % 7) * 0.38;
+      const weight = Math.max(0, Math.min(1, age * 2, (3.4 - age) * 2, (64 - distanceSq) / 18,
+        (1.55 - Math.abs(turn)) * 2));
+      out.headYaw += (turn * 0.53 - out.headYaw) * weight;
+      out.torsoYaw += turn * 0.22 * weight;
+      out.leftArmX += (-2.46 - out.leftArmX) * weight;
+      out.leftArmZ += (0.53 + 0.3 * Math.sin(t * 8) - out.leftArmZ) * weight;
+    }
+  }
   return out;
 }
 
@@ -1236,6 +1274,8 @@ export class ResidentSimulation {
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i]!;
       a.active = false;
+      a.encounter = undefined;
+      a.rendezvous = false;
       a.activity = "indoors";
       a.gesture = "none";
       a.destCategory = "home";
@@ -1385,6 +1425,14 @@ export class ResidentSimulation {
       const agent = this.agents[i]!;
       if (!agent.active) continue;
 
+      // A growing household elsewhere needn't interrupt a conversation.
+      if (agent.encounter && (!isPointOnWalkableSurface(nav, agent.x, agent.z) ||
+          !nav.buildingsById.get(agent.homeHouseId)?.residents ||
+          (agent.destBuildingId !== null && !nav.buildingsById.has(agent.destBuildingId)) ||
+          (agent.activity === "pausing" && agent.path.some(p => !isWalkableTile(nav, p.x, p.y))))) {
+        this.endEncounter(agent.encounter);
+      }
+
       // Verify home house still exists and is occupied
       const home = nav.buildingsById.get(agent.homeHouseId);
       if (!home || home.type !== "house" || home.residents <= 0) {
@@ -1453,6 +1501,8 @@ export class ResidentSimulation {
 
     if (desired === 0 || nav.occupiedHouses.length === 0) {
       for (let i = 0; i < this.agents.length; i++) {
+        const pair = this.agents[i]!.encounter;
+        if (pair) this.endEncounter(pair);
         this.agents[i]!.active = false;
         this.agents[i]!.activity = "indoors";
       }
@@ -1510,6 +1560,7 @@ export class ResidentSimulation {
         for (let i = this.agents.length - 1; i >= 0 && excess > 0; i--) {
           const a = this.agents[i]!;
           if (a.active && a.activity !== "indoors") {
+            if (a.encounter) this.endEncounter(a.encounter);
             a.activity = "indoors";
             a.speed = 0;
             excess--;
@@ -1575,7 +1626,7 @@ export class ResidentSimulation {
     nav: TownNavGrid,
     hour: number,
     forceHome: boolean,
-  ): { target: BuildingEntryInfo | null; category: DestinationCategory } {
+  ): { target: BuildingEntryInfo | null; category: DestinationCategory; rendezvous?: boolean } {
     const home = nav.buildingsById.get(agent.homeHouseId) ?? nav.occupiedHouses[0] ?? null;
 
     if (forceHome && home) {
@@ -1587,6 +1638,28 @@ export class ResidentSimulation {
       const hub = this.pickFestivalHub(nav);
       if (hub && hub.id !== agent.destBuildingId && nextRand(agent) < 0.72) {
         return { target: hub, category: "festival" };
+      }
+    }
+
+    // Friends who exchanged letters know the same meeting place. They
+    // finish their current errand first and use a real path to the door.
+    if (!this.festivalActiveNow && agent.neighbor !== undefined && hour >= 16 && hour < 18) {
+      const host = agent.neighbor & ~1;
+      const note = this.households[host];
+      const friend = this.households[host + 1];
+      if (note?.opened !== undefined && friend?.opened !== undefined && note.home && friend.home &&
+          note.path !== undefined && !agent.rendezvous) {
+        const house = nav.buildingsById.get(note.home);
+        const place = PROJECTS[host]![note.path];
+        let meeting: BuildingEntryInfo | undefined;
+        let best = Infinity;
+        if (house) for (const b of nav.buildingsById.values()) {
+          if (b.type !== place || b.paused || !b.access.length) continue;
+          const d = (b.centerX - house.centerX) ** 2 + (b.centerZ - house.centerZ) ** 2;
+          if (d < best) { best = d; meeting = b; }
+        }
+        if (meeting && meeting.id !== agent.destBuildingId && agent.errandLegs < 2)
+          return { target: meeting, category: "social", rendezvous: true };
       }
     }
 
@@ -1613,11 +1686,24 @@ export class ResidentSimulation {
       let target:BuildingEntryInfo|null=null;
       let distance=Infinity;
       for(const b of nav.buildingsById.values()){
-        if(b.type!==type || !b.access.length || b.id===agent.destBuildingId)continue;
+        if(b.type!==type || b.paused || !b.access.length || b.id===agent.destBuildingId)continue;
         const d=Math.hypot(b.centerX-agent.x,b.centerZ-agent.z);
         if(d<distance){target=b;distance=d;}
       }
       if(target) return {target,category:MARKET_TYPES.has(type)?"market":JOB_TYPES.has(type)?"job":"civic"};
+    }
+
+    // A few households take their evening walk to the nearest public green.
+    // Spread the rest across their usual errands so a path stays passable.
+    if (!awayFromHome && hour >= 16 && hour < 20 && nextRand(agent) < 0.38) {
+      let park: BuildingEntryInfo | undefined;
+      let best = 14 * 14;
+      for (const b of nav.social) {
+        if (!b.access.length || (b.type !== "rose_garden" && b.type !== "linden" && b.type !== "fountain")) continue;
+        const distance = (b.centerX - agent.x) ** 2 + (b.centerZ - agent.z) ** 2;
+        if (distance < best) { best = distance; park = b; }
+      }
+      if (park) return { target: park, category: "social" };
     }
 
     // Choose category based on island hour
@@ -2203,6 +2289,7 @@ export class ResidentSimulation {
     hour: number,
     forceHome: boolean,
   ): void {
+    if (agent.encounter) this.endEncounter(agent.encounter);
     const startTile = findNearestWalkableTile(nav, agent.x, agent.z);
     if (!startTile) {
       agent.activity = "indoors";
@@ -2211,7 +2298,8 @@ export class ResidentSimulation {
       return;
     }
 
-    const { target, category } = this.chooseDestination(agent, nav, hour, forceHome);
+    const { target, category, rendezvous } = this.chooseDestination(agent, nav, hour, forceHome);
+    agent.rendezvous = false;
     let path: GridPos[] | null = null;
 
     if (target) {
@@ -2220,7 +2308,11 @@ export class ResidentSimulation {
         curBuilding !== undefined &&
         Math.hypot(agent.x - curBuilding.centerX, agent.z - curBuilding.centerZ) < 3.5;
 
-      if (canUseBuildingCache) {
+      if (rendezvous && target.access[0]) {
+        path = this.astar.findPath(nav, [startTile], [target.access[0]]);
+        agent.rendezvous = !!path && path.length > 1;
+      }
+      if (!path && canUseBuildingCache) {
         const cached = this.getCachedPath(nav, curBuilding.id, [startTile], target.id, target.access);
         if (
           cached &&
@@ -2705,9 +2797,28 @@ export class ResidentSimulation {
         if (wentIndoors) currentOutdoor--;
       }
     }
+
+    // Each pair shares one clock. Let the usual steering move both people
+    // out of a cart's way, and break off the chat if they have to separate.
+    for (const a of this.outdoorAgents) {
+      const pair = a.encounter;
+      if (!pair || pair.first !== a.slot) continue;
+      const b = this.agents[pair.second]!;
+      pair.elapsed += dt;
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      if (pair.elapsed >= SPEAK_SECONDS * 2 || this.festivalActiveNow ||
+          dx * dx + dz * dz > 1.5 || this.steer[a.slot]!.yieldAmount > 0.25 ||
+          this.steer[b.slot]!.yieldAmount > 0.25) {
+        this.endEncounter(pair);
+      } else {
+        a.targetYaw = Math.atan2(dx, dz);
+        b.targetYaw = Math.atan2(-dx, -dz);
+      }
+    }
   }
 
-  private arriveAtDestination(a: ResidentAgent, st: AgentSteerState): void {
+  private arriveAtDestination(a: ResidentAgent, st: AgentSteerState, nav: TownNavGrid): void {
     a.activity =
       this.festivalActiveNow && (a.destCategory === "festival" || a.destCategory === "social" || a.destCategory === "market")
         ? "celebrating"
@@ -2719,22 +2830,10 @@ export class ResidentSimulation {
           ? 4.5 + nextRand(a) * 4.5
           : 2.8 + nextRand(a) * 3.5;
 
-    const neighbor = this.findNearbyResident(a, 1.35);
-    if (a.activity === "celebrating") {
-      a.gesture = "cheer";
-    } else if (neighbor) {
-      a.gesture = "chat";
-    } else if (a.destCategory === "market" || a.destCategory === "civic" || a.destCategory === "social") {
-      a.gesture = "browse";
-    } else {
-      a.gesture = "none";
-    }
-
-    if (neighbor) {
-      a.targetYaw = Math.atan2(neighbor.x - a.x, neighbor.z - a.z);
-    } else {
-      a.targetYaw = Math.atan2(a.destFaceX - a.x, a.destFaceZ - a.z);
-    }
+    a.targetYaw = Math.atan2(a.destFaceX - a.x, a.destFaceZ - a.z);
+    a.gesture = a.activity === "celebrating" ? "cheer" : "browse";
+    if (a.rendezvous) a.timerSec += 5;
+    this.greet(a, nav, 1.15);
     st.stallSec = 0;
     st.lastWaypointDist = Infinity;
   }
@@ -2788,15 +2887,12 @@ export class ResidentSimulation {
           !this.isNearAnyCart(a.x, a.z, 2.2) &&
           this.countNearbyResidents(a, 0.48) === 0
         ) {
-          const neighbor = this.findNearbyResident(a, 0.95);
-          if (neighbor || nextRand(a) < 0.045) {
+          if (this.greet(a, nav, 0.97)) return;
+          if (nextRand(a) < 0.045) {
             a.activity = "pausing";
-            a.gesture = neighbor ? "chat" : "browse";
-            a.timerSec = neighbor ? 2.2 + nextRand(a) * 2.4 : 1.4 + nextRand(a) * 1.8;
+            a.gesture = "browse";
+            a.timerSec = 1.4 + nextRand(a) * 1.8;
             a.pauseCooldownSec = 10 + nextRand(a) * 12;
-            if (neighbor) {
-              a.targetYaw = Math.atan2(neighbor.x - a.x, neighbor.z - a.z);
-            }
             return;
           }
         }
@@ -2820,7 +2916,7 @@ export class ResidentSimulation {
       }
 
       if (dist < 0.12 || (dist < 0.56 && st.stallSec > 0.65 && st.yieldAmount < 0.25)) {
-        this.arriveAtDestination(a, st);
+        this.arriveAtDestination(a, st, nav);
         return;
       }
     }
@@ -2924,7 +3020,7 @@ export class ResidentSimulation {
           st.lastWaypointDist = Infinity;
           this.refreshCurrentWaypoint(a, nav);
         } else {
-          this.arriveAtDestination(a, st);
+          this.arriveAtDestination(a, st, nav);
         }
         return;
       }
@@ -3061,22 +3157,67 @@ export class ResidentSimulation {
     return false;
   }
 
-  private findNearbyResident(me: ResidentAgent, maxDist: number): ResidentAgent | null {
+  private endEncounter(pair: Encounter): void {
+    this.releaseSpeaker(this.agents[pair.first]!);
+    this.releaseSpeaker(this.agents[pair.second]!);
+  }
+
+  private releaseSpeaker(a: ResidentAgent): void {
+    a.encounter = undefined;
+    a.gesture = "none";
+    if (a.activity === "pausing") {
+      a.activity = "walking";
+      a.timerSec = 0;
+    } else {
+      a.targetYaw = Math.atan2(a.destFaceX - a.x, a.destFaceZ - a.z);
+      a.timerSec = Math.min(a.timerSec, 0.7);
+    }
+  }
+
+  private greet(me: ResidentAgent, nav: TownNavGrid, maxDist: number): boolean {
+    const arrived = me.rendezvous && me.activity === "dwelling";
+    if (this.festivalActiveNow || (!arrived && me.pauseCooldownSec > 0) || me.encounter ||
+        this.isNearAnyCart(me.x, me.z, 1.8)) return false;
     const maxSq = maxDist * maxDist;
     let best: ResidentAgent | null = null;
     let bestSq = Infinity;
     for (let i = 0; i < this.agents.length; i++) {
       const other = this.agents[i]!;
-      if (other === me || !other.active || other.activity === "indoors") continue;
+      if (other === me || !other.active || other.activity === "indoors" || other.activity === "celebrating" ||
+          other.encounter || this.steer[other.slot]!.yieldAmount > 0.1) continue;
+      const meeting = arrived && other.rendezvous && other.activity === "dwelling" &&
+          me.destBuildingId === other.destBuildingId;
+      if (!meeting && (me.pauseCooldownSec > 0 || other.pauseCooldownSec > 0)) continue;
+      if ((me.rendezvous || other.rendezvous) &&
+          (me.neighbor === undefined || other.neighbor !== (me.neighbor ^ 1))) continue;
       const dx = other.x - me.x;
       const dz = other.z - me.z;
       const dSq = dx * dx + dz * dz;
       // Prefer conversational range (not overlapping inside personal bubble)
-      if (dSq >= 0.11 && dSq <= maxSq && dSq < bestSq) {
+      if (dSq >= 0.22 && dSq <= maxSq && dSq < bestSq &&
+          isPointOnWalkableSurface(nav, me.x + dx / 2, me.z + dz / 2) &&
+          !this.isNearAnyCart(other.x, other.z, 1.8)) {
         bestSq = dSq;
         best = other;
       }
     }
-    return best;
+    if (!best) return false;
+    const host = me.activity === "dwelling" ? me : best.activity === "dwelling" ? best : undefined;
+    const pair: Encounter = {
+      first: me.slot, second: best.slot, elapsed: 0,
+      place: nav.buildingsById.get(host?.destBuildingId ?? -1)?.type,
+      variant: Math.floor(nextRand(me) * 65536),
+    };
+    this.joinEncounter(me, pair);
+    this.joinEncounter(best, pair);
+    return true;
+  }
+
+  private joinEncounter(a: ResidentAgent, pair: Encounter): void {
+    a.encounter = pair;
+    if (a.activity === "walking") a.activity = "pausing";
+    a.timerSec = SPEAK_SECONDS * 2 + 0.25;
+    a.pauseCooldownSec = 20 + nextRand(a) * 14;
+    a.gesture = "chat";
   }
 }

@@ -1,6 +1,8 @@
 import type { GameState } from "../engine/types.ts";
 import { buildingCenter, buildingById, getTile } from "../engine/pathfinding.ts";
 import { PROJECTS } from "../engine/neighbors.ts";
+import { SPEAK_SECONDS, type ResidentAgent } from "./threeResidentsSim.ts";
+import { streetTalk } from "../i18n/streetTalk.ts";
 import { PEOPLE } from "../i18n/neighbors.ts";
 import { VIEW } from "../i18n/islandView.ts";
 import { DE } from "../i18n/de.ts";
@@ -11,6 +13,42 @@ import { councilQuay } from "./councilQuay.ts";
 
 type Scene = { x: number; y: number; name: string; distance: number };
 type Guide = Pick<ThreeIslandRenderer, "pedestrians" | "carrierPosition" | "podPosition">;
+
+function firstName(seed: number, person: ResidentAgent) {
+  const name = person.neighbor === undefined ? undefined : PEOPLE.people[person.neighbor]?.name;
+  const word = (seed + person.homeHouseId * 7 + person.slot * 13) >>> 0;
+  return name?.split(" ")[0] ?? PEOPLE.kin[word % PEOPLE.kin.length]!;
+}
+
+function conversation(s: GameState, people: Guide["pedestrians"], walker: ResidentAgent) {
+  const pair = walker.encounter;
+  if (!pair) return;
+  const a = people[pair.first],
+    b = people[pair.second];
+  if (!a || !b || a.encounter !== pair || b.encounter !== pair) return;
+  const i = a.neighbor,
+    j = b.neighbor;
+  const letters = s.story?.neighbors;
+  const reunited =
+    i !== undefined && j === (i ^ 1) && letters?.[i]?.opened !== undefined && letters[j]?.opened !== undefined;
+  const lines = streetTalk(pair.place, pair.variant, a.prop === "lantern" || b.prop === "lantern", i, reunited);
+  const first = firstName(s.seed, a);
+  const second = firstName(s.seed, b);
+  const partner = walker.slot === pair.first ? b : a;
+  return {
+    first,
+    second,
+    lines,
+    replying: pair.elapsed >= SPEAK_SECONDS,
+    partner: partner.slot,
+    name: firstName(s.seed, partner),
+  };
+}
+
+/** Freeze the map hint and the selected walk on the same pair. */
+export function streetMeeting(people: Guide["pedestrians"]) {
+  return people.find((p) => p.encounter && p.encounter.elapsed < SPEAK_SECONDS && p.active && p.activity !== "indoors");
+}
 
 function viewpoints(state: GameState) {
   const stops: Scene[] = [];
@@ -53,6 +91,7 @@ export class TownVisit {
   private title = "";
   private person?: number;
   private aside?: string;
+  private chat?: VisitView["chat"];
   private start = -1;
   private selected = false;
   private yaw = 0;
@@ -76,7 +115,14 @@ export class TownVisit {
     this.reduced = reduced;
   }
   getView(paused: boolean): VisitView {
-    return { mode: this.mode, title: this.title, paused, person: this.person, aside: this.aside };
+    return { mode: this.mode, title: this.title, paused, person: this.person, aside: this.aside, chat: this.chat };
+  }
+  followPartner(guide: Guide, slot: number) {
+    if (!this.selected || this.mode !== "walk" || this.chat?.partner !== slot) return false;
+    const pair = guide.pedestrians[this.id]?.encounter;
+    if (!pair || guide.pedestrians[slot]?.encounter !== pair) return false;
+    this.id = slot;
+    return true;
   }
   next() {
     this.selected = false;
@@ -84,6 +130,8 @@ export class TownVisit {
   // Explicit changes move the camera even on pause. Automatic cuts and orbit
   // only advance with island time and can be disabled by reduced motion.
   update(s: GameState, guide: Guide, cam: Camera3D, time: number) {
+    const wasTalking = this.chat !== undefined;
+    this.chat = undefined;
     if (this.mode === "bay") {
       if (!this.selected) {
         this.id = (this.id + 1) % 3;
@@ -161,8 +209,14 @@ export class TownVisit {
       }
       this.aside = undefined;
       if (person.homeHouseId > 0) {
-        const seed = (s.seed + person.homeHouseId * 7 + person.slot * 13) >>> 0;
-        const name = resident?.name.split(" ")[0] ?? PEOPLE.kin[seed % PEOPLE.kin.length]!;
+        const name = firstName(s.seed, person);
+        this.chat = conversation(s, guide.pedestrians, person);
+        if (person.encounter) {
+          const pair = person.encounter;
+          const other = guide.pedestrians[pair.first === person.slot ? pair.second : pair.first]!;
+          cam.targetX = (person.x + other.x) / 2;
+          cam.targetZ = (person.z + other.z) / 2;
+        }
         this.title = PEOPLE.say(name, this.title);
         if (resident && this.person !== undefined) {
           const index = this.person;
@@ -195,10 +249,11 @@ export class TownVisit {
       this.title = goal ? VIEW.drive(load, DE.buildings[goal.type].name) : load;
     }
     cam.distance = 5.4;
-    if (entering && !this.reduced) {
+    if ((entering || (this.chat && !wasTalking)) && !this.reduced) {
       let best = Infinity;
       const initial = cam.yaw;
-      for (let i = -6; i < 6; i++) {
+      const range = entering ? 6 : 2;
+      for (let i = -range; i <= range; i++) {
         const yaw = initial + (i * Math.PI) / 6;
         const score = streetPitch(s, cam, yaw) + 0.025 * Math.abs(i);
         if (score < best) {

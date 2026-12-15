@@ -261,7 +261,7 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
         const groundY = Number.isFinite(sampledY) ? sampledY : LAND_ELEVATION + 0.05;
         const app = a.appearance;
 
-        computeResidentPose(a, pose);
+        computeResidentPose(a, pose, state.trader);
 
         // Ground contact shadow stays anchored to ground plane without stride bounce
         tmpPos.set(a.x, groundY, a.z);

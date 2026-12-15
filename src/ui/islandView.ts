@@ -15,6 +15,7 @@ export interface VisitView {
   title: string;
   person?: number;
   aside?: string;
+  chat?: { partner: number; name: string; first: string; second: string; lines: readonly [string, string]; replying: boolean };
   mode: Visit;
   paused: boolean;
 }
@@ -24,6 +25,7 @@ export interface ViewPoint {
   yaw: number;
   distance: number;
   pedestrians: boolean;
+  conversation?: boolean;
 }
 
 export function concerns(state: GameState) {
@@ -82,7 +84,7 @@ export function renderIslandView(state: GameState, point: ViewPoint, streets = f
      : `<section class="island-tours"><h3>${VIEW.watch}</h3>${state.speed === 0 ? `<small class="visit-resume">${VIEW.restart}</small>` : ""}
  ${tour("orbit", VIEW.tour, true, "", "eye")}
  ${tour("bay", VIEW.whales, true, "", "fish")}
- ${tour("walk", VIEW.wander, point.pedestrians, VIEW.wait, "people")}
+ ${tour("walk", VIEW.wander, point.pedestrians, VIEW.wait, "people")}${point.conversation ? `<small>${VIEW.listen}</small>` : ""}
  ${tour("cart", VIEW.ride, state.carts.length > 0, VIEW.noCart, "handcart")}
  ${list(problems, VIEW.trouble)}${list(surplus, VIEW.surplus)}</section>`
  }</div>`;
@@ -309,6 +311,12 @@ export function paintChart(
 export function renderVisit(v: VisitView) {
   const btn = (id: string, label: string, art: Parameters<typeof icon>[0]) =>
     `<button data-action="visit-control" data-id="${id}" aria-label="${label}" title="${label}">${icon(art)}<span>${label}</span></button>`;
-  const who=v.person===undefined?`<b>${v.title}</b>`:`<button class="folk-visit" data-action="open-modal" data-modal="neighbors" data-person="${v.person}" title="${PEOPLE.title}">${portrait(v.person)}<span>${v.title}<small>„${v.aside}“</small></span>${icon("book")}</button>`;
-  return `<div class="bar visit-strip">${who}${btn("pause", v.paused ? VIEW.resume : VIEW.paused, v.paused ? "play" : "pause")}${btn("next", v.mode === "bay" ? VIEW.angle : VIEW.next, "skip")}${btn("stay", VIEW.stay, "pin")}${btn("exit", VIEW.exit, "close")}</div>`;
+  const talk = v.chat;
+  const chat = talk ? `<div class="street-talk">
+    <div class="${talk.replying ? "" : "speaking"}"><strong>${talk.first}</strong> „${talk.lines[0]}“</div>
+    <div class="${talk.replying ? "speaking" : ""}"><strong>${talk.second}</strong> „${talk.lines[1]}“</div>
+    <button data-action="visit-control" data-id="partner-${talk.partner}">${icon("people")}${VIEW.follow(talk.name)}</button>
+  </div>` : "";
+  const who=v.person===undefined?`<b>${v.title}</b>`:`<button class="folk-visit" data-action="open-modal" data-modal="neighbors" data-person="${v.person}" title="${PEOPLE.title}">${portrait(v.person)}<span>${v.title}${talk ? "" : `<small>„${v.aside}“</small>`}</span>${icon("book")}</button>`;
+  return `${chat}<div class="bar visit-strip">${who}${btn("pause", v.paused ? VIEW.resume : VIEW.paused, v.paused ? "play" : "pause")}${btn("next", v.mode === "bay" ? VIEW.angle : VIEW.next, "skip")}${btn("stay", VIEW.stay, "pin")}${btn("exit", VIEW.exit, "close")}</div>`;
 }

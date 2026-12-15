@@ -52,6 +52,14 @@ export const PEOPLE = {
     "Klaas",
     "Stine",
   ],
+  meeting: (name: string, place: Project) => {
+    const places: Partial<Record<Project, string>> = {
+      rose_garden: "am Rosengarten", linden: "unter der Dorflinde",
+      bakery: "vor der Bäckerei", cider_press: "an der Mosterei",
+      school: "vor der Schule", library: "vor der Bibliothek",
+    };
+    return "Wenn wir Zeit haben, treffen " + name + " und ich uns zwischen 16 und 18 Uhr " + places[place] + ".";
+  },
   visiting: (name: string) => "Zu Besuch bei " + name,
   greetings: [
     [

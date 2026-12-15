@@ -7,7 +7,7 @@ import "./styles/neighbors.css";
 import { PEOPLE } from "./i18n/neighbors.ts";
 import { replyToNeighbor } from "./engine/neighbors.ts";
 import { kontorBeaconOffset } from "./render/coastLayout.ts";
-import { TownVisit } from "./render/townVisit.ts";
+import { TownVisit, streetMeeting } from "./render/townVisit.ts";
 import { councilQuay } from "./render/councilQuay.ts";
 import { VIEW } from "./i18n/islandView.ts";
 import { chapter, decide } from "./engine/neighborhood.ts";
@@ -750,6 +750,11 @@ function startVisit(mode: ConstructorParameters<typeof TownVisit>[0], slot?:numb
   selectTool(null);
   if (state.speed === 0) setSpeed(1);
   else sound.playTap();
+  // A walk from the map opens on a conversation when one has just
+  // started. A walk from a letter always follows the requested person.
+  if (mode === "walk" && slot === undefined) {
+    slot = streetMeeting(renderer.pedestrians)?.slot;
+  }
   visit = new TownVisit(mode, state, goalCam, matchMedia("(prefers-reduced-motion: reduce)").matches,slot);
   visit.update(state, renderer, goalCam, (state.tick * TICK_MS + simAccumulator) / 1000);
   openModal(null);
@@ -812,6 +817,14 @@ const hud = new HudController(hudRoot, {
   },
   onVisitControl(command) {
     if(!visit)return;
+    if (command.startsWith("partner-")) {
+      if (visit.followPartner(renderer, Number(command.slice(8)))) {
+        sound.playTap();
+        visit.update(state, renderer, goalCam, (state.tick * TICK_MS + simAccumulator) / 1000);
+        refreshHud(true);
+      }
+      return;
+    }
     if(command==="pause")setSpeed(state.speed===0?resumeSpeed:0);
     else if(command==="next")visit.next();
     else leaveVisit(command==="exit");
@@ -1108,6 +1121,7 @@ function refreshHud(force = false): void {
       tutorial, library: libraryView,
       progress: profile.archive.progress,
       point: { x:camera.targetX,y:camera.targetZ,yaw:camera.yaw,distance:camera.distance,
+        conversation: activeModal === "chart" && !!streetMeeting(renderer.pedestrians),
         pedestrians:activeModal==="chart" && renderer.pedestrians.some(p=>p.active&&p.activity!=="indoors") },
       walking: activeModal==="neighbors" ? renderer.pedestrians.filter(p=>p.active && p.activity!=="indoors" && p.neighbor!==undefined).map(p=>p.homeHouseId) : undefined,
       visit: visit?.getView(state.speed===0),

@@ -87,6 +87,8 @@ Tippe neben dem Seeatlas auf **Wissen**. Die erste Erkenntnis bekommst du mit de
 
 Tippe auf die **Einwohnerzahl** oder besuche ein bewohntes Haus. In den ersten sechs Häusern lernst du Jette, Pelle, Alva, Sönke, Runa und Bent kennen. Wenn jemand draußen unterwegs ist, kannst du über **Mitgehen** einen Spaziergang starten. Das Porträt unten führt dich zurück zur Geschichte.
 
+Gegen Abend gehen manche Nachbarn zur Dorflinde, zum Rosengarten oder zum Brunnen. Treffen sich zwei, bleiben sie manchmal für einen Plausch stehen. Über **Inselkarte** und **Bewohner begleiten** kannst du ihnen zuhören. Tippe unter dem Gespräch auf **Mit … weitergehen**, um dem anderen Nachbarn zu folgen. Wenn du beide Briefe eines Freundespaars gelesen hast, findest du im Album ihren Treffpunkt. Schau zwischen 16 und 18 Uhr vorbei. Am Kai winken die Leute dem Händler zu.
+
 Jette hat einen Brief ohne Hausnummer. Rätst du ihr zu Rosen oder zu einer Bank unter der Dorflinde? **Am Haus planen** schlägt einen Platz vor, der bis zu ihrem Haus reicht. Erst wenn du den Bau bestätigst, gibst du dafür etwas aus. Ein kleiner Umschlag an der Einwohnerzahl zeigt dir, wann Post da ist.
 
 Bis du den Brief öffnest, kannst du deine Antwort ändern. Die Briefe und ihre Andenken bleiben auch nach einem Umzug erhalten. Schau noch einmal bei Jette vorbei, wenn du Pelles Brief gelesen hast.
