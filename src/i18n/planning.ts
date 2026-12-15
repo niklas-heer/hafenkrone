@@ -1,4 +1,6 @@
+import type { PlacementError } from "../engine/types.ts";
 import type { Site, SiteReason } from "../engine/sites.ts";
+import { formatNumber } from "./de.ts";
 export const PLAN = {
   village: "Dorf",
   craft: "Gewerbe",
@@ -76,5 +78,63 @@ export const PLAN = {
       default:
         return PLAN.reason[s.reason];
     }
+  },
+  /** Concise corrective hints when a building placement is blocked or unaffordable. */
+  placeHint: {
+    occupied: (blocker?: string) =>
+      blocker
+        ? `Hier steht bereits „${blocker}“. Tippe auf eine freie Fläche oder nutze „Platz zeigen“.`
+        : "Tippe auf eine freie Fläche oder nutze „Platz zeigen“.",
+    occupiedRoad: "Hier liegt bereits ein Weg. Tippe daneben auf freies Land oder nutze „Platz zeigen“.",
+    invalid_terrain: "Hier ist Wasser. Tippe auf grünes Land oder nutze „Platz zeigen“.",
+    fisheryWater: "Tippe auf das grüne Ufer direkt neben dem Wasser, nicht ins Wasser.",
+    needs_coast: "Tippe auf ein Landfeld direkt am Wasser oder nutze „Platz zeigen“.",
+    outside_territory: "Tippe näher ans Kontor oder an einen Markt, oder baue erst einen Marktplatz.",
+    out_of_bounds: "Tippe weiter ins Landesinnere auf deine Insel.",
+    not_enough_gold: "Sammle erst Taler über Steuern oder Handel. Bauen ist solange gesperrt.",
+    not_enough_wood: "Lass den Holzfäller arbeiten oder kaufe Holz beim Händler.",
+    not_enough_tools: "Kaufe Werkzeug beim Händler oder schmiede es in der Schmiede.",
+    research_required: "Öffne oben „Wissen“, um dieses Gebäude freizuschalten.",
+    cannot_build_type: "Wähle ein anderes Gebäude aus dem Baumenü.",
+  } satisfies Record<Exclude<PlacementError, "occupied">, string> & {
+    occupied: (blocker?: string) => string;
+    occupiedRoad: string;
+    fisheryWater: string;
+  },
+  move: {
+    pick: "Haus versetzen",
+    ready: (name: string) => `${name} hierhin versetzen?`,
+    sameSpot: "Das Haus steht schon hier. Tippe auf ein anderes Feld oder bestätige die Drehung.",
+    noMarket: "Kein Markt in Reichweite. Bewohner ziehen hier nicht gern ein.",
+    blockedOccupied: (blocker?: string) =>
+      blocker
+        ? `Hier steht bereits „${blocker}“. Tippe auf eine freie Fläche.`
+        : "Tippe auf eine freie Fläche in deinem Gebiet.",
+    blockedWater: "Hier ist Wasser. Tippe auf grünes Land.",
+    blockedTerritory: "Außerhalb deines Gebiets. Bleibe im Bereich von Kontor oder Markt.",
+    blockedBounds: "Tippe weiter ins Landesinnere auf deine Insel.",
+    blockedUnavailable: "Dieses Haus kann gerade nicht versetzt werden (z. B. bei Brand oder im Bau).",
+  },
+  roadIssue: {
+    waterTitle: "Ziel liegt im Wasser.",
+    waterHint: "Tippe auf grünes Land, einen Weg oder ein Gebäude am Ufer.",
+    territoryTitle: "Ziel liegt außerhalb deines Gebiets.",
+    territoryHint: "Wähle ein Feld in Marktnähe oder baue zuerst einen Marktplatz.",
+    boundsTitle: "Ziel liegt außerhalb der Karte.",
+    boundsHint: "Tippe weiter ins Landesinnere auf deine Insel.",
+    buildingBlockedTitle: (name: string) => `Kein freier Zugang zu „${name}“.`,
+    buildingBlockedHint: "Lass mindestens ein Nachbarfeld frei oder wähle ein anderes Ziel.",
+    corridorHint: "Gebäude oder Wasser versperren den Weg. Wähle ein anderes Ziel oder tippe auf „Abbrechen“ für einen neuen Start.",
+    alreadyCanPave: "Dieser Feldweg liegt schon. Tippe auf „Pflaster“, um ihn auszubauen, oder wähle ein anderes Ziel.",
+    alreadyPaved: "Diese Strecke ist schon gepflastert. Wähle ein anderes Ziel oder tippe auf „Abbrechen“.",
+    fundsShort: (missing: number, canUseDirt: boolean) =>
+      canUseDirt
+        ? `Es fehlen ${formatNumber(missing)} Taler. Wähle eine kürzere Strecke oder wechsle auf Feldweg.`
+        : `Es fehlen ${formatNumber(missing)} Taler. Wähle ein näheres Ziel oder sammle erst Taler.`,
+  },
+  demolishHint: {
+    empty: "Tippe direkt auf ein Gebäude oder einen Weg auf der Insel.",
+    kontor: "Wähle ein anderes Gebäude oder tippe auf „Abbrechen“.",
+    moveInstead: "Tipp: Ein Wohnhaus kannst du stattdessen im Inspektor kostenlos versetzen.",
   },
 };

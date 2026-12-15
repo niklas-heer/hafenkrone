@@ -5,8 +5,11 @@ import { PEOPLE } from "../i18n/neighbors.ts";
 import { campaignLink } from "./campaign.ts";
 import { AUDIO } from "../i18n/audio.ts";
 import type { AudioMix } from "../audio/sound.ts";
-import type { RoadPlan } from "../engine/roads.ts";
-import type { RoadKind, Facing } from "../engine/types.ts";
+import { roadAccess, type RoadPlan } from "../engine/roads.ts";
+import { buildingAccess } from "../engine/connections.ts";
+import { meetsStreetGrade } from "../engine/streetNetwork.ts";
+import { getTile, isLandTile, roadKindOf } from "../engine/pathfinding.ts";
+import type { Building, Facing, PlacementError, RoadKind } from "../engine/types.ts";
 import { previewHouseMove } from "../engine/housing.ts";
 import { roadPanel, facingControls } from "./planning.ts";
 import { PLAN } from "../i18n/planning.ts";
@@ -15,12 +18,17 @@ import { renderMedalBadge } from "./atlasBadges.ts";
 import { gardenImpact, isGarden } from "../engine/gardens.ts";
 import { GARDEN } from "../i18n/gardens.ts";
 import { DISCOVERY_BUILDINGS, unlockedBuilding } from "../engine/discoveries.ts";
-import { BUILD_MENU_ORDER, TICK_MS } from "../engine/buildings.ts";
+import { BUILDING_DEFS, BUILD_MENU_ORDER, TICK_MS } from "../engine/buildings.ts";
 import { traderCountdown } from "../engine/harbor.ts";
-import type { computeEconomySummary } from "../engine/simulation.ts";
+import {
+  getBuildingAt,
+  isCoveredByMarketOrKontor,
+  isWithinTerritory,
+  type computeEconomySummary,
+} from "../engine/simulation.ts";
 import type { BuildingType, GameState, GridPos } from "../engine/types.ts";
 import { DE, formatAge, formatClock, formatNotice, formatNumber, formatSigned } from "../i18n/de.ts";
-import { buildPreview, costLines, currentGoal, prosperitySteps, demolishPreview } from "./advice.ts";
+import { buildPreview, centerOf, costLines, currentGoal, demolishPreview, prosperitySteps } from "./advice.ts";
 import {
   actionAttrs,
   actionIcon,
@@ -331,6 +339,147 @@ export function updateBuildDock(
   }
 }
 
+function buildingDisplayName(b: Building): string {
+  if (b.type === "road" && roadKindOf(b) === "stone") return DE.ui.stone;
+  if (b.type === "house") return DE.tierHouse[b.tier];
+  return DE.buildings[b.type].name;
+}
+
+function footprintBlocker(
+  state: GameState,
+  pos: GridPos,
+  footprint: number,
+  ignoreId: number | null = null,
+): Building | undefined {
+  for (let dy = 0; dy < footprint; dy++) {
+    for (let dx = 0; dx < footprint; dx++) {
+      const tile = getTile(state, pos.x + dx, pos.y + dy);
+      if (!tile || tile.buildingId === null || tile.buildingId === ignoreId) continue;
+      const b = state.buildings.find((item) => item.id === tile.buildingId);
+      if (b) return b;
+    }
+  }
+  return undefined;
+}
+
+function placementCorrectiveHint(
+  state: GameState,
+  tool: BuildingType,
+  pos: GridPos,
+  reason: PlacementError,
+): string {
+  if (reason === "occupied") {
+    const blocker = footprintBlocker(state, pos, BUILDING_DEFS[tool].footprint);
+    if (blocker?.type === "road") return PLAN.placeHint.occupiedRoad;
+    return PLAN.placeHint.occupied(blocker ? buildingDisplayName(blocker) : undefined);
+  }
+  if (reason === "invalid_terrain" && tool === "fishery") {
+    return PLAN.placeHint.fisheryWater;
+  }
+  return PLAN.placeHint[reason];
+}
+
+function houseMoveCorrectiveHint(
+  state: GameState,
+  movingHouseId: number,
+  pos: GridPos,
+  error: PlacementError,
+): string {
+  switch (error) {
+    case "occupied": {
+      const blocker = footprintBlocker(state, pos, BUILDING_DEFS.house.footprint, movingHouseId);
+      if (blocker?.type === "road") return PLAN.placeHint.occupiedRoad;
+      return PLAN.move.blockedOccupied(blocker ? buildingDisplayName(blocker) : undefined);
+    }
+    case "invalid_terrain":
+      return PLAN.move.blockedWater;
+    case "outside_territory":
+      return PLAN.move.blockedTerritory;
+    case "out_of_bounds":
+      return PLAN.move.blockedBounds;
+    default:
+      return PLAN.move.blockedUnavailable;
+  }
+}
+
+function renderRoadPlacement(
+  state: GameState,
+  plan: RoadPlan | null,
+  cancel: string,
+  justBuilt: boolean,
+  kind: RoadKind,
+): string {
+  const source = plan?.connection ? getBuildingAt(state, plan.from.x, plan.from.y) : undefined;
+  const access = source ? buildingAccess(state, source) : null;
+  if (!plan || meetsStreetGrade(access, kind)) {
+    return roadPanel(state, plan, cancel, justBuilt, kind);
+  }
+  const blocked = plan.to !== null && plan.path.length === 0;
+  const already = plan.to !== null && plan.path.length > 0 && plan.gold === 0;
+  const unaffordable = plan.gold > state.gold;
+  if (!blocked && !already && !unaffordable) {
+    return roadPanel(state, plan, cancel, justBuilt, kind);
+  }
+
+  let title = "";
+  let hint = "";
+  let titleClass = "";
+  let hintClass = "place-hint";
+  let panelState = "is-invalid";
+
+  if (blocked && plan.to) {
+    titleClass = "tone-bad";
+    const toTile = getTile(state, plan.to.x, plan.to.y);
+    const toBuilding = getBuildingAt(state, plan.to.x, plan.to.y);
+    if (!toTile) {
+      title = PLAN.roadIssue.boundsTitle;
+      hint = PLAN.roadIssue.boundsHint;
+    } else if (!isLandTile(toTile)) {
+      title = PLAN.roadIssue.waterTitle;
+      hint = PLAN.roadIssue.waterHint;
+    } else if (toBuilding && toBuilding.type !== "road" && roadAccess(state, plan.to).length === 0) {
+      title = PLAN.roadIssue.buildingBlockedTitle(buildingDisplayName(toBuilding));
+      hint = PLAN.roadIssue.buildingBlockedHint;
+    } else if (!toBuilding && !isWithinTerritory(state, plan.to.x, plan.to.y)) {
+      title = PLAN.roadIssue.territoryTitle;
+      hint = PLAN.roadIssue.territoryHint;
+    } else {
+      title = PLAN.blocked;
+      hint = PLAN.roadIssue.corridorHint;
+    }
+  } else if (already) {
+    panelState = "is-already";
+    title = PLAN.already;
+    const hasDirt =
+      kind === "dirt" &&
+      plan.path.some((p) => {
+        const b = getBuildingAt(state, p.x, p.y);
+        return b?.type === "road" && roadKindOf(b) === "dirt";
+      });
+    hint = hasDirt ? PLAN.roadIssue.alreadyCanPave : PLAN.roadIssue.alreadyPaved;
+    hintClass = "place-hint muted";
+  } else {
+    title = plan.upgrades.length
+      ? PLAN.mix(plan.fresh.length, plan.upgrades.length, plan.gold)
+      : plan.to
+        ? PLAN.route(plan.fresh.length, plan.gold)
+        : PLAN.end;
+    hint = PLAN.roadIssue.fundsShort(plan.gold - state.gold, kind === "stone" && !access);
+    hintClass = "place-hint tone-bad";
+  }
+
+  return `<div class="panel place-bar road-panel ${panelState}">
+    <div class="surface-switch">
+      ${(["dirt", "stone"] as const).map((surface) => `<button class="btn" aria-pressed="${kind === surface}" data-action="road-kind" data-kind="${surface}" ${surface === "dirt" && access ? "disabled" : ""}><i></i>${PLAN[surface]}</button>`).join("")}
+    </div>
+    <div class="place-main"><div class="place-text">
+      <strong${titleClass ? ` class="${titleClass}"` : ""}>${escapeHtml(title)}</strong>
+      <span class="${hintClass}">${escapeHtml(hint)}</span>
+    </div></div>
+    <div class="place-actions">${cancel}</div>
+  </div>`;
+}
+
 /** Placement sheet: guidance before a spot is chosen, then a full preview with explicit confirm. */
 export function renderPlacementBar(
   state: GameState,
@@ -346,16 +495,28 @@ export function renderPlacementBar(
   if (!tool) return "";
   const cancel = `<button class="btn btn-ghost" data-action="cancel-placement">${icon("close")}<span>${DE.ui.cancel}</span></button>`;
 
-  if (tool === "road") return roadPanel(state, roadPlan, cancel, justBuilt, roadKind);
+  if (tool === "road") return renderRoadPlacement(state, roadPlan, cancel, justBuilt, roadKind);
   if (tool === "house" && movingHouseId !== null) {
+    const house = state.buildings.find((b) => b.id === movingHouseId);
+    const houseName = house ? DE.tierHouse[house.tier] : DE.buildings.house.name;
     const error = pos ? previewHouseMove(state, movingHouseId, pos.x, pos.y) : null;
-    return `<div class="panel place-bar facing-sheet" data-scroll-key="move-house">
+    const sameSpot = Boolean(house && pos && house.x === pos.x && house.y === pos.y);
+    const center = pos ? centerOf("house", pos.x, pos.y) : null;
+    const marketWarning = Boolean(pos && !error && center && !isCoveredByMarketOrKontor(state, center.x, center.y));
+    const headline = error ? DE.placementErrors[error] : pos ? PLAN.move.ready(houseName) : PLAN.move.pick;
+    const hint = error && pos
+      ? `<span class="place-hint">${escapeHtml(houseMoveCorrectiveHint(state, movingHouseId, pos, error))}</span>`
+      : sameSpot
+        ? `<span class="place-hint muted">${escapeHtml(PLAN.move.sameSpot)}</span>`
+        : `<span class="muted">${escapeHtml(DE.ui.moveHint)}</span>`;
+    return `<div class="panel place-bar facing-sheet ${error ? "is-invalid" : pos ? "is-valid" : ""}" data-scroll-key="move-house">
       <div class="place-main"><div class="place-text">
-        <strong class="${error ? "tone-bad" : ""}">${error ? DE.placementErrors[error] : DE.ui.moveHouse}</strong>
-        <span class="muted">${DE.ui.moveHint}</span>
+        <strong class="${error ? "tone-bad" : ""}">${escapeHtml(headline)}</strong>
+        ${hint}
+        ${marketWarning ? `<span class="place-hint tone-warn">${escapeHtml(PLAN.move.noMarket)}</span>` : ""}
       </div></div>
       <div class="place-actions">${cancel}
-        ${pos && !error ? `<button class="btn btn-teal" data-action="confirm-placement">${icon("pin")}${DE.ui.moveHouse}</button>` : ""}
+        ${pos && !error ? `<button class="btn btn-teal" data-action="confirm-placement">${icon("pin")}<span>${DE.ui.moveHouse}</span></button>` : ""}
       </div>${pos ? facingControls(state, tool, pos, facing) : ""}</div>`;
   }
   if (tool === "demolish") {
@@ -363,35 +524,44 @@ export function renderPlacementBar(
     if (!pos || !target) {
       const msg = pos ? DE.placement.nothingToDemolish : DE.placement.pickDemolish;
       return `
-        <div class="panel place-bar is-demolish">
+        <div class="panel place-bar is-demolish ${pos ? "is-invalid" : ""}">
           <div class="place-main">
             <span class="place-visual place-visual--icon">${icon("trash")}</span>
-            <div class="place-text"><strong>${DE.ui.demolish}</strong><span class="${pos ? "tone-warn" : "muted"}">${escapeHtml(msg)}</span></div>
+            <div class="place-text">
+              <strong>${DE.ui.demolish}</strong>
+              <span class="${pos ? "tone-warn" : "muted"}">${escapeHtml(msg)}</span>
+              ${pos ? `<span class="place-hint muted">${escapeHtml(PLAN.demolishHint.empty)}</span>` : ""}
+            </div>
           </div>
           <div class="place-actions">${cancel}</div>
         </div>`;
     }
     const prev = demolishPreview(target, state);
-    const name = DE.buildings[target.type].name;
+    const name = buildingDisplayName(target);
     if (!prev.allowed) {
       return `
-        <div class="panel place-bar is-demolish">
+        <div class="panel place-bar is-demolish is-invalid">
           <div class="place-main">
             <span class="place-visual">${buildingVisual(target.type, "place-img", target.tier)}</span>
-            <div class="place-text"><strong>${escapeHtml(name)}</strong><span class="tone-warn">${DE.placement.kontorStays}</span></div>
+            <div class="place-text">
+              <strong>${escapeHtml(name)}</strong>
+              <span class="tone-warn">${DE.placement.kontorStays}</span>
+              <span class="place-hint muted">${escapeHtml(PLAN.demolishHint.kontor)}</span>
+            </div>
           </div>
           <div class="place-actions">${cancel}</div>
         </div>`;
     }
-    const lines = [DE.placement.demolishRefund(prev.refundWood)];
-    if (prev.residents > 0) lines.push(DE.placement.demolishResidents(prev.residents));
+    const canMoveInstead = target.type === "house" && target.buildProgress >= 100 && !target.onFire;
     return `
-      <div class="panel place-bar is-demolish">
+      <div class="panel place-bar is-demolish has-target">
         <div class="place-main">
           <span class="place-visual">${buildingVisual(target.type, "place-img", target.tier)}</span>
           <div class="place-text">
             <strong>${escapeHtml(DE.placement.demolishQuestion(name))}</strong>
-            ${lines.map((l) => `<span class="muted">${escapeHtml(l)}</span>`).join("")}
+            <span class="muted">${escapeHtml(DE.placement.demolishRefund(prev.refundWood))}</span>
+            ${prev.residents > 0 ? `<span class="tone-warn">${escapeHtml(DE.placement.demolishResidents(prev.residents))}</span>` : ""}
+            ${canMoveInstead ? `<span class="place-hint muted">${escapeHtml(PLAN.demolishHint.moveInstead)}</span>` : ""}
           </div>
         </div>
         <div class="place-actions">
@@ -419,18 +589,23 @@ export function renderPlacementBar(
   }
 
   const preview = buildPreview(state, tool, pos);
-  const park = isGarden(tool) && (preview.valid || preview.reason?.startsWith("not_enough_"))
-    ? gardenImpact(state, tool, pos) : null;
-  const notes = preview.notes
-    .map((n) => `<li class="tone-${n.tone}">${escapeHtml(formatPreviewNote(n))}</li>`)
-    .join("");
+  const reason = preview.reason ?? "cannot_build_type";
+  const isShortage = !preview.valid && reason.startsWith("not_enough_");
+  const showSiteDetails = preview.valid || isShortage;
+  const park = isGarden(tool) && showSiteDetails ? gardenImpact(state, tool, pos) : null;
+  const notes = showSiteDetails
+    ? preview.notes
+        .map((n) => `<li class="tone-${n.tone}">${escapeHtml(formatPreviewNote(n))}</li>`)
+        .join("")
+    : "";
   const yieldMeter =
-    preview.yieldRatio !== undefined
+    showSiteDetails && preview.yieldRatio !== undefined
       ? `<div class="yield">${meter(preview.yieldRatio, preview.yieldRatio >= 0.75 ? "meter-good" : preview.yieldRatio >= 0.45 ? "meter-brass" : "meter-warn")}</div>`
       : "";
   const headline = preview.valid
     ? DE.placement.readyToBuild(info.name)
-    : DE.placementErrors[preview.reason ?? "cannot_build_type"];
+    : DE.placementErrors[reason];
+  const corrective = preview.valid ? "" : placementCorrectiveHint(state, tool, pos, reason);
 
   return `
     <div class="panel place-bar facing-sheet ${preview.valid ? "is-valid" : "is-invalid"}" data-scroll-key="place-${tool}">
@@ -438,8 +613,9 @@ export function renderPlacementBar(
         <span class="place-visual">${buildingVisual(tool, "place-img")}</span>
         <div class="place-text">
           <strong class="${preview.valid ? "" : "tone-bad"}">${escapeHtml(headline)}</strong>
+          ${corrective ? `<span class="place-hint">${escapeHtml(corrective)}</span>` : ""}
           <span class="place-costs">${costChips(preview.costs, true)}</span>
-          ${!isGarden(tool) && !state.buildings.some(b=>b.type===tool) ? `<span class="purpose">${escapeHtml(info.desc)}</span>` : ""}
+          ${showSiteDetails && !isGarden(tool) && !state.buildings.some((b) => b.type === tool) ? `<span class="purpose">${escapeHtml(info.desc)}</span>` : ""}
           ${yieldMeter}
           ${notes ? `<ul class="place-notes">${notes}</ul>` : ""}
           ${park ? `<span class="garden-note ${park.improved ? "tone-good" : "tone-warn"}">${park.improved ? GARDEN.impact(park.improved, park.completed) : park.nearby ? GARDEN.overlap : GARDEN.missing}</span>` :

@@ -1559,7 +1559,8 @@ window.addEventListener("keydown", (ev) => {
   }
   if (key === "enter" && previewPos && !activeModal && document.activeElement === document.body) {
     ev.preventDefault();
-    confirmPlacement();
+    // A held key must never confirm another preview. Demolition needs its own button.
+    if (!ev.repeat && selectedTool !== "demolish" && !accountBusy) confirmPlacement();
     return;
   }
   if (activeModal || accountBusy) return;
