@@ -7,6 +7,7 @@ export interface Places {
   yaw: number;
   lane: GridPos[];
   stall?: GridPos;
+  second?: GridPos;
 }
 
 const offsets = [
@@ -62,7 +63,11 @@ export function places(s: GameState, venue: Building): Places {
       }
     }
   if (!stage) return { stage: center, lane: [], yaw };
+  // Face the band from both sides without taking the lane in front of it.
+  const second = stall && { x: 2 * stage.x - stall.x, y: 2 * stage.y - stall.y };
+  const booths = second && free(second.x, second.y) ? second : undefined;
   const seen = new Set([stage.y * s.mapWidth + stage.x]);
+  if(booths)seen.add(booths.y * s.mapWidth + booths.x);
   const queue = [[stage]];
   let lane = [stage];
   let bestView = -Infinity;
@@ -97,7 +102,7 @@ export function places(s: GameState, venue: Building): Places {
       queue.push([...path, { x, y }]);
     }
   }
-  return { stage, lane, stall, yaw };
+  return { stage, lane, stall, second:booths, yaw };
 }
 
 export function stroll(path: GridPos[], distance: number) {

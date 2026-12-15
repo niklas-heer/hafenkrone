@@ -1,3 +1,4 @@
+import { rememberTown, marketNoon } from "./market.ts";
 import { foundingStock, operatingCosts, householdShare, type Mode } from "./economyMode.ts";
 import { bonuses } from "./neighborhood.ts";
 import { contribute, expeditionYield, loadExpedition, routeDividend, sailingGifts } from "./campaign.ts";
@@ -601,6 +602,8 @@ export function stepSimulation(state: GameState): void {
   updateCarts(state);
   updateHousesAndConsumption(state);
   updateProsperity(state);
+  marketNoon(state);
+  rememberTown(state);
   checkSupplies(state);
   updateIncidents(state);
   updateTraderShip(state);

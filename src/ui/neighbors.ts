@@ -6,6 +6,7 @@ import type { Building, GameState } from "../engine/types.ts";
 import { neighbors, PROJECTS, projectProgress, type Project, type Neighbor } from "../engine/neighbors.ts";
 import { DE } from "../i18n/de.ts";
 import { PEOPLE as P, LETTERS } from "../i18n/neighbors.ts";
+import { SQUARE } from "../i18n/square.ts";
 import { islandDateTimeLabel } from "../i18n/calendar.ts";
 import { icon } from "./icons.ts";
 
@@ -142,6 +143,19 @@ export function renderNeighbors(s: GameState, selected?: number, walking: number
    <button class="btn btn-ghost" ${reply(String(1 - n.path!))}>${P.switch} · ${LETTERS[keys[1 - n.path!]!][0]}</button></div></div>`;
   }
   return `<div class="folk-layout"><section class="folk-page" tabindex="-1"><header>${portrait(index)}<div><small>${person.role} · ${person.name}</small><h3>${person.title}</h3></div></header>
- <p class="folk-opening">${person.opening}</p>${location}${body}</section>
+ <p class="folk-opening">${person.opening}</p>${location}${body}${memoryPage(n,index)}</section>
  <aside><div class="folk-roster">${nav}</div><small>${P.letters(cast.filter((n) => n.opened !== undefined).length)} · ${cast.length < PROJECTS.length ? P.more : P.intro}</small></aside></div>`;
+}
+
+function memoryPage(n: Neighbor, index:number){
+ const m=n.memories;
+ if(!m)return "";
+ const lines=[
+ [m.upstairs,SQUARE.upstairs],
+ [m.calling,SQUARE.calling[index]!],
+ [m.market,SQUARE.friend(P.people[index^1]!.name.split(" ")[0]!)],
+ [m.anniversary,SQUARE.year[index]!]
+ ] as const;
+ const notes=lines.filter(([tick])=>tick!==undefined).sort(([a],[b])=>b!-a!);
+ return notes.length ? `<section class="family-notes"><strong>${SQUARE.memories}</strong>${notes.map(([tick,note])=>`<p><small>${islandDateTimeLabel(tick!)}</small><br>${note}</p>`).join("")}</section>`:"";
 }

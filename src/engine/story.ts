@@ -14,12 +14,19 @@ export const PROJECTS = [
   ["smithy", "fountain"],
 ] as const satisfies readonly (readonly [BuildingType, BuildingType])[];
 export type Project = (typeof PROJECTS)[number][number];
+export const STALLS = ["harvest","bread","cloth"] as const;
+export type Stall = typeof STALLS[number];
+export const MOMENTS = ["arrival","upstairs","market","calling","anniversary"] as const;
+export type Moment = typeof MOMENTS[number];
 export interface Neighbor {
+  memories?: Partial<Record<Moment,number>>;
   home: number | null;
   path?: 0 | 1;
   opened?: number;
 }
 export interface Story {
+  stall?: Stall;
+  marketDay?: {tick:number; good:import("./types.ts").GoodType; income:number};
   firsts: Partial<Record<First, { tick: number; building: number }>>;
   honors: Partial<Record<Ambition, number>>;
   focus?: Ambition;
@@ -44,6 +51,10 @@ export function readNeighbors(raw: unknown, tick: number): Neighbor[] | undefine
     if (v?.path === 0 || v?.path === 1) {
       n.path = v.path;
       if (Number.isSafeInteger(v.opened) && v.opened >= 0 && v.opened <= tick) n.opened = v.opened;
+    }
+    for (const key of MOMENTS) {
+      const t = v?.memories?.[key];
+      if (Number.isSafeInteger(t) && t >= 0 && t <= tick) (n.memories ??= {})[key] = t;
     }
     return n;
   });
@@ -71,6 +82,10 @@ export function readStory(s: GameState) {
   }
   const neighbors = readNeighbors(raw?.neighbors, s.tick);
   if (neighbors) story.neighbors = neighbors;
-  if (neighbors || story.focus || Object.keys(story.honors).length || Object.keys(story.firsts).length) s.story = story;
+  if (raw?.stall && STALLS.includes(raw.stall)) story.stall = raw.stall;
+  const sale = raw?.marketDay;
+  if (sale && valid(sale.tick) && ["apples","wool","cider","grain","bread","cloth"].includes(sale.good) &&
+    Number.isSafeInteger(sale.income) && sale.income >= 0 && sale.income <= 2000) story.marketDay = { tick:sale.tick, good:sale.good, income:sale.income };
+  if (story.stall || story.marketDay || neighbors || story.focus || Object.keys(story.honors).length || Object.keys(story.firsts).length) s.story = story;
   else delete s.story;
 }

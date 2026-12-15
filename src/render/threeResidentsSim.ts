@@ -1719,7 +1719,7 @@ export class ResidentSimulation {
       if(target)return {target,category:"social"};
     }
 
-    if (this.outing && !awayFromHome && !this.festivalActiveNow && nextRand(agent) < 0.36) {
+    if (this.outing && !awayFromHome && !this.festivalActiveNow && nextRand(agent) < (this.occasion === "market" ? 0.58 : 0.36)) {
       const hub = nav.buildingsById.get(this.outing);
       if (hub?.access.length) return { target: hub, category: hub.type === "market" ? "market" : "social" };
     }
@@ -2413,7 +2413,8 @@ export class ResidentSimulation {
 
       // Returning home from market/bakery carries groceries; going to work/guild carries satchel/sack
       const propSourceType = category === "home" ? prevDestType : target!.type;
-      agent.prop = propForErrand(propSourceType, category, hour, this.festivalActiveNow, agent);
+      agent.prop = this.occasion === "market" && target!.id === this.outing && nextRand(agent) < .75
+        ? "basket" : propForErrand(propSourceType, category, hour, this.festivalActiveNow, agent);
     }
 
     agent.path = path;

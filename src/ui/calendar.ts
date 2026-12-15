@@ -1,8 +1,9 @@
 /** Island calendar: an illustrated sailing almanac modal body and the compact HUD time badge. */
-import { DAYS_PER_SEASON, DAYS_PER_YEAR, SEASONS_PER_YEAR, islandTime, yearProgress, type DayPhase } from "../engine/calendar.ts";
+import { TICKS_PER_DAY, DAYS_PER_SEASON, DAYS_PER_YEAR, SEASONS_PER_YEAR, islandTime, yearProgress, type DayPhase } from "../engine/calendar.ts";
 import type { GameState } from "../engine/types.ts";
 import { CAL, dayName, formatIslandClock, formatIslandDate, seasonName } from "../i18n/calendar.ts";
 import { gathering, islandDay, nextMarket, nextTradition, showerStart, traditionOn } from "../engine/islandLife.ts";
+import { renderMarket } from "./square.ts";
 import { LIFE } from "../i18n/islandLife.ts";
 import { escapeHtml } from "./format.ts";
 
@@ -165,7 +166,7 @@ export function renderCalendar(state: GameState, daylightOnly: boolean): string 
           </div>
         </div>
       </div>
-      ${calendarOuting(state, time.hour)}
+      ${calendarOuting(state, time.hour)}${renderMarket(state)}
       <h3 class="cal-heading">${CAL.daysHeading}</h3>
       <div class="cal-seasons">${seasons}</div>
       <aside class="cal-notes">
@@ -188,7 +189,7 @@ export function renderTimeBadge(tick: number, daylightOnly: boolean): string {
     ${glyph(PHASE_ICONS[time.phase], "time-badge-icon")}
     <span class="time-badge-text">
       <span class="time-badge-clock">${clock}</span>
-      <span class="time-badge-date">${escapeHtml(`${CAL.yearShort(time.year)} · ${CAL.dayShort(time.day)}`)}</span>
+      <span class="time-badge-date">${occasion==="market" && tick>=TICKS_PER_DAY ? LIFE.events.market : escapeHtml(`${CAL.yearShort(time.year)} · ${CAL.dayShort(time.day)}`)}</span>
     </span>
   </button>`;
 }

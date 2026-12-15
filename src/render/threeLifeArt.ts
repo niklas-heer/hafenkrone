@@ -299,7 +299,14 @@ export class LifeArt extends THREE.Group {
     }
   }
 
-  stall(t: number, opening: number, autumn: boolean) {
+  stall(t: number, opening: number, autumn: boolean, season=0, wares="harvest") {
+    const stripe = wares === "cloth" ? 0x3461a8 : wares==="bread"?0x9c3546:[0x158476,0xce393a,0xde781f,0x35467a][season]!;
+    if(season===3 || wares!=="harvest"){
+      for(const side of [-1,1]){
+        this.draw(this.tube,oak,side*.397,.88,.18,.015,.25,.015);
+        this.draw(this.lamp,0xffcd6b,side*.397,.765,.18,.095,.134,.095);
+      }
+    }
     for (const side of [-1, 1]) this.draw(this.tube, oak, side * 0.396, 0.59, -0.248, 0.045, 1.18, 0.045);
     this.draw(this.box, oak, 0, 0.186, 0.114, 0.846, 0.365, 0.32);
     for (let i = 0; i < 6; i++)
@@ -311,7 +318,7 @@ export class LifeArt extends THREE.Group {
       const len = 0.046 + 0.62 * opening;
       this.draw(
         this.box,
-        i % 2 ? ivory : autumn ? 0xde781f : 0xd33942,
+        i % 2 ? ivory : stripe,
         (i - 4) * 0.1,
         1.11 - 0.1 * opening,
         -0.26 + len * 0.5,
@@ -322,7 +329,7 @@ export class LifeArt extends THREE.Group {
       );
       this.draw(
         this.ball,
-        i % 2 ? ivory : autumn ? 0xde781f : 0xd33942,
+        i % 2 ? ivory : stripe,
         (i - 4) * 0.1,
         1.09 - 0.2 * opening,
         -0.26 + len,
@@ -331,6 +338,14 @@ export class LifeArt extends THREE.Group {
         0.04,
         Math.sin(t * 2 + i) * 0.1,
       );
+    }
+    if(wares==="cloth"){
+      for(let j=0;j<3;j++)for(let i=0;i<2;i++)this.draw(this.box,[0x246079,0xecc476,0xb72d36][j]!, (j-1)*.27,.41+i*.079,.12,.246,.076,.25,0,.03*i);
+      return;
+    }
+    if(wares==="bread"){
+      for(let j=0;j<4;j++)for(let i=0;i<2;i++)this.draw(this.ball,i?0xc47731:0xe7a64d, (j-1.5)*.204,.416,i*.15+.04,.2,.107,.116);
+      return;
     }
     if (autumn) {
       for (const side of [-1, 1])
@@ -352,7 +367,7 @@ export class LifeArt extends THREE.Group {
         );
       this.draw(
         this.ball,
-        autumn ? 0xe8891a : [0xb62b22, 0x8baa41, trim][i % 3]!,
+        autumn ? [0xac2433,0x9daf43,0xe8891a][i%3]! : [0xe8dac0,0xe1aa37,0x9daf43,0xa86028][season]!,
         ((i % 6) - 2.5) * 0.127,
         0.416 + 0.019 * (i % 2),
         i < 6 ? 0.03 : 0.179,

@@ -117,3 +117,26 @@
     height: 45px;
   }
 }
+
+.town-stall {
+  background: #fffcf0;
+  border: 1px solid #c8b188;
+  border-radius: 12px;
+  padding: 12px;
+  color: #234345;
+}
+.town-stall p {
+  margin: 4px 0;
+  line-height: 1.45;
+}
+.town-stall > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.town-stall .btn {
+  min-height: 44px;
+  white-space: normal;
+  line-height: 1.25;
+}

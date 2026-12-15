@@ -18,6 +18,7 @@ export const scenarios = {
   lighthouse: "Harbor charter complete",
   festival: "First town festival",
   town: "Developed town",
+  market: "Autumn market with neighbors",
   port: "Two ships on scheduled trade routes",
   merchant: "Merchant at the quay",
   crisis: "Shortages and halted production",
@@ -87,6 +88,8 @@ function reached(s: GameState, id: Scenario) {
       return s.discoveries?.length === DISCOVERIES.length;
     case "campaign":
       return (s.expedition?.stage ?? 0) >= 1;
+    case "market":
+      return s.tick>=10140 && (s.tick-10140)%10080===0 && !!s.stats.festivals;
     case "neighbors":
       return neighbors(s).filter((n) => n.opened !== undefined && s.tick - n.opened >= 1440).length === 6;
     case "honors":
@@ -105,7 +108,7 @@ export function generate(id: Scenario, seed = id === "campaign" ? CAMPAIGN_BASE 
   if (!Object.hasOwn(scenarios, id) || !Number.isSafeInteger(seed) || seed < 0 || seed > 2147483647)
     throw Error("Unknown scenario or invalid seed: " + id + " / " + seed);
   if (id === "city") return buildBusyCity(160, 350);
-  let s = createInitialState(seed);
+  let s = createInitialState(seed,undefined,id==="market"?"classic":undefined);
   if (id === "campaign" && !s.expedition) throw Error("Campaign requires a destination seed");
   while (!reached(s, id)) {
     if (s.tick >= 150 * 240) throw Error(`Unreached scenario ${id} on seed ${seed} after ${s.tick} ticks`);
@@ -120,7 +123,7 @@ export function generate(id: Scenario, seed = id === "campaign" ? CAMPAIGN_BASE 
         finishStage(s);
         chooseCharter(s, "work");
       }
-      if (id === "neighbors") {
+      if (id === "neighbors" || id==="market") {
         for (const [i, n] of neighbors(s).entries()) {
           if (n.home === null || n.opened !== undefined) continue;
           if (n.path === undefined) replyToNeighbor(s, i, n.home, 0);

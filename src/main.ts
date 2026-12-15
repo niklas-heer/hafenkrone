@@ -1,5 +1,6 @@
 import { sampleStock } from "./engine/flows.ts";
 import { FIRSTS } from "./engine/story.ts";
+import { bookStall } from "./engine/market.ts";
 import { endow, followAmbition, honorSite } from "./engine/ambitions.ts";
 import { MEMORY, TITLES } from "./i18n/story.ts";
 import "./styles/story.css";
@@ -933,6 +934,12 @@ const hud = new HudController(hudRoot, {
   },
   onSuggest: suggestSite,
   onTitle: handleTitle,
+  onStall(id) {
+    if (activeModal!=="calendar" || !bookStall(state,id))return;
+    sound.playTap();
+    persist();
+    refreshHud(true);
+  },
   onDream(kind, fund) {
     if (activeModal !== "harbor") return;
     if (fund) {

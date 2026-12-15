@@ -33,6 +33,7 @@ export class IslandLife extends THREE.Group {
   private hour = 0;
   private season = 0;
   private homes = 0;
+  private specialty?: string;
   private wet = 0;
   private active = false;
   private hasHomes = false;
@@ -60,6 +61,7 @@ export class IslandLife extends THREE.Group {
     const date = islandTime(clock);
     this.hour = date.hour;
     this.season = date.season;
+    this.specialty = s.story?.stall;
     const day = islandDay(clock);
     const sky = weather(s.seed, day, this.hour);
     this.sky.update(s, this.now, cam, camera, sample, sky, this.reduced);
@@ -133,9 +135,18 @@ export class IslandLife extends THREE.Group {
         const f = kind === "market" ? Math.min(1, (this.hour - 9) * 4, (14 - this.hour) * 4) : 1;
         art.at(sx, sample(sx, sz), sz, yaw);
         lamps?.at(sx, sample(sx, sz), sz);
-        art.stall(t, Math.max(0.06, f), kind === "harvest");
+        art.stall(t, Math.max(0.06, f), kind === "harvest" || this.season === 2, this.season,
+          !p.second && kind==="market" ? this.specialty : undefined);
         art.at(sx - 0.085 * Math.sin(yaw), sample(sx, sz) + 0.04, sz - 0.085 * Math.cos(yaw), yaw, 0.95);
         art.figure(t, 3, 0, "seller");
+        if (kind==="market" && p.second && this.hasHomes){
+          const {x:bx,y:bz}=p.second, ground=sample(bx,bz);
+          const wares = this.specialty==="cloth" || this.specialty==="bread" ? this.specialty : this.season%2 ? "cloth":"bread";
+          art.at(bx,ground,bz,yaw);
+          art.stall(t, Math.max(.06,Math.min(1,f*1.35)),false,this.season,wares);
+          art.at(bx-.085*Math.sin(yaw),ground+.04,bz-.085*Math.cos(yaw),yaw,.92);
+          art.figure(t+1, 4,0,"seller");
+        }
       }
     }
     if (kind === "lanterns") {
