@@ -13,7 +13,11 @@ const { DESTINATIONS, CAMPAIGN_BASE, STAGES } = await load("engine/destinations"
 const { encodeArchive, decodeArchive, startArchive, activeTown } = await load("account/archive");
 const { THREADS, decide, chapter } = await load("engine/neighborhood");
 const council = process.argv.includes("--council");
-const args = process.argv.slice(2).filter((arg) => arg !== "--council");
+import {writeFileSync} from "node:fs";
+import {runFolder,json} from "./runs.mjs";
+const dir=runFolder("campaign");
+const snapshots=process.argv.includes("--snapshots");
+const args = process.argv.slice(2).filter((arg) => !["--council","--snapshots"].includes(arg));
 const shard = Number(args[0] ?? 0),
   count = Number(args[1] ?? 1);
 assert(Number.isInteger(count) && Number.isInteger(shard) && shard >= 0 && shard < count);
@@ -157,8 +161,10 @@ for (let i = shard; i < DESTINATIONS; i += count) {
   assert.equal(s.stats.harborStage, 5, "lighthouse on mission " + i);
   if (bakers || shipowners) assert.equal(s.expedition.stage, STAGES, "commission " + i);
   if (shipowners) assert.equal(shippingSummary(s).ports, 5);
+  if(snapshots)writeFileSync(dir+"/"+i+".json",encodeArchive(startArchive(s)),{flag:"wx"});
   simulatedHours += hours;
   voyages += shippingSummary(s).voyages;
   stages += s.expedition.stage;
 }
+json(dir+"/results.json",{shard,count,council,maps,simulatedHours,reloads,voyages,stages});
 console.log({ maps, simulatedHours, reloads, voyages, stages });

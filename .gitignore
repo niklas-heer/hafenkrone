@@ -10,3 +10,6 @@ __pycache__/
 .cloudflare/
 .dev.vars*
 .env*
+.lab/
+playwright-report/
+test-results/
