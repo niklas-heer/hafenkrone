@@ -37,12 +37,13 @@ import {
   ensureHarborOrder,
   openHarborVisit,
 } from "./harbor.ts";
+import { serviceCoverage, within } from "./coverage.ts";
 import { gardenCoverage, isGarden } from "./gardens.ts";
 import { streetBonus, streetNetwork } from "./streetNetwork.ts";
 import { DISCOVERY_EFFECTS, hasDiscovery, hasOperating, unlockedBuilding } from "./discoveries.ts";
 import { merchantPosition } from "./merchantRoute.ts";
 import { DEFAULT_MAP_SIZE, generateIsland } from "./mapgen.ts";
-import { buildingCenter, findBuildingPath, getTile, isLandTile, isWaterTile, pathRevision } from "./pathfinding.ts";
+import { buildingById, buildingCenter, findBuildingPath, getTile, isLandTile, isWaterTile, pathRevision } from "./pathfinding.ts";
 import { nextRandom, randomInt } from "./rng.ts";
 import { canStartIncident, checkSupplies, updateFire } from "./townCare.ts";
 import type {
@@ -258,6 +259,19 @@ export function isWithinTerritory(state: GameState, x: number, y: number, footpr
   return false;
 }
 
+/** Collects finished depots once, for many `isWithinTerritory` questions in a row. */
+export function territoryCoverage(state: GameState): (x: number, y: number, footprint: number) => boolean {
+  const centers = state.buildings
+    .filter((b) => b.buildProgress >= 100 && BUILDING_DEFS[b.type].influenceRadius !== undefined)
+    .map((b) => ({ ...buildingCenter(b), radius: territoryRadius(state, b.type) }));
+  return (x, y, footprint) => {
+    const cx = x + (footprint - 1) / 2;
+    const cy = y + (footprint - 1) / 2;
+    for (const c of centers) if (within(c.x - cx, c.y - cy, c.radius)) return true;
+    return false;
+  };
+}
+
 export function isCoveredBy(
   state: GameState,
   x: number,
@@ -322,6 +336,8 @@ export function canPlaceBuilding(
   type: BuildingType,
   x: number,
   y: number,
+  /** Reuse one `territoryCoverage` when testing a whole map. */
+  territory?: (x: number, y: number, footprint: number) => boolean,
 ): { ok: true } | { ok: false; reason: PlacementError } {
   const def = BUILDING_DEFS[type];
   if (!def.buildable) return { ok: false, reason: "cannot_build_type" };
@@ -340,7 +356,7 @@ export function canPlaceBuilding(
   if (def.requiresCoast && !hasAdjacentWater(state, x, y, fp)) {
     return { ok: false, reason: "needs_coast" };
   }
-  if (!isWithinTerritory(state, x, y, fp)) {
+  if (!(territory ? territory(x, y, fp) : isWithinTerritory(state, x, y, fp))) {
     return { ok: false, reason: "outside_territory" };
   }
   if (state.gold < def.cost.gold) return { ok: false, reason: "not_enough_gold" };
@@ -725,6 +741,13 @@ function distanceBetween(a: Building, b: Building): number {
   return Math.hypot(ac.x - bc.x, ac.y - bc.y);
 }
 
+/** Same answer as `distanceBetween(a, b) <= radius`, without measuring far buildings. */
+function inReach(a: Building, b: Building, radius: number): boolean {
+  const ac = (BUILDING_DEFS[a.type].footprint - 1) / 2;
+  const bc = (BUILDING_DEFS[b.type].footprint - 1) / 2;
+  return within(a.x + ac - (b.x + bc), a.y + ac - (b.y + bc), radius);
+}
+
 function cachedPath(
   state: GameState,
   cache: PathCache,
@@ -796,26 +819,38 @@ function dispatchCarriers(state: GameState): void {
   if (previous?.paths !== cache) routes.set(state, {revision, paths:cache});
   const library = hasOperating(state, "library");
 
+  // Sort the town by job once. Nothing opens, closes or finishes while carts are
+  // sent out; only stock changes, so every check on stock below stays live.
+  const unfinished: Building[] = [];
+  const consumers: Building[] = [];
+  const makers: Building[] = [];
+  for (const b of state.buildings) {
+    if (b.buildProgress < 100) {
+      unfinished.push(b);
+      continue;
+    }
+    const def = BUILDING_DEFS[b.type];
+    if (def.consumes !== undefined && isActive(b)) consumers.push(b);
+    if (def.produces) makers.push(b);
+  }
+
   // 1. Direct producer -> workshop deliveries (Schaffarm -> Weberei, Kornfeld -> Mühle,
   //    Mühle -> Bäckerei, ...), nearest reachable producer of the needed good first.
-  const workshopsNeedingInput = state.buildings.filter(
+  const workshopsNeedingInput = consumers.filter(
     (b) =>
-      BUILDING_DEFS[b.type].consumes !== undefined &&
-      isActive(b) &&
       b.inputBuffer < SUPPLY_REQUEST_BELOW &&
       !targetedByRole.has(`supply:${b.id}`),
   );
   for (const workshop of workshopsNeedingInput) {
     const good = BUILDING_DEFS[workshop.type].consumes!;
-    const sources = state.buildings
+    const sources = makers
       .filter(
         (source) =>
           source !== workshop &&
           BUILDING_DEFS[source.type].produces === good &&
-          source.buildProgress >= 100 &&
           source.outputBuffer >= 1 &&
           !source.onFire &&
-          distanceBetween(source, workshop) <= DIRECT_SUPPLY_RANGE,
+          inReach(source, workshop, DIRECT_SUPPLY_RANGE),
       )
       .sort((a, b) => distanceBetween(a, workshop) - distanceBetween(b, workshop));
     const pick = pickReachable(sources, (source) => cachedPath(state, cache, source, workshop, 64));
@@ -831,7 +866,7 @@ function dispatchCarriers(state: GameState): void {
   //     so a growing production district does not wait on Kontor and market carts.
   if (hubs.length > 0) {
     const busy = new Set(state.carts.map((c) => c.homeBuildingId));
-    for (const workshop of state.buildings) {
+    for (const workshop of makers) {
       const def = BUILDING_DEFS[workshop.type];
       if (!def.produces || !isActive(workshop) || busy.has(workshop.id)) continue;
       // Basic producers lend a hand when the market falls behind. Leave small
@@ -841,7 +876,7 @@ function dispatchCarriers(state: GameState): void {
       const good = def.produces;
       if (state.goods[good] >= cap) continue;
       const near = hubs
-        .filter((hub) => distanceBetween(hub, workshop) <= (BUILDING_DEFS[hub.type].serviceRadius ?? 16))
+        .filter((hub) => inReach(hub, workshop, BUILDING_DEFS[hub.type].serviceRadius ?? 16))
         .sort((a, b) => distanceBetween(a, workshop) - distanceBetween(b, workshop));
       const pick = pickReachable(near, (hub) => cachedPath(state, cache, workshop, hub));
       if (!pick) continue;
@@ -852,22 +887,19 @@ function dispatchCarriers(state: GameState): void {
     }
   }
 
+  // A hub sends at most one cart per tick, after its own count has been read.
+  const cartsFrom = new Map<number, number>();
+  for (const c of state.carts) cartsFrom.set(c.homeBuildingId, (cartsFrom.get(c.homeBuildingId) ?? 0) + 1);
   for (const hub of hubs) {
     const maxCarts = (BUILDING_DEFS[hub.type].maxCarts ?? 3) + (hub.type === "kontor" && state.story?.honors.study !== undefined ? 2 : 0) + (hub.type === "kontor" && library ? DISCOVERY_EFFECTS.libraryKontorCarts : 0);
-    const activeFromHub = state.carts.filter((c) => c.homeBuildingId === hub.id).length;
-    if (activeFromHub >= maxCarts) continue;
+    if ((cartsFrom.get(hub.id) ?? 0) >= maxCarts) continue;
 
     const radius = BUILDING_DEFS[hub.type].serviceRadius ?? 16;
     const fromHub = (target: Building): GridPos[] | null => cachedPath(state, cache, hub, target);
 
     // 2. Send planks to active Baustellen, nearest first
-    const sites = state.buildings
-      .filter(
-        (b) =>
-          b.buildProgress < 100 &&
-          !targetedByRole.has(`build:${b.id}`) &&
-          distanceBetween(hub, b) <= radius + 3,
-      )
+    const sites = unfinished
+      .filter((b) => inReach(hub, b, radius + 3) && !targetedByRole.has(`build:${b.id}`))
       .sort((a, b) => distanceBetween(hub, a) - distanceBetween(hub, b));
     const site = pickReachable(sites, fromHub);
     if (site) {
@@ -877,18 +909,14 @@ function dispatchCarriers(state: GameState): void {
     }
 
     // 3. Supply raw goods from storage to the hungriest reachable workshop
-    const workshops = state.buildings
-      .filter((b) => {
-        const input = BUILDING_DEFS[b.type].consumes;
-        return (
-          input !== undefined &&
-          state.goods[input] >= 1 &&
-          isActive(b) &&
+    const workshops = consumers
+      .filter(
+        (b) =>
+          state.goods[BUILDING_DEFS[b.type].consumes!] >= 1 &&
           b.inputBuffer < SUPPLY_REQUEST_BELOW &&
-          !targetedByRole.has(`supply:${b.id}`) &&
-          distanceBetween(hub, b) <= radius
-        );
-      })
+          inReach(hub, b, radius) &&
+          !targetedByRole.has(`supply:${b.id}`),
+      )
       .sort((a, b) => a.inputBuffer - b.inputBuffer || distanceBetween(hub, a) - distanceBetween(hub, b));
     const workshop = pickReachable(workshops, fromHub);
     if (workshop) {
@@ -901,14 +929,14 @@ function dispatchCarriers(state: GameState): void {
     }
 
     // 4. Collect finished goods: fullest reachable producer first
-    const producers = state.buildings
-      .filter((candidate) => {
-        if (candidate.buildProgress < 100 || candidate.outputBuffer <= 0) return false;
-        const good = BUILDING_DEFS[candidate.type].produces;
-        if (!good || state.goods[good] >= cap) return false;
-        if (targetedByRole.has(`collect:${candidate.id}`)) return false;
-        return distanceBetween(hub, candidate) <= radius;
-      })
+    const producers = makers
+      .filter(
+        (b) =>
+          b.outputBuffer > 0 &&
+          state.goods[BUILDING_DEFS[b.type].produces!] < cap &&
+          inReach(hub, b, radius) &&
+          !targetedByRole.has(`collect:${b.id}`),
+      )
       .sort(
         (a, b) => Number(state.goods[BUILDING_DEFS[b.type].produces!] < 4)
           - Number(state.goods[BUILDING_DEFS[a.type].produces!] < 4)
@@ -935,8 +963,8 @@ function dispatchCarriers(state: GameState): void {
           b.type === "house" &&
           b.buildProgress >= 100 &&
           !b.onFire &&
-          !targetedByRole.has(`deliver_house:${b.id}`) &&
-          distanceBetween(hub, b) <= radius,
+          inReach(hub, b, radius) &&
+          !targetedByRole.has(`deliver_house:${b.id}`),
       );
       if (houses.length > 0) {
         const pick = randomInt(state.rngState, 0, houses.length - 1);
@@ -974,7 +1002,6 @@ function isHub(b: Building | undefined): boolean {
 }
 
 function updateCarts(state: GameState): void {
-  const buildingById = new Map(state.buildings.map((b) => [b.id, b]));
   const cap = getStorageCapacity(state);
   const surviving = [];
   const cartSpeed = (hasDiscovery(state, "axles") ? DISCOVERY_EFFECTS.axlesCarrierSpeed : 1)
@@ -988,7 +1015,7 @@ function updateCarts(state: GameState): void {
     const nextTile = getTile(state, nextPos.x, nextPos.y);
     const nextBuilding =
       nextTile?.buildingId !== null && nextTile?.buildingId !== undefined
-        ? buildingById.get(nextTile.buildingId)
+        ? buildingById(state, nextTile.buildingId)
         : undefined;
     const onRoad = nextBuilding?.type === "road";
 
@@ -1008,7 +1035,7 @@ function updateCarts(state: GameState): void {
       cart.y = posA.y;
 
       if (cart.state === "to_target") {
-        const target = buildingById.get(cart.targetBuildingId);
+        const target = buildingById(state, cart.targetBuildingId);
         if (cart.role === "collect") {
           // Only pick up what storage can take; the rest waits at the producer.
           const room = Math.max(0, cap - state.goods[cart.good]);
@@ -1052,7 +1079,7 @@ function updateCarts(state: GameState): void {
         cart.stepProgress = 0;
         surviving.push(cart);
       } else if (cart.amount > 0) {
-        const home = buildingById.get(cart.homeBuildingId);
+        const home = buildingById(state, cart.homeBuildingId);
         if (cart.role === "collect" || isHub(home)) {
           // A market may be under repair while a loaded cart is on its way.
           const room = Math.max(0, cap - state.goods[cart.good]);
@@ -1108,6 +1135,9 @@ function updateHousesAndConsumption(state: GameState): void {
   const taxMod = TAX_HAPPINESS_MODIFIER[state.taxLevel];
   const gardens = gardenCoverage(state);
   const access = streetNetwork(state);
+  const nearDepot = serviceCoverage(state, "market", "kontor");
+  const nearChapel = serviceCoverage(state, "chapel");
+  const nearSchool = serviceCoverage(state, "school");
 
   for (const house of houses) {
     if (house.onFire) {
@@ -1117,11 +1147,11 @@ function updateHousesAndConsumption(state: GameState): void {
 
     const cfg = TIER_CONFIGS[house.tier];
     const hc = buildingCenter(house);
-    const hasMarket = isCoveredByMarketOrKontor(state, hc.x, hc.y);
-    const hasChapel = isCoveredBy(state, hc.x, hc.y, "chapel");
+    const hasMarket = nearDepot(hc.x, hc.y);
+    const hasChapel = nearChapel(hc.x, hc.y);
 
     let score = 35 + morale + taxMod + streetBonus(access(house)) + gardens(house).bonus;
-    if (isCoveredBy(state, hc.x, hc.y, "school")) score += DISCOVERY_EFFECTS.schoolSatisfaction;
+    if (nearSchool(hc.x, hc.y)) score += DISCOVERY_EFFECTS.schoolSatisfaction;
     if (hasMarket) score += 25;
     if (hasFish) score += 25;
     else score -= 22;
@@ -1243,6 +1273,7 @@ export function festivalReward(servedHouses: number): number {
 
 function updateIncidents(state: GameState): void {
   for (const b of state.buildings) {
+    if (!b.onFire && !b.sick) continue;
     const bc = buildingCenter(b);
     if (b.onFire) {
       const outcome = updateFire(state, b, isCoveredBy(state, bc.x, bc.y, "fire_station"));
@@ -1280,15 +1311,17 @@ function updateIncidents(state: GameState): void {
   const rType = nextRandom(state.rngState);
   state.rngState = rType.nextState;
 
+  const protectedFromFire = serviceCoverage(state, "fire_station");
+  const nearHealer = serviceCoverage(state, "healer");
   const uncoveredFlammable = state.buildings.filter((b) => {
     if (b.buildProgress < 100 || !BUILDING_DEFS[b.type].flammable || b.onFire) return false;
     const bc = buildingCenter(b);
-    return !isCoveredBy(state, bc.x, bc.y, "fire_station");
+    return !protectedFromFire(bc.x, bc.y);
   });
   const uncoveredHigherHouses = houses.filter((h) => {
     if (h.tier < 2 || h.sick || h.onFire) return false;
     const hc = buildingCenter(h);
-    return !isCoveredBy(state, hc.x, hc.y, "healer");
+    return !nearHealer(hc.x, hc.y);
   });
   const hasFieldFarm = state.buildings.some(
     (b) => DROUGHT_FARMS.has(b.type) && b.buildProgress >= 100,

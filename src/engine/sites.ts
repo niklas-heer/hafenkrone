@@ -1,8 +1,9 @@
+import { serviceCoverage, within } from "./coverage.ts";
 import { streetNetwork, streetBonus } from "./streetNetwork.ts";
 import { BUILDING_DEFS, FESTIVAL_MIN_HOUSES } from "./buildings.ts";
 import { gardenGain, gardenPlanner, isGarden } from "./gardens.ts";
 import { PATH_COST, buildingCenter, getBuildingAccessTiles, getTile, isLandTile } from "./pathfinding.ts";
-import { canPlaceBuilding, isCoveredBy, isCoveredByMarketOrKontor, woodcutterEfficiency } from "./simulation.ts";
+import { canPlaceBuilding, territoryCoverage, woodcutterEfficiency } from "./simulation.ts";
 import type { Building, BuildingType, GameState, GridPos } from "./types.ts";
 
 export type SiteGrade = "prime" | "fair" | "poor" | "blocked";
@@ -23,6 +24,7 @@ export interface Site extends GridPos {
   value: number;
 }
 interface Survey {
+  /** Unique to this survey. A new layout always gets a new one. */
   key: string;
   sites: Map<number, Site>;
   best: Site | null;
@@ -32,20 +34,31 @@ function working(b: Building) {
   return b.buildProgress >= 100 && !b.paused && !b.onFire;
 }
 
+/** Cost of stepping onto each tile. Zero is closed to carts. */
+function stepCosts(s: GameState): Uint8Array {
+  const roads = new Map<number, number>();
+  for (const b of s.buildings) if (b.type === "road") roads.set(b.id, PATH_COST[b.roadKind ?? "dirt"]);
+  const steps = new Uint8Array(s.tiles.length);
+  for (let i = 0; i < steps.length; i++) {
+    const t = s.tiles[i]!;
+    if (isLandTile(t)) steps[i] = t.buildingId === null ? PATH_COST.ground : (roads.get(t.buildingId) ?? 0);
+  }
+  return steps;
+}
+
 // Weighted distance from every working depot in one flood, including roads.
 // A planning estimate: future buildings can still close off a street.
-function haulDistances(s: GameState, hubs: Building[], avoid?: GridPos, size = 0) {
-  const dist = new Int32Array(s.tiles.length).fill(10000);
-  const roads = new Map(
-    s.buildings.filter((b) => b.type === "road").map((b) => [b.id, PATH_COST[b.roadKind ?? "dirt"]]),
-  );
+function haulDistances(s: GameState, steps: Uint8Array, hubs: Building[], avoid?: GridPos, size = 0) {
+  const width = s.mapWidth;
+  const dist = new Int32Array(steps.length).fill(10000);
   const queue: number[][] = [];
   const visit = (x: number, y: number, cost: number) => {
     if (avoid && x >= avoid.x && x < avoid.x + size && y >= avoid.y && y < avoid.y + size) return;
-    const t = getTile(s, x, y);
-    if (!t || !isLandTile(t) || (t.buildingId !== null && !roads.has(t.buildingId))) return;
-    const i = y * s.mapWidth + x;
-    const d = cost + (t.buildingId === null ? PATH_COST.ground : roads.get(t.buildingId)!);
+    if (x < 0 || y < 0 || x >= width || y >= s.mapHeight) return;
+    const i = y * width + x;
+    const step = steps[i]!;
+    if (!step) return;
+    const d = cost + step;
     if (dist[i]! <= d || d > 72 * PATH_COST.dirt) return;
     dist[i] = d;
     (queue[d] ??= []).push(i);
@@ -53,7 +66,9 @@ function haulDistances(s: GameState, hubs: Building[], avoid?: GridPos, size = 0
   for (const hub of hubs) for (const p of getBuildingAccessTiles(s, hub)) visit(p.x, p.y, 0);
   for (let d = 0; d < queue.length; d++)
     for (const i of queue[d] ?? []) {
-      const { x, y } = s.tiles[i]!;
+      if (dist[i] !== d) continue; // A cheaper way was found since.
+      const x = i % width;
+      const y = (i - x) / width;
       visit(x - 1, y, d);
       visit(x + 1, y, d);
       visit(x, y - 1, d);
@@ -62,20 +77,61 @@ function haulDistances(s: GameState, hubs: Building[], avoid?: GridPos, size = 0
   return dist.map((d) => (d === 10000 ? d : Math.ceil(d / PATH_COST.dirt)));
 }
 
-const cache = new WeakMap<GameState, Survey>();
+// Everything a survey depends on, kept as plain numbers. The HUD and renderer
+// ask again on every refresh, so checking them must not allocate.
+interface Snapshot {
+  type: BuildingType;
+  movingId: number | null | undefined;
+  gardenHome: number | undefined;
+  festivals: boolean;
+  discoveries: string[];
+  layout: Float64Array;
+  survey: Survey;
+}
+const cache = new WeakMap<GameState, Snapshot>();
+let surveys = 0;
+
+const hadFestival = (s: GameState, type: BuildingType) => type === "house" && !!s.stats.festivals;
+// Completion is separate: a burning market keeps its territory, a rebuilding one does not.
+const condition = (b: Building) =>
+  (working(b) ? 1 : 0) + (b.buildProgress >= 100 ? 2 : 0) + (b.roadKind === "stone" ? 4 : 0);
+
+function layoutOf(s: GameState): Float64Array {
+  const layout = new Float64Array(s.buildings.length * 4);
+  let i = 0;
+  for (const b of s.buildings) {
+    layout[i++] = b.id;
+    layout[i++] = b.x;
+    layout[i++] = b.y;
+    layout[i++] = condition(b);
+  }
+  return layout;
+}
+
+function unchanged(s: GameState, { discoveries, layout }: Snapshot): boolean {
+  if (layout.length !== s.buildings.length * 4 || discoveries.length !== (s.discoveries?.length ?? 0)) return false;
+  for (let i = 0; i < discoveries.length; i++) if (discoveries[i] !== s.discoveries![i]) return false;
+  let i = 0;
+  for (const b of s.buildings) {
+    if (layout[i] !== b.id || layout[i + 1] !== b.x || layout[i + 2] !== b.y || layout[i + 3] !== condition(b))
+      return false;
+    i += 4;
+  }
+  return true;
+}
 
 /** One rating per possible footprint anchor. Money never changes the map. */
 export function surveySites(s: GameState, type: BuildingType, movingId?: number | null, gardenHome?: number): Survey {
-  const key = [
-    type,
-    movingId,
-    gardenHome,
-    type === "house" && !!s.stats.festivals,
-    s.discoveries?.join(),
-    ...s.buildings.map((b) => `${b.id}:${b.x},${b.y}:${Number(working(b))}${b.roadKind === "stone" ? "s" : ""}`),
-  ].join("|");
   const previous = cache.get(s);
-  if (previous?.key === key) return previous;
+  if (
+    previous &&
+    previous.type === type &&
+    previous.movingId === movingId &&
+    previous.gardenHome === gardenHome &&
+    previous.festivals === hadFestival(s, type) &&
+    unchanged(s, previous)
+  )
+    return previous.survey;
   const source =
     type === "house" && movingId != null ? s.buildings.find((b) => b.id === movingId && b.type === "house") : null;
   const original = s;
@@ -90,22 +146,35 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
   const def = BUILDING_DEFS[type];
   const fp = def.footprint;
   const houses = s.buildings.filter((b) => b.type === "house").map(buildingCenter);
-  const uncovered = houses.filter((p) => !isCoveredBy(s, p.x, p.y, type));
+  const served = serviceCoverage(s, type);
+  const uncovered = houses.filter((p) => !served(p.x, p.y));
+  const territory = territoryCoverage(s);
+  const comforts =
+    type === "house"
+      ? [
+          serviceCoverage(s, "market", "kontor"),
+          serviceCoverage(s, "chapel"),
+          serviceCoverage(s, "fire_station"),
+          serviceCoverage(s, "healer"),
+        ]
+      : [];
+  const steps = stepCosts(s);
   const hubs = s.buildings.filter((b) => working(b) && BUILDING_DEFS[b.type].maxCarts);
   const suppliers = s.buildings.filter(
     (b) => working(b) && def.consumes && BUILDING_DEFS[b.type].produces === def.consumes,
   );
-  const fromSupplier = suppliers.length ? haulDistances(s, suppliers) : null;
+  const fromSupplier = suppliers.length ? haulDistances(s, steps, suppliers) : null;
   const amenities = (["tavern", "guildhall"] as const).filter(
     (service) => type === "house" && s.buildings.some((b) => b.type === service && working(b)),
-  );
-  const unserved = amenities.filter((service) => !houses.some((h) => isCoveredBy(s, h.x, h.y, service)));
-  const nearFestival = amenities.length > 0 && !s.stats.festivals && houses.filter(h => amenities.some(a=>isCoveredBy(s,h.x,h.y,a))).length < FESTIVAL_MIN_HOUSES;
+  ).map((service) => serviceCoverage(s, service));
+  const unserved = amenities.filter((reaches) => !houses.some((h) => reaches(h.x, h.y)));
+  const guests = unserved.length ? unserved : amenities;
+  const nearFestival = amenities.length > 0 && !s.stats.festivals && houses.filter(h => amenities.some((reaches) => reaches(h.x, h.y))).length < FESTIVAL_MIN_HOUSES;
   const connection = type === "house" ? streetNetwork(s) : null;
   const planGarden = isGarden(type) ? gardenPlanner(s, type) : null;
   const gardenScores = new Map<Site, number>();
   let bestGain = 0;
-  const distances = haulDistances(s, hubs);
+  const distances = haulDistances(s, steps, hubs);
   // Leave room for a street between neighbouring plots. Otherwise a sequence
   // of individually good suggestions can wall off the entire harbour.
   const buildings = new Set(s.buildings.filter((b) => b.type !== "road").map((b) => b.id));
@@ -114,7 +183,7 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
   for (const tile of s.tiles) {
     if (!isLandTile(tile) || tile.buildingId !== null) continue;
     const { x, y } = tile;
-    const check = canPlaceBuilding(s, type, x, y);
+    const check = canPlaceBuilding(s, type, x, y, territory);
     const i = y * s.mapWidth + x;
     if (!check.ok && !check.reason.startsWith("not_enough_")) {
       sites.set(i, { x, y, grade: "blocked", reason: "blocked", value: 0 });
@@ -149,11 +218,8 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
       grade = value >= 75 ? "prime" : value >= 45 ? "fair" : "poor";
     } else if (type === "house") {
       reason = "homes";
-      value =
-        Number(isCoveredByMarketOrKontor(s, cx, cy)) +
-        Number(isCoveredBy(s, cx, cy, "chapel")) +
-        Number(isCoveredBy(s, cx, cy, "fire_station")) +
-        Number(isCoveredBy(s, cx, cy, "healer"));
+      value = 0;
+      for (const reaches of comforts) if (reaches(cx, cy)) value++;
       grade = value >= 2 ? "prime" : value ? "fair" : "poor";
     } else if (type === "market" || type === "observatory") {
       reason = "expansion";
@@ -169,7 +235,8 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
       grade = value ? "fair" : "poor";
     } else if (def.serviceRadius) {
       reason = "service";
-      value = uncovered.filter((p) => distance(p) <= def.serviceRadius!).length;
+      value = 0;
+      for (const p of uncovered) if (within(p.x - cx, p.y - cy, def.serviceRadius)) value++;
       grade = value >= Math.max(1, Math.ceil(uncovered.length * 0.65)) ? "prime" : value ? "fair" : "poor";
     } else if (type === "fishery") {
       reason = "coast";
@@ -201,7 +268,7 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
         }
       }
     // When a service has no neighbours yet, suggest the first home in its catchment.
-    const nearby = (unserved.length ? unserved : amenities).some((service) => isCoveredBy(s, cx, cy, service));
+    const nearby = guests.some((reaches) => reaches(cx, cy));
     const serviceBonus = nearby && cost < 10000 ? (unserved.length || nearFestival ? 2200 : 180) : 0;
     const score =
       (connection ? streetBonus(connection(tile)) * 10 : 0) +
@@ -241,7 +308,7 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
   for (let rank = 0; rank < candidates.length; rank += rank < 32 ? 1 : stride) {
     const {site} = candidates[rank]!;
     if (type !== "road") {
-      const after = haulDistances(s, hubs, site, fp);
+      const after = haulDistances(s, steps, hubs, site, fp);
       // A headland can be reached through the proposed footprint alone.
       // Check the future entrance and the actual service radius as well.
       const stranded = def.produces && (
@@ -269,7 +336,15 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
     best = site;
     break;
   }
-  const survey = { key, sites, best: best ?? fallback };
-  cache.set(original, survey);
+  const survey = { key: `${type}#${++surveys}`, sites, best: best ?? fallback };
+  cache.set(original, {
+    type,
+    movingId,
+    gardenHome,
+    festivals: hadFestival(original, type),
+    discoveries: [...(original.discoveries ?? [])],
+    layout: layoutOf(original),
+    survey,
+  });
   return survey;
 }

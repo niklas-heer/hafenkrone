@@ -1,3 +1,4 @@
+import { within } from "./coverage.ts";
 import { BUILDING_DEFS } from "./buildings.ts";
 import { buildingCenter } from "./pathfinding.ts";
 import type { BuildingType, GameState, GridPos } from "./types.ts";
@@ -29,7 +30,7 @@ function center(type: BuildingType, pos: GridPos): GridPos {
 }
 
 function inRange(type: GardenType, garden: GridPos, home: GridPos): boolean {
-  return Math.hypot(garden.x - home.x, garden.y - home.y) <= (BUILDING_DEFS[type].serviceRadius ?? 0);
+  return within(garden.x - home.x, garden.y - home.y, BUILDING_DEFS[type].serviceRadius ?? 0);
 }
 
 /** Collects the working parks once; the returned lookup takes a house's top-left tile. */
