@@ -1,4 +1,7 @@
 export const TOWN = {
+  watch: "Insel ansehen",
+  back: "Zurück zum Spiel",
+  watchHint: "Freier Blick auf die Insel",
   modes: { cozy: "Gemütlich", classic: "Klassisch", challenge: "Herausfordernd" },
   describe: {
     cozy: "Viel Holz und Werkzeug, 30 % weniger Unterhalt. Bau in Ruhe und probiere aus.",

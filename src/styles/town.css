@@ -63,3 +63,57 @@
   font-size: 14px;
   text-align: center;
 }
+
+.camera-options summary {
+  list-style: none;
+  cursor: pointer;
+}
+.camera-options summary::-webkit-details-marker {
+  display: none;
+}
+.camera-options[open] {
+  display: grid;
+  gap: 2px;
+}
+.bar-camera .watch-island span {
+  display: none;
+}
+#hud-root.observing > :not(.hud-right, .hud-modal),
+#hud-root.observing .camera-options {
+  display: none;
+}
+#hud-root.observing .hud-right {
+  position: fixed;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(14px, env(safe-area-inset-bottom));
+}
+#hud-root.observing .bar-camera {
+  display: flex;
+  opacity: 0.85;
+}
+#hud-root.observing .watch-island {
+  width: auto;
+  padding: 0 12px;
+  gap: 8px;
+}
+#hud-root.observing .watch-island span {
+  display: inline;
+}
+@media (max-height: 700px) {
+  .camera-options[open] {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (min-height: 581px) {
+  #hud-root:not(.has-sheet) .dock-cost {
+    display: none;
+  }
+  #hud-root:not(.has-sheet) .dock-item {
+    min-height: 74px;
+    justify-content: center;
+  }
+  #hud-root:not(.has-sheet) .dock-thumb,
+  #hud-root:not(.has-sheet) .dock-img {
+    height: 45px;
+  }
+}

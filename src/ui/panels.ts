@@ -43,6 +43,7 @@ export type Tool = BuildingType | "demolish";
 
 /** How long a notice stays in the on-map list, in simulation ticks (20 s at 1×). */
 const NOTICE_VISIBLE_TICKS = 80;
+import { TOWN } from "../i18n/town.ts";
 const NOTICE_LIST_MAX = 1;
 /** Notices younger than this slide in; older ones re-render without animating. */
 const NOTICE_FRESH_TICKS = 6;
@@ -110,7 +111,7 @@ export function renderTopBar(
   `;
 }
 
-export function renderGoalCard(state: GameState, collapsed: boolean): string {
+export function renderGoalCard(state: GameState, collapsed: boolean | null): string {
   const goal = currentGoal(state);
   const sandbox = goal.index >= goal.total;
   // Surface a stalled supply chain without forgetting the player's chosen ambition.
@@ -125,6 +126,7 @@ export function renderGoalCard(state: GameState, collapsed: boolean): string {
     return `<span class="pip ${cls}"></span>`;
   }).join("");
 
+  collapsed ??= sandbox && !urgent;
   const toggle = `<button class="icon-btn goal-toggle" data-action="toggle-goal" aria-expanded="${!collapsed}" title="${collapsed ? DE.goals.expand : DE.goals.collapse}" aria-label="${collapsed ? DE.goals.expand : DE.goals.collapse}">${icon(collapsed ? "chevronDown" : "chevronUp")}</button>`;
 
   if (collapsed) {
@@ -133,7 +135,7 @@ export function renderGoalCard(state: GameState, collapsed: boolean): string {
         <div class="goal-head">
           <span class="goal-emblem">${icon(sandbox ? "lighthouse" : "flag")}</span>
           <div class="goal-head-text">
-            <span class="goal-title">${escapeHtml(title)}</span>
+            <span class="goal-title">${escapeHtml(sandbox && !track ? (urgent ? DE.goals.nextStep : STORY.title) : title)}</span>
             ${sandbox ? "" : `<span class="goal-mini">${meter(ratio, "meter-brass")}<span class="num">${DE.goals.progress(goal.current, goal.target)}</span></span>`}
           </div>
           ${toggle}
@@ -170,10 +172,10 @@ export function renderGoalCard(state: GameState, collapsed: boolean): string {
         </div>
         ${toggle}
       </div>
-      <div class="goal-pips" aria-hidden="true">${pips}</div>
+      ${sandbox ? "" : `<div class="goal-pips" aria-hidden="true">${pips}</div>`}
       ${
         sandbox
-          ? `<p class="goal-desc">${escapeHtml(DE.goals.sandboxDesc)}</p><div class="goal-progress">${meter(completed / steps.length, "meter-brass")}<span class="num">${DE.goals.progress(completed, steps.length)}</span></div>`
+          ? `<div class="goal-progress">${meter(completed / steps.length, "meter-brass")}<span class="num">${DE.goals.progress(completed, steps.length)}</span></div>`
           : `<p class="goal-desc">${escapeHtml(DE.goals.descs[goal.index] ?? "")}</p>
              <div class="goal-progress">${meter(ratio, "meter-brass")}<span class="num">${DE.goals.progress(goal.current, goal.target)}</span></div>
              ${goal.reward ? `<div class="goal-reward"><span class="eyebrow">${DE.goals.reward}</span>${rewardChips(goal.reward)}</div>` : ""}`
@@ -194,8 +196,9 @@ export function renderNotices(state: GameState, learning = false): string {
   const quiet = learning || (state.stats.harborStage ?? 0) < 3;
   const recent = state.notices
     .filter((n) => n.code !== "welcome" && state.tick - n.tick <= NOTICE_VISIBLE_TICKS)
-    .filter(n => n.code !== "harbor_5" && n.code !== "upgrade_settlers" && n.code !== "upgrade_citizens")
+    .filter(n => n.code !== "trader_departed" && n.code !== "harbor_5" && n.code !== "upgrade_settlers" && n.code !== "upgrade_citizens")
     .filter(n => !quiet || n.severity === "danger" || n.severity === "warning")
+    .sort((a,b) => Number(b.severity === "danger") - Number(a.severity === "danger"))
     .slice(0, quiet ? 1 : NOTICE_LIST_MAX);
   if (recent.length === 0) return "";
   const items = recent
@@ -219,12 +222,14 @@ export function renderCameraControls(): string {
     `<button class="ctl ctl-icon" data-action="${action}" ${extra} title="${label}" aria-label="${label}">${icon(iconName)}</button>`;
   return `
     <div class="bar bar-camera" role="group" aria-label="${DE.hud.cameraGroup}">
+      <button class="ctl ctl-icon watch-island" data-action="observe" title="${TOWN.watchHint}" aria-label="${TOWN.watch}">${icon("eye")}<span>${TOWN.back}</span></button>
+      <details class="camera-options"><summary class="ctl ctl-icon" title="${DE.hud.cameraGroup}" aria-label="${DE.hud.cameraGroup}">${icon("compass")}</summary>
       ${btn("zoom", 'data-factor="0.78"', "plus", DE.hud.zoomIn)}
       ${btn("zoom", 'data-factor="1.28"', "minus", DE.hud.zoomOut)}
       ${btn("rotate", 'data-delta="-0.7854"', "rotateLeft", DE.hud.rotateLeft)}
       ${btn("rotate", 'data-delta="0.7854"', "rotateRight", DE.hud.rotateRight)}
       ${btn("closeup", "", "eye", DE.hud.closeup)}
-      ${btn("center-kontor", "", "anchor", DE.hud.centerKontor)}
+      ${btn("center-kontor", "", "anchor", DE.hud.centerKontor)}</details>
     </div>`;
 }
 

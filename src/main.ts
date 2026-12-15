@@ -30,6 +30,7 @@ import { PLAN } from "./i18n/planning.ts";
 import "./styles/atlas.css";
 import "./styles/account.css";
 import "./styles/frontier.css";
+import { TOWN } from "./i18n/town.ts";
 import "./styles/town.css";
 import "./styles/discoveries.css";
 import "./styles/calendar.css";
@@ -488,7 +489,18 @@ function confirmPlacement(): void {
 }
 
 /** Escape: closes the innermost layer first (prompt, modal, preview, tool, inspector). */
+function toggleView() {
+  const watching = hudRoot!.classList.toggle("observing");
+  if (watching) selectTool(null);
+  hudRoot!.querySelector("details.camera-options")?.removeAttribute("open");
+  const button = hudRoot!.querySelector<HTMLButtonElement>(".watch-island")!;
+  button.setAttribute("aria-label",watching ? TOWN.back : TOWN.watch);
+  button.title = watching ? TOWN.back : TOWN.watchHint;
+  refreshHud(true);
+}
+
 function handleEscape(): void {
+  if(hudRoot!.classList.contains("observing"))return toggleView();
   if (accountBusy) return;
   if (visit) return leaveVisit(true);
   if (hud.cancelLocalPrompt()) return;
@@ -833,6 +845,7 @@ const hud = new HudController(hudRoot, {
     if (activeModal === "neighbors" && mode === "life" && home && findBuilding(home)?.type === "house") return startVisit(mode, undefined, home);
     if (activeModal === "chart" || (activeModal === "calendar" && mode === "life")) startVisit(mode);
   },
+  onObserve: toggleView,
   onVisitControl(command) {
     if(!visit)return;
     if (command.startsWith("partner-")) {
@@ -1193,6 +1206,7 @@ function traderNear(grid: GridPos): boolean {
 }
 
 function handleMapTap(clientX: number, clientY: number): void {
+  if (hudRoot!.classList.contains("observing"))return;
   if (visit) return leaveVisit(false);
   const p = canvasPoint(clientX, clientY);
 

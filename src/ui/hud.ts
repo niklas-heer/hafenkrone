@@ -91,6 +91,7 @@ export interface HudCallbacks {
   onCouncil: (thread: Thread, option: Choice | null) => void;
   onJump: (pos: GridPos, id?: number) => void;
   onVisit: (mode: Visit, home?: number) => void;
+  onObserve: () => void;
   onVisitControl: (command: string) => void;
   onNewIsland: (seed:number) => void;
   onResearch: (id:string) => void;
@@ -184,7 +185,7 @@ export class HudController {
   }
 
   private goalCollapsed =
-    readFlag(GOAL_COLLAPSED_KEY) ?? window.matchMedia("(max-width: 580px), (max-height: 580px)").matches;
+    readFlag(GOAL_COLLAPSED_KEY) ?? (window.matchMedia("(max-width: 580px), (max-height: 580px)").matches ? true : null);
   private expandedDuringPlacement = false;
   private atlasTab: "maps" | "medals" = "maps";
   private confirmation: Confirmation | null = null;
@@ -595,6 +596,9 @@ export class HudController {
       case "visit":
         if(d.id === "orbit" || d.id === "cart" || d.id === "walk" || d.id === "bay" || d.id === "life")this.cb.onVisit(d.id, d.home ? Number(d.home) : undefined);
         return;
+      case "observe":
+        this.cb.onObserve();
+        return;
       case "visit-control":
         this.cb.onVisitControl(d.id??"");
         return;
@@ -783,7 +787,7 @@ export class HudController {
         if (this.lastView?.selectedTool) {
           this.expandedDuringPlacement = !this.expandedDuringPlacement;
         } else {
-          this.goalCollapsed = !this.goalCollapsed;
+          this.goalCollapsed = this.root.querySelector(".goal-toggle")?.getAttribute("aria-expanded") === "true";
           writeFlag(GOAL_COLLAPSED_KEY, this.goalCollapsed);
         }
         this.repaint();
