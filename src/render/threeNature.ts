@@ -33,7 +33,8 @@ export interface InstancedForestLayer {
   group: THREE.Group;
   canopyGroup: THREE.Group;
   treeCount: number;
-  setPlanningMode: (active: boolean) => void;
+  /** Returns true when the trees changed size and need fresh shadows. */
+  setPlanningMode: (active: boolean) => boolean;
   cullToFrusta?: (camFrustum: THREE.Frustum, shadowFrustum: THREE.Frustum | null) => void;
 }
 

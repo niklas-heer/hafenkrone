@@ -186,7 +186,7 @@ it("keeps the fixed water grid in phase with moving hulls and wakes", () => {
 });
 
 describe("ThreeIslandRenderer simulation time", () => {
-  it("reuses the depth map between updates and refreshes on edits, restore, pause and camera jumps", () => {
+  it("reuses the depth map between updates and refreshes on edits, restore and camera jumps", () => {
     const { renderer, frame, build, center, state } = port();
     const { shadowMap } = (renderer as unknown as { renderer: THREE.WebGLRenderer }).renderer;
     frame(1000);
@@ -202,10 +202,71 @@ describe("ThreeIslandRenderer simulation time", () => {
     build("house");
     frame(1070);
     expect(shadowMap.needsUpdate).toBe(true);
-    frame(1070);
-    expect(shadowMap.needsUpdate).toBe(true);
     renderer.render(state, makeCamera(center.x + 5, center.y), EMPTY_OVERLAY, 1080, 18.5);
     expect(shadowMap.needsUpdate).toBe(true);
+    renderer.dispose();
+  });
+
+  it("paces shadows by display time and holds the last pose through small paused camera moves", () => {
+    const { renderer, state, center } = port();
+    const { shadowMap } = (renderer as unknown as { renderer: THREE.WebGLRenderer }).renderer;
+    const cam = makeCamera(center.x, center.y);
+    const draw = (frameMs: number, islandMs: number, paused = false, overlay = EMPTY_OVERLAY, hour = 11) => {
+      renderer.render(state, cam, overlay, islandMs, hour, hour, { frameMs, paused });
+      return shadowMap.needsUpdate;
+    };
+    state.speed = 3;
+    expect(draw(0, 1000)).toBe(true);
+    expect(draw(17, 1051)).toBe(false);
+    expect(draw(34, 1102)).toBe(false);
+    expect(draw(50, 1150)).toBe(true);
+    expect(draw(67, 1201)).toBe(false);
+    // A dialog can pause the clock without changing the speed button.
+    expect(draw(84, 1201, true)).toBe(true);
+    cam.yaw += 0.02;
+    expect(draw(500, 1201, true)).toBe(false);
+    cam.yaw += 0.02;
+    expect(draw(516, 1201, true)).toBe(false);
+    cam.yaw += 0.02;
+    expect(draw(532, 1201, true)).toBe(true);
+    const plan = { ...EMPTY_OVERLAY, selectedTool: "road" as const };
+    expect(draw(548, 1201, true, plan)).toBe(true);
+    expect(draw(564, 1201, true, plan)).toBe(false);
+    expect(draw(580, 1201, true)).toBe(true);
+    expect(draw(596, 1201, true, EMPTY_OVERLAY, 18)).toBe(true);
+    renderer.restoreView();
+    expect(draw(612, 1201, true, EMPTY_OVERLAY, 18)).toBe(true);
+    cam.distance = 41.9;
+    expect(draw(628, 1201, true)).toBe(true);
+    cam.distance = 42;
+    expect(draw(644, 1201, true)).toBe(true);
+    cam.distance = 42.1;
+    expect(draw(660, 1201, true)).toBe(false);
+    renderer.dispose();
+  });
+
+  it("keeps off-screen carts only on the sunward side and tracks their motion while hidden", () => {
+    const { renderer, state, view, move } = port();
+    const cart = state.carts[0]!;
+    const cam = { ...makeCamera(cart.x, cart.y), yaw: 0, distance: 8 };
+    renderer.resize(800, 800);
+    const draw = (ms: number) => {
+      renderer.render(state, cam, EMPTY_OVERLAY, ms, 18.5);
+      return (view.fleet.group.children[0] as THREE.InstancedMesh).count;
+    };
+    expect(draw(1200)).toBe(1);
+    const z = readCartPosition(renderer).z;
+    // At dusk the light comes from +X. Both positions lie in the light's frustum.
+    cam.targetX = cart.x - 6;
+    expect(draw(1210)).toBe(1);
+    cam.targetX = cart.x + 6;
+    expect(draw(1220)).toBe(0);
+    move();
+    expect(draw(1350)).toBe(0);
+    expect(renderer.carrierPosition(cart.id)!.displayZ).toBeCloseTo(z + 0.4, 5);
+    cam.targetX = cart.x;
+    expect(draw(1375)).toBe(1);
+    expect(readCartPosition(renderer).z).toBeCloseTo(z + 0.5, 5);
     renderer.dispose();
   });
 

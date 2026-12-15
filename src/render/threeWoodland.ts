@@ -1579,8 +1579,8 @@ export function buildWoodlandForest(
     return mini;
   }
 
-  function setPlanningMode(active: boolean): void {
-    if (planning === active) return;
+  function setPlanningMode(active: boolean): boolean {
+    if (planning === active) return false;
     planning = active;
     for (let m = 0; m < speciesPools.length; m++) {
       const entry = speciesPools[m]!;
@@ -1595,6 +1595,7 @@ export function buildWoodlandForest(
         entry.foliageMesh.instanceMatrix.needsUpdate = true;
       }
     }
+    return true;
   }
 
   function cullToFrusta(camFrustum: THREE.Frustum, shadowFrustum: THREE.Frustum | null): void {

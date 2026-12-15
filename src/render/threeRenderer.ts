@@ -130,6 +130,7 @@ const PIER_GROUND_Y = LAND_ELEVATION - 0.14;
 const SKIRT_MIN_DROP = 0.08;
 /** Max per-frame simulation delta (100ms real frame clamp × 3x speed). */
 const MAX_RENDER_DT_SEC = 0.3;
+const WALKER_SHADOW_DISTANCE = 42;
 
 // Only the part of this frame after a tick boundary belongs to the new
 // segment. Counting the whole frame makes fast carts arrive too early.
@@ -387,7 +388,8 @@ export class ThreeIslandRenderer {
   private life = new IslandLife();
   private flock = new Flock();
   private machinery = new Machinery();
-  private shadowTime = -Infinity;
+  private shadowFrameMs = -Infinity;
+  private shadowIslandMs = -Infinity;
   private shadowHour = -Infinity;
   private shadowView?: Camera3D;
   private smokePool = new SmokePool();
@@ -915,7 +917,7 @@ export class ThreeIslandRenderer {
     timeMs: number,
     lightHour = 10,
     islandHour = lightHour,
-    refreshShadows = false,
+    { frameMs = timeMs, paused = false } = {},
   ): void {
     const worldReset =
       this.terrainTiles !== state.tiles ||
@@ -954,6 +956,7 @@ export class ThreeIslandRenderer {
     this.ensureForest(state, shouldScanTiles);
     if (this.forestLayer && this.terrainRig) colourSeasons(state.tick, this.terrainRig, this.forestLayer);
     this.forestLayer?.cullToFrusta?.(this.camFrustum, this.shadowFrustum);
+    this.syncBuildHelpers(state, overlay, layoutHash);
 
     this.ensureGroundDetails(state, shouldScanTiles);
     this.natureLayer?.cullToFrusta?.(this.camFrustum, this.shadowFrustum);
@@ -978,12 +981,14 @@ export class ThreeIslandRenderer {
       this.townOverview = overview;
       this.invalidateShadows();
     }
-    // The depth map is in world space. Keep sampling its original light
-    // matrix while the camera moves. Refresh sooner near animated subjects.
+    // Pace animated shadows in display time at every game speed. On pause,
+    // catch up to the final pose once, then reuse it through small camera moves.
     const prev = this.shadowView;
-    const interval = cam.distance < 14 ? 32 : cam.distance < 42 ? 48 : 64;
-    const refresh = refreshShadows || layoutChanged || !prev || dtSec === 0 ||
-      Math.abs(timeMs - this.shadowTime) >= interval || Math.abs(lightHour - this.shadowHour) > 0.02 ||
+    const walkerShadows = cam.distance < WALKER_SHADOW_DISTANCE;
+    const interval = cam.distance < 14 ? 32 : walkerShadows ? 48 : 64;
+    const due = paused ? timeMs !== this.shadowIslandMs : frameMs - this.shadowFrameMs >= interval;
+    const refresh = layoutChanged || !prev || due || Math.abs(lightHour - this.shadowHour) > 0.02 ||
+      (prev.distance < WALKER_SHADOW_DISTANCE) !== walkerShadows ||
       Math.abs(prev.targetX - cam.targetX) + Math.abs(prev.targetZ - cam.targetZ) > 0.5 ||
       Math.abs(prev.distance - cam.distance) > 0.5 || Math.abs(prev.yaw - cam.yaw) * cam.distance > 0.9 ||
       Math.abs(prev.pitchOffset - cam.pitchOffset) * cam.distance > 0.6;
@@ -1011,7 +1016,7 @@ export class ThreeIslandRenderer {
     }
     this.honors.update(state, timeSec, this.marks, worldReset);
     this.crowd.group.visible = cam.distance < 94;
-    this.crowd.update(state, timeSec, this.walkingHeight, islandHour, this.walkerInView, cam.distance < 42);
+    this.crowd.update(state, timeSec, this.walkingHeight, islandHour, this.walkerInView, walkerShadows);
     this.fleetShips.update(state,timeSec,worldReset);
     const stage = state.expedition?.stage ?? 0;
     if (worldReset || stage !== this.hallStage) {
@@ -1043,7 +1048,6 @@ export class ThreeIslandRenderer {
     this.syncTraderAndBirds(state, timeSec, dtSec, worldReset);
     this.syncLandmarks(state, timeSec, worldReset);
     this.bay.update(state, timeSec, lightHour, this.traderShip.group.visible ? this.traderShip.group : null, worldReset);
-    this.syncBuildHelpers(state, overlay, layoutHash);
     this.syncOverlay(state, overlay, layoutHash);
 
     if (this.terrainRig) {
@@ -1068,7 +1072,8 @@ export class ThreeIslandRenderer {
     // A block flush may have invalidated the map during syncBuildings.
     this.renderer.shadowMap.needsUpdate = refresh || !this.shadowView;
     if (this.renderer.shadowMap.needsUpdate) {
-      this.shadowTime = timeMs;
+      this.shadowFrameMs = frameMs;
+      this.shadowIslandMs = timeMs;
       this.shadowHour = lightHour;
       this.shadowView = Object.assign(prev ?? {}, cam);
     }
@@ -1382,6 +1387,7 @@ export class ThreeIslandRenderer {
     const hash = computeForestHash(state);
     if (hash === this.forestHash) return;
     this.forestHash = hash;
+    this.invalidateShadows();
 
     this.clearAndDisposeGroup(this.forestGroup);
     const sampleHeight = this.terrainRig ? this.terrainRig.sampleHeight : () => LAND_ELEVATION;
@@ -1842,12 +1848,7 @@ export class ThreeIslandRenderer {
       const cartY = this.sampleOverlayY(entry.displayX, entry.displayZ, 0.05);
       this.cullSphere.center.set(entry.displayX, cartY + 0.45, entry.displayZ);
       this.cullSphere.radius = 1.4;
-      if (
-        !this.camFrustum.intersectsSphere(this.cullSphere) &&
-        !this.shadowFrustum.intersectsSphere(this.cullSphere)
-      ) {
-        continue;
-      }
+      if (!this.camFrustum.intersectsSphere(this.cullSphere) && !this.castsIntoView(this.cullSphere)) continue;
 
       const carrying =
         (cart.role === "collect" && cart.state === "to_home" && cart.amount > 0) ||
@@ -1956,7 +1957,6 @@ export class ThreeIslandRenderer {
     const movingActive = overlay.movingHouseId != null;
     const buildingActive = overlay.selectedTool !== null || movingActive;
     if (!buildingActive && this.lastBuildGridSig === "" && this.lastSurvey === "") {
-      if (this.forestLayer) this.forestLayer.setPlanningMode(false);
       return;
     }
     const territoryHash = buildingActive ? this.getTerritoryHash(state, layoutHash) : 0;
@@ -2051,7 +2051,7 @@ export class ThreeIslandRenderer {
     const show = tool && tool !== "demolish" && tool !== "road" && overlay.showSites !== false;
     const survey = show ? surveySites(state, tool, overlay.movingHouseId, overlay.gardenHome) : null;
     const sig = survey?.key ?? "";
-    if (this.forestLayer) this.forestLayer.setPlanningMode(Boolean(show || tool === "road"));
+    if (this.forestLayer?.setPlanningMode(Boolean(show || tool === "road"))) this.invalidateShadows();
     if (sig !== this.lastSurvey) {
       this.lastSurvey = sig;
       this.clearAndDisposeGroup(this.siteGroup);

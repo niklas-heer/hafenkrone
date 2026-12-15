@@ -2017,7 +2017,7 @@ function loop(nowMs: number): void {
     renderer.render(
       state, camera,
       { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites, roadKind, movingHouseId, gardenHome, facing, following: visit?.subject },
-      islandMs, probe?.lightHour ?? (hud.daylightOnly ? 11 : hour), hour, !speed,
+      islandMs, probe?.lightHour ?? (hud.daylightOnly ? 11 : hour), hour, { frameMs: nowMs, paused: !speed },
     );
     probe?.drawn();
     Object.assign(drawnCamera, camera);
