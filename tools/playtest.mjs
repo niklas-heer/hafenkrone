@@ -2,7 +2,7 @@
 import { launch } from "./browser-kit.mjs";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 
 const origin = "http://localhost:8791";
 const db = ".lab/account-check";
@@ -15,6 +15,38 @@ try {
   const context = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true });
   context.setDefaultTimeout(15000);
   context.on("page", (page) => page.on("pageerror", (e) => errors.push(String(e))));
+  const guest = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  guest.setDefaultTimeout(16000);
+  const uploads = [];
+  guest.on("response", (response) => {
+    if (response.url().includes("/api/recording")) uploads.push(response.status());
+  });
+  await guest.goto(origin, { waitUntil: "domcontentloaded" });
+  await guest.locator('.title-screen [data-command="recording"]').waitFor();
+  await guest.screenshot({ path: out + "/guest.png", animations: "disabled" });
+  await guest.click('.title-screen [data-command="recording"]');
+  assert.equal(await guest.isChecked("[data-worlds]"), false);
+  assert.deepEqual(uploads, []);
+  await guest.screenshot({ path: out + "/invite.png" });
+  await guest.check("[data-worlds]");
+  await guest.click("[data-join]");
+  await guest.waitForSelector("[data-stop]");
+  await guest.keyboard.press("Escape");
+  const shared = guest.waitForResponse((r) => r.url().endsWith("/api/recording/world"));
+  await guest.tap('[data-id="tutorial"]');
+  await guest.click('[data-speed="2"]');
+  await guest.click('[data-speed="0"]');
+  assert.equal((await shared).status(), 200);
+  await guest.tap('[data-action="title"][data-id="lesson"]');
+  await guest.tap('[data-action="confirm-placement"]');
+  await guest.tap('.ctl[data-modal="menu"]');
+  await guest.tap('.menu-list [data-command="recording"]');
+  const manual = guest.waitForResponse((r) => r.url().endsWith("/api/recording/world"));
+  await guest.tap("[data-checkpoint]");
+  assert.equal((await manual).status(), 200);
+  await guest.keyboard.press("Escape");
+  await guest.keyboard.press("Escape");
+  assert.ok(uploads.every((status) => status === 200));
   const page = await context.newPage();
   const client = await context.newCDPSession(page);
   await client.send("WebAuthn.enable");
@@ -75,10 +107,68 @@ try {
   assert.equal(await captain.locator("blockquote").innerText(), "Mehr Möwen bitte. <b>Eine Idee</b>");
   await captain.locator(".admin-more > summary").click();
   await page.screenshot({ path: out + "/admin.png" });
+  await page.click('label[for="admin-view-sessions"]');
+  await page.waitForSelector("[data-report-export]");
+  await page.screenshot({ path: out + "/sessions.png" });
+  const download = async (selector, file) => {
+    const event = page.waitForEvent("download");
+    await page.click(selector);
+    await (await event).saveAs(out + "/" + file + ".json");
+    return JSON.parse(readFileSync(out + "/" + file + ".json", "utf8"));
+  };
+  const report = await download("[data-report-export]", "report");
+  const sample = report.sessions.find((s) => s.name === null && s.snapshot);
+  assert.ok(sample);
+  const row = page.locator('.session-people [data-session="' + sample.id + '"]');
+  await row.locator("xpath=ancestor::details[1]/summary").click();
+  await row.click();
+  const detail = await download("[data-session-export]", "detail");
+  assert.ok(detail.events.find((e) => e.action === "start"));
+  const place = detail.events.find((e) => e.action === "place" && e.target === "woodcutter");
+  assert.equal(place?.input, "touch");
+  assert.equal(detail.session.id, sample.id);
+  const world = await download("[data-world-export]", "world");
+  assert.equal(world.towns.length, 1);
+  assert.equal(world.towns[0].notices.length, 0);
+  assert.ok(world.towns[0].buildings.some((b) => b.type === "woodcutter" && b.x === place.x && b.y === place.y));
+  await page.screenshot({ path: out + "/session.png" });
+  execFileSync(process.execPath, [
+    "tools/recordings.mjs",
+    out + "/report.json",
+    out + "/detail.json",
+    out + "/world.json",
+    "--out=" + out + "/analysis",
+  ]);
+  const copy = context.waitForEvent("page");
+  await page.click("[data-world-open]");
+  const replica = await copy;
+  await replica.waitForSelector(".trial-button");
+  assert.equal(await replica.locator("body.recording").count(), 0);
+  await replica.close();
+  await guest.bringToFront();
+  await guest.click('.ctl[data-modal="menu"]');
+  await guest.click('.menu-list [data-command="recording"]');
+  await guest.context().setOffline(true);
+  await guest.click("[data-stop]");
+  await guest.getByRole("button", { name: "Daten jetzt löschen" }).waitFor();
+  assert.equal(await guest.locator("body.recording").count(), 0);
+  const revoked = guest.waitForResponse((r) => r.url().endsWith("/api/recording"));
+  await guest.context().setOffline(false);
+  assert.equal((await revoked).status(), 200);
+  await guest.waitForSelector("[data-join]");
+  assert.match(await guest.locator("dialog [role=status]").innerText(), /gelöscht/);
+  await guest.close();
+  await page.bringToFront();
+  await page.keyboard.press("Escape");
+  if (!(await page.locator('[data-command="admin"]').isVisible())) await title.click();
+  await page.click('[data-command="admin"]');
+  await page.click('label[for="admin-view-sessions"]');
+  await page.waitForSelector("#session-report .sessions");
+  assert.equal(await page.locator('[data-session="' + sample.id + '"]').count(), 0);
   await page.click('label[for="admin-view-islands"]');
   const pictures = page.locator("[data-example] img");
   assert.equal(await pictures.count(), 8);
-  await pictures.evaluateAll(images => Promise.all(images.map(image => image.decode())));
+  await pictures.evaluateAll((images) => Promise.all(images.map((image) => image.decode())));
   await page.screenshot({ path: out + "/examples.png" });
   const saves = () => page.evaluate(() => Object.fromEntries(Object.entries(localStorage)));
   const before = await saves();
@@ -118,19 +208,31 @@ try {
   await page.click("[data-clear]");
   await page.locator("[data-send]").waitFor();
   await page.keyboard.press("Escape");
-  execFileSync("pnpm", [
-    "exec", "wrangler", "d1", "execute", "hafenkrone", "--local", "--persist-to", db, "--command",
-    "UPDATE sessions SET created_at=0 WHERE user_id = (SELECT user_id FROM harbor_admin)",
-  ], { stdio: "pipe" });
+  execFileSync(
+    "pnpm",
+    [
+      "exec",
+      "wrangler",
+      "d1",
+      "execute",
+      "hafenkrone",
+      "--local",
+      "--persist-to",
+      db,
+      "--command",
+      "UPDATE sessions SET created_at=0 WHERE user_id = (SELECT user_id FROM harbor_admin)",
+    ],
+    { stdio: "pipe" },
+  );
   await page.click('[data-command="admin"]');
-  const login = page.waitForResponse(res => res.url().endsWith("/login/verify"));
+  const login = page.waitForResponse((res) => res.url().endsWith("/login/verify"));
   await page.locator(".playtest-scroll button").click();
   assert.equal((await login).status(), 200);
   await page.locator(".voyage-user").click();
   await page.click('[data-command="admin"]');
-  await page.locator(".admin-captain").filter({hasText:name}).waitFor();
+  await page.locator(".admin-captain").filter({ hasText: name }).waitFor();
   assert.deepEqual(errors, []);
-  console.log("Local passkey, feedback, sharing, admin, test island and save isolation passed");
+  console.log("Local passkey, feedback, guest timeline, shared world, exports, offline withdrawal and trial isolation passed");
 } finally {
   await browser.close();
 }

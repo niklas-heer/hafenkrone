@@ -41,6 +41,10 @@ pnpm exec wrangler d1 migrations apply hafenkrone --local
 pnpm exec wrangler dev --local --port 8787 --host localhost:8787 --var APP_ORIGIN:http://localhost:8787
 """
 
+[tasks.recordings]
+description = "Analyze exported playtests locally and prepare paused islands for the developer lab"
+run = "node tools/recordings.mjs"
+
 [tasks.playtest-server]
 description = "Serve a disposable local account database for the Hafenamt browser test"
 depends = ["build"]
@@ -70,11 +74,11 @@ description = "List scenarios or export one by name, e.g. mise run scenario town
 run = "node tools/scenario.mjs"
 
 [tasks.fast]
-description = "Check types, scenarios, advisor, goods, tutorial and balance replay"
+description = "Check types, scenarios, advisor, goods, tutorial, balance replay and playtest exports"
 run = [
   "pnpm exec tsc --noEmit",
-  "pnpm exec vitest run src/dev src/ui/advice.test.ts src/ui/start.test.ts src/engine/flows.test.ts",
-  "node --test tools/lab.test.mjs"
+  "pnpm exec vitest run src/dev src/ui/advice.test.ts src/ui/start.test.ts src/engine/flows.test.ts src/recording worker/packet.test.ts src/ui/sessionReport.test.ts",
+  "node --test tools/lab.test.mjs tools/recordings.test.mjs"
 ]
 
 [tasks.browser-install]
@@ -119,7 +123,7 @@ run = 'node tools/release.mjs --url="$usage_url"'
 description = "Run full checks, toolkit tests, all scenarios, four layouts and offline upgrade"
 depends = ["check"]
 run = [
- "node --test tools/lab.test.mjs",
+ "node --test tools/lab.test.mjs tools/recordings.test.mjs",
  "node tools/scenario.mjs --verify",
  "node tools/browser.mjs",
  "node tools/release.mjs"

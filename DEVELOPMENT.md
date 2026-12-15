@@ -58,6 +58,30 @@ Wrangler runs `tools/examples.mjs` to build eight archives from simulated towns.
 
 The report covers the 25 captains on the current page. Sharing starts off. A captain can share progress and leave a message independently. Daily summaries use UTC and the last synced active island. A switch of islands or a clock reset starts a new comparison. Missing days can mean offline play. An empty store can mean a cart is on its way.
 
+## Investigate a playtest
+
+Open **Kapitänskonto → Hafenamt → Spieltests**. Pick a participant and a session. Start with **Stellen zum Nachsehen** and compare the timeline with the player's own description. For a live problem ask the player to use **Aktuelle Insel jetzt senden** while the problem is visible. Refresh the report and choose **Kopie spielen**. The tab opens paused. A later upload can replace the copy, so download it to keep that exact state.
+
+Use **Übersicht als JSON** for the session table, **Sitzung als JSON** for a timeline and **Archiv laden** for a world. The following example uses renamed downloads. You can pass any combination of the three formats. Keep these files private.
+
+```sh
+mise run recordings -- report.json detail.json world.json --out=.lab/case-01
+mise run lab
+```
+
+Choose **Import** in the lab and open the generated `world-*.json`. Advance the simulation with `__hk.step(240)`. The world includes the active town, stock, buildings, carts, stories and random generator state. The recorder strips notices. Other islands, named saves, camera position and open dialogs stay out of the copy. A timeline helps reconstruct the player's steps by hand. It cannot reproduce every input.
+
+The command creates a new directory and refuses to overwrite an existing one. It writes `analysis.txt`, `sessions.csv`, `timeline.csv` and paused worlds when the corresponding inputs are present. Overlapping exports merge by session ID. The CSV files use commas and decimal points. Add `--names` only if you need captain names. Even without names, the rows still carry participant aliases, session IDs and times.
+
+### Read the numbers
+
+- [Version 1 of the JSON format](src/recording/types.ts) uses UTC milliseconds for server timestamps and elapsed milliseconds for event times. Each event also carries the simulation tick. The game archive has its own version.
+- Active time counts up to 60 seconds after input in the foreground. Running time counts the visible simulation while the clock runs. They overlap. Ten minutes of silence makes a session count as ended in the overview. A return after more than 30 minutes in the background starts another session.
+- A participant represents one browser and guest or account profile. Switching devices, signing into a captain account after playing as a guest or rejoining after withdrawal creates another alias. Return windows use complete UTC days since the first session in the report. The people who volunteered may play differently from other visitors.
+- Repeat markers flag matching taps within 700 ms. Reversals flag a matching opposite action within 1.8 seconds. A blocked site can be a deliberate experiment. A last action cannot explain why someone left.
+- Each profile keeps up to 120 sessions for 28 days and one island for seven days. The report lists the latest 500 sessions. Each timeline keeps up to 100 batches of at most 80 events. The browser buffers recent actions in memory while offline. Closing the page or losing connectivity can leave gaps. Compare the action counts with the exported events.
+- The local passkey test also starts a mobile guest recording, downloads all three formats, opens a shared island in a trial and verifies withdrawal. Never run this fixture against real accounts.
+
 ## Compare economies
 
 ```sh
