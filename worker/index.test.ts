@@ -478,6 +478,29 @@ describe("accounts worker", () => {
     expect((await admin.call("GET","/api/admin",undefined,headers)).status).toBe(403);
   });
 
+  it("reports recording opt-ins and uploads per account independently of daily sharing", async () => {
+    const { user } = await register();
+    const h = { "X-Hafenkrone-User": user.id };
+    await env.DB.prepare("INSERT INTO harbor_admin VALUES (1,?)").bind(user.id).run();
+    const report = async () => (await browser.call("GET", "/api/admin", undefined, h)).body;
+    const record = (key: string, body: unknown) =>
+      browser.call("POST", "/api/recording", body, { ...h, "X-Hafenkrone-Recorder": key.repeat(64) });
+    const join = { op: "join", worlds: false };
+    expect((await report()).accounts).toMatchObject([{ recording: "off" }]);
+    expect((await record("a", join)).status).toBe(200);
+    expect((await report()).accounts).toMatchObject([{ recording: "joined" }]);
+    expect((await record("a", play().packet)).status).toBe(200);
+    expect((await record("b", join)).status).toBe(200);
+    expect((await report()).accounts).toMatchObject([{ recording: "received", sharing: false, history: [] }]);
+    expect((await record("a", { op: "stop" })).status).toBe(200);
+    expect((await report()).accounts).toMatchObject([{ recording: "joined" }]);
+    expect((await record("b", play().packet)).status).toBe(200);
+    await env.DB.prepare("UPDATE play_sessions SET updated=0").run();
+    expect((await report()).accounts).toMatchObject([{ recording: "joined" }]);
+    await env.DB.prepare("UPDATE recorders SET touched=0").run();
+    expect((await report()).accounts).toMatchObject([{ recording: "off" }]);
+  });
+
   it("keeps feedback separate from opt-in summaries and deletes withdrawn data", async () => {
     const {user} = await register();
     const h = {"X-Hafenkrone-User":user.id};

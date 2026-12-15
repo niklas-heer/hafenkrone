@@ -31,6 +31,8 @@ try {
   await guest.check("[data-worlds]");
   await guest.click("[data-join]");
   await guest.waitForSelector("[data-stop]");
+  assert.match(await guest.innerText("[data-session-status]"), /sobald du auf deiner Insel spielst/);
+  assert.equal(await guest.locator("[data-daily]").count(), 0);
   await guest.keyboard.press("Escape");
   const shared = guest.waitForResponse((r) => r.url().endsWith("/api/recording/world"));
   await guest.tap('[data-id="tutorial"]');
@@ -74,7 +76,18 @@ try {
   assert.equal((await registered).status(), 200);
   await page.locator(".voyage-user").click();
   assert.equal(await page.locator('[data-command="admin"]').count(), 0);
-  await page.click('[data-command="playtest"]');
+  await page.click('.account-modal [data-command="recording"]');
+  await page.click("[data-join]");
+  await page.waitForSelector("[data-stop]");
+  const firstPacket = page.waitForResponse((res) => res.url().endsWith("/api/recording"));
+  await page.keyboard.press("Escape");
+  await page.locator(".account-modal .modal-head button").click();
+  assert.equal((await firstPacket).status(), 200);
+  await page.locator(".voyage-user").click();
+  await page.click('.account-modal [data-command="recording"]');
+  await page.locator("[data-session-status]").filter({ hasText: "angekommen" }).waitFor();
+  await page.click("[data-daily]");
+  assert.match(await page.innerText("[data-share]"), /Tagesberichte mit Niklas teilen/);
   await page.fill("dialog textarea", "Mehr Möwen bitte. <b>Eine Idee</b>");
   await page.click("[data-send]");
   await page.locator("[data-clear]").waitFor();
@@ -104,6 +117,7 @@ try {
   await page.click('[data-command="admin"]');
   await page.locator(".admin-captain").filter({ hasText: name }).waitFor();
   const captain = page.locator(".admin-captain").filter({ hasText: name });
+  assert.match(await captain.innerText(), /Spieltest an, Sitzung erhalten/);
   assert.equal(await captain.locator("blockquote").innerText(), "Mehr Möwen bitte. <b>Eine Idee</b>");
   await captain.locator(".admin-more > summary").click();
   await page.screenshot({ path: out + "/admin.png" });
@@ -124,6 +138,7 @@ try {
     return JSON.parse(readFileSync(out + "/" + file + ".json", "utf8"));
   };
   const report = await download("[data-report-export]", "report");
+  assert.ok(report.sessions.some((s) => s.name === name && !s.snapshot));
   const sample = report.sessions.find((s) => s.name === null && s.snapshot);
   assert.ok(sample);
   const row = page.locator('.session-people [data-session="' + sample.id + '"]');

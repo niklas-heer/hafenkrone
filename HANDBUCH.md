@@ -210,15 +210,15 @@ Niklas sieht, wann du eine Einladung einlöst und ob du damit ein Konto erstells
 
 ### Niklas eine Rückmeldung geben
 
-Öffne dein **Kapitänskonto → Rückmeldung & Spielverlauf**. Dort kannst du Niklas schreiben, was dir gefällt oder wo du festhängst. Deine Nachricht bleibt bei deinem Konto, bis du sie ersetzt oder löschst.
+Öffne dein **Kapitänskonto → Tagesberichte & Rückmeldung**. Dort kannst du Niklas schreiben, was dir gefällt oder wo du festhängst. Deine Nachricht bleibt bei deinem Konto, bis du sie ersetzt oder löschst.
 
 Niklas sieht im Hafenamt deinen Kapitänsnamen, wann du das Konto angelegt hast und wann du zuletzt online gespeichert hast. Als Gast spielst du ohne Konto. Deinen Spielverlauf teilst du nur, wenn du das ausdrücklich einschaltest. Das geht unabhängig von der Nachricht.
 
-Beim Teilen sieht Niklas für bis zu 28 Tage eine Zusammenfassung pro Tag. Dafür zählt jeweils der letzte Online-Spielstand deiner aktiven Insel, auch beim Einschalten. Die Zusammenfassung zeigt zum Beispiel Einwohnerzahl, Baufortschritt und leere Lager. Mit **Teilen beenden und Verlauf löschen** entfernst du den Verlauf. Deine Inseln und deine Nachricht bleiben erhalten.
+Mit **Tagesberichte mit Niklas teilen** schaltest du eine Zusammenfassung pro Tag für bis zu 28 Tage ein. Dafür zählt jeweils der letzte Online-Spielstand deiner aktiven Insel, auch beim Einschalten. Die Zusammenfassung zeigt zum Beispiel Einwohnerzahl, Baufortschritt und leere Lager. Mit **Teilen beenden und Berichte löschen** entfernst du die Berichte. Deine Inseln und deine Nachricht bleiben erhalten.
 
 ### Beim Spieltest mitmachen
 
-Als Gast oder mit Kapitänskonto kannst du auf dem Startbildschirm oder im Menü **Beim Spieltest mitmachen** wählen. Erst **Aufzeichnung starten** schaltet die Aufzeichnung für dieses Profil in diesem Browser ein. Die Tagesberichte bleiben davon unabhängig.
+Als Gast oder mit Kapitänskonto kannst du auf dem Startbildschirm oder im Menü **Beim Spieltest mitmachen** wählen. Erst **Aufzeichnung starten** schaltet die Aufzeichnung für dieses Profil in diesem Browser ein. Sie beginnt, sobald du auf deiner Insel spielst. Unter **Menü → Spieltest läuft** siehst du, ob die ersten Daten deiner Sitzung angekommen sind. Mit Konto kannst du dort auch **Tagesberichte getrennt verwalten** wählen.
 
 Niklas sieht Spielzeiten, Pausen, Bauplätze, Entscheidungen und Fehlversuche. Er sieht auch die Spielversion, die Bildschirmgröße als Kategorie und ob du zum Beispiel mit dem Finger spielst. Gäste erkennt er bei der Rückkehr an einer zufälligen Kennung. Mit Konto sieht er auch deinen Kapitänsnamen. Texteingaben, Passkeys und Bildschirmaufnahmen gehören nicht zum Spieltest.
 

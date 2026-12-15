@@ -6,13 +6,13 @@ export function recordingLink() {
     <span class="is-off">${R.invite}</span><span class="is-on">${R.active}</span></button>`;
 }
 
-export function recordingSettings(recorder: Recorder, guest: boolean, box: HTMLDialogElement, body: HTMLElement) {
+export function recordingSettings(recorder: Recorder, openDaily: (() => void) | null, box: HTMLDialogElement, body: HTMLElement) {
   body.classList.add("recording-choice");
   const render = (notice = "") => {
     const active = recorder.enabled;
     body.innerHTML = `<div><h3>${active ? R.active : R.heading}</h3>
-      <p>${active ? R.running : R.intro}</p></div>
-      <p>${guest ? R.guest : R.captain}</p><p>${R.events}</p>
+      <p data-session-status>${active ? R.session[recorder.sessionStatus] : R.intro}</p></div>
+      <p>${openDaily ? R.captain : R.guest}</p><p>${R.events}</p>
       ${
         active
           ? `<strong>${recorder.worlds ? R.withWorld : R.withoutWorld}</strong>`
@@ -24,6 +24,7 @@ export function recordingSettings(recorder: Recorder, guest: boolean, box: HTMLD
       <p class="muted small">${R.duration}</p>
       <strong role="status">${recorder.deleting ? R.pending : notice}</strong>
       ${active && recorder.worlds && recorder.canSend ? `<button class="btn btn-teal" data-checkpoint>${R.checkpoint}</button>` : ""}
+      ${active && openDaily ? `<button class="btn" data-daily>${R.daily}</button>` : ""}
       ${
         active || recorder.deleting
           ? `<button class="btn btn-ghost btn-danger-text" data-stop>${recorder.deleting ? R.retry : R.stop}</button>`
@@ -44,6 +45,7 @@ export function recordingSettings(recorder: Recorder, guest: boolean, box: HTMLD
     if (box.open && !body.querySelector("button:disabled")) render(deleted ? R.deleted : "");
   }, options);
   recorder.addEventListener("ready", () => {
+    if (box.open && recorder.enabled) body.querySelector("[data-session-status]")!.textContent = R.session[recorder.sessionStatus];
     if (box.open && recorder.worlds && recorder.canSend && !body.querySelector("[data-checkpoint],button:disabled"))
       render();
   }, options);
@@ -52,6 +54,10 @@ export function recordingSettings(recorder: Recorder, guest: boolean, box: HTMLD
     if (!el || el.disabled) return;
     const d = el.dataset;
     if ("skip" in d) return box.close();
+    if ("daily" in d && openDaily) {
+      box.close();
+      return openDaily();
+    }
     body.querySelectorAll("button,input").forEach((b) => b.setAttribute("disabled", ""));
     body.querySelector("[role=status]")!.textContent = R.loading;
     let message = "";
@@ -67,7 +73,7 @@ export function recordingSettings(recorder: Recorder, guest: boolean, box: HTMLD
     }
     if (box.open) {
       render(message);
-      body.scrollTop = body.scrollHeight;
+      body.scrollTop = "join" in d && recorder.enabled ? 0 : body.scrollHeight;
     }
   };
 }

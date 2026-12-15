@@ -17,7 +17,12 @@ export const R = {
   start: "Aufzeichnung starten",
   stop: "Beenden und Aufzeichnungen löschen",
   cancel: "Ohne Spieltest weiter",
-  running: "Du teilst deine Spielaktionen und Spielzeiten.",
+  session: {
+    waiting: "Die Aufzeichnung beginnt, sobald du auf deiner Insel spielst.",
+    pending: "Der Server hat diese Sitzung noch nicht bestätigt. Spiele mit Internetverbindung weiter, damit das Spiel sie senden kann.",
+    received: "Die ersten Daten dieser Sitzung sind bei Niklas angekommen.",
+  },
+  daily: "Tagesberichte getrennt verwalten",
   withWorld: "Du teilst zusätzlich die aktuelle Insel.",
   withoutWorld: "Du teilst keine Inselkopie.",
   checkpoint: "Aktuelle Insel jetzt senden",

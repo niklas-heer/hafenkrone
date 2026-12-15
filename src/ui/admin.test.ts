@@ -18,7 +18,7 @@ function day(ago: number, patch: Partial<ProgressSample> = {}): PlayDay {
   };
 }
 function captain(patch: Partial<CaptainReport> = {}): CaptainReport {
-  return { name: "Hein", createdAt: NOW - 20 * DAY, savedAt: NOW, sharing: true, history: [day(0), day(2)], feedback: null, ...patch };
+  return { name: "Hein", createdAt: NOW - 20 * DAY, savedAt: NOW, recording: "off", sharing: true, history: [day(0), day(2)], feedback: null, ...patch };
 }
 const render = (accounts: CaptainReport[], patch: Partial<AdminReport> = {}) =>
   renderAdmin({ accounts, total: accounts.length, offset: 0, ...patch }, NOW);
@@ -50,11 +50,25 @@ it("pages by 25 and recovers from a page past the end", () => {
 
 it("never shows progress without sharing, even when history is present", () => {
   const html = render([captain({ sharing: false, feedback: { text: "Schöner Hafen", at: NOW } })]);
-  expect(html).toContain("Teilt keinen Fortschritt");
+  expect(html).toContain("Teilt keine Tagesberichte");
   expect(html).toContain("Schöner Hafen");
   expect(html).not.toContain("admin-progress");
   expect(html).not.toContain("is-returned");
-  expect(html).toContain("0 von 0");
+  expect(html).not.toContain("0 von 0");
+});
+
+it("shows playtest opt-ins and received sessions even without daily reports", () => {
+  const html = render([
+    captain({ recording: "received", sharing: false, history: [] }),
+    captain({ recording: "joined", sharing: false, history: [] }),
+  ]);
+  expect(html).toMatch(/Spieltest eingeschaltet<\/dt>.*2 von 2.*Sitzungen von 1 Kapitän/);
+  expect(html).toMatch(/Teilen Tagesberichte<\/dt>.*0 von 2/);
+  expect(html).toContain("Spieltest an, Sitzung erhalten");
+  expect(html).toContain("Spieltest an, noch keine Sitzung");
+  expect(html).toContain("unter „Spieltests“");
+  expect(html).not.toContain("admin-progress");
+  expect(render([captain({ history: [] })])).toContain("keine Tagesberichte vor");
 });
 
 it("counts active and returning captains separately", () => {
@@ -65,7 +79,8 @@ it("counts active and returning captains separately", () => {
     captain({ savedAt: null, sharing: false, history: [] }),
   ]);
   const tiles = [...html.matchAll(/<strong class="num">([^<]+)</g)].map((m) => m[1]);
-  expect(tiles).toEqual(["4", "2 von 4", "2 von 3", "3 von 4"]);
+  expect(tiles).toEqual(["4", "2 von 4", "0 von 4", "3 von 4"]);
+  expect(html).toContain("Davon haben 2 Kapitäne an mindestens 2 Tagen gespeichert.");
   expect(html).toContain("Einzelfälle");
 });
 

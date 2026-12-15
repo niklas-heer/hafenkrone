@@ -1,6 +1,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import type { AdminReport, PlayDay, SharingSettings } from "../src/account/insights.ts";
 import { summarize } from "./progress.ts";
+import { keepSessions } from "./recordings.ts";
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 export const cutoff = (now: number) => day(now - 27 * 86400000);
@@ -77,21 +78,29 @@ type Row = {
   name: string;
   createdAt: number;
   savedAt: number | null;
+  recording: "joined" | "received" | null;
   sharing: number | null;
   feedback: string | null;
   at: number | null;
 };
 export async function report(db: D1Database, offset: number): Promise<AdminReport> {
-  const since = cutoff(Date.now());
+  const now = Date.now();
+  const since = cutoff(now);
+  // One status per account, even if several browsers volunteered. Ignore
+  // expired grants and sessions between daily cleanup runs.
+  const recordingSince = now - keepSessions;
   const [size, people, samples] = await db.batch([
     db.prepare("SELECT COUNT(*) AS total FROM users"),
     db
       .prepare(
         `SELECT u.id,u.name,u.created_at AS createdAt,a.updated_at AS savedAt,p.sharing,
+      (SELECT CASE WHEN COUNT(s.id)>0 THEN 'received' WHEN COUNT(r.digest)>0 THEN 'joined' END
+        FROM recorders r LEFT JOIN play_sessions s ON s.owner=r.digest AND s.updated>=?
+        WHERE r.user_id=u.id AND r.touched>=?) AS recording,
       p.feedback,p.feedback_at AS at FROM users u LEFT JOIN archives a ON u.id=a.user_id
       LEFT JOIN playtest p ON p.user_id=u.id ORDER BY u.created_at DESC,u.id DESC LIMIT 25 OFFSET ?`,
       )
-      .bind(offset),
+      .bind(recordingSince, recordingSince, offset),
     db
       .prepare(
         `SELECT d.user_id,d.day,d.saves,d.sample FROM play_days d
@@ -120,6 +129,7 @@ export async function report(db: D1Database, offset: number): Promise<AdminRepor
       name: r.name,
       createdAt: r.createdAt,
       savedAt: r.savedAt,
+      recording: r.recording ?? "off",
       sharing: r.sharing === 1,
       history: r.sharing === 1 ? (histories.get(r.id) ?? []) : [],
       feedback: r.feedback && r.at ? { text: r.feedback, at: r.at } : null,

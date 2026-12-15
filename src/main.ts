@@ -652,12 +652,7 @@ function manageTrial() {
 async function handleAccount(command: AccountAction, name: string) {
   if (lab || accountBusy) return;
   if (trial) return manageTrial();
-  if (command === "recording" && recorder) {
-    showRecording(recorder, !profile.user);
-    return;
-  }
-  if (command === "admin" || command === "playtest") {
-    if (!profile.user || activeModal !== "account") return;
+  if (command === "admin" || command === "playtest" || command === "recording") {
     const current = profile;
     const onDenied = (status: number) => {
       if (profile !== current || !profile.user) return;
@@ -666,6 +661,12 @@ async function handleAccount(command: AccountAction, name: string) {
       if (status === 428) return void handleAccount("login", "");
       refreshHud(true);
     };
+    if (command === "recording") {
+      recorder?.tick();
+      if (recorder) showRecording(recorder, profile.user, onDenied);
+      return;
+    }
+    if (!profile.user || activeModal !== "account") return;
     if (command === "admin" && profile.user.admin) showReport(profile.user, onDenied);
     else if (command === "playtest") showPlaytest(profile.user, onDenied);
     return;

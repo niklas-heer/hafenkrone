@@ -16,7 +16,7 @@ Für die erste Runde reichen 45 bis 60 Minuten. Spiel in deinem Tempo. Du musst 
 
 ## Was möchtest du Niklas erzählen?
 
-Wann hast du zum ersten Mal gedacht, dass du hier morgen weiterbauen möchtest? Falls du vorher aufgehört hast, was hat dir gefehlt? Mit einem Kapitänskonto kannst du unter **Rückmeldung & Spielverlauf** eine Nachricht hinterlassen. Deinen Spielverlauf kannst du für dich behalten.
+Wann hast du zum ersten Mal gedacht, dass du hier morgen weiterbauen möchtest? Falls du vorher aufgehört hast, was hat dir gefehlt? Mit einem Kapitänskonto kannst du unter **Tagesberichte & Rückmeldung** eine Nachricht hinterlassen. Deine Tagesberichte kannst du für dich behalten.
 
 ## Für die Person, die zuschaut
 

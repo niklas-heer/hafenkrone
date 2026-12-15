@@ -72,6 +72,10 @@ Use `mise run playtest-check` against the local Worker above to test both modes.
 
 ## Investigate a playtest
 
+Check **Hafenamt → Bericht** first. **Spieltest eingeschaltet** counts each captain once, even across browsers. The line below counts captains with a session received in the last 28 days. **Teilen Tagesberichte** counts a separate choice for daily cloud save summaries. Either count can be zero while the other has data. Guest sessions appear under **Spieltests** only.
+
+If a captain opted in but no session arrived, ask them to open an island online in the same browser and profile. The title screen alone sends no session. After a few seconds of play, **Menü → Spieltest läuft** shows whether the server received the first data from this session.
+
 Open **Kapitänskonto → Hafenamt → Spieltests**. Pick a participant and a session. Start with **Stellen zum Nachsehen** and compare the timeline with the player's own description. For a live problem ask the player to use **Aktuelle Insel jetzt senden** while the problem is visible. Refresh the report and choose **Kopie spielen**. The tab opens paused. A later upload can replace the copy, so download it to keep that exact state.
 
 In **Verlauf nach Tagen**, choose 7, 14 or 28 days. Select a day to open its sessions. Compare **Ansicht** or **Spielversion** to find repeated rejections. The charts assign each session to its start day in UTC. They mark incomplete history and show a previous period only when the report covers it. An alias represents a volunteer in one browser profile. A rejected action can also be deliberate. Look at the timeline before treating it as a misclick.

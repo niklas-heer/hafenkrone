@@ -107,16 +107,17 @@ function bars(rows: [label: string, value: number][], total: number) {
 function overview(report: AdminReport, today: number) {
   const { accounts, offset, total } = report;
   const sharing = accounts.filter((c) => c.sharing);
+  const volunteers = accounts.filter((c) => c.recording === "joined" || c.recording === "received");
   const histories = sharing.map((c) => played(c, today)).filter((h) => h.length);
   const tile = (name: string, value: string, note: string) =>
     `<div><dt>${name}</dt><dd><strong class="num">${value}</strong><small>${note}</small></dd></div>`;
   const tiles = `<dl class="admin-tiles">
     ${tile(T.accounts, formatNumber(total), T.accountsNote)}
     ${tile(T.active, T.of(accounts.filter((c) => isActive(c, today)).length, accounts.length), T.activeNote)}
-    ${tile(T.returning, T.of(histories.filter((h) => h.length > 1).length, sharing.length), T.returningNote)}
-    ${tile(T.sharing, T.of(sharing.length, accounts.length), T.sharingNote)}</dl>`;
+    ${tile(T.recording, T.of(volunteers.length, accounts.length), T.received(volunteers.filter((c) => c.recording === "received").length))}
+    ${tile(T.sharing, T.of(sharing.length, accounts.length), sharing.length ? T.returning(histories.filter((h) => h.length > 1).length) : T.sharingNote)}</dl>`;
 
-  let charts = `<p class="admin-hint">${icon("info")}<span>${T.noShared}</span></p>`;
+  let charts = `<p class="admin-hint">${icon("info")}<span>${sharing.length ? T.noDays : T.noShared}</span></p>`;
   if (histories.length) {
     const days = new Map<number, number>();
     for (const h of histories) for (const d of h) days.set(dayNumber(d.day), (days.get(dayNumber(d.day)) ?? 0) + 1);
@@ -194,7 +195,9 @@ function captain(c: CaptainReport, today: number) {
   const saved =
     c.savedAt === null ? T.neverSaved : T.savedAt(relative.format(Math.min(0, dayOf(c.savedAt) - today), "day"));
   return `<li class="admin-captain"><header><h4>${escapeHtml(c.name)}</h4>
-      <ul class="admin-chips"><li class="is-${state}">${T.states[state]}</li>${history.length > 1 ? `<li class="is-returned">${icon("check")}${T.returned}</li>` : ""}${chips}</ul>
+      <ul class="admin-chips"><li class="is-${state}">${T.states[state]}</li>
+        <li>${T.recordingState[c.recording]}</li>
+        ${history.length > 1 ? `<li class="is-returned">${icon("check")}${T.returned}</li>` : ""}${chips}</ul>
       <p>${saved} · ${T.since(longDate.format(c.createdAt))}</p></header>
     ${c.feedback ? `<figure class="admin-feedback"><figcaption>${T.feedback(longDate.format(c.feedback.at))}</figcaption><blockquote>${escapeHtml(c.feedback.text)}</blockquote></figure>` : ""}
     ${history.length ? progress(history, today) : `<p class="admin-quiet">${c.sharing ? T.noHistory : T.private}</p>`}</li>`;

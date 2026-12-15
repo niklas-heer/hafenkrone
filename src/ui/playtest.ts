@@ -29,9 +29,9 @@ function panel(title: string, wide = false) {
   return { box, body: box.querySelector<HTMLElement>(".playtest-scroll")! };
 }
 
-export function showRecording(recorder: Recorder, guest: boolean) {
+export function showRecording(recorder: Recorder, user: User | null, onDenied: Denied) {
   const { box, body } = panel(R.title);
-  recordingSettings(recorder, guest, box, body);
+  recordingSettings(recorder, user ? () => showPlaytest(user, onDenied) : null, box, body);
 }
 
 type Denied = (status: number) => void;
@@ -128,14 +128,14 @@ export function showPlaytest(user: User, onDenied: Denied) {
       if (!box.open) return;
       const message = change?.feedback !== undefined ? (change.feedback ? T.sent : T.removed) : "";
       if (change?.feedback !== undefined) draft = undefined;
-      body.innerHTML = `<h3>${T.heading}</h3>
+      body.innerHTML = `<h3>${T.privacy}</h3><strong role="status">${data.sharing ? T.sharing : T.private}</strong>
+        <p>${T.details}</p><button class="btn" data-share>${data.sharing ? T.disable : T.enable}</button>
+        <h3>${T.heading}</h3>
         <label>${T.question}<textarea rows="4" maxlength="1000"></textarea></label>
         <p class="muted small">${T.note}</p>
         <div class="row"><button class="btn btn-teal" data-send>${data.feedback ? T.update : T.send}</button>
         ${data.feedback ? `<button class="btn btn-ghost" data-clear>${T.remove}</button>` : ""}</div>
-        <p role="status">${message}</p>
-        <h3>${T.privacy}</h3><strong role="status">${data.sharing ? T.sharing : T.private}</strong>
-        <p>${T.details}</p><button class="btn" data-share>${data.sharing ? T.disable : T.enable}</button>`;
+        <p role="status">${message}</p>`;
       const text = body.querySelector("textarea")!;
       const send = body.querySelector<HTMLButtonElement>("[data-send]")!;
       text.value = draft ?? data.feedback;

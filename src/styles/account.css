@@ -202,6 +202,7 @@
 .playtest-panel form { margin-bottom:16px; }
 .playtest-panel form .btn { width:100%; margin-top:10px; }
 .playtest-panel .row { display:flex; flex-wrap:wrap; gap:8px; }
+.playtest-panel [data-share] { margin-bottom: 20px; }
 .voyage-bar .trial-button { background:var(--brass-300); color: var(--teal-950); }
 .voyage-bar .trial-button:hover { background:var(--brass-100); }
 .trial .menu-list :is([data-id="home"],[data-id="new"],[data-id="saves"],[data-action="save-now"],[data-id="tutorial"],[data-action="export-save"],[data-action="import-save"]) { display:none; }

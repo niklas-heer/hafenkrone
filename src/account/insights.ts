@@ -27,6 +27,7 @@ export interface CaptainReport {
   name: string;
   createdAt: number;
   savedAt: number | null;
+  recording: "off" | "joined" | "received";
   sharing: boolean;
   history: PlayDay[]; // newest first, last 28 calendar days
   feedback: { text: string; at: number } | null;

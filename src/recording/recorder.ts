@@ -32,6 +32,7 @@ export class Recorder extends EventTarget {
   private key = "";
   private grant: Grant | null = null;
   private session?: PlaySession;
+  private received = false;
   private retry?: Packet;
   private lastAttempt = 0;
   private lastWorld = -Infinity;
@@ -105,6 +106,7 @@ export class Recorder extends EventTarget {
   private reset() {
     this.generation++;
     this.session = undefined;
+    this.received = false;
     this.retry = undefined;
     this.lastWorld = -Infinity;
     this.lastAttempt = 0;
@@ -131,6 +133,9 @@ export class Recorder extends EventTarget {
   }
   get enabled() {
     return !!this.grant && !this.grant.deleting;
+  }
+  get sessionStatus() {
+    return !this.session ? "waiting" : this.received ? "received" : "pending";
   }
   get worlds() {
     return this.enabled && !!this.grant?.worlds;
@@ -282,6 +287,7 @@ export class Recorder extends EventTarget {
         return false;
       }
       if (status !== 200) return false;
+      this.received = true;
       this.retry = undefined;
       if (
         !leaving &&

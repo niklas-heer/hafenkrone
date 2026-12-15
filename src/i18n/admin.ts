@@ -35,14 +35,20 @@ export const ADMIN = {
   accountsNote: "Gäste ohne Konto fehlen hier",
   active: "Zuletzt aktiv",
   activeNote: "in den letzten 7 Tagen gespeichert",
-  returning: "Wiedergekommen",
-  returningNote: "an mindestens 2 Tagen gespielt, von allen mit geteiltem Fortschritt",
-  sharing: "Teilen Fortschritt",
-  sharingNote: "freiwillig eingeschaltet",
+  recording: "Spieltest eingeschaltet",
+  received: (n: number) => n ? `Sitzungen von ${captains(n)} in den letzten 28 Tagen` : "Keine Sitzungen in den letzten 28 Tagen",
+  sharing: "Teilen Tagesberichte",
+  returning: (n: number) => `Davon ${n === 1 ? "hat" : "haben"} ${captains(n)} an mindestens 2 Tagen gespeichert.`,
+  sharingNote: "separate Freigabe im Kapitänskonto",
+  recordingState: {
+    off: "Spieltest aus",
+    joined: "Spieltest an, noch keine Sitzung",
+    received: "Spieltest an, Sitzung erhalten",
+  },
   of: (n: number, total: number) => `${formatNumber(n)} von ${formatNumber(total)}`,
 
   daily: "Kapitäne pro Tag",
-  dailyNote: "Wie viele haben an dem Tag gespielt? Letzte 28 Tage, nur geteilter Fortschritt.",
+  dailyNote: "Wie viele haben an dem Tag gespeichert? Letzte 28 Tage, nur geteilte Tagesberichte.",
   dailyAlt: (max: number) => `Säulen für 28 Tage. Höchster Wert: ${captains(max)} an einem Tag.`,
   reached: "So weit kommen sie",
   reachedNote: (n: number) => `Geschaffte Schritte der Hafenurkunde auf der zuletzt gespielten Insel (${captains(n)}).`,
@@ -60,7 +66,8 @@ export const ADMIN = {
   shortageNote: "Leerer Vorrat beim letzten Speichern. Eine Lieferung kann schon unterwegs sein.",
   noShortage: "Am letzten gespielten Tag fehlte niemandem Fisch, Holz, Werkzeug oder Stoff.",
   few: "Wenige Daten: Bei unter 5 Kapitänen siehst du Einzelfälle und noch keinen Trend.",
-  noShared: "Auf dieser Seite teilt noch niemand Fortschritt. Sobald jemand die Freigabe einschaltet und spielt, erscheinen hier Verlauf und Muster.",
+  noShared: "Auf dieser Seite teilt niemand Tagesberichte. Spielzeiten und Aktionen findest du unter „Spieltests“.",
+  noDays: "Für diese Konten liegen aus den letzten 28 Tagen keine Tagesberichte vor. Aufzeichnungen findest du unter „Spieltests“.",
 
   // Captains
   captains: "Kapitäne",
@@ -71,8 +78,8 @@ export const ADMIN = {
   states: { active: "Aktiv", resting: "Pause", new: "Ohne Spielstand" },
   returned: "Wiedergekommen",
   feedback: (date: string) => `Rückmeldung vom ${date}`,
-  private: "Teilt keinen Fortschritt. Du siehst nur Konto, letzte Speicherung und selbst gesendete Rückmeldungen.",
-  noHistory: "Teilt Fortschritt, hat aber in den letzten 28 Tagen nicht gespielt.",
+  private: "Teilt keine Tagesberichte.",
+  noHistory: "Tagesberichte sind eingeschaltet. In den letzten 28 Tagen ist keiner eingegangen.",
   details: "Fortschritt und Verlauf",
   asOf: (day: string) => `Stand vom ${day}`,
   modes: {
@@ -131,7 +138,7 @@ export const ADMIN = {
 
   limits: "Grenzen dieser Daten",
   limitList: [
-    "Fortschritt siehst du nur von Kapitänen, die ihn freiwillig teilen. Sie stehen nicht unbedingt für alle.",
+    "Spieltests und Tagesberichte sind unabhängig voneinander. Die Diagramme hier beruhen nur auf den freiwilligen Tagesberichten.",
     "Der Verlauf reicht 28 Tage zurück und enthält einen Stand pro Tag. Tage beginnen um Mitternacht UTC.",
     "Speicherungen zeigen, dass gespielt wurde. Wie lange jemand gespielt hat, steht hier nicht.",
     "Ein Muster ist ein Hinweis zum Nachfragen. Den Grund kennt nur der Kapitän.",
