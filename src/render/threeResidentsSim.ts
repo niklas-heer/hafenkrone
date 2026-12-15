@@ -1,3 +1,5 @@
+import { TICKS_PER_HOUR, islandTime } from "../engine/calendar.ts";
+import { FIRSTS, type First } from "../engine/story.ts";
 import { OUTFITS } from "./neighborLooks.ts";
 import { BUILDING_DEFS, TICK_MS } from "../engine/buildings.ts";
 import { neighbors, PROJECTS, type Neighbor } from "../engine/neighbors.ts";
@@ -48,7 +50,24 @@ export type ResidentGesture = "none" | "chat" | "browse" | "cheer";
 export type DestinationCategory = "home" | "market" | "job" | "civic" | "social" | "festival" | "stroll";
 
 export const SPEAK_SECONDS = 3.4;
+/** A piece of news stays on people's lips for six island hours. */
+export function streetNews(state: GameState): First | undefined {
+  let latest = state.tick - 6 * TICKS_PER_HOUR;
+  let event: First | undefined;
+  for (const key of FIRSTS) {
+    const at = state.story?.firsts[key]?.tick;
+    if (at !== undefined && at > latest && at <= state.tick) {
+      latest = at;
+      event = key;
+    }
+  }
+  return event;
+}
+
 export interface Encounter {
+  news?: First;
+  season: number;
+  lantern: boolean;
   first: number;
   second: number;
   elapsed: number;
@@ -1039,6 +1058,7 @@ export class ResidentSimulation {
   private lastMapW = 0;
   private lastMapH = 0;
   private lastTick = -1;
+  private news?: First;
   private lastTimeSec = Number.NaN;
   private lastHour = 10;
 
@@ -1161,6 +1181,7 @@ export class ResidentSimulation {
     this.lastSeed = state.seed;
     this.lastMapW = state.mapWidth;
     this.lastMapH = state.mapHeight;
+    if (worldReset || prevTick !== state.tick) this.news = streetNews(state);
     this.lastTick = state.tick;
 
     const hash = computeNavHash(state);
@@ -3205,6 +3226,10 @@ export class ResidentSimulation {
     const host = me.activity === "dwelling" ? me : best.activity === "dwelling" ? best : undefined;
     const pair: Encounter = {
       first: me.slot, second: best.slot, elapsed: 0,
+      // Freeze the topic at hello, even when dusk or a milestone falls between lines.
+      news: this.news,
+      season: islandTime(this.lastTick).season,
+      lantern: me.prop === "lantern" || best.prop === "lantern",
       place: nav.buildingsById.get(host?.destBuildingId ?? -1)?.type,
       variant: Math.floor(nextRand(me) * 65536),
     };

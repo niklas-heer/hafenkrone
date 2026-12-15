@@ -18,6 +18,7 @@ import {
   type ResidentPose,
   ResidentSimulation,
   SPEAK_SECONDS,
+  streetNews,
 } from "../render/threeResidentsSim.ts";
 import { TownVisit } from "../render/townVisit.ts";
 import { renderVisit } from "./islandView.ts";
@@ -191,6 +192,18 @@ describe("letters from the neighborhood", () => {
     expect(heardBoth).toBe(true);
     expect(seen.size).toBeGreaterThan(1);
     expect(JSON.stringify(s)).toBe(original);
+  });
+
+  it("shares the latest local milestone briefly, leaving space for seasonal conversations", () => {
+    const s = createInitialState();
+    s.tick = 100;
+    s.story = { firsts: { family: { tick: 20, building: 1 }, light: { tick: 90, building: 1 } }, honors: {} };
+    expect(streetNews(s)).toBe("light");
+    expect(streetTalk(undefined, 1, false, undefined, false, 0, streetNews(s))[0]).toContain("Licht");
+    const seasonal = [0, 1, 2, 3].map((season) => streetTalk(undefined, 2, false, undefined, false, season)[0]);
+    expect(new Set(seasonal).size).toBe(4);
+    s.tick = 450;
+    expect(streetNews(s)).toBeUndefined();
   });
 
   it("keeps friends' letter callbacks private until both letters have been read", () => {

@@ -31,7 +31,7 @@ function conversation(s: GameState, people: Guide["pedestrians"], walker: Reside
   const letters = s.story?.neighbors;
   const reunited =
     i !== undefined && j === (i ^ 1) && letters?.[i]?.opened !== undefined && letters[j]?.opened !== undefined;
-  const lines = streetTalk(pair.place, pair.variant, a.prop === "lantern" || b.prop === "lantern", i, reunited);
+  const lines = streetTalk(pair.place, pair.variant, pair.lantern, i, reunited, pair.season, pair.news);
   const first = firstName(s.seed, a);
   const second = firstName(s.seed, b);
   const partner = walker.slot === pair.first ? b : a;

@@ -1,9 +1,30 @@
+import type { First } from "../engine/story.ts";
 import type { BuildingType } from "../engine/types.ts";
 
 type Exchange = readonly [string, string];
 
 // The first voice is the person who stopped. A reply still makes sense if
 // the player follows the other person halfway through the exchange.
+const news: Record<First, Exchange> = {
+  family: ["Wo ist die Kiste mit den Tellern?", "Unter dem Tisch. Sie hält ihn gerade."],
+  chain: ["Das haben wir hier selbst gemacht?", "Ja. Siehst du den Abdruck von meinem Daumen?"],
+  upgrade: ["Wie ist die Aussicht von oben?", "Ich kann bis in deinen Suppentopf sehen."],
+  contract: ["Hat der Händler alles mitgenommen?", "Bis auf den Korb. Den brauch ich morgen."],
+  light: ["Hast du das neue Licht gesehen?", "Der Strahl wandert über meine Zimmerdecke."],
+  sailing: ["Wie lange hast du gewinkt?", "Bis das Segel kleiner war als mein Daumen."],
+  festival: ["Wer hat auf dem Tisch getanzt?", "Schau mal, wessen Schuhe da oben stehen."],
+};
+const seasons: Exchange[][] = [
+  [["Hörst du die erste Amsel?", "Schon seit fünf. Sie sitzt über meinem Bett."],
+   ["Was hast du da in der Tasche?", "Erbsen für die Aussaat. Noch sechs."]],
+  [["Barfuß bis zum Strand?", "Im Sand trägst du mich aber."],
+   ["Wie kalt ist das Wasser?", "Bis zu den Knien ganz wunderbar."]],
+  [["Hast du die Äpfel schon gepflückt?", "Nur die, die der Wind mir zuwirft."],
+   ["Wofür sammelst du die Blätter?", "Für eine Krone. Bist du morgen König?"]],
+  [["Wo ist dein zweiter Handschuh?", "Mein Bruder und ich teilen uns das Paar."],
+   ["Du hast ja ganz rote Ohren.", "Dafür ist das Brot unter dem Mantel warm."]],
+];
+
 const street: Exchange[] = [
   ["Deine Schuhe quietschen.", "Nur der linke. Der rechte hört zu."],
   ["Hast du die Möwe mit dem Band gesehen?", "Die hat jetzt auch meinen Knopf."],
@@ -67,8 +88,12 @@ export function streetTalk(
   night: boolean,
   speaker: number | undefined,
   reunited: boolean,
+  season?: number,
+  latest?: First,
 ): Exchange {
   if (speaker !== undefined && reunited) return friends[speaker]!;
+  if (latest && variant % 5 === 1) return news[latest];
+  if (season !== undefined && variant % 5 === 2) return seasons[season]![variant % 2]!;
   if (speaker !== undefined && variant % 3 === 0) return voices[speaker]!;
   const local = place && places[place];
   const lines = local ?? (night ? nights : street);
