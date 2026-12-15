@@ -4,8 +4,9 @@
   border-radius: 9px;
 }
 .dock-tabs {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  flex-shrink: 0;
   gap: 4px;
   padding: 3px;
   align-self: stretch;
@@ -29,10 +30,31 @@
 .dock-tabs button[hidden] {
   display: none;
 }
-.dock-tabs:has([data-page="learning"]:not([hidden])) button {
+.dock-tabs:has([data-page="learning"][hidden]) [data-page="gardens"] {
+  grid-column: span 2;
   flex-direction: row;
-  padding: 2px 6px;
+  gap: 7px;
 }
+.garden-note, .park-status {
+  font-size: 13px;
+  line-height: 1.35;
+}
+.park-status {
+  display: grid;
+  gap: 6px;
+  padding: 9px;
+  background: #53743914;
+  border-radius: 9px;
+  margin-top: 6px;
+}
+.park-status strong {
+  color: #295839;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.park-status svg { flex: 0 0 20px; }
+.park-status button { min-height: 44px; }
 .voyage-bar .voyage-research {
   flex-shrink: 0;
   padding-inline: 5px;
@@ -166,9 +188,7 @@
   .dock-tabs .icon {
     display: none;
   }
-  .dock-tabs {
-    flex-direction: row;
-  }
+  .dock-tabs button { padding: 2px; }
 }
 @media (max-width: 580px) {
   .site-survey .site-tip {

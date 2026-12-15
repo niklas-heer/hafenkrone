@@ -100,6 +100,7 @@ export const ATLAS_ACHIEVEMENTS: Readonly<Record<string, AchievementCopy>> = {
   baker: { name:"Brot für die Stadt", desc:"Backe auf einer Insel 12 Laibe Brot aus heimischem oder gehandeltem Mehl." },
   forge: { name:"Meister der Esse", desc:"Schmiede auf einer Insel 10 Werkzeuge." },
   vintage: { name:"Goldener Herbst", desc:"Presse auf einer Insel 12 Fässer Most." },
+  gardener: { name: "Gartenstadt", desc: "Versorge vier Wohnhäuser gleichzeitig mit Rosengarten, Dorflinde und Dorfbrunnen." },
   guild: { name:"Freie Hansestadt", desc:"Erreiche 75 Einwohner und betreibe ein Gildehaus und eine Taverne auf derselben Insel." },
   crown: {
     name: "Krone der Meere",

@@ -32,6 +32,7 @@ import {
   ensureHarborOrder,
   openHarborVisit,
 } from "./harbor.ts";
+import { gardenCoverage, isGarden } from "./gardens.ts";
 import { streetBonus, streetNetwork } from "./streetNetwork.ts";
 import { DISCOVERY_EFFECTS, hasDiscovery, hasOperating, unlockedBuilding } from "./discoveries.ts";
 import { merchantPosition } from "./merchantRoute.ts";
@@ -168,7 +169,7 @@ function createBuildingInternal(
 ): Building {
   const id = state.nextBuildingId++;
   const fp = BUILDING_DEFS[type].footprint;
-  const completed = instant || type === "road" || type === "kontor";
+  const completed = instant || isGarden(type) || type === "road" || type === "kontor";
   const building: Building = {
     id,
     type,
@@ -1068,6 +1069,7 @@ function updateHousesAndConsumption(state: GameState): void {
   const hasFish = state.goods.fish > 0;
   const hasCloth = state.goods.cloth > 0;
   const taxMod = TAX_HAPPINESS_MODIFIER[state.taxLevel];
+  const gardens = gardenCoverage(state);
   const access = streetNetwork(state);
 
   for (const house of houses) {
@@ -1081,7 +1083,7 @@ function updateHousesAndConsumption(state: GameState): void {
     const hasMarket = isCoveredByMarketOrKontor(state, hc.x, hc.y);
     const hasChapel = isCoveredBy(state, hc.x, hc.y, "chapel");
 
-    let score = 35 + morale + taxMod + streetBonus(access(house));
+    let score = 35 + morale + taxMod + streetBonus(access(house)) + gardens(house).bonus;
     if (isCoveredBy(state, hc.x, hc.y, "school")) score += DISCOVERY_EFFECTS.schoolSatisfaction;
     if (hasMarket) score += 25;
     if (hasFish) score += 25;

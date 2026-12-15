@@ -1,5 +1,6 @@
 import { streetNetwork, streetBonus } from "./streetNetwork.ts";
 import { BUILDING_DEFS } from "./buildings.ts";
+import { gardenGain, gardenPlanner, isGarden } from "./gardens.ts";
 import { PATH_COST, buildingCenter, getBuildingAccessTiles, getTile, isLandTile } from "./pathfinding.ts";
 import { canPlaceBuilding, isCoveredBy, isCoveredByMarketOrKontor, woodcutterEfficiency } from "./simulation.ts";
 import type { Building, BuildingType, GameState, GridPos } from "./types.ts";
@@ -98,6 +99,7 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
   );
   const unserved = amenities.filter((service) => !houses.some((h) => isCoveredBy(s, h.x, h.y, service)));
   const connection = type === "house" ? streetNetwork(s) : null;
+  const planGarden = isGarden(type) ? gardenPlanner(s, type) : null;
   const distances = haulDistances(s, hubs);
   // Leave room for a street between neighbouring plots. Otherwise a sequence
   // of individually good suggestions can wall off the entire harbour.
@@ -135,6 +137,7 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
     let grade: SiteGrade = cost <= 18 ? "prime" : cost <= 36 ? "fair" : "poor";
     let reason: SiteReason = "delivery";
     let value = cost;
+    let gain = 0;
     if (type === "woodcutter") {
       value = Math.round(woodcutterEfficiency(s, x, y) * 100);
       reason = "trees";
@@ -151,6 +154,13 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
       reason = "expansion";
       value = Math.round(Math.min(99, ...hubs.map((b) => distance(buildingCenter(b)))));
       grade = value >= 11 ? "prime" : value >= 6 ? "fair" : "poor";
+    } else if (planGarden) {
+      // Parks only reach a few homes, so rate the boost itself, not a share of the town.
+      const impact = planGarden(tile);
+      reason = "service";
+      value = impact.improved;
+      gain = gardenGain(impact);
+      grade = impact.completed || value >= 3 ? "prime" : value ? "fair" : "poor";
     } else if (def.serviceRadius) {
       reason = "service";
       value = uncovered.filter((p) => distance(p) <= def.serviceRadius!).length;
@@ -187,7 +197,9 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
       (connection ? streetBonus(connection(tile)) * 10 : 0) +
       serviceBonus +
       (grade === "prime" ? 2000 : grade === "fair" ? 1000 : 0) +
-      merit -
+      merit +
+      // Two more homes outweigh the penalty for touching a neighbour.
+      gain * 40 -
       (fromSupplier ? Math.min(inputCost, 72) * 0.7 : 0) -
       cost * 0.08 -
       (adjoining ? 160 : 0);
@@ -214,7 +226,7 @@ export function surveySites(s: GameState, type: BuildingType, movingId?: number 
       // Preserve room for later plots. A peninsula may have only a single exit.
       let lost = 0;
       for (let i = 0; i < after.length; i++) if (after[i] === 10000 && distances[i]! <= 54) lost++;
-      if (lost > fp * fp + 6) {
+      if (lost > fp * fp + (planGarden ? 0 : 6)) {
         fallback ??= site;
         continue;
       }

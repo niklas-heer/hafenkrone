@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { isGarden } from "../engine/gardens.ts";
 import { BUILDING_DEFS } from "../engine/buildings.ts";
 import type { RoadPlan } from "../engine/roads.ts";
 import type { Site, SiteGrade } from "../engine/sites.ts";
@@ -7,13 +8,41 @@ import type { BuildingType, GridPos } from "../engine/types.ts";
 type Height = (x: number, y: number, lift: number) => number;
 const shades = { prime: 0x0affaf, fair: 0xffce56, poor: 0xff7048, blocked: 0x512d49 };
 
+/** A cream-edged flower above each roof that gains a new amenity. */
+export function gardenPins(centres: GridPos[]): THREE.Points {
+  const size = 64;
+  const pixels = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = x - 31.5, dy = y - 31.5;
+      const r = Math.hypot(dx, dy);
+      const petal = 19 + 4 * Math.cos(5 * Math.atan2(dx, dy));
+      const rgb = r < 6 ? 0xffc553 : r < petal ? 0xfffae4 : r < 28 ? 0x12604e : 0xffdd85;
+      pixels.set([rgb >> 16, (rgb >> 8) & 255, rgb & 255, r < 31 ? 255 : 0], (y * size + x) * 4);
+    }
+  }
+  const map = new THREE.DataTexture(pixels, size, size);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.magFilter = map.minFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  const geometry = new THREE.BufferGeometry().setFromPoints(centres.map(c => new THREE.Vector3(c.x, 2.45, c.y)));
+  const markers = new THREE.Points(geometry, new THREE.PointsMaterial({
+    map, size: 23, sizeAttenuation: false, transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
+  }));
+  markers.name = "garden-beneficiaries";
+  markers.renderOrder = 7;
+  return markers;
+}
+
 /** Keep the sign legible over roofs, even at a low camera angle or high zoom. */
 export class FacingMarker extends THREE.Group {
   private sign = new THREE.Group();
   private origin = new THREE.Vector3();
   private tip = new THREE.Vector3();
+  private roof = new THREE.Vector3();
+  private roofs?: Float32Array;
 
-  constructor(x: number, z: number, size: number, yaw: number) {
+  constructor(x: number, z: number, size: number, yaw: number, private pins?: THREE.Points) {
     super();
     this.name = "building-facing";
     this.position.set(x, 0.6, z);
@@ -49,6 +78,34 @@ export class FacingMarker extends THREE.Group {
     this.sign.rotateZ(angle);
     // Convert the desired 17 CSS pixel radius to world units at the sign's depth.
     this.sign.scale.setScalar(34 * depth / (height * camera.projectionMatrix.elements[5]));
+    if (this.pins) this.clearRoofPins(this.pins, camera, height);
+  }
+
+  // At street level a nearby roof can project directly behind the compass.
+  // Nudge only those flowers, starting from the original point on each frame.
+  private clearRoofPins(pins: THREE.Points, camera: THREE.PerspectiveCamera, height: number) {
+    const attr = pins.geometry.getAttribute("position");
+    const roofs = this.roofs ??= new Float32Array(attr.array);
+    const sign = this.tip.add(this.origin);
+    const width = height * camera.aspect;
+    let changed = false;
+    for (let i = 0; i < attr.count; i++) {
+      const roof = this.roof.fromArray(roofs, i * 3).project(camera);
+      const dx = (roof.x - sign.x) * width / 2;
+      const dy = (roof.y - sign.y) * height / 2;
+      const distance = Math.hypot(dx, dy);
+      if (distance < 32) {
+        const angle = Math.atan2(dy, dx);
+        roof.x = sign.x + 64 * Math.cos(angle) / width;
+        roof.y = sign.y + 64 * Math.sin(angle) / height;
+        roof.unproject(camera);
+      } else roof.fromArray(roofs, i * 3);
+      if (attr.getX(i) === Math.fround(roof.x) && attr.getY(i) === Math.fround(roof.y) &&
+          attr.getZ(i) === Math.fround(roof.z)) continue;
+      attr.setXYZ(i, roof.x, roof.y, roof.z);
+      changed = true;
+    }
+    if (changed) attr.needsUpdate = true;
   }
 }
 
@@ -56,7 +113,11 @@ export function siteMarkers(type: BuildingType, sites: Iterable<Site>, height: H
   const group = new THREE.Group();
   const shift = Math.floor((BUILDING_DEFS[type].footprint - 1) / 2);
   const byGrade: Record<SiteGrade, GridPos[]> = { prime: [], fair: [], poor: [], blocked: [] };
-  for (const s of sites) byGrade[s.grade].push({ x: s.x + shift, y: s.y + shift });
+  const garden = isGarden(type);
+  for (const s of sites) {
+    if (garden && (s.grade === "poor" || s.grade === "blocked")) continue;
+    byGrade[s.grade].push({ x: s.x + shift, y: s.y + shift });
+  }
   const dummy = new THREE.Object3D();
   for (const grade of Object.keys(shades) as SiteGrade[]) {
     const points = byGrade[grade];

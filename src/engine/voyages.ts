@@ -3,6 +3,7 @@
  * ranks that carry over between them. Everything here is pure: progress is a plain
  * value that the caller stores and passes back in.
  */
+import { GARDENS, gardenCoverage } from "./gardens.ts";
 import { getHarborStage, HARBOR_STAGE_COUNT } from "./harbor.ts";
 import { VOYAGE_SEEDS } from "./mapgen.ts";
 import type { BuildingType, GameState } from "./types.ts";
@@ -49,6 +50,7 @@ export const ACHIEVEMENTS: readonly Achievement[] = [
   { id: "forge", xp: 35, target: 10 },
   { id: "vintage", xp: 35, target: 12 },
   { id: "guild", xp: 60, target: 1 },
+  { id: "gardener", xp: 35, target: 4 },
 ];
 
 /** XP thresholds of the five ranks, lowest first. */
@@ -122,6 +124,12 @@ function rawValue(id: string, progress: Progress, state: GameState): number {
       return stats.toolsProduced ?? 0;
     case "vintage":
       return stats.ciderProduced ?? 0;
+    case "gardener": {
+      if (!GARDENS.every(type => isWorking(state, type))) return 0;
+      const gardens = gardenCoverage(state);
+      return state.buildings.filter(b => b.type === "house" && b.buildProgress >= 100 &&
+        !b.onFire && gardens(b).kinds.length === GARDENS.length).length;
+    }
     case "guild":
       return isWorking(state,"guildhall") && isWorking(state,"tavern") && stats.peakPopulation>=75 ? 1 : 0;
     case "fleet":

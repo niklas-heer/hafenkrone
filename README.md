@@ -43,6 +43,14 @@ Unter **Gewerbe** findest du die neuen Werkstätten. Tippe oben auf das Lager ne
 
 Baue die Taverne und das Gildehaus zwischen Wohnhäusern. Die Bewohner zahlen mehr, wenn Brot oder Most im Lager liegt. Erreichst du mindestens vier Häuser und bleiben je drei Einheiten Brot und Most übrig, feiert die Stadt beim nächsten Festtermin. Die Gäste bringen Taler mit.
 
+## Gärten
+
+Öffne **Gärten**, wähle **Rosen**, **Linde** oder **Brunnen** und tippe auf **Platz zeigen**. Eine Blume über dem Dach zeigt dir, welche Häuser von diesem Platz profitieren. Erst mit **Bauen** gibst du Taler und Material aus.
+
+Jede Gartenart im Umkreis von fünf Feldern bringt einem fertigen Haus zwei Punkte Zufriedenheit. Die dritte Art bringt fünf Punkte und erhöht den Bonus damit auf neun. Ein zweiter Rosengarten zählt für dasselbe Haus kein zweites Mal. Tippe auf ein Haus mit Garten, um zu sehen, was noch fehlt.
+
+Versorge vier Häuser gleichzeitig mit allen drei Gartenarten. Dafür bekommst du das Ehrenzeichen **Gartenstadt** und 35 Ruhm.
+
 ## Entdeckungen
 
 Tippe neben dem Seeatlas auf **Wissen**. Die erste Erkenntnis bekommst du mit dem ersten Hafenziel. Weitere verdienst du zum Beispiel mit 20 Einwohnern oder dem ersten Händlerauftrag. Jede Entdeckung kostet eine Erkenntnis und Taler. Du kannst auf jeder Insel einen anderen Weg einschlagen und später alle neun Entdeckungen erforschen.
@@ -61,7 +69,7 @@ Die drei erzählen dir in elf Kapiteln, was sich seit deinem letzten Besuch geta
 
 ## Auf zu neuen Inseln
 
-Im **Seeatlas** kannst du von Anfang an zwischen der Heimatküste und der Silberbucht wechseln. Jede Stadt bleibt erhalten und wartet auf dich. Für den ersten Holzeinschlag, den ersten Fischfang und vierzehn weitere Erfolge bekommst du Ehrenzeichen. Mit jedem wächst dein Ruhm. So steigst du im Rang auf und schaltest drei weitere Inseln frei.
+Im **Seeatlas** kannst du von Anfang an zwischen der Heimatküste und der Silberbucht wechseln. Jede Stadt bleibt erhalten und wartet auf dich. Für den ersten Holzeinschlag, den ersten Fischfang und fünfzehn weitere Erfolge bekommst du Ehrenzeichen. Mit jedem wächst dein Ruhm. So steigst du im Rang auf und schaltest drei weitere Inseln frei.
 
 Unter **Freie Insel gestalten** im Seeatlas wählst du Küstenform, Größe und Kartennummer. Die Vorschau zeigt die tatsächliche Insel und den Platz für dein Kontor. Teile alle drei Angaben, damit jemand dieselbe Küste besiedeln kann. Wähle zwischen Fjordküste, Flussdelta, Lagune, Seenplatte und Kapland. Die Karten sind 72, 96, 128 oder 160 Felder breit. Die größte bietet gut elfmal so viel Fläche wie eine Atlasinsel.
 
@@ -111,7 +119,7 @@ Wähle vor einem Gerätewechsel im Kapitänskonto **Jetzt abgleichen**. Warte, b
 
 Wenn du auf zwei Geräten unabhängig weitergespielt hast, kannst du im Kapitänskonto eine der beiden Fassungen wählen. Sichere vorher deine lokalen Inseln über **Spielstand exportieren**. Die Auswahl gilt für alle Inseln zusammen.
 
-Wenn du auf mehreren Geräten spielst, öffne das Spiel auf jedem Gerät einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Die aktuelle Fassung erkennst du am Regler **Hafenmeister** unter **Musik & Ton**. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.
+Wenn du auf mehreren Geräten spielst, öffne das Spiel auf jedem Gerät einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Die aktuelle Fassung erkennst du am Reiter **Gärten** im Baumenü. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.
 
 Die veröffentlichte Version lässt sich nach dem ersten vollständigen Laden auch offline öffnen. Dafür muss der Browser die Spieldaten auf dem Gerät behalten.
 

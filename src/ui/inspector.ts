@@ -1,4 +1,6 @@
 /** Building inspector: status, house upgrade checklist, production bottlenecks and actions. */
+import { GARDENS, gardenImpact, gardenCoverage, isGarden } from "../engine/gardens.ts";
+import { GARDEN } from "../i18n/gardens.ts";
 import { buildingAccess } from "../engine/connections.ts";
 import { PLAN } from "../i18n/planning.ts";
 import { isAddress } from "./streetChart.ts";
@@ -63,13 +65,19 @@ function houseBody(state: GameState, b: Building): string {
       .map((t) => cov(isCoveredBy(state, c.x, c.y, t), ci[t])),
   ].join("");
 
+  const park = gardenCoverage(state)(b);
+  const next = GARDENS.find(type => !park.kinds.includes(type));
+  const offer = !park.bonus ? "" : `<div class="park-status">
+    <strong>${icon("garden")} ${GARDEN.house(park.bonus)}</strong>
+    ${next ? `<button class="btn btn-sm" data-action="select-tool" data-tool="${next}">${GARDEN.plant(DE.buildings[next].short)}</button>` : GARDEN.complete}
+  </div>`;
   const head = `
     <div class="stats">
       ${stat(DE.inspector.residents, `${b.residents} / ${cfg.maxResidents}`)}
       ${stat(DE.inspector.satisfaction, `${Math.round(b.satisfaction)} %${b.sick ? ` · ${DE.inspector.sick}` : ""}`)}
     </div>
     <div class="section-label">${DE.inspector.coverage}</div>
-    <div class="cov-row">${coverage}</div>`;
+    <div class="cov-row">${coverage}</div>${offer}`;
 
   const list = houseUpgradeChecklist(state, b);
   if (!list) return `${head}<p class="muted small">${DE.inspector.topTier}</p>`;
@@ -127,6 +135,12 @@ function productionBody(state: GameState, b: Building): string {
 
 function serviceBody(state: GameState, b: Building): string {
   const def = BUILDING_DEFS[b.type];
+  if (isGarden(b.type)) {
+    const { nearby, improved, completed } = gardenImpact(state, b.type, b, b.id);
+    return `<div class="park-status"><strong>${icon("garden")}
+      ${improved ? GARDEN.impact(improved, completed) : nearby ? GARDEN.overlap : GARDEN.missing}
+    </strong>${GARDEN.help}<span>${GARDEN.prize}</span></div>`;
+  }
   const stats: string[] = [];
   if (def.serviceRadius) {
     stats.push(stat(b.type === "kontor" ? DE.inspector.kontorRange : DE.inspector.radius, DE.inspector.radiusValue(def.serviceRadius)));
@@ -213,7 +227,7 @@ export function renderInspector(state: GameState, b: Building, confirmingDemolis
     if (b.type === "house" && !b.onFire && b.buildProgress >= 100) {
       actions.push(`<button class="btn btn-teal" data-action="house-move">${icon("pin")}${DE.ui.moveHouse}</button>`);
     }
-    if (b.type !== "house" && b.type !== "road" && b.type !== "kontor") {
+    if (!isGarden(b.type) && b.type !== "house" && b.type !== "road" && b.type !== "kontor") {
       actions.push(
         `<button class="btn" data-action="toggle-pause" data-id="${b.id}">${icon(b.paused ? "play" : "pause")}<span>${b.paused ? DE.inspector.resume : DE.inspector.pause}</span></button>`,
       );

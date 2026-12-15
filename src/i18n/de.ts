@@ -186,6 +186,18 @@ export const DE = {
       short: "Medicus",
       desc: "Heilt Krankheiten in der Nachbarschaft und hält die Siedlung gesund.",
     },
+    rose_garden: {
+      name: "Rosengarten", short: "Rosen",
+      desc: "Zwischen duftenden Rosen flattern Schmetterlinge. Jede Gartenart zählt pro Haus einmal.",
+    },
+    linden: {
+      name: "Dorflinde", short: "Linde",
+      desc: "Tagsüber spendet die Linde Schatten. Abends leuchtet eine Laterne über der Bank.",
+    },
+    fountain: {
+      name: "Dorfbrunnen", short: "Brunnen",
+      desc: "Am plätschernden Brunnen trifft sich die Nachbarschaft.",
+    },
     tavern: {
       name: "Taverne",
       short: "Taverne",

@@ -10,6 +10,8 @@ import { parseName } from "./account/rules.ts";
 import "./styles/main.css";
 import "./styles/planning.css";
 import "./styles/economy.css";
+import { isGarden, gardenImpact } from "./engine/gardens.ts";
+import { GARDEN } from "./i18n/gardens.ts";
 import { buildingAccess, planConnection } from "./engine/connections.ts";
 import { meetsStreetGrade } from "./engine/streetNetwork.ts";
 import { buildRoad, planRoad, roadAccess, type RoadPlan } from "./engine/roads.ts";
@@ -307,6 +309,30 @@ function frameConnection(plan: RoadPlan): void {
   if (target) centerOnGrid(target, true);
 }
 
+// Frame the park and the flower pins together. A suggested site can sit at
+// the far edge of its neighbourhood, especially for the last missing garden.
+function frameGarden(site: GridPos, homes: GridPos[]): void {
+  const panel = hudRoot!.querySelector(".facing-sheet")?.getBoundingClientRect();
+  if (!panel) return;
+  const guide = hudRoot!.querySelector(".site-survey")?.getBoundingClientRect();
+  const side = panel.left > innerWidth / 2;
+  const width = side ? panel.left : innerWidth;
+  const top = width < 720 ? guide?.bottom ?? 105 : 100;
+  const bottom = side ? innerHeight : panel.top;
+  const left = width < 720 ? 0 : guide?.right ?? 0;
+  const room = Math.max(130, Math.min(width - left - 48, bottom - top - 32));
+  const xs = [site.x, ...homes.map(p => p.x)];
+  const ys = [site.y, ...homes.map(p => p.y)];
+  const dx = Math.max(...xs) - Math.min(...xs);
+  const dy = Math.max(...ys) - Math.min(...ys);
+  const center = { x: Math.min(...xs) + dx / 2, y: Math.min(...ys) + dy / 2 };
+  goalCam.distance = clampDistance(Math.max(15, (Math.hypot(dx, dy) + 1.6) * 1.36 * innerHeight / room));
+  goalCam.pitchOffset = 0.48;
+  centerOnGrid(center, true);
+  const target = renderer.framePoint(center, goalCam, innerWidth, innerHeight, (width + left) / 2, (top + bottom) / 2);
+  if (target) centerOnGrid(target, true);
+}
+
 function returnToBuilding(b: Building): void {
   selectTool(null);
   selectedBuildingId = b.id;
@@ -373,7 +399,15 @@ function confirmPlacement(): void {
       if (facing !== undefined) rotateBuilding(state, res.building.id, facing);
       // The next plot may have a different street or shoreline.
       if (selectedTool === "house" || selectedTool === "fishery") facing = undefined;
-      sound.playBuild();
+      if (isGarden(selectedTool)) {
+        const { completed } = gardenImpact(state, selectedTool, res.building, res.building.id);
+        const prior = profile.archive.progress.earned.length;
+        if (completed) checkAwards();
+        if (completed && prior === profile.archive.progress.earned.length) {
+          showToast(GARDEN.finished(completed), "success");
+          sound.playUpgrade();
+        } else if (!completed) sound.playSelect(selectedTool);
+      } else sound.playBuild();
       clearPlacement();
       justBuilt = true;
       persist();
@@ -595,10 +629,15 @@ const hud = new HudController(hudRoot, {
     previewPos = { x: site.x, y: site.y };
     const off = (BUILDING_DEFS[selectedTool].footprint - 1) / 2;
     // Pull back from street level so neighbouring roofs don't obscure the suggested site.
+    const center = { x: site.x + off, y: site.y + off };
     goalCam.distance = Math.max(goalCam.distance, 18);
-    centerOnGrid({ x: site.x + off, y: site.y + off }, true);
+    centerOnGrid(center, true);
     sound.playTap();
     refreshHud(true);
+    if (isGarden(selectedTool)) {
+      const affected = new Set(gardenImpact(state, selectedTool, site).ids);
+      frameGarden(center, state.buildings.filter(b => affected.has(b.id)).map(buildingCenterOf));
+    }
   },
   onSelectTool(tool, toggle) {
     sound.playTap();
@@ -878,6 +917,7 @@ function handleMapTap(clientX: number, clientY: number): void {
     justBuilt = false;
     sound.playTap();
     refreshHud(true);
+    if (isGarden(selectedTool)) revealFacing(previewPos, def.footprint);
     return;
   }
 

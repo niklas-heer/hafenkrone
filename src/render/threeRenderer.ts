@@ -2,6 +2,8 @@ import { chapter, chapterCount, THREADS, type Thread } from "../engine/neighborh
 import { addBoardwalk } from "./threeBoardwalk.ts";
 import { councilQuay } from "./councilQuay.ts";
 import { buildCouncilLandmark } from "./threeCouncil.ts";
+import { gardenImpact, isGarden } from "../engine/gardens.ts";
+import { LanternPools } from "./threeLanterns.ts";
 import { colourSeasons } from "./threeSeasons.ts";
 import { LivingBay } from "./threeBay.ts";
 import { createResidents, type ResidentCrowd } from "./threeResidents.ts";
@@ -19,7 +21,7 @@ import {
 } from "./threeRoads.ts";
 import { surveySites } from "../engine/sites.ts";
 import type { RoadPlan } from "../engine/roads.ts";
-import { siteMarkers, previewRoad, FacingMarker } from "./threePlanning.ts";
+import { gardenPins, siteMarkers, previewRoad, FacingMarker } from "./threePlanning.ts";
 import { buildIndustry3D } from "./threeIndustries.ts";
 import * as THREE from "three";
 import { BUILDING_DEFS, TICK_MS } from "../engine/buildings.ts";
@@ -336,6 +338,7 @@ export class ThreeIslandRenderer {
 
   private buildingEntries = new Map<number, BuildingEntry>();
   private blocks = new TownBlocks();
+  private lanterns = new LanternPools();
   private buildingGroup = new THREE.Group();
   private kontorBeacon: KontorBeaconEntry | null = null;
   private lastKontorCenterKey = "";
@@ -475,7 +478,7 @@ export class ThreeIslandRenderer {
     this.scene.add(this.forestGroup);
     this.scene.add(this.natureGroup);
     this.scene.add(this.roadGroup);
-    this.scene.add(this.buildingGroup, this.blocks.group);
+    this.scene.add(this.buildingGroup, this.blocks.group, this.lanterns);
     this.raycaster.layers.enable(1);
     this.bay = new LivingBay(this.mats);
     this.followRing.rotation.x = -Math.PI / 2;
@@ -827,7 +830,8 @@ export class ThreeIslandRenderer {
     this.removeExhibition();
     this.clearAndDisposeGroup(this.fleetShips.group);
     this.clearLandmarks();
-    this.scene.remove(this.bay.group, this.followRing);
+    this.scene.remove(this.bay.group, this.followRing, this.lanterns);
+    disposeObject3D(this.lanterns, this.sharedMaterials);
     disposeObject3D(this.followRing, this.sharedMaterials);
     this.bay.dispose();
     this.crowd.dispose();
@@ -1119,6 +1123,7 @@ export class ThreeIslandRenderer {
   }
 
   private syncBuildings(state: GameState, timeSec: number, islandHour: number): void {
+    this.lanterns.begin(this.daylight.nightFactor);
     const activeIds = new Set<number>();
 
     for (const b of state.buildings) {
@@ -1200,6 +1205,7 @@ export class ThreeIslandRenderer {
 
       if (!b.paused && !b.onFire) {
         entry.model.animate(timeSec, islandHour);
+        this.lanterns.illuminate(entry.model);
       }
 
       // Fire visual indicator
@@ -1226,6 +1232,7 @@ export class ThreeIslandRenderer {
         this.buildingEntries.delete(id);
       }
     }
+    this.lanterns.finish();
     this.blocks.flush();
   }
 
@@ -1624,14 +1631,30 @@ export class ThreeIslandRenderer {
     const selSig = selBuilding
       ? `sel:${selBuilding.id}:${selBuilding.type}:${selBuilding.x},${selBuilding.y}:${selectedFacing}`
       : "sel:none";
+    const garden = overlay.selectedTool && isGarden(overlay.selectedTool) ? overlay.selectedTool :
+      selBuilding && isGarden(selBuilding.type) ? selBuilding.type : null;
+    // A house may finish construction while its neighboring park is being previewed.
+    if (garden) for (const b of state.buildings) {
+      if ((b.type === "house" || b.type === garden) && b.buildProgress >= 100 && !b.paused && !b.onFire)
+        previewSig += `:${b.id},${b.x},${b.y}`;
+    }
     const sig = `${state.seed}|${territoryHash}|${selSig}|${previewSig}`;
 
     if (sig === this.lastOverlaySig) return;
     this.lastOverlaySig = sig;
     this.facingMarker = undefined;
     this.clearAndDisposeGroup(this.overlayGroup);
+    let flowers: THREE.Points | undefined;
+    const gardenPos = overlay.previewPos ?? selBuilding;
+    if (garden && gardenPos && (selBuilding || canPlaceBuilding(state, garden, gardenPos.x, gardenPos.y).ok)) {
+      const { ids } = gardenImpact(state, garden, gardenPos, selBuilding?.id);
+      if (ids.length) {
+        flowers = gardenPins(state.buildings.filter(b => ids.includes(b.id)).map(buildingCenter));
+        this.overlayGroup.add(flowers);
+      }
+    }
     const markFront = (x: number, z: number, footprint: number, facing: Facing) => {
-      this.facingMarker = new FacingMarker(x, z, footprint, facingToYaw(facing));
+      this.facingMarker = new FacingMarker(x, z, footprint, facingToYaw(facing), flowers);
       this.overlayGroup.add(this.facingMarker);
     };
 

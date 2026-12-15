@@ -354,7 +354,7 @@ describe("achievements and ranks", () => {
       "trade",
       "carriers",
       "fleet",
-      "crown", "baker", "forge", "vintage", "guild",
+      "crown", "baker", "forge", "vintage", "guild", "gardener",
     ]);
     for (const a of ACHIEVEMENTS) {
       expect(a.xp).toBeGreaterThanOrEqual(20);

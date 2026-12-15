@@ -193,6 +193,13 @@ const MEDAL_ART: Readonly<Record<string, MedalArt>> = {
     bg:"#264135",bgSoft:"#579070",accent:"#f6d887",fg:"#fff8e4",
     draw:`<path d="M32 27C18 18 12 33 23 46Q27 50 32 47Q38 50 41 46C52 33 46 18 32 27" fill="#cb4a2d" stroke="#56251c" stroke-width="1.6"/><path d="M32 28l-3-11" stroke="#eac37e" stroke-width="3"/><path d="M32 25Q33 15 45 16Q44 25 32 25" fill="#bad955"/><path d="M22 35q0-6 5-6" fill="none" stroke="#ffd28d" stroke-width="3"/>`,
   },
+  gardener: {
+    bg: "#174637", bgSoft: "#39836a", accent: "#ffd282", fg: "#fff7e2",
+    draw: `<path d="M32 50V26M32 46Q17 46 15 34Q30 34 32 46M32 43Q47 43 49 31Q37 30 32 43" fill="#9bc865" stroke="#f8d48a" stroke-width="1.6"/>
+      <g fill="#e76753" stroke="#ffe0a6" stroke-width="1.4">
+        ${Array.from({ length: 5 }, (_, i) => `<ellipse cx="32" cy="19" rx="6.3" ry="7.5" transform="rotate(${i * 72} 32 26)"/>`).join("")}
+      </g><circle cx="32" cy="26" r="5.8" fill="#ffcf52" stroke="#963925" stroke-width="1.5"/><circle cx="30" cy="24" r="1.7" fill="#fff3c2"/>`,
+  },
   guild: {
     bg:"#133e56",bgSoft:"#306987",accent:"#f6d887",fg:"#fff8e4",grand:true,
     draw:`<path d="M18 45V28l14-10 14 10v17z" fill="#ffe2a2" stroke="#673918" stroke-width="1.3"/><path d="M14 29l18-14 18 14H14" fill="#d87944" stroke="#63321c" stroke-width="1.5"/><path d="M23 32v10m9-10v10m9-10v10" stroke="#53391a" stroke-width="4"/><path d="M15 46h34" stroke="#f6c361" stroke-width="3"/><circle cx="32" cy="23" r="3" fill="#fff3ba"/>`,

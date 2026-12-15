@@ -16,7 +16,7 @@ import { renderTimeBadge } from "./calendar.ts";
 import { missionIndex } from "../engine/destinations.ts";
 import { renderFrontier } from "./frontier.ts";
 import { renderDiscoveries } from "./discoveries.ts";
-import { DISCOVERY_BUILDINGS, discoveryPoints } from "../engine/discoveries.ts";
+import { discoveryPoints } from "../engine/discoveries.ts";
 import { encodeFrontierSeed, FRONTIER_SIZES, FRONTIER_NUMBER_MAX, type FrontierSettings } from "../engine/frontiers.ts";
 import type { RoadKind, Facing } from "../engine/types.ts";
 import type { RoadPlan } from "../engine/roads.ts";
@@ -32,7 +32,8 @@ import { TRADE_STEP } from "./advice.ts";
 import { renderInspector } from "./inspector.ts";
 import { renderModal, type BookTab, type ModalKind, type ModalUiState } from "./modals.ts";
 import {
-  industryTool,
+  toolPage,
+  type DockPage,
   updateBuildDock,
   renderCameraControls,
   renderGoalCard,
@@ -158,8 +159,7 @@ export class HudController {
   private pendingView: HudViewState | null = null;
   private lastView: HudViewState | null = null;
 
-  private industry = false;
-  private learning = false;
+  private dockPage: DockPage = "village";
   private clockFace = "";
   private traderPulse: HTMLElement | null = null;
   private fixedDaylight: boolean;
@@ -406,10 +406,9 @@ export class HudController {
       selected && !view.selectedTool ? renderInspector(state, selected, this.confirmDemolishId === selected.id) : "",
     );
     if (tool && tool !== "demolish" && tool !== "road") {
-      this.learning = !!DISCOVERY_BUILDINGS[tool];
-      this.industry = industryTool(tool);
+      this.dockPage = toolPage(tool);
     }
-    updateBuildDock(this.regions.get("dock")!, state, view.movingHouseId ? null : tool, this.industry, this.learning);
+    updateBuildDock(this.regions.get("dock")!, state, view.movingHouseId ? null : tool, this.dockPage);
 
     let modal = "";
     const redrawChart = dialogChanged || this.streets !== this.paintedStreets;
@@ -635,8 +634,7 @@ export class HudController {
         this.cb.onSuggest();
         return;
       case "dock-page":
-        this.industry = d.page === "craft";
-        this.learning = d.page === "learning";
+        this.dockPage = d.page === "craft" || d.page === "learning" || d.page === "gardens" ? d.page : "village";
         if (this.lastView?.selectedTool) this.cb.onSelectTool(this.lastView.selectedTool, true);
         this.repaint();
         return;

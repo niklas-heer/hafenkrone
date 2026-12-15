@@ -67,6 +67,7 @@ const PATHS = {
   weave: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9h16M4 15h16M9 4v16M15 4v16"/>',
   axe: '<path d="M13 4.5c3.5 0 6.5 2.5 6.5 6l-6.5-1z"/><path d="M14.5 6.5L4 20"/>',
   shield: '<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6z"/>',
+  garden: '<path d="M12 22V11m0 9c-1-5-4-7-10-7 1 5 4 7 10 7zm0-2c2-4 5-6 10-6-1 4-4 6-10 6z"/><path d="M12 11C5 11 6 6 6 2l4 3 2-4 2 4 4-3c0 4 1 9-6 9z"/>',
   sparkle: '<path d="M12 3v5M12 16v5M3 12h5M16 12h5M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/>',
   hourglass: '<path d="M6.5 3.5h11M6.5 20.5h11"/><path d="M7.5 3.5c0 5 4.5 5.5 4.5 8.5s-4.5 3.5-4.5 8.5M16.5 3.5c0 5-4.5 5.5-4.5 8.5s4.5 3.5 4.5 8.5"/>',
   // Goods of the bread, tools and cider chains.

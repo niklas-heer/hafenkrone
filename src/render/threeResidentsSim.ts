@@ -164,7 +164,7 @@ const CIVIC_TYPES = new Set<BuildingType>([
 ]);
 
 const MARKET_TYPES = new Set<BuildingType>(["market", "kontor"]);
-const SOCIAL_TYPES = new Set<BuildingType>(["tavern", "guildhall", "market"]);
+const SOCIAL_TYPES = new Set<BuildingType>(["tavern", "guildhall", "market", "rose_garden", "linden", "fountain"]);
 
 const BASKET_DESTS = new Set<BuildingType>(["market", "bakery", "orchard", "fishery"]);
 const SACK_DESTS = new Set<BuildingType>([

@@ -35,6 +35,9 @@ export type SelectSfx =
   | "select_loom"
   | "select_grain"
   | "select_mill"
+  | "select_roses"
+  | "select_linden"
+  | "select_fountain"
   | "select_hearth"
   | "select_mine"
   | "select_anvil"
@@ -97,6 +100,9 @@ const SELECT_BY_TYPE: Record<string, SelectSfx> = {
   market: "select_market",
   chapel: "select_chapel",
   fire_station: "select_firebell",
+  rose_garden: "select_roses",
+  linden: "select_linden",
+  fountain: "select_fountain",
   healer: "select_herbs",
   tavern: "select_tavern",
   school: "select_school",
@@ -854,6 +860,31 @@ const RECIPES: Record<SfxName, Recipe> = {
       const f = rng.range(1050, 1110);
       for (let k = 0; k < 3; k++) bell(out, sr, rng, k * 0.125, f, 0.38 - k * 0.05, 0.55);
       addNoise(out, sr, rng, 0.1, 0.4, [Biquad.lowpass(sr, 820)], swell(0.3), 0.2);
+    },
+  },
+  select_roses: {
+    seconds: 1.15,
+    level: 0.3,
+    build(out, sr, rng) {
+      rustle(out, sr, rng, 0, 0.55, 1800, 0.13);
+      chirps(out, sr, rng, 0.09, 2, 0.21);
+    },
+  },
+  select_linden: {
+    seconds: 1.5,
+    level: 0.3,
+    build(out, sr, rng) {
+      rustle(out, sr, rng, 0, 1.3, 1250, 0.19);
+      bell(out, sr, rng, 0.08, midiToHz(76), 0.14, 1.05);
+      bell(out, sr, rng, 0.32, midiToHz(81), 0.08, 1);
+    },
+  },
+  select_fountain: {
+    seconds: 1.45,
+    level: 0.34,
+    build(out, sr, rng) {
+      water(out, sr, rng, 0, 1.42, 0.3);
+      bubbles(out, sr, rng, 0.02, 0.98, 21, 0.18);
     },
   },
   select_herbs: {

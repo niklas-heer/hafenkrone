@@ -9,6 +9,8 @@ import { roadPanel, facingControls } from "./planning.ts";
 import { PLAN } from "../i18n/planning.ts";
 import { renderMedalBadge } from "./atlasBadges.ts";
 /** Always-visible HUD regions: top bar, goal card, notices, camera controls, build dock, placement bar. */
+import { gardenImpact, isGarden } from "../engine/gardens.ts";
+import { GARDEN } from "../i18n/gardens.ts";
 import { DISCOVERY_BUILDINGS, unlockedBuilding } from "../engine/discoveries.ts";
 import { ALL_GOODS, BUILD_MENU_ORDER, TICK_MS } from "../engine/buildings.ts";
 import { traderCountdown } from "../engine/harbor.ts";
@@ -203,7 +205,11 @@ export function renderCameraControls(): string {
     </div>`;
 }
 
-export function industryTool(tool: Tool): boolean {
+export type DockPage = "village" | "craft" | "learning" | "gardens";
+
+export function toolPage(tool: BuildingType): DockPage {
+  if (isGarden(tool)) return "gardens";
+  if (DISCOVERY_BUILDINGS[tool]) return "learning";
   return [
     "grain_farm",
     "windmill",
@@ -214,7 +220,7 @@ export function industryTool(tool: Tool): boolean {
     "cider_press",
     "tavern",
     "guildhall",
-  ].includes(tool);
+  ].includes(tool) ? "craft" : "village";
 }
 
 function renderBuildDock(state: GameState): string {
@@ -236,6 +242,7 @@ function renderBuildDock(state: GameState): string {
       <div class="dock-tabs">
         <button data-action="dock-page" data-page="village">${icon("house")}${PLAN.village}</button>
         <button data-action="dock-page" data-page="craft">${icon("tools")}${PLAN.craft}</button>
+        <button data-action="dock-page" data-page="gardens">${icon("garden")}${GARDEN.tab}</button>
         <button data-action="dock-page" data-page="learning" hidden>${icon("book")}${DE.ui.knowledge}</button>
       </div>
       <div class="dock-scroll">
@@ -255,13 +262,12 @@ export function updateBuildDock(
   root: HTMLElement,
   state: GameState,
   tool: Tool | null,
-  industry: boolean,
-  learning = false,
+  selectedPage: DockPage,
 ) {
   if (!root.firstElementChild) root.innerHTML = renderBuildDock(state);
   const school = unlockedBuilding(state, "school");
   root.querySelector<HTMLButtonElement>('[data-page="learning"]')!.hidden = !school;
-  const page = learning && school ? "learning" : industry ? "craft" : "village";
+  const page = selectedPage === "learning" && !school ? "village" : selectedPage;
   if (root.dataset.page !== page) {
     root.dataset.page = page;
     for (const tab of root.querySelectorAll<HTMLElement>("[data-page]")) {
@@ -272,11 +278,8 @@ export function updateBuildDock(
   for (const button of root.querySelectorAll<HTMLElement>(".dock-item")) {
     const type = button.dataset.tool as Tool;
     const active = type === tool;
-    const hidden =
-      type !== "road" &&
-      type !== "demolish" &&
-      (!unlockedBuilding(state, type) ||
-        page !== (DISCOVERY_BUILDINGS[type] ? "learning" : industryTool(type) ? "craft" : "village"));
+    const hidden = type === "road" ? page === "gardens" :
+      type !== "demolish" && (!unlockedBuilding(state, type) || page !== toolPage(type));
     if (button.hidden !== hidden) button.hidden = hidden;
     if (button.getAttribute("aria-pressed") !== String(active)) {
       button.classList.toggle("is-active", active);
@@ -376,6 +379,7 @@ export function renderPlacementBar(
           <div class="place-text">
             <strong>${escapeHtml(justBuilt ? DE.placement.keepBuilding : DE.placement.pickSpot(info.name))}</strong>
             <span class="place-costs">${costChips(costs, true)}</span>
+            ${isGarden(tool) ? `<span class="garden-note">${GARDEN.help}</span>` : ""}
           </div>
         </div>
         <div class="place-actions">${cancel}</div>
@@ -383,6 +387,7 @@ export function renderPlacementBar(
   }
 
   const preview = buildPreview(state, tool, pos);
+  const park = preview.valid && isGarden(tool) ? gardenImpact(state, tool, pos) : null;
   const notes = preview.notes
     .map((n) => `<li class="tone-${n.tone}">${escapeHtml(formatPreviewNote(n))}</li>`)
     .join("");
@@ -403,7 +408,8 @@ export function renderPlacementBar(
           <span class="place-costs">${costChips(preview.costs, true)}</span>
           ${yieldMeter}
           ${notes ? `<ul class="place-notes">${notes}</ul>` : ""}
-          ${preview.valid ? `<span class="muted small">${DE.placement.confirmHint}</span>` : ""}
+          ${park ? `<span class="garden-note ${park.improved ? "tone-good" : "tone-warn"}">${park.improved ? GARDEN.impact(park.improved, park.completed) : park.nearby ? GARDEN.overlap : GARDEN.missing}</span>` :
+            preview.valid ? `<span class="muted small">${DE.placement.confirmHint}</span>` : ""}
         </div>
       </div>
       <div class="place-actions">

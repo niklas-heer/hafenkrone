@@ -1,3 +1,5 @@
+import { isGarden } from "../engine/gardens.ts";
+import { GARDEN } from "../i18n/gardens.ts";
 import { buildingFacing } from "../engine/housing.ts";
 import { buildingAccess } from "../engine/connections.ts";
 import { getBuildingAt } from "../engine/simulation.ts";
@@ -34,17 +36,24 @@ export function renderSurvey(
               : def.consumes
                 ? "supply"
                 : "delivery";
-  const label = site ? PLAN.details(site) : best ? PLAN.reason[tip] : PLAN.noSpace;
+  const park = isGarden(type);
+  const suggest = best && (!park || (best.reason === "service" && best.value > 0));
+  const hasHomes = park && state.buildings.some(b => b.type === "house" && b.buildProgress >= 100);
+  const label = site ? PLAN.details(site) : !best ? PLAN.noSpace : park
+    ? !hasHomes ? GARDEN.empty : suggest ? GARDEN.prize : GARDEN.covered
+    : PLAN.reason[tip];
   const grades = Object.entries(PLAN.grade)
+    .filter(([k]) => !park || k === "prime" || k === "fair")
     .map(([k, name]) => `<span class="grade-${k}">${name}</span>`)
     .join("");
   return `<div class="panel site-survey">
     <strong>${site ? `<span class="grade-${site.grade}">${PLAN.grade[site.grade]}</span>` : PLAN.title} · ${movingId ? DE.ui.moveHouse : DE.buildings[type].short}</strong>
     <div class="site-tip">${label}</div>
-    ${enabled ? `<div class="grade-key">${grades}</div>` : ""}
+    ${enabled && (!park || suggest) ? `<div class="grade-key">${grades}</div>` : ""}
     <div class="site-controls">
       <button class="btn" data-action="map-toggle" aria-pressed="${enabled}">${icon("eye")}${enabled ? PLAN.mapOff : PLAN.mapOn}</button>
-      ${best ? `<button class="btn btn-teal" data-action="suggest">${icon("pin")}${PLAN.suggest}</button>` : ""}
+      ${suggest ? `<button class="btn btn-teal" data-action="suggest">${icon("pin")}${PLAN.suggest}</button>`
+        : park ? `<button class="btn btn-teal" data-action="select-tool" data-tool="house">${icon("house")}${GARDEN.nextHome}</button>` : ""}
     </div>
   </div>`;
 }

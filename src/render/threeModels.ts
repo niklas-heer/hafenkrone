@@ -2,6 +2,7 @@ import { START_HOUR } from "../engine/calendar.ts";
 import { harborModel } from "./threeHarbor.ts";
 import * as THREE from "three";
 import type { BuildingType, CitizenTier, Facing, GoodType } from "../engine/types.ts";
+import { buildGarden3D } from "./threeGardens.ts";
 import { buildDiscovery3D } from "./threeDiscoveries.ts";
 import {
   createArchedPortal,
@@ -40,6 +41,8 @@ import {
 export { createVillager3D, type VillagerOptions, type VillagerRig, type VillagerRole };
 
 export interface AnimatedModel {
+  /** Local pools of warm light, retained when the architecture is batched. */
+  lanterns?: readonly THREE.Vector3[];
   group: THREE.Group;
   animate: (timeSec: number, islandHour?: number) => void;
 }
@@ -145,7 +148,7 @@ export function buildBuilding3D(
     case "road":
       return { group: new THREE.Group(), animate: () => {} };
     default: {
-      const discovery = buildDiscovery3D(type, mats, seedId);
+      const discovery = buildDiscovery3D(type, mats, seedId) ?? buildGarden3D(type, mats, seedId);
       if (discovery) return discovery;
       return buildPlaceholderBuilding3D(mats);
     }
@@ -856,6 +859,7 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
   // The front door and entrance walk always face local +Z (Facing 0 = south/+z); callers rotate
   // `model.group.rotation.y = facingToYaw(facing)` to orient the house toward its street.
   const variant = Math.floor(seedId / 4) % 2;
+  const doorstep = new THREE.Vector3(0, 0.095, 0.84);
   const houseBody = new THREE.Group();
   g.add(houseBody);
 
@@ -866,6 +870,7 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     const hx = variant === 0 ? 0.08 : -0.06;
     const hz = -0.1;
     const doorX = hx - 0.26;
+    doorstep.x = doorX;
 
     const plinth = makeMesh(new THREE.BoxGeometry(1.38, 0.22, 1.22), mats.stoneMasonry, true, true);
     plinth.position.set(hx, 0.11, hz);
@@ -988,6 +993,7 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     const door = createArchedPortal(0.32, 0.44, mats.stoneDark, mats.woodDark, mats.stoneDark);
     door.name = "house-door";
     door.position.set(-0.32, 0.0, 0.63);
+    doorstep.x = door.position.x;
     houseBody.add(door);
 
     // Neat Settler flagged entrance walk framed by low stone border curbs
@@ -1273,6 +1279,7 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
 
   return {
     group: g,
+    lanterns: [doorstep],
     animate(timeSec: number) {
       if (smoke) smoke.animate(timeSec + seedId);
       animatePatrolVillager(resident, residentStops, 0, timeSec, residentPhase);
