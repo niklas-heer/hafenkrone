@@ -1,3 +1,4 @@
+import { checkAccess, forgetAccess, offlineAccess } from "./account/admission.ts";
 import { Recorder } from "./recording/recorder.ts";
 import { previewHouseMove } from "./engine/housing.ts";
 import { openTrial } from "./account/trial.ts";
@@ -655,6 +656,7 @@ async function handleAccount(command: AccountAction, name: string) {
     if (command === "login" || command === "register") {
       persist();
       const signedIn = await authenticate(command === "register" ? name : undefined);
+      if (import.meta.env.PROD) void checkAccess().catch(() => {});
       const account = await Profile.open(signedIn);
       if (command === "register") account.archive = profile.archive;
       profile = account;
@@ -672,6 +674,10 @@ async function handleAccount(command: AccountAction, name: string) {
       }
       profile = new Profile(null, guestArchive());
       startNewState(activeTown(profile.archive), command === "delete" ? ACCOUNT.removed : ACCOUNT.out);
+      if (import.meta.env.PROD) {
+        forgetAccess();
+        if (!(await checkAccess().catch(() => null))?.allowed) return location.replace("/");
+      }
       if (failedCleanup) showToast(START.cleanup, "error", 6500);
       return;
     } else if (command === "cloud" || command === "device") {
@@ -1973,3 +1979,24 @@ function loop(nowMs: number): void {
 }
 
 requestAnimationFrame(loop);
+
+// Preserve local saves on a lost connection. A revoked guest returns to the
+// entrance on the next online check, including when restoring a background tab.
+if (import.meta.env.PROD && !trial) {
+  let checking = false;
+  const recheck = async () => {
+    if (checking || accountBusy || document.hidden) return;
+    checking = true;
+    try {
+      if (navigator.onLine ? !(await checkAccess()).allowed : !offlineAccess(Date.now())) {
+        persist();
+        location.replace("/");
+      }
+    } catch { /* A temporary outage must not discard the island. */ }
+    finally { checking = false; }
+  };
+  window.addEventListener("online", recheck);
+  window.addEventListener("pageshow", (event) => { if (event.persisted) void recheck(); });
+  document.addEventListener("visibilitychange", recheck);
+  setInterval(recheck, 60_000);
+}

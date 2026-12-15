@@ -139,6 +139,10 @@ function isLikelyStaticFilePath(pathname) {
 
 async function fetchClean(url) {
   const response = await fetch(new Request(url, { cache: "reload" }));
+  // An old public install must still update to the entrance when the owner
+  // closes the game. A blocked browser gets no playable module in its cache.
+  if (response.status === 403 && response.headers.get("X-Hafenkrone-Access") === "required" &&
+      new URL(url).pathname.startsWith("/play/")) return null;
   if (!response.ok) {
     throw new Error("Precache fetch failed for " + url + " (" + response.status + ")");
   }
@@ -188,7 +192,8 @@ async function precacheAll(cache, sources) {
     while (!failed && queue.length > 0) {
       const url = queue.shift();
       try {
-        await cache.put(url, (await findReusable(url, sources)) || (await fetchClean(url)));
+        const response = (await findReusable(url, sources)) || (await fetchClean(url));
+        if (response) await cache.put(url, response);
       } catch (err) {
         failed = true;
         throw err;
@@ -290,7 +295,13 @@ async function servePrecachedOrNetwork(cacheKeyUrl, request) {
   if (cached) {
     return cached;
   }
-  return fetch(request);
+  const response = await fetch(request);
+  // A guest admitted after a locked upgrade can now keep this build offline.
+  if (new URL(cacheKeyUrl).pathname.startsWith("/play/") && response.status === 200 &&
+      response.headers.get("content-type")?.includes("javascript")) {
+    try { await cache.put(cacheKeyUrl, response.clone()); } catch { /* Storage full. */ }
+  }
+  return response;
 }
 `;
 }

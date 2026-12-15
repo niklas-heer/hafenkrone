@@ -1,3 +1,4 @@
+import { prefix, storageKey, read, post, removeGrant, type Grant } from "./grant.ts";
 import { encodeArchive, startArchive } from "../account/archive.ts";
 import type { User } from "../account/profile.ts";
 import type { GameState, GridPos } from "../engine/types.ts";
@@ -13,40 +14,8 @@ interface View {
   title: boolean;
   tutorial: boolean;
 }
-interface Grant {
-  token: string;
-  worlds: boolean;
-  deleting?: boolean;
-}
-const prefix = "hafenkrone.recording.v1.";
-const storageKey = (user: User | null) => prefix + (user?.id ?? "guest");
 const clock = () => Math.floor(performance.now());
-function read(key: string): Grant | null {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) ?? "null");
-    return typeof value?.token === "string" && /^[0-9a-f]{64}$/.test(value.token) && typeof value.worlds === "boolean"
-      ? value
-      : null;
-  } catch {
-    return null;
-  }
-}
-async function post(token: string, user: User | null, body: unknown, world = false, keepalive = false) {
-  const res = await fetch(world ? "/api/recording/world" : "/api/recording", {
-    method: "POST",
-    cache: "no-store",
-    keepalive,
-    headers: {
-      "Content-Type": "application/json",
-      "X-Hafenkrone-Recorder": token,
-      ...(user ? { "X-Hafenkrone-User": user.id } : {}),
-    },
-    signal: AbortSignal.timeout(12000),
-    body: JSON.stringify(body),
-  });
-  return res.ok && res.headers.get("content-type")?.includes("application/json") ? 200 : res.ok ? 503 : res.status;
-}
-const bundle = import.meta.url.match(/\/index-([\w-]+)\.js/)?.[1] ?? "local";
+const bundle = import.meta.url.match(/\/(?:main|index)-([\w-]+)\.js/)?.[1] ?? "local";
 function layout() {
   if (innerWidth <= 580 || innerHeight <= 580) return "phone";
   return innerWidth < innerHeight ? "portrait" : matchMedia("(pointer:coarse)").matches ? "landscape" : "desktop";
@@ -207,8 +176,7 @@ export class Recorder extends EventTarget {
       key = this.key;
     if (!grant?.deleting) return true;
     try {
-      if ((await post(grant.token, null, { op: "stop" })) !== 200) return false;
-      if (read(key)?.token === grant.token) localStorage.removeItem(key);
+      if (!(await removeGrant(key,grant))) return false;
       if (this.grant === grant) this.switchSlot();
       return true;
     } catch {

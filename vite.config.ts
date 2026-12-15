@@ -72,6 +72,8 @@ export default defineConfig({
     sourcemap: true,
     rollupOptions: {
       output: {
+        chunkFileNames: (chunk) => chunk.facadeModuleId?.endsWith("/src/main.ts")
+          ? "play/main-[hash].js" : "assets/[name]-[hash].js",
         // Cache the score, geometry and WebGL modules separately from game updates.
         manualChunks(id) {
           if (id.includes("/src/audio/")) return "coastal-audio";

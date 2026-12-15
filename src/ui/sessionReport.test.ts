@@ -25,10 +25,11 @@ const report = (sessions: SessionRow[], patch: Partial<SessionReport> = {}): Ses
 });
 const event = (at: number, action: PlayEvent["action"], patch: Partial<PlayEvent> = {}): PlayEvent => ({ at: at * 1000, tick: at * 4, action, ...patch });
 
-it("adds an empty third native tab for lazy loading", () => {
+it("loads sessions and invitations on demand", () => {
   const html = renderAdmin({ accounts: [], total: 0, offset: 0 }, NOW);
-  expect(html.match(/type="radio"/g)).toHaveLength(3);
+  expect(html.match(/type="radio"/g)).toHaveLength(4);
   expect(html).toContain("Spieltests</label>");
+  expect(html).toContain('<div id="invitation-report"></div>');
   expect(html).toContain('<div id="session-report"></div>');
 });
 

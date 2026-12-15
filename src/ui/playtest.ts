@@ -54,6 +54,27 @@ function denied(error: unknown, box: HTMLDialogElement, onDenied: Denied) {
 export function showReport(user: User, onDenied: Denied) {
   const { box, body } = panel(T.office, true);
   browseRecordings(body, user, (error) => denied(error, box, onDenied));
+  let unmount: (() => void) | undefined;
+  const clearInvitations = () => {
+    unmount?.();
+    unmount = undefined;
+  };
+  box.addEventListener("close", clearInvitations, { once: true });
+  body.addEventListener("change", async (event) => {
+    const tab = event.target as HTMLInputElement;
+    if (tab.name !== "admin-view") return;
+    clearInvitations();
+    if (tab.id !== "admin-view-invites") return;
+    const panel = body.querySelector<HTMLElement>("#invitation-report")!;
+    panel.textContent = T.load;
+    try {
+      const { mountInvitations } = await import("./invitations.ts");
+      if (box.open && panel.isConnected && tab.checked && !unmount)
+        unmount = mountInvitations(panel, user, (error) => denied(error, box, onDenied));
+    } catch {
+      panel.textContent = T.error;
+    }
+  });
   async function load(offset: number) {
     body.innerHTML = `<p role="status">${T.load}</p>`;
     try {

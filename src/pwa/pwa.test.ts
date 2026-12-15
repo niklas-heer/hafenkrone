@@ -347,6 +347,20 @@ describe("PWA precache filtering and Service Worker behavior", () => {
     expect(await v2Shell.text()).toBe("v2:https://hafenkrone.example/");
   });
 
+  it("upgrades an old install to the closed entrance and caches the game after admission", async () => {
+    const path = "./play/main-abc.js";
+    const url = "https://hafenkrone.example/play/main-abc.js";
+    const sw = createSwHarness(renderServiceWorker({version:"locked",precachePaths:[path]}), {
+      fetchImpl: async () => new Response("blocked", {status:403,headers:{"X-Hafenkrone-Access":"required"}}),
+    });
+    await sw.dispatchLifecycle("install");
+    expect(sw.caches.stores.get(CACHE_PREFIX+"locked")!.entries.size).toBe(0);
+    sw.fetchMock.mockResolvedValue(new Response("game", {headers:{"Content-Type":"text/javascript"}}));
+    expect(await (await sw.dispatchFetch({url}).responsePromise!).text()).toBe("game");
+    sw.fetchMock.mockRejectedValue(new Error("offline"));
+    expect(await (await sw.dispatchFetch({url}).responsePromise!).text()).toBe("game");
+  });
+
   it("rejects HTML served in place of a missing asset", async () => {
     const sw = createSwHarness(renderServiceWorker({version:"wrong",precachePaths:["./assets/game.js"]}), {
       fetchImpl: async () => new Response("<html>", {headers:{"Content-Type":"text/html; charset=utf-8"}})

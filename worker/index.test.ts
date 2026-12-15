@@ -21,6 +21,7 @@ function fakeD1(): D1Database {
   db.exec(readFileSync(new URL("../migrations/0001_accounts.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("../migrations/0002_playtest.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("../migrations/0003_recordings.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("../migrations/0004_invitations.sql", import.meta.url), "utf8"));
   const statement = (sql: string, params: unknown[] = []) => {
     const exec = () =>
       db
@@ -201,6 +202,157 @@ describe("accounts worker", () => {
     expect(verified.status).toBe(200);
     return { passkey, credential, challengeCookie, user: verified.body.user };
   }
+
+  async function closeHarbor() {
+    const admin = browser;
+    const owner = await register("Owner");
+    await env.DB.prepare("INSERT INTO harbor_admin VALUES(1,?)").bind(owner.user.id).run();
+    const h = { "X-Hafenkrone-User": owner.user.id };
+    const manage = (body?: unknown) => admin.call(body ? "POST" : "GET", "/api/admin/invitations", body, h);
+    const create = async () => {
+      const result = await manage({ op: "create", label: " Test ", days: 7 });
+      expect(result.status).toBe(200);
+      return result.body;
+    };
+    expect((await manage()).body.closed).toBe(false);
+    expect((await manage({ op: "mode", closed: true })).body.closed).toBe(true);
+    browser = new Browser(env);
+    return { admin, owner, manage, create };
+  }
+
+  it("starts public, protects the game itself when closed, and keeps existing passkeys working", async () => {
+    env.ASSETS = { fetch: async () => new Response(JSON.stringify({ game: true })) };
+    const path = "/play/main-build.js";
+    expect((await browser.call("GET", path)).status).toBe(200);
+    const { admin, owner, manage } = await closeHarbor();
+    expect((await browser.call("GET", path)).status).toBe(403);
+    expect((await browser.call("GET", "/api/access")).body).toMatchObject({ closed: true, allowed: false });
+    expect((await browser.call("POST", "/api/register/options", { name: "Guest" })).status).toBe(403);
+    expect(
+      (
+        await browser.call(
+          "POST",
+          "/api/recording",
+          { op: "join", worlds: true },
+          { "X-Hafenkrone-Recorder": "a".repeat(64) },
+        )
+      ).status,
+    ).toBe(401);
+    expect((await admin.call("GET", path)).body.game).toBe(true);
+    expect((await admin.call("POST", "/api/logout", {})).status).toBe(200);
+    expect((await admin.call("GET", path)).status).toBe(403);
+    const options = await admin.call("POST", "/api/login/options", {});
+    const response = await admin.call("POST", "/api/login/verify", await owner.passkey.get(options.body));
+    expect(response.body.user.admin).toBe(true);
+    expect((await admin.call("GET", path)).status).toBe(200);
+    await manage({ op: "mode", closed: false });
+    expect((await browser.call("GET", path)).status).toBe(200);
+  });
+
+  it("redeems a link once and allows exactly one passkey registration with it", async () => {
+    const { create, manage } = await closeHarbor();
+    const {
+      code,
+      invitations: [invite],
+    } = await create();
+    expect(invite.label).toBe("Test");
+    expect(code).toMatch(/^[a-zA-Z0-9_-]{24}$/);
+    expect(JSON.stringify(await manage())).not.toContain(code);
+    const stranger = new Browser(env);
+    expect((await browser.call("POST", "/api/invitation", { code })).status).toBe(200);
+    expect((await stranger.call("POST", "/api/invitation", { code })).status).toBe(410);
+    const guest = browser.cookies.get("hk_guest")!;
+    expect((await browser.call("GET", "/api/access")).body).toMatchObject({
+      allowed: true,
+      guest: true,
+      account: false,
+    });
+    stranger.cookies.set("hk_guest", guest);
+    const { user } = await register("Owner");
+    expect(browser.cookies.has("hk_guest")).toBe(false);
+    expect((await stranger.call("POST", "/api/register/options", { name: "Second" })).status).toBe(403);
+    expect((await browser.call("GET", "/api/access")).body).toMatchObject({
+      account: true,
+      guest: false,
+      allowed: true,
+    });
+    const report = await manage();
+    expect(report.body.invitations[0]).toMatchObject({ registered: expect.any(Number), name: "Owner" });
+    expect(JSON.stringify(report)).not.toContain(guest);
+    expect(JSON.stringify(report)).not.toContain(user.id);
+    expect((await manage({ op: "revoke", id: invite.id })).status).toBe(409);
+    expect(
+      (
+        await browser.call(
+          "POST",
+          "/api/admin/invitations",
+          { op: "mode", closed: false },
+          { "X-Hafenkrone-User": user.id },
+        )
+      ).status,
+    ).toBe(403);
+    await browser.call("POST", "/api/delete", {});
+    expect((await manage()).body.invitations).toEqual([]);
+  });
+
+  it("rechecks guest access after the passkey prompt and permits withdrawal after revocation", async () => {
+    const { manage, create } = await closeHarbor();
+    const {
+      code,
+      invitations: [invite],
+    } = await create();
+    await browser.call("POST", "/api/invitation", { code });
+    const recording = { "X-Hafenkrone-Recorder": "f".repeat(64) };
+    expect((await browser.call("POST", "/api/recording", { op: "join", worlds: false }, recording)).status).toBe(200);
+    const options = await browser.call("POST", "/api/register/options", { name: "Anna" });
+    const credential = await new Passkey().create(options.body);
+    expect((await manage({ op: "revoke", id: invite.id })).status).toBe(200);
+    expect((await browser.call("POST", "/api/register/verify", credential)).status).toBe(403);
+    expect((await browser.call("GET", "/api/access")).body.allowed).toBe(false);
+    expect((await browser.call("POST", "/api/recording", { op: "stop" }, recording)).status).toBe(200);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first()).toEqual({ n: 1 });
+  });
+
+  it("allows only one registration when two tabs finish at once", async () => {
+    const { create } = await closeHarbor();
+    const { code } = await create();
+    await browser.call("POST", "/api/invitation", { code });
+    const second = new Browser(env);
+    second.cookies.set("hk_guest", browser.cookies.get("hk_guest")!);
+    const tabs = [browser, second];
+    const credentials = await Promise.all(
+      tabs.map(async (tab) => {
+        const options = await tab.call("POST", "/api/register/options", { name: "Lena" });
+        expect(options.status).toBe(200);
+        return new Passkey().create(options.body);
+      }),
+    );
+    const responses = await Promise.all(tabs.map((tab, i) => tab.call("POST", "/api/register/verify", credentials[i])));
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 403]);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE name='Lena'").first()).toEqual({ n: 1 });
+  });
+
+  it("validates management, expiry and cancellation, and requires a fresh admin passkey", async () => {
+    const { create, manage } = await closeHarbor();
+    expect((await manage({ op: "create", label: "x", days: 90 })).status).toBe(400);
+    expect((await manage({ op: "create", label: "x".repeat(49), days: 1 })).status).toBe(400);
+    expect((await browser.call("GET", "/api/admin/invitations")).status).toBe(401);
+    const expired = await create();
+    await env.DB.prepare("UPDATE invitations SET expires=0").run();
+    expect((await browser.call("POST", "/api/invitation", { code: expired.code })).status).toBe(410);
+    const cancelled = await create();
+    await manage({ op: "revoke", id: cancelled.invitations[0].id });
+    expect((await browser.call("POST", "/api/invitation", { code: cancelled.code })).status).toBe(410);
+    const usable = await create();
+    await browser.call("POST", "/api/invitation", { code: usable.code });
+    await env.DB.prepare("UPDATE invitations SET redeemed=0 WHERE redeemed IS NOT NULL").run();
+    expect((await browser.call("GET", "/api/access")).body.allowed).toBe(false);
+    await cleanup(env);
+    expect((await manage()).body.invitations).toHaveLength(1);
+    await env.DB.prepare("UPDATE sessions SET created_at=0").run();
+    expect((await manage({ op: "mode", closed: false })).status).toBe(428);
+    expect((await manage()).status).toBe(428);
+  });
 
   function play() {
     const s = createInitialState(1492);

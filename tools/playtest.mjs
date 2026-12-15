@@ -2,7 +2,7 @@
 import { launch } from "./browser-kit.mjs";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 
 const origin = "http://localhost:8791";
 const db = ".lab/account-check";
@@ -110,6 +110,13 @@ try {
   await page.click('label[for="admin-view-sessions"]');
   await page.waitForSelector("[data-report-export]");
   await page.screenshot({ path: out + "/sessions.png" });
+  await page.click('[data-trend-range="7"]');
+  await page.waitForSelector('[data-trend-range="7"][aria-pressed="true"]');
+  assert.equal(await page.locator("[data-trend-plot]").count(), 2);
+  await page.locator('[data-trend-plot="players"]').press("ArrowLeft");
+  await page.screenshot({ path: out + "/trends.png" });
+  await page.click('[data-trend-by="build"]');
+  await page.waitForSelector('[data-trend-by="build"][aria-pressed="true"]');
   const download = async (selector, file) => {
     const event = page.waitForEvent("download");
     await page.click(selector);
@@ -231,8 +238,103 @@ try {
   await page.locator(".voyage-user").click();
   await page.click('[data-command="admin"]');
   await page.locator(".admin-captain").filter({ hasText: name }).waitFor();
+  // Only the isolated local Worker is switched to invite-only.
+  const invitesTab = 'label[for="admin-view-invites"]';
+  const openInvites = async () => {
+    await page.click(invitesTab);
+    await page.waitForSelector("[data-invite-mode]");
+  };
+  const toggle = async (closed) => {
+    await page.click("[data-invite-mode]");
+    const res = page.waitForResponse(
+      (r) => r.url().endsWith("/api/admin/invitations") && r.request().method() === "POST",
+    );
+    await page.click('[data-invite-confirm="mode"]');
+    assert.equal((await (await res).json()).closed, closed);
+    await page.waitForSelector(".invites[aria-busy=false]");
+  };
+  await openInvites();
+  await page.fill("[data-invite-label]", name);
+  await page.click("[data-invite-create]");
+  const link = await page.inputValue("[data-invite-link]");
+  assert.ok(link.startsWith(origin + "/#invite="));
+  await page.click('label[for="admin-view-sessions"]');
+  assert.equal(await page.locator("[data-invite-link]").count(), 0);
+  await openInvites();
+  assert.equal(await page.locator("[data-invite-link]").count(), 0);
+  await page.screenshot({ path: out + "/invitations.png" });
+  await toggle(true);
+  try {
+    const visitor = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    visitor.setDefaultTimeout(18000);
+    visitor.on("pageerror", (e) => errors.push(String(e)));
+    const mainPath = "/play/" + readdirSync("dist/play").find((f) => f.endsWith(".js"));
+    await visitor.goto(origin);
+    await visitor.locator("[data-entry-login]").waitFor();
+    assert.equal((await visitor.request.get(origin + mainPath)).status(), 403);
+    assert.equal(await visitor.locator(".title-screen").count(), 0);
+    await visitor.screenshot({ path: out + "/closed.png" });
+    await visitor.goto(link);
+    await visitor.waitForFunction(
+      () => location.hash === "" && document.querySelector("[data-invite-code]")?.value.length === 24,
+    );
+    await visitor.waitForSelector("[data-invite-redeem]");
+    assert.equal(new URL(visitor.url()).hash, "");
+    assert.equal((await visitor.inputValue("[data-invite-code]")).length, 24);
+    await visitor.tap("[data-invite-redeem]");
+    await visitor.locator('[data-id="continue"]').waitFor();
+    assert.equal((await visitor.request.get(origin + mainPath)).status(), 200);
+    await visitor.waitForFunction(() => navigator.serviceWorker.controller);
+    await visitor.click('.title-screen [data-command="recording"]');
+    await visitor.click("[data-join]");
+    await visitor.waitForSelector("[data-stop]");
+    await visitor.context().setOffline(true);
+    await visitor.reload({ waitUntil: "domcontentloaded" });
+    await visitor.locator('[data-id="continue"]').waitFor();
+    await visitor.context().setOffline(false);
+    await page.bringToFront();
+    await context.clearCookies();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.click("[data-entry-login]");
+    await title.click();
+    await page.click('[data-command="admin"]');
+    await openInvites();
+    const row = page
+      .locator("li")
+      .filter({ has: page.locator("[data-invite-revoke]") })
+      .filter({ hasText: name })
+      .last();
+    await row.locator("[data-invite-revoke]").click();
+    await page.click('[data-invite-confirm="revoke"]');
+    await page.waitForSelector(".invites[aria-busy=false]");
+    await visitor.reload({ waitUntil: "domcontentloaded" });
+    await visitor.locator("[data-entry-login]").waitFor();
+    await visitor.click("[data-entry-stop]");
+    await visitor.waitForSelector("[data-entry-stop]", { state: "detached" });
+    await visitor.close();
+    await toggle(false);
+  } finally {
+    execFileSync(
+      "pnpm",
+      [
+        "exec",
+        "wrangler",
+        "d1",
+        "execute",
+        "hafenkrone",
+        "--local",
+        "--persist-to",
+        db,
+        "--command",
+        "UPDATE admission SET closed=0",
+      ],
+      { stdio: "pipe" },
+    );
+  }
   assert.deepEqual(errors, []);
-  console.log("Local passkey, feedback, guest timeline, shared world, exports, offline withdrawal and trial isolation passed");
+  console.log(
+    "Local passkeys, feedback, trends, exports, trials, offline play, invitation controls and guest withdrawal passed",
+  );
 } finally {
   await browser.close();
 }

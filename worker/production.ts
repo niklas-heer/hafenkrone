@@ -6,6 +6,6 @@ export default {
     await cleanup(env);
   },
   fetch(request: Request, env: Env, ctx: Parameters<typeof worker.fetch>[2]) {
-    return worker.fetch(request, { DB: env.DB, APP_ORIGIN: env.APP_ORIGIN, samples }, ctx);
+    return worker.fetch(request, { DB: env.DB, ASSETS: env.ASSETS, APP_ORIGIN: env.APP_ORIGIN, samples }, ctx);
   },
 };

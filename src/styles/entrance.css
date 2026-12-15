@@ -1,0 +1,301 @@
+/* Invitation screen. It loads without main.css, so it brings its own tokens and resets. */
+.entry {
+  --entry-teal-900: #0d2a30;
+  --entry-teal-700: #1b4b54;
+  --entry-teal-600: #245f69;
+  --entry-brass: #a87b32;
+  --entry-brass-light: #e8c77d;
+  --entry-paper: #fdf8ec;
+  --entry-paper-dark: #f6ecd5;
+  --entry-ink: #2a2116;
+  --entry-ink-soft: #5d4b35;
+  --entry-bad: #a02f22;
+  --entry-display: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+  touch-action: pan-y;
+  color-scheme: light;
+  color: var(--entry-ink);
+  font: 16px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  -webkit-text-size-adjust: 100%;
+  background:
+    repeating-conic-gradient(from 5.625deg at 28% 48%, #e8c77d14 0 0.14deg, transparent 0.14deg 11.25deg),
+    radial-gradient(ellipse at 28% 48%, #2d7480, var(--entry-teal-700) 42%, var(--entry-teal-900) 88%) var(--entry-teal-900);
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+.entry *,
+.entry {
+  box-sizing: border-box;
+}
+.entry :is(h1, h2, h3, p, ul) {
+  margin: 0;
+  padding: 0;
+}
+.entry :is(h1, h2, h3) {
+  font-family: var(--entry-display);
+  line-height: 1.15;
+}
+.entry-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  width: min(100%, 460px);
+  margin: auto;
+}
+
+/* Harbor */
+.entry header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--entry-paper-dark);
+}
+.entry-scene {
+  position: relative;
+  flex: none;
+  width: clamp(96px, 31vw, 124px);
+  aspect-ratio: 1.12;
+}
+.entry-scene img {
+  position: absolute;
+  height: auto;
+  filter: drop-shadow(0 8px 8px #071d2566);
+}
+.entry-kontor {
+  width: 92%;
+  right: -4%;
+  top: -6%;
+}
+.entry-ship {
+  width: 54%;
+  left: -8%;
+  bottom: -8%;
+}
+.entry h1 {
+  font-size: clamp(26px, 9.4vw, 42px);
+}
+.entry-name p {
+  margin-top: 4px;
+  color: #d7e8e4;
+}
+
+/* Invitation */
+.entry-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 24px 22px 22px;
+  border-radius: 14px;
+  background: linear-gradient(var(--entry-paper), var(--entry-paper-dark));
+  box-shadow:
+    inset 0 0 0 5px var(--entry-paper),
+    inset 0 0 0 6px #a87b3280,
+    0 14px 34px #061a2060;
+}
+.entry-seal {
+  position: absolute;
+  top: -16px;
+  right: 20px;
+  width: 60px;
+  filter: drop-shadow(0 3px 3px #2a211655);
+}
+.entry-seal .entry-wax {
+  fill: #a5342a;
+}
+.entry-seal circle {
+  fill: #8d281f;
+  stroke: #c2564a;
+  stroke-width: 1.5;
+}
+.entry-seal .entry-crown {
+  fill: #f0b9a8;
+}
+.entry h2 {
+  padding-right: 56px;
+  color: var(--entry-teal-900);
+  font-size: 25px;
+}
+.entry form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+}
+.entry label {
+  font-weight: 650;
+}
+.entry input {
+  width: 100%;
+  min-height: 50px;
+  padding: 8px 11px;
+  border: 1.5px solid var(--entry-brass);
+  border-radius: 10px;
+  background: #fffdf7;
+  color: var(--entry-ink);
+  font: 16px/1.3 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.entry input[aria-invalid] {
+  border-color: var(--entry-bad);
+}
+.entry-hint,
+.entry ul,
+.entry section p {
+  color: var(--entry-ink-soft);
+  font-size: 14px;
+}
+/* Empty alerts stay rendered so screen readers announce the text when it appears. */
+.entry .entry-error:not(:empty) {
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: #a02f2217;
+  color: var(--entry-bad);
+  font-size: 15px;
+  font-weight: 600;
+}
+.entry form .entry-error:empty {
+  margin-top: -7px;
+}
+.entry section .entry-error:empty {
+  margin-top: -10px;
+}
+.entry ul {
+  display: grid;
+  gap: 4px;
+  padding-left: 18px;
+}
+.entry li::marker {
+  color: var(--entry-brass);
+}
+.entry button {
+  min-height: 50px;
+  padding: 10px 16px;
+  border: 1.5px solid var(--entry-teal-700);
+  border-radius: 10px;
+  font: inherit;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.2;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.entry-primary {
+  width: 100%;
+  background: var(--entry-teal-700);
+  color: var(--entry-paper);
+}
+.entry form .entry-primary {
+  margin-top: 5px;
+}
+.entry-secondary {
+  background: transparent;
+  color: var(--entry-teal-700);
+}
+.entry button[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.72;
+}
+.entry :is(button, input):focus-visible {
+  outline: 3px solid var(--entry-teal-600);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .entry-primary:not([aria-disabled="true"]):hover {
+    background: var(--entry-teal-600);
+  }
+  .entry-secondary:not([aria-disabled="true"]):hover {
+    background: #1b4b5414;
+  }
+}
+.entry section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid #a87b3266;
+}
+.entry h3 {
+  color: var(--entry-teal-900);
+  font-size: 18px;
+}
+
+/* Tablet portrait */
+@media (min-width: 600px) {
+  .entry-layout {
+    gap: 24px;
+  }
+  .entry-card {
+    padding: 32px;
+    gap: 18px;
+  }
+  .entry h2 {
+    font-size: 29px;
+  }
+}
+@media (min-width: 600px) and (min-height: 900px) and (max-width: 899px) {
+  .entry header {
+    flex-direction: column;
+    text-align: center;
+    gap: 14px;
+  }
+  .entry-scene {
+    width: 270px;
+  }
+  .entry h1 {
+    font-size: 54px;
+  }
+}
+
+/* Harbor beside the invitation: tablet landscape, desktop and phones on their side */
+@media (min-width: 900px), (min-width: 640px) and (max-height: 600px) {
+  .entry-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 440px);
+    align-items: center;
+    gap: clamp(24px, 6vw, 88px);
+    width: min(100%, 1060px);
+  }
+  .entry header {
+    flex-direction: column;
+    text-align: center;
+    gap: 18px;
+  }
+  .entry-scene {
+    width: min(100%, 400px, 56vh);
+  }
+  .entry h1 {
+    font-size: clamp(34px, 6vw, 68px);
+  }
+  .entry-name p {
+    font-size: clamp(15px, 1.8vw, 19px);
+  }
+}
+@media (min-width: 640px) and (max-height: 600px) {
+  .entry header {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    gap: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .entry-ship {
+    animation: entry-swell 6s ease-in-out infinite alternate;
+  }
+  @keyframes entry-swell {
+    from {
+      transform: translateY(-2px) rotate(-1deg);
+    }
+    to {
+      transform: translateY(3px) rotate(1deg);
+    }
+  }
+}

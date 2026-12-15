@@ -1,0 +1,77 @@
+import { ENTRANCE } from "./i18n/entrance.ts";
+import { startAuthentication } from "@simplewebauthn/browser";
+import { checkAccess, offlineAccess } from "./account/admission.ts";
+
+async function post<T>(path: string, data: unknown): Promise<T> {
+  const res = await fetch("/api/" + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+    cache: "no-store",
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!res.ok) throw Object.assign(Error("Admission failed"), { status: res.status });
+  return res.json();
+}
+
+async function start(pendingCode = "") {
+  if (import.meta.env.DEV) return import("./main.ts");
+  // Fragments stay out of request URLs. Opening a link alone never spends it.
+  const hash = new URLSearchParams(location.hash.slice(1));
+  const code = hash.get("invite") ?? pendingCode;
+  if (hash.has("invite")) history.replaceState(null, "", location.pathname + location.search);
+  const trial = new URLSearchParams(location.search).has("spielprobe");
+  let access;
+  try {
+    access = await checkAccess(!trial);
+  } catch {
+    // A server error or a denied online check must never turn into guest play.
+    if (!trial && !navigator.onLine && offlineAccess(Date.now())) return play();
+  }
+  if (access?.allowed && (!code || access.account || access.guest)) return play();
+  const { showEntrance } = await import("./ui/entrance.ts");
+  const root = document.getElementById("hud-root")!;
+  document.getElementById("game-canvas")!.hidden = true;
+  showEntrance(root, {
+    code,
+    open: access?.allowed,
+    offline: !access,
+    retry() {
+      void start(code).catch(() => location.reload());
+    },
+    async login() {
+      const credential = await startAuthentication({ optionsJSON: await post("login/options", {}) });
+      await post("login/verify", credential);
+      location.reload();
+    },
+    async redeem(value) {
+      await post("invitation", { code: value });
+      location.reload();
+    },
+  });
+}
+
+async function play() {
+  // Register only after admission. The production Worker protects the main
+  // module separately even if someone skips this page.
+  document.getElementById("game-canvas")!.hidden = false;
+  await import("./pwa/register.ts");
+  await import("./main.ts");
+}
+
+// An invitation opened in the current tab may be a fragment-only navigation.
+window.addEventListener("hashchange", () => {
+  if (new URLSearchParams(location.hash.slice(1)).has("invite")) location.reload();
+});
+
+void start().catch(() => {
+  // A rollout can remove a chunk while this page is loading.
+  const root = document.getElementById("hud-root")!;
+  const retry = document.createElement("button");
+  retry.textContent = ENTRANCE.retry;
+  retry.onclick = () => location.reload();
+  const notice = document.createElement("div");
+  notice.className = "voyage-loading";
+  notice.append(ENTRANCE.offlineTitle, retry);
+  root.replaceChildren(notice);
+});

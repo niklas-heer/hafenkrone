@@ -58,6 +58,16 @@ Wrangler runs `tools/examples.mjs` to build eight archives from simulated towns.
 
 The report covers the 25 captains on the current page. Sharing starts off. A captain can share progress and leave a message independently. Daily summaries use UTC and the last synced active island. A switch of islands or a clock reset starts a new comparison. Missing days can mean offline play. An empty store can mean a cart is on its way.
 
+## Manage invitations
+
+Open **Kapitänskonto → Hafenamt → Einladungen**. Choose 1, 7 or 30 days and optionally enter a short label. Copy the link or the code before you leave the tab. The server stores only a digest, so issue a new invitation if you lose the link. You can prepare invitations while the game is open.
+
+Choose **Auf Einladungen umstellen** and confirm to restrict play and registration. **Zugang öffnen** reverses this. Both changes apply without a deployment. Existing passkeys keep working. You can revoke an invitation until its guest creates an account. The chart counts issued invitations, redemptions and registrations by UTC day. A valid guest pass says nothing about whether someone is currently playing.
+
+Migration `0004` starts with public access. The Worker checks `/api/access`, the game module under `/play/` and both registration steps. Updated clients check again on return to the foreground and about once a minute while playing. Previously admitted browsers can keep playing offline for up to seven days. Older installations must load the update before they can enforce the new policy. You cannot recall a copy someone already downloaded.
+
+Use `mise run playtest-check` against the local Worker above to test both modes. It checks the closed entrance, a direct request for the game module, invitation redemption, offline play, passkey login, guest revocation and recording withdrawal. The deployment check reads the live policy without changing it.
+
 ## Investigate a playtest
 
 Open **Kapitänskonto → Hafenamt → Spieltests**. Pick a participant and a session. Start with **Stellen zum Nachsehen** and compare the timeline with the player's own description. For a live problem ask the player to use **Aktuelle Insel jetzt senden** while the problem is visible. Refresh the report and choose **Kopie spielen**. The tab opens paused. A later upload can replace the copy, so download it to keep that exact state.

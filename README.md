@@ -190,7 +190,15 @@ Wenn du auf zwei Geräten unabhängig weitergespielt hast, kannst du im Kapitän
 
 Wenn du auf mehreren Geräten spielst, öffne das Spiel auf jedem Gerät einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.
 
-Die veröffentlichte Version lässt sich nach dem ersten vollständigen Laden auch offline öffnen. Dafür muss der Browser die Spieldaten auf dem Gerät behalten.
+Wenn dein Browser die Spieldaten gespeichert hat, kannst du bis zu sieben Tage nach der letzten Online-Prüfung offline spielen. Danach brauchst du wieder eine Verbindung. Deine lokalen Inseln bleiben erhalten.
+
+### Mit Einladung spielen
+
+Solange der Hafen offen ist, kannst du ohne Einladung spielen und ein Konto anlegen. Ist der Hafen geschlossen, melde dich mit deinem bisherigen Passkey an oder öffne deinen Einladungslink. Du kannst auch den Code oder die ganze Nachricht mit dem Link einfügen.
+
+Erst **Einladung einlösen** verbraucht den Code. Öffne den Link deshalb in dem Browser, in dem du spielen möchtest. Dort hast du bis zu 30 Tage Gastzugang. Erstelle in dieser Zeit einen Passkey, um dauerhaft Zugang zu behalten. Wenn du die Cookies löschst oder den Browser wechselst, brauchst du als Gast im geschlossenen Hafen eine neue Einladung.
+
+Niklas sieht, wann du eine Einladung einlöst und ob du damit ein Konto erstellst. Dann sieht er auch den Kapitänsnamen. 90 Tage nach Ablauf, Widerruf oder Registrierung löscht das Spiel den Einladungseintrag. Ein Spieltest bleibt freiwillig. Auch ohne gültigen Gastzugang kannst du deine Gastaufzeichnungen am Eingang löschen.
 
 ### Niklas eine Rückmeldung geben
 

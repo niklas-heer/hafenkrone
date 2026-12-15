@@ -234,10 +234,11 @@ export function renderAdmin(report: AdminReport, now = Date.now()): string {
     : `<p class="admin-hint">${icon("info")}<span>${report.total ? T.emptyPage : T.empty}</span></p>`;
   // Radio buttons switch views natively with touch and arrow keys.
   return `<div class="admin-report"><div class="admin-views" role="radiogroup" aria-label="${T.views}">
-      ${tab("report", T.report, "chart", "checked")}${tab("islands", T.islands, "flag")}${tab("sessions", SESSIONS.title, "hourglass")}</div>
+      ${tab("report", T.report, "chart", "checked")}${tab("islands", T.islands, "flag")}${tab("sessions", SESSIONS.title, "hourglass")}${tab("invites", T.invites, "people")}</div>
     <div class="admin-view admin-view-report">${body}${pager(report)}
       <details class="admin-more"><summary>${T.explain}${icon("chevronDown")}</summary>${patternList(Object.keys(T.pattern) as Pattern[])}</details>
       <section class="admin-limits" aria-labelledby="admin-limits"><h3 id="admin-limits">${T.limits}</h3><ul>${T.limitList.map((t) => `<li>${t}</li>`).join("")}</ul></section></div>
     <div class="admin-view admin-view-islands">${testIslands()}</div>
-    <div class="admin-view admin-view-sessions"><div id="session-report"></div></div></div>`;
+    <div class="admin-view admin-view-sessions"><div id="session-report"></div></div>
+    <div class="admin-view admin-view-invites"><div id="invitation-report"></div></div></div>`;
 }

@@ -4,6 +4,7 @@ import { formatNumber } from "./de.ts";
 const captains = (n: number) => (n === 1 ? "1 Kapitän" : `${formatNumber(n)} Kapitäne`);
 
 export const ADMIN = {
+  invites: "Einladungen",
   views: "Ansicht wählen",
   report: "Bericht",
   islands: "Testinseln",

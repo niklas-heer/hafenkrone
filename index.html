@@ -11,6 +11,14 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Hafenkrone" />
     <meta name="theme-color" content="#2d5a7b" />
+    <style>
+      html { background: #0d2a30; }
+      #app > #game-canvas:not([hidden]) + #hud-root > .voyage-loading:only-child:not(.trial-unavailable) {
+        position:fixed; inset:0; display:grid; place-content:center; justify-items:center;
+        color:#f6ecd5; font: bold 24px Georgia, serif;
+      }
+      .voyage-loading button { min-height: 44px; margin: 16px; font-size: 16px; }
+    </style>
     <title>Hafenkrone — Insel-Aufbauspiel</title>
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="apple-touch-icon" href="/icon.svg" />
@@ -26,7 +34,6 @@
         </div>
       </div>
     </div>
-    <script type="module" src="/src/main.ts"></script>
-    <script type="module" src="/src/pwa/register.ts"></script>
+    <script type="module" src="/src/entry.ts"></script>
   </body>
 </html>

@@ -1,10 +1,12 @@
+import * as invites from "./invitations.ts";
+import type { Admission } from "../src/account/invitations.ts";
 import * as recordings from "./recordings.ts";
 import { parsePacket } from "./packet.ts";
 import { cutoff, settings, share, feedback, report, recordDay } from "./reports.ts";
 import { examples } from "../src/account/insights.ts";
 import { isArchiveVersion, MAX_ARCHIVE_BYTES, parseName } from "../src/account/rules.ts";
 // Hafenkrone accounts API: passkey-only sign-in and one private, versioned save archive per account.
-// Serves /api/* only. State lives in D1 (see migrations/0001_accounts.sql); no email or password.
+// Serves /api/* and checks access to the game entry module. State lives in D1 (see migrations/0001_accounts.sql); no email or password.
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import {
   generateAuthenticationOptions,
@@ -18,6 +20,7 @@ import { isoBase64URL } from "@simplewebauthn/server/helpers";
 
 export interface Env {
   DB: D1Database;
+  ASSETS?: { fetch(request: Request): Promise<Response> };
   samples?: Record<string, string>;
   /** Exact app origin, e.g. https://hafenkrone.example. Plain http is accepted only for localhost. */
   APP_ORIGIN: string;
@@ -70,6 +73,9 @@ export default {
 type Handler = (request: Request, env: Env, cfg: Config, ctx: Ctx) => Promise<Response>;
 
 const routes: Record<string, Partial<Record<string, Handler>>> = {
+  "/api/access": { GET: access },
+  "/api/invitation": { POST: enter },
+  "/api/admin/invitations": { GET: manageInvitations, POST: manageInvitations },
   "/api/recording": { POST: recording },
   "/api/recording/world": { POST: recordWorld },
   "/api/admin/sessions": { GET: sessionReport },
@@ -89,7 +95,17 @@ const routes: Record<string, Partial<Record<string, Handler>>> = {
 
 async function handle(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   const cfg = config(env);
-  const route = routes[new URL(request.url).pathname];
+  const path = new URL(request.url).pathname;
+  if (path.startsWith("/play/") && env.ASSETS) {
+    checkOrigin(request, cfg);
+    if (!(await admission(request, env, cfg)).allowed)
+      throw new HttpError(403, "invitation_required", [], { "X-Hafenkrone-Access": "required" });
+    const asset = await env.ASSETS.fetch(request);
+    const headers = new Headers(asset.headers);
+    headers.set("Cache-Control", "no-store");
+    return new Response(asset.body, {status: asset.status, headers});
+  }
+  const route = routes[path];
   if (!route) throw new HttpError(404, "not_found");
   const handler = route[request.method];
   if (!handler) throw new HttpError(405, "method_not_allowed", [], { Allow: Object.keys(route).join(", ") });
@@ -225,6 +241,7 @@ const clientIp = (request: Request) => request.headers.get("CF-Connecting-IP") ?
 export function cleanup(env: Env): Promise<unknown> {
   const now = Date.now();
   return env.DB.batch([
+    invites.pruneInvitations(env.DB, now),
     ...recordings.pruneRecordings(env.DB, now),
     env.DB.prepare("DELETE FROM play_days WHERE day < ?").bind(cutoff(now)),
     env.DB.prepare("DELETE FROM playtest WHERE sharing=0 AND feedback IS NULL"),
@@ -361,6 +378,79 @@ async function consumeChallenge(request: Request, env: Env, cfg: Config, kind: C
   return row;
 }
 
+const guestCookie = (cfg: Config) => cfg.secure ? "__Host-hk_guest" : "hk_guest";
+
+async function guestKey(request: Request, cfg: Config) {
+  const token = readCookie(request, guestCookie(cfg));
+  return token ? sha256Hex(token) : null;
+}
+
+async function admission(request: Request, env: Env, cfg: Config): Promise<Admission> {
+  const now = Date.now();
+  const [account, policy] = await Promise.all([
+    currentSession(request, env, cfg),
+    invites.permission(env.DB, await guestKey(request, cfg), now),
+  ]);
+  const allowed = !!account || !policy.closed || policy.expires > now;
+  const until = account ? account.expiresAt : policy.closed ? policy.expires : now + 7 * DAY;
+  return {
+    allowed,
+    closed: policy.closed,
+    account: !!account,
+    guest: policy.expires > now,
+    until: Math.min(until, now + 7 * DAY),
+  };
+}
+
+async function access(request: Request, env: Env, cfg: Config) {
+  return json(200, await admission(request, env, cfg));
+}
+
+async function guestPermission(request: Request, env: Env, cfg: Config, denied = 403) {
+  const key = await guestKey(request, cfg);
+  const policy = await invites.permission(env.DB, key, Date.now());
+  if (policy.closed && !policy.expires) throw new HttpError(denied, "invitation_required");
+  return key;
+}
+
+async function enter(request: Request, env: Env, cfg: Config) {
+  await rateLimit(env, "invitation", clientIp(request), 40);
+  const body = await readJson(request, 512);
+  if (!isRecord(body) || typeof body.code !== "string" || !/^[a-zA-Z0-9_-]{24}$/.test(body.code))
+    throw new HttpError(400, "invalid_code");
+  const current = await admission(request, env, cfg);
+  if (current.account || current.guest) throw new HttpError(409, "already_invited");
+  const token = randomToken();
+  if (!(await invites.redeem(env.DB, await sha256Hex(body.code), await sha256Hex(token))))
+    throw new HttpError(410, "unavailable");
+  return json(200, { ok: true }, [setCookie(cfg, guestCookie(cfg), token, invites.guestLifetime)]);
+}
+
+async function manageInvitations(request: Request, env: Env, cfg: Config) {
+  await requireAdmin(request, env, cfg);
+  let code: string | undefined;
+  if (request.method === "POST") {
+    const body = await readJson(request, 1024);
+    if (!isRecord(body)) throw new HttpError(400, "invalid_request");
+    if (
+      body.op === "create" &&
+      typeof body.label === "string" &&
+      Array.from(body.label.trim()).length <= 48 &&
+      !/[\x00-\x1f\x7f]/.test(body.label) &&
+      (body.days === 1 || body.days === 7 || body.days === 30)
+    ) {
+      code = isoBase64URL.fromBuffer(crypto.getRandomValues(new Uint8Array(18)));
+      if (!(await invites.issue(env.DB, body.label.trim(), body.days, await sha256Hex(code))))
+        throw new HttpError(409, "limit_reached");
+    } else if (body.op === "mode" && typeof body.closed === "boolean") {
+      await env.DB.prepare("UPDATE admission SET closed=? WHERE slot=1").bind(Number(body.closed)).run();
+    } else if (body.op === "revoke" && typeof body.id === "string") {
+      if (!(await invites.revoke(env.DB, body.id))) throw new HttpError(409, "unavailable");
+    } else throw new HttpError(400, "invalid_request");
+  }
+  return json(200, { ...(await invites.invitationReport(env.DB)), code });
+}
+
 // --- Registration ---
 
 async function registerOptions(request: Request, env: Env, cfg: Config, ctx: Ctx): Promise<Response> {
@@ -368,6 +458,7 @@ async function registerOptions(request: Request, env: Env, cfg: Config, ctx: Ctx
   const body = await readJson(request, 4096);
   const name = parseName(isRecord(body) ? body.name : undefined);
   if (!name) throw new HttpError(400, "invalid_name");
+  await guestPermission(request, env, cfg);
   const userID = crypto.getRandomValues(new Uint8Array(16));
   const options = await generateRegistrationOptions({
     rpName: RP_NAME,
@@ -416,9 +507,10 @@ async function registerVerify(request: Request, env: Env, cfg: Config): Promise<
   if (exists) throw new HttpError(409, "credential_exists", [clear]);
 
   const now = Date.now();
+  const guest = await guestPermission(request, env, cfg);
   const session = await startSession(request, env, cfg, pending.userId, now);
   await env.DB.batch([
-    env.DB.prepare("INSERT INTO users (id, name, created_at) VALUES (?, ?, ?)").bind(pending.userId, pending.name, now),
+    ...invites.createCaptain(env.DB, guest, pending.userId, pending.name, now),
     env.DB.prepare(
       "INSERT INTO credentials (id, user_id, public_key, counter, transports, created_at) VALUES (?, ?, ?, ?, ?, ?)",
     ).bind(
@@ -430,8 +522,15 @@ async function registerVerify(request: Request, env: Env, cfg: Config): Promise<
       now,
     ),
     ...session.statements,
+  ]).catch(async (error: unknown) => {
+    await guestPermission(request, env, cfg);
+    throw error;
+  });
+  return json(200, { user: { id: pending.userId, name: pending.name } }, [
+    clear,
+    session.cookie,
+    setCookie(cfg, guestCookie(cfg), "", 0),
   ]);
-  return json(200, { user: { id: pending.userId, name: pending.name } }, [clear, session.cookie]);
 }
 
 // --- Login ---
@@ -624,6 +723,8 @@ async function recordingUser(request: Request, env: Env, cfg: Config) {
   const expected = request.headers.get("X-Hafenkrone-User");
   const session = await currentSession(request, env, cfg);
   if (expected !== (session?.userId ?? null)) throw new HttpError(401, "account_changed");
+  // 403 means the recording grant itself is gone. Keep it for withdrawal at the entrance.
+  if (!session) await guestPermission(request, env, cfg, 401);
   return expected;
 }
 async function recording(request: Request, env: Env, cfg: Config) {
