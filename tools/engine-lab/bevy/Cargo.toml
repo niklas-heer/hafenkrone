@@ -1,0 +1,19 @@
+[package]
+name = "harbor_bevy"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+bevy = { version = "=0.20.1", default-features = false, features = [
+    "std", "default_app", "bevy_winit", "bevy_window", "bevy_render",
+    "bevy_core_pipeline", "bevy_pbr", "mesh_picking", "webgpu",
+] }
+wasm-bindgen = "=0.2.128"
+
+[profile.release]
+opt-level = "s"
+strip = "symbols"

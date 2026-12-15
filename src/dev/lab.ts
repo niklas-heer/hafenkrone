@@ -51,6 +51,10 @@ export function attach(h: Host) {
   const worker = new Worker(new URL("./generator.ts", import.meta.url), { type: "module" });
   const cache = new Map<string, string>();
   const params = new URLSearchParams(location.search);
+  if (params.get("engine") === "wgpu") {
+    const adapter = "/tools/engine-lab/live.mjs";
+    void import(/* @vite-ignore */ adapter).then(module => module.install(h));
+  }
   let scenario = "fresh",
     history: string[] = [],
     busy = false;

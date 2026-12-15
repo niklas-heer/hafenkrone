@@ -117,6 +117,7 @@ The five specialist profiles are `study`, `garden`, `trade`, `craft` and `island
 
 ## Measure rendering and check a release
 
+- The optional [engine experiments](tools/engine-lab/README.md) compare Three.js, Rust/wgpu and Bevy, simulate 10,000 commuters and test GPU visibility. Run `mise run engine-lab` separately from regular benchmarks.
 - `mise run bench` samples settlement, town and city in normal play, camera rotation, close view, overview, night lighting and stationary pause. For one case group use `mise run bench -- --scenes=city --layout=landscape --frames=180`. Run alone on an idle machine. Compare the same hardware, resolution and browser.
 - Add `--slowdown=4` to simulate a slower CPU during each view. Chrome still uses your GPU. The benchmark records the slowdown in `settings.json`. Use the 95th percentile frame interval (`p95Ms`) to spot stalls that average FPS can hide.
 - See `.lab/bench/` for graphics settings, raw samples and summaries. Frame intervals come from display callbacks. FPS counts actual game draws. A stationary paused island should submit zero frames. Calls and triangles are WebGL counters per callback. CPU time measures the main loop, including simulation. Heap size is a browser estimate where available. Night changes the light on the same town for comparison.
