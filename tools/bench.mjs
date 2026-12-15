@@ -6,10 +6,13 @@ import { execFileSync } from "node:child_process";
 const { values } = parseArgs({
   options: {
     frames: { type: "string", default: "120" },
+    slowdown: { type: "string", default: "1" },
     layout: { type: "string", default: "landscape" },
     scenes: { type: "string", default: "settlement,town,city" },
   },
 });
+const slowdown = Number(values.slowdown);
+if (!Number.isFinite(slowdown) || slowdown < 1 || slowdown > 20) throw Error("Choose a CPU slowdown from 1 to 20");
 const count = Number(values.frames);
 if (!Number.isInteger(count) || count < 10 || count > 500) throw Error("Choose 10–500 frames");
 const dir = runFolder("bench");
@@ -20,7 +23,9 @@ await withLab(async (browser, url) => {
   const page = await browser.newPage({ viewport: { width, height } });
   const clean = watch(page);
   await start(page, url);
+  const cdp = slowdown > 1 ? await page.context().newCDPSession(page) : null;
   const settings = {
+    slowdown,
     mode: "Vite lab",
     viewport: { width, height },
     sampleCount: count,
@@ -45,6 +50,7 @@ await withLab(async (browser, url) => {
         },
         { scene, mode },
       );
+      await cdp?.send("Emulation.setCPUThrottlingRate", { rate: slowdown });
       await frames(page, 15);
       const { samples, heap, tick, buildings, seed } = await page.evaluate(
         async ({ count, mode }) => {
@@ -66,6 +72,7 @@ await withLab(async (browser, url) => {
         { count, mode },
       );
       clean();
+      await cdp?.send("Emulation.setCPUThrottlingRate", { rate: 1 });
       const framesMs = samples.map((f) => f.dt).sort((a, b) => a - b);
       const by = (key) => round(mean(samples.map((f) => f[key])));
       const drawn = samples.filter((f) => f.drawn).length;
