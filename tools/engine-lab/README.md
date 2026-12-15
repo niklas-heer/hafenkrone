@@ -107,3 +107,11 @@ Each waiting cart adds one minute to the total per tick. A standstill counts onl
 On the starting plan, pedestrians waited about six extra game seconds per person across three daily trips. Native Rust and Wasm agreed on all 814,068 steps. In the live economy all 10,014 shoppers made it home with 284 loaves and 9,730 fish between them. The food balance matched on every tick.
 
 Run `mise run engine-lab -- district` to repeat the final case. In the 180-frame Chrome sample the 95th percentile frame interval was 16.7 ms. The main loop averaged 3.81 ms of CPU time. We have yet to test the lanes on an iPad.
+
+## Ordinary towns on 16 December 2026
+
+The district rules stopped production on the first tick in three [standard scenarios](../../src/dev/scenarios.ts). At `f1d1216` I loaded each default scenario twice and stepped one copy with [DistrictEconomy](crowd/economy.mjs) and one without it. I counted producers with positive efficiency after that tick.
+
+The tutorial woodcutter worked before anyone moved in under the ordinary rules. With district staffing the woodcutter stopped. In `town`, 18 producers worked under ordinary rules and none worked with district staffing. In `port`, the counts were 33 and zero.
+
+Both towns had four road tiles and one market. The [district planner](crowd/src/district.rs) found no complete trip for any of the 164 residents in `town` or 216 in `port`. It needs connected streets between home, work and a market. The [regular pathfinder](../../src/engine/pathfinding.ts) also allows open ground. Repeat this check after changes to access, staffing or the starting layouts.
