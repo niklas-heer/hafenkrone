@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { getTile } from "../engine/pathfinding.ts";
 import type { Building, GameState, RoadKind } from "../engine/types.ts";
+import { SpatialIndexChunks, type SpatialIndexChunk } from "./threeBatch.ts";
 import { hash2D } from "./threeTerrain.ts";
 
 /** Four cardinal directions in clockwise order starting north (-Z). */
@@ -22,6 +23,7 @@ export interface RoadNetworkMeshes {
   group: THREE.Group;
   dirtCount: number;
   stoneCount: number;
+  cullToFrusta?: (camFrustum: THREE.Frustum, shadowFrustum: THREE.Frustum | null) => void;
 }
 
 function makeRoadCanvasTexture(
@@ -771,85 +773,140 @@ export function buildRoadNetwork(
     return roadKindByCell.get(ty * mw + tx) ?? null;
   };
 
-  for (let i = 0; i < roads.length; i++) {
-    const r = roads[i]!;
-    const { x, y } = r;
-    const kind = normalizeRoadKind(r);
+  // Group roads into 12x12 world cells with tight Box3 bounds for exact frustum/shadow compaction
+  const CELL_SIZE = 12;
+  const cellOf = (r: Building) => Math.floor(r.y / CELL_SIZE) * 1024 + Math.floor(r.x / CELL_SIZE);
+  const sortedRoads = roads.slice().sort((a, b) => cellOf(a) - cellOf(b));
 
-    // Neighbor checks for road apron include adjacent roads & building entrances
-    const sides: [boolean, boolean, boolean, boolean] = [
-      isJoined(x, y - 1),
-      isJoined(x + 1, y),
-      isJoined(x, y + 1),
-      isJoined(x - 1, y),
-    ];
+  const dirtChunks: SpatialIndexChunk[] = [];
+  const rutChunks: SpatialIndexChunk[] = [];
+  const stoneChunks: SpatialIndexChunk[] = [];
+  const curbChunks: SpatialIndexChunk[] = [];
 
-    const neighborRoadKinds: [RoadKind | null, RoadKind | null, RoadKind | null, RoadKind | null] = [
-      getNeighborRoadKind(x, y - 1),
-      getNeighborRoadKind(x + 1, y),
-      getNeighborRoadKind(x, y + 1),
-      getNeighborRoadKind(x - 1, y),
-    ];
+  let idx = 0;
+  while (idx < sortedRoads.length) {
+    const key = cellOf(sortedRoads[idx]!);
+    const dirtStart = dirtBed.indices.length;
+    const rutStart = dirtRuts.indices.length;
+    const stoneStart = stoneBed.indices.length;
+    const curbStart = stoneCurbs.indices.length;
 
-    if (kind === "stone") {
-      stoneCount++;
-      appendTileSurface(stoneBed, x, y, sides, "stone", state.seed, height);
-      const diagJoined: [boolean, boolean, boolean, boolean] = [
-        isJoined(x + 1, y - 1), // NE (between N and E)
-        isJoined(x + 1, y + 1), // SE (between E and S)
-        isJoined(x - 1, y + 1), // SW (between S and W)
-        isJoined(x - 1, y - 1), // NW (between W and N)
+    let minX = Infinity, maxX = -Infinity;
+    let minZ = Infinity, maxZ = -Infinity;
+
+    while (idx < sortedRoads.length && cellOf(sortedRoads[idx]!) === key) {
+      const r = sortedRoads[idx]!;
+      idx++;
+      const { x, y } = r;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minZ) minZ = y;
+      if (y > maxZ) maxZ = y;
+      const kind = normalizeRoadKind(r);
+
+      // Neighbor checks for road apron include adjacent roads & building entrances
+      const sides: [boolean, boolean, boolean, boolean] = [
+        isJoined(x, y - 1),
+        isJoined(x + 1, y),
+        isJoined(x, y + 1),
+        isJoined(x - 1, y),
       ];
-      appendStoneCurbs(stoneCurbs, x, y, sides, diagJoined, neighborRoadKinds, state.seed, height);
-    } else {
-      dirtCount++;
-      appendTileSurface(dirtBed, x, y, sides, "dirt", state.seed, height);
-      // Wheel ruts follow road-to-road connections (or fall back to building-joined sides when isolated)
-      const roadOnlySides: [boolean, boolean, boolean, boolean] = [
-        neighborRoadKinds[0] !== null,
-        neighborRoadKinds[1] !== null,
-        neighborRoadKinds[2] !== null,
-        neighborRoadKinds[3] !== null,
+
+      const neighborRoadKinds: [RoadKind | null, RoadKind | null, RoadKind | null, RoadKind | null] = [
+        getNeighborRoadKind(x, y - 1),
+        getNeighborRoadKind(x + 1, y),
+        getNeighborRoadKind(x, y + 1),
+        getNeighborRoadKind(x - 1, y),
       ];
-      const hasRoadNeighbor = roadOnlySides[0] || roadOnlySides[1] || roadOnlySides[2] || roadOnlySides[3];
-      appendDirtWheelRuts(dirtRuts, x, y, hasRoadNeighbor ? roadOnlySides : sides, state.seed, height);
+
+      if (kind === "stone") {
+        stoneCount++;
+        appendTileSurface(stoneBed, x, y, sides, "stone", state.seed, height);
+        const diagJoined: [boolean, boolean, boolean, boolean] = [
+          isJoined(x + 1, y - 1), // NE (between N and E)
+          isJoined(x + 1, y + 1), // SE (between E and S)
+          isJoined(x - 1, y + 1), // SW (between S and W)
+          isJoined(x - 1, y - 1), // NW (between W and N)
+        ];
+        appendStoneCurbs(stoneCurbs, x, y, sides, diagJoined, neighborRoadKinds, state.seed, height);
+      } else {
+        dirtCount++;
+        appendTileSurface(dirtBed, x, y, sides, "dirt", state.seed, height);
+        // Wheel ruts follow road-to-road connections (or fall back to building-joined sides when isolated)
+        const roadOnlySides: [boolean, boolean, boolean, boolean] = [
+          neighborRoadKinds[0] !== null,
+          neighborRoadKinds[1] !== null,
+          neighborRoadKinds[2] !== null,
+          neighborRoadKinds[3] !== null,
+        ];
+        const hasRoadNeighbor = roadOnlySides[0] || roadOnlySides[1] || roadOnlySides[2] || roadOnlySides[3];
+        appendDirtWheelRuts(dirtRuts, x, y, hasRoadNeighbor ? roadOnlySides : sides, state.seed, height);
+      }
+    }
+
+    const cx = (minX + maxX) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    const cy = height(cx, cz, 0.05);
+    const box = new THREE.Box3(
+      new THREE.Vector3(minX - 0.65, cy - 0.4, minZ - 0.65),
+      new THREE.Vector3(maxX + 0.65, cy + 0.5, maxZ + 0.65),
+    );
+
+    if (dirtBed.indices.length > dirtStart) {
+      dirtChunks.push({ box, start: dirtStart, count: dirtBed.indices.length - dirtStart });
+    }
+    if (dirtRuts.indices.length > rutStart) {
+      rutChunks.push({ box, start: rutStart, count: dirtRuts.indices.length - rutStart });
+    }
+    if (stoneBed.indices.length > stoneStart) {
+      stoneChunks.push({ box, start: stoneStart, count: stoneBed.indices.length - stoneStart });
+    }
+    if (stoneCurbs.indices.length > curbStart) {
+      curbChunks.push({ box, start: curbStart, count: stoneCurbs.indices.length - curbStart });
     }
   }
 
-  const dirtGeo = finalizeGeometry(dirtBed);
-  if (dirtGeo) {
-    const mesh = new THREE.Mesh(dirtGeo, mats.dirtSurface);
+  const chunkers: SpatialIndexChunks[] = [];
+  const attachChunkedRoad = (
+    geo: THREE.BufferGeometry | null,
+    mat: THREE.Material,
+    name: string,
+    castShadow: boolean,
+    chunks: SpatialIndexChunk[],
+  ): void => {
+    if (!geo) return;
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
-    mesh.name = "dirt-roads";
+    mesh.name = name;
+    mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
     group.add(mesh);
-  }
+    const idxAttr = geo.getIndex();
+    if (idxAttr && chunks.length > 1) {
+      const src = idxAttr.array as Uint16Array | Uint32Array;
+      const fullCopy = src instanceof Uint32Array ? new Uint32Array(src) : new Uint16Array(src);
+      chunkers.push(new SpatialIndexChunks(mesh, chunks, fullCopy, castShadow));
+    }
+  };
 
-  const rutGeo = finalizeGeometry(dirtRuts);
-  if (rutGeo) {
-    const mesh = new THREE.Mesh(rutGeo, mats.dirtRuts);
-    mesh.receiveShadow = true;
-    mesh.name = "dirt-road-ruts";
-    group.add(mesh);
-  }
+  attachChunkedRoad(finalizeGeometry(dirtBed), mats.dirtSurface, "dirt-roads", false, dirtChunks);
+  attachChunkedRoad(finalizeGeometry(dirtRuts), mats.dirtRuts, "dirt-road-ruts", false, rutChunks);
+  attachChunkedRoad(finalizeGeometry(stoneBed), mats.stoneSurface, "stone-streets", false, stoneChunks);
+  attachChunkedRoad(finalizeGeometry(stoneCurbs), mats.stoneCurb, "stone-street-curbs", true, curbChunks);
 
-  const stoneGeo = finalizeGeometry(stoneBed);
-  if (stoneGeo) {
-    const mesh = new THREE.Mesh(stoneGeo, mats.stoneSurface);
-    mesh.receiveShadow = true;
-    mesh.name = "stone-streets";
-    group.add(mesh);
-  }
-
-  const curbGeo = finalizeGeometry(stoneCurbs);
-  if (curbGeo) {
-    const mesh = new THREE.Mesh(curbGeo, mats.stoneCurb);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.name = "stone-street-curbs";
-    group.add(mesh);
-  }
-
-  return { group, dirtCount, stoneCount };
+  return {
+    group,
+    dirtCount,
+    stoneCount,
+    cullToFrusta(camFrustum, shadowFrustum) {
+      for (let i = 0; i < chunkers.length; i++) {
+        const ch = chunkers[i]!;
+        ch.cull(camFrustum, ch.castShadow ? shadowFrustum : null);
+      }
+    },
+  };
 }
 
 /**

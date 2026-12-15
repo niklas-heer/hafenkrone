@@ -79,7 +79,8 @@ export class TownBlocks {
     this.dirty.add(key);
   }
 
-  flush() {
+  flush(): boolean {
+    if (this.dirty.size === 0) return false;
     for (const key of this.dirty) {
       const block = this.blocks.get(key)!;
       this.release(block.mesh);
@@ -100,11 +101,17 @@ export class TownBlocks {
             keepGeometry: true,
           });
           m.layers.set(1);
+          m.matrixAutoUpdate = false;
         }
       }
       batch.buildInto(block.mesh, "district");
     }
     this.dirty.clear();
+    return true;
+  }
+
+  entries(): IterableIterator<{ members: Set<THREE.Group>; mesh: THREE.Group }> {
+    return this.blocks.values();
   }
 
   private release(group: THREE.Group) {
@@ -117,5 +124,829 @@ export class TownBlocks {
     this.group.clear();
     this.blocks.clear();
     this.dirty.clear();
+  }
+}
+
+// ============================================================================
+// Frustum-Culled Spatial Compaction Helpers (zero extra draw calls!)
+// Uses tight Box3 tests + Three.js onBeforeShadow/onAfterShadow so BOTH main
+// pass and shadow pass draw ONLY triangles inside their respective frusta.
+// ============================================================================
+
+export interface SpatialIndexChunk {
+  readonly box: THREE.Box3;
+  readonly start: number;
+  readonly count: number;
+}
+
+/**
+ * Compacts contiguous spatial chunks of a single indexed BufferGeometry into:
+ *   [0 .. camOnlyEnd)            : chunks in camFrustum only
+ *   [camOnlyEnd .. mainEnd)      : chunks in BOTH camFrustum & shadowFrustum
+ *   [mainEnd .. totalEnd)        : chunks in shadowFrustum only
+ * Main pass draws [0, mainEnd); shadow pass swaps drawRange to [camOnlyEnd, totalEnd - camOnlyEnd)
+ * via onBeforeShadow/onAfterShadow — exact culling for BOTH passes with 0 extra draw calls.
+ */
+export class SpatialIndexChunks {
+  readonly mesh: THREE.Mesh;
+  readonly castShadow: boolean;
+  private readonly chunks: readonly SpatialIndexChunk[];
+  private readonly fullIndices: Uint16Array | Uint32Array;
+  private readonly lastCamMask: Uint32Array;
+  private readonly nextCamMask: Uint32Array;
+  private readonly lastShdMask: Uint32Array;
+  private readonly nextShdMask: Uint32Array;
+  private mainCount = 0;
+  private shadowStart = 0;
+  private shadowCount = 0;
+  private initialized = false;
+
+  constructor(
+    mesh: THREE.Mesh,
+    chunks: readonly SpatialIndexChunk[],
+    fullIndices: Uint16Array | Uint32Array,
+    castShadow: boolean,
+  ) {
+    this.mesh = mesh;
+    this.chunks = chunks;
+    this.fullIndices = fullIndices;
+    this.castShadow = castShadow;
+    const words = Math.max(1, Math.ceil(chunks.length / 32));
+    this.lastCamMask = new Uint32Array(words);
+    this.nextCamMask = new Uint32Array(words);
+    this.lastShdMask = new Uint32Array(words);
+    this.nextShdMask = new Uint32Array(words);
+
+    if (castShadow) {
+      mesh.onBeforeShadow = () => {
+        mesh.geometry.setDrawRange(this.shadowStart, this.shadowCount);
+      };
+      mesh.onAfterShadow = () => {
+        mesh.geometry.setDrawRange(0, this.mainCount);
+      };
+    }
+  }
+
+  cull(camFrustum: THREE.Frustum, shadowFrustum: THREE.Frustum | null): void {
+    const chunks = this.chunks;
+    const nextCam = this.nextCamMask;
+    const nextShd = this.nextShdMask;
+    nextCam.fill(0);
+    nextShd.fill(0);
+
+    const checkShadow = this.castShadow && shadowFrustum !== null;
+    for (let i = 0; i < chunks.length; i++) {
+      const box = chunks[i]!.box;
+      const word = i >>> 5;
+      const bit = 1 << (i & 31);
+      if (camFrustum.intersectsBox(box)) nextCam[word]! |= bit;
+      if (checkShadow && shadowFrustum.intersectsBox(box)) nextShd[word]! |= bit;
+    }
+
+    if (this.initialized) {
+      let same = true;
+      for (let w = 0; w < nextCam.length; w++) {
+        if (nextCam[w] !== this.lastCamMask[w] || nextShd[w] !== this.lastShdMask[w]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return;
+    }
+
+    this.lastCamMask.set(nextCam);
+    this.lastShdMask.set(nextShd);
+    this.initialized = true;
+
+    const indexAttr = this.mesh.geometry.getIndex();
+    if (!indexAttr) return;
+    const dst = indexAttr.array as Uint16Array | Uint32Array;
+    const src = this.fullIndices;
+
+    let write = 0;
+    // Segment 1: camOnly (in camFrustum && !shadowFrustum)
+    for (let i = 0; i < chunks.length; i++) {
+      const word = i >>> 5;
+      const bit = 1 << (i & 31);
+      if ((nextCam[word]! & bit) !== 0 && (nextShd[word]! & bit) === 0) {
+        const ch = chunks[i]!;
+        dst.set(src.subarray(ch.start, ch.start + ch.count), write);
+        write += ch.count;
+      }
+    }
+    const shadowStart = write;
+
+    // Segment 2: both (in camFrustum && shadowFrustum)
+    for (let i = 0; i < chunks.length; i++) {
+      const word = i >>> 5;
+      const bit = 1 << (i & 31);
+      if ((nextCam[word]! & bit) !== 0 && (nextShd[word]! & bit) !== 0) {
+        const ch = chunks[i]!;
+        dst.set(src.subarray(ch.start, ch.start + ch.count), write);
+        write += ch.count;
+      }
+    }
+    const mainCount = write;
+
+    // Segment 3: shadowOnly (!camFrustum && shadowFrustum)
+    if (checkShadow) {
+      for (let i = 0; i < chunks.length; i++) {
+        const word = i >>> 5;
+        const bit = 1 << (i & 31);
+        if ((nextCam[word]! & bit) === 0 && (nextShd[word]! & bit) !== 0) {
+          const ch = chunks[i]!;
+          dst.set(src.subarray(ch.start, ch.start + ch.count), write);
+          write += ch.count;
+        }
+      }
+    }
+    const shadowCount = write - shadowStart;
+
+    this.mainCount = mainCount;
+    this.shadowStart = shadowStart;
+    this.shadowCount = shadowCount;
+
+    this.mesh.geometry.setDrawRange(0, mainCount);
+    this.mesh.visible = mainCount > 0 || shadowCount > 0;
+    this.mesh.castShadow = this.castShadow && shadowCount > 0;
+    indexAttr.needsUpdate = true;
+  }
+}
+
+export interface SpatialInstanceCell {
+  readonly box: THREE.Box3;
+  readonly start: number;
+  readonly count: number;
+}
+
+/**
+ * Compacts spatial cells of one or more synchronized InstancedMeshes into:
+ *   [0 .. shadowCount)       : cells intersecting shadowFrustum
+ *   [shadowCount .. total)   : cells intersecting camFrustum only
+ * Shadow pass swaps `mesh.count = shadowCount` via onBeforeShadow/onAfterShadow
+ * so distant off-shadow trees/rocks/shrubs never enter the 2048x2048 shadow map!
+ */
+export class SpatialInstancePool {
+  private readonly meshes: readonly THREE.InstancedMesh[];
+  private readonly cells: readonly SpatialInstanceCell[];
+  private readonly origMatrices: readonly Float32Array[];
+  private altMatrices: readonly Float32Array[] | null = null;
+  private readonly origColors: readonly (Float32Array | null)[];
+  readonly castShadow: boolean;
+  private readonly lastCamMask: Uint32Array;
+  private readonly nextCamMask: Uint32Array;
+  private readonly lastShdMask: Uint32Array;
+  private readonly nextShdMask: Uint32Array;
+  private totalCount = 0;
+  private shadowCount = 0;
+  private lastUseAlt = false;
+  private initialized = false;
+
+  constructor(
+    meshes: readonly THREE.InstancedMesh[],
+    cells: readonly SpatialInstanceCell[],
+    origMatrices: readonly Float32Array[],
+    origColors: readonly (Float32Array | null)[],
+    castShadow: boolean,
+  ) {
+    this.meshes = meshes;
+    this.cells = cells;
+    this.origMatrices = origMatrices;
+    this.origColors = origColors;
+    this.castShadow = castShadow;
+    const words = Math.max(1, Math.ceil(cells.length / 32));
+    this.lastCamMask = new Uint32Array(words);
+    this.nextCamMask = new Uint32Array(words);
+    this.lastShdMask = new Uint32Array(words);
+    this.nextShdMask = new Uint32Array(words);
+
+    if (castShadow) {
+      for (let i = 0; i < meshes.length; i++) {
+        const mesh = meshes[i]!;
+        mesh.onBeforeShadow = () => {
+          mesh.count = this.shadowCount;
+        };
+        mesh.onAfterShadow = () => {
+          mesh.count = this.totalCount;
+        };
+      }
+    }
+  }
+
+  setAltMatrices(alt: readonly Float32Array[] | null): void {
+    this.altMatrices = alt;
+  }
+
+  cull(camFrustum: THREE.Frustum, shadowFrustum: THREE.Frustum | null, useAlt = false): void {
+    const cells = this.cells;
+    const nextCam = this.nextCamMask;
+    const nextShd = this.nextShdMask;
+    nextCam.fill(0);
+    nextShd.fill(0);
+
+    const checkShadow = this.castShadow && shadowFrustum !== null;
+    for (let i = 0; i < cells.length; i++) {
+      const box = cells[i]!.box;
+      const word = i >>> 5;
+      const bit = 1 << (i & 31);
+      if (camFrustum.intersectsBox(box)) nextCam[word]! |= bit;
+      if (checkShadow && shadowFrustum.intersectsBox(box)) nextShd[word]! |= bit;
+    }
+
+    if (this.initialized && this.lastUseAlt === useAlt) {
+      let same = true;
+      for (let w = 0; w < nextCam.length; w++) {
+        if (nextCam[w] !== this.lastCamMask[w] || nextShd[w] !== this.lastShdMask[w]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return;
+    }
+
+    this.lastCamMask.set(nextCam);
+    this.lastShdMask.set(nextShd);
+    this.lastUseAlt = useAlt;
+    this.initialized = true;
+
+    const srcMatList = useAlt && this.altMatrices ? this.altMatrices : this.origMatrices;
+    let shadowCount = 0;
+    let totalCount = 0;
+
+    for (let m = 0; m < this.meshes.length; m++) {
+      const mesh = this.meshes[m]!;
+      const srcMat = srcMatList[m]!;
+      const dstMat = mesh.instanceMatrix.array as Float32Array;
+      const srcCol = this.origColors[m] ?? null;
+      const dstCol = mesh.instanceColor ? (mesh.instanceColor.array as Float32Array) : null;
+
+      let write = 0;
+      // Pass 1: all shadow-casting cells first [0 .. shadowCount)
+      if (checkShadow) {
+        for (let i = 0; i < cells.length; i++) {
+          if ((nextShd[i >>> 5]! & (1 << (i & 31))) === 0) continue;
+          const cell = cells[i]!;
+          dstMat.set(srcMat.subarray(cell.start * 16, (cell.start + cell.count) * 16), write * 16);
+          if (srcCol && dstCol) {
+            dstCol.set(srcCol.subarray(cell.start * 3, (cell.start + cell.count) * 3), write * 3);
+          }
+          write += cell.count;
+        }
+      }
+      shadowCount = write;
+
+      // Pass 2: cam-only cells [shadowCount .. totalCount)
+      for (let i = 0; i < cells.length; i++) {
+        const word = i >>> 5;
+        const bit = 1 << (i & 31);
+        if ((nextCam[word]! & bit) === 0 || (nextShd[word]! & bit) !== 0) continue;
+        const cell = cells[i]!;
+        dstMat.set(srcMat.subarray(cell.start * 16, (cell.start + cell.count) * 16), write * 16);
+        if (srcCol && dstCol) {
+          dstCol.set(srcCol.subarray(cell.start * 3, (cell.start + cell.count) * 3), write * 3);
+        }
+        write += cell.count;
+      }
+      totalCount = write;
+
+      mesh.count = totalCount;
+      mesh.visible = totalCount > 0;
+      mesh.castShadow = this.castShadow && shadowCount > 0;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+
+    this.shadowCount = shadowCount;
+    this.totalCount = totalCount;
+  }
+}
+
+// ============================================================================
+// MergedTownLayer: merges 12x12 TownBlocks by material (~25-48 draw calls total)
+// with per-block tight Box3 SpatialIndexChunks frustum & shadow culling!
+// ============================================================================
+
+interface TownBucketSource {
+  material: THREE.Material;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  meshes: THREE.Mesh[];
+  totalVerts: number;
+  totalIndices: number;
+}
+
+export class MergedTownLayer {
+  readonly group = new THREE.Group();
+  private chunkers: SpatialIndexChunks[] = [];
+
+  constructor() {
+    this.group.name = "merged-town-architecture";
+  }
+
+  syncFrom(blocks: TownBlocks): void {
+    this.clear();
+
+    const matIds = new Map<THREE.Material, number>();
+    let nextId = 1;
+    const buckets = new Map<string, TownBucketSource>();
+
+    for (const block of blocks.entries()) {
+      for (let i = 0; i < block.mesh.children.length; i++) {
+        const obj = block.mesh.children[i]!;
+        if (!(obj instanceof THREE.Mesh) || Array.isArray(obj.material)) continue;
+        const pos = obj.geometry.getAttribute("position");
+        const idx = obj.geometry.getIndex();
+        if (!pos || pos.count === 0 || !idx || idx.count === 0) continue;
+
+        let mid = matIds.get(obj.material);
+        if (mid === undefined) {
+          mid = nextId++;
+          matIds.set(obj.material, mid);
+        }
+        const key = `${mid}:${obj.castShadow ? 1 : 0}:${obj.receiveShadow ? 1 : 0}`;
+        let bucket = buckets.get(key);
+        if (!bucket) {
+          bucket = {
+            material: obj.material,
+            castShadow: obj.castShadow,
+            receiveShadow: obj.receiveShadow,
+            meshes: [],
+            totalVerts: 0,
+            totalIndices: 0,
+          };
+          buckets.set(key, bucket);
+        }
+        bucket.meshes.push(obj);
+        bucket.totalVerts += pos.count;
+        bucket.totalIndices += idx.count;
+      }
+    }
+
+    let meshIdx = 0;
+    for (const bucket of buckets.values()) {
+      const positions = new Float32Array(bucket.totalVerts * 3);
+      const normals = new Float32Array(bucket.totalVerts * 3);
+      const uvs = new Float32Array(bucket.totalVerts * 2);
+      const useUint32 = bucket.totalVerts > 65535;
+      const fullIndices = useUint32
+        ? new Uint32Array(bucket.totalIndices)
+        : new Uint16Array(bucket.totalIndices);
+      const gpuIndices = useUint32
+        ? new Uint32Array(bucket.totalIndices)
+        : new Uint16Array(bucket.totalIndices);
+
+      const chunks: SpatialIndexChunk[] = [];
+      let vOff = 0;
+      let iOff = 0;
+
+      for (let m = 0; m < bucket.meshes.length; m++) {
+        const src = bucket.meshes[m]!;
+        const g = src.geometry;
+        const pos = g.getAttribute("position") as THREE.BufferAttribute;
+        const norm = g.getAttribute("normal") as THREE.BufferAttribute | undefined;
+        const uv = g.getAttribute("uv") as THREE.BufferAttribute | undefined;
+        const idx = g.getIndex()!;
+
+        positions.set(pos.array as Float32Array, vOff * 3);
+        if (norm) normals.set(norm.array as Float32Array, vOff * 3);
+        if (uv) uvs.set(uv.array as Float32Array, vOff * 2);
+
+        const srcIdx = idx.array;
+        for (let k = 0; k < idx.count; k++) {
+          fullIndices[iOff + k] = srcIdx[k]! + vOff;
+        }
+
+        if (!g.boundingBox) g.computeBoundingBox();
+        chunks.push({
+          box: g.boundingBox!.clone(),
+          start: iOff,
+          count: idx.count,
+        });
+
+        vOff += pos.count;
+        iOff += idx.count;
+      }
+
+      gpuIndices.set(fullIndices);
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+      geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+      geo.setIndex(new THREE.BufferAttribute(gpuIndices, 1));
+      geo.computeBoundingSphere();
+
+      const mesh = new THREE.Mesh(geo, bucket.material);
+      mesh.name = `town-merged-${meshIdx++}`;
+      mesh.castShadow = bucket.castShadow;
+      mesh.receiveShadow = bucket.receiveShadow;
+      mesh.frustumCulled = false;
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrix();
+      this.group.add(mesh);
+
+      this.chunkers.push(new SpatialIndexChunks(mesh, chunks, fullIndices, bucket.castShadow));
+    }
+  }
+
+  cull(camFrustum: THREE.Frustum, shadowFrustum: THREE.Frustum | null): void {
+    for (let i = 0; i < this.chunkers.length; i++) {
+      const ch = this.chunkers[i]!;
+      ch.cull(camFrustum, ch.castShadow ? shadowFrustum : null);
+    }
+  }
+
+  clear(): void {
+    for (let i = 0; i < this.group.children.length; i++) {
+      const child = this.group.children[i]!;
+      if (child instanceof THREE.Mesh) child.geometry.dispose();
+    }
+    this.group.clear();
+    this.chunkers = [];
+  }
+}
+
+// ============================================================================
+// SmokePool: 1 single transparent InstancedMesh for ALL chimney smoke puffs
+// ============================================================================
+
+export interface SmokeEmitterSpec {
+  originX: number;
+  originY: number;
+  originZ: number;
+  count: number;
+  color: number;
+  maxRise: number;
+  baseRadius: number;
+  maxOpacity: number;
+  speed: number;
+  phaseOffset: number;
+  kind: "house" | "industry";
+  host: THREE.Object3D;
+}
+
+const SMOKE_COLOR = new THREE.Color();
+
+export class SmokePool {
+  readonly group = new THREE.Group();
+  private mesh: THREE.InstancedMesh;
+  private opacityAttr: THREE.InstancedBufferAttribute;
+  private readonly geometry: THREE.BufferGeometry;
+  private readonly material: THREE.MeshStandardMaterial;
+  private capacity: number;
+  private cursor = 0;
+
+  constructor(initialCapacity = 512) {
+    this.group.name = "instanced-smoke-pool";
+    this.capacity = initialCapacity;
+    this.geometry = new THREE.DodecahedronGeometry(1, 1);
+    this.material = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 1,
+      roughness: 1,
+      depthWrite: false,
+    });
+    this.material.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          "#include <common>",
+          "#include <common>\nattribute float aSmokeOpacity;\nvarying float vSmokeOpacity;",
+        )
+        .replace(
+          "#include <begin_vertex>",
+          "#include <begin_vertex>\nvSmokeOpacity = aSmokeOpacity;",
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying float vSmokeOpacity;")
+        .replace(
+          "#include <dithering_fragment>",
+          "gl_FragColor.a *= vSmokeOpacity;\n#include <dithering_fragment>",
+        );
+    };
+    this.material.customProgramCacheKey = () => "hafenkrone-smoke-pool-v1";
+
+    const opacities = new Float32Array(this.capacity);
+    this.opacityAttr = new THREE.InstancedBufferAttribute(opacities, 1);
+    this.opacityAttr.setUsage(THREE.DynamicDrawUsage);
+    this.geometry.setAttribute("aSmokeOpacity", this.opacityAttr);
+
+    this.mesh = this.createMesh(this.capacity);
+    this.group.add(this.mesh);
+  }
+
+  private createMesh(cap: number): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(this.geometry, this.material, cap);
+    mesh.name = "chimney-smoke-puffs";
+    mesh.count = 0;
+    mesh.visible = false;
+    mesh.frustumCulled = false;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.userData.ignorePick = true;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.setColorAt(0, SMOKE_COLOR.setHex(0xffffff));
+    if (mesh.instanceColor) mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    return mesh;
+  }
+
+  private ensureCapacity(needed: number): void {
+    if (needed <= this.capacity) return;
+    const nextCap = Math.max(this.capacity * 2, 1 << Math.ceil(Math.log2(needed)));
+    const oldMatrices = this.mesh.instanceMatrix.array as Float32Array;
+    const oldColors = this.mesh.instanceColor ? (this.mesh.instanceColor.array as Float32Array) : null;
+    const oldOpacities = this.opacityAttr.array as Float32Array;
+
+    this.group.remove(this.mesh);
+    this.mesh.dispose();
+
+    const nextOpacities = new Float32Array(nextCap);
+    nextOpacities.set(oldOpacities.subarray(0, this.cursor));
+    this.opacityAttr = new THREE.InstancedBufferAttribute(nextOpacities, 1);
+    this.opacityAttr.setUsage(THREE.DynamicDrawUsage);
+    this.geometry.setAttribute("aSmokeOpacity", this.opacityAttr);
+
+    this.capacity = nextCap;
+    this.mesh = this.createMesh(nextCap);
+    (this.mesh.instanceMatrix.array as Float32Array).set(oldMatrices.subarray(0, this.cursor * 16));
+    if (oldColors && this.mesh.instanceColor) {
+      (this.mesh.instanceColor.array as Float32Array).set(oldColors.subarray(0, this.cursor * 3));
+    }
+    this.group.add(this.mesh);
+  }
+
+  begin(): void {
+    this.cursor = 0;
+  }
+
+  emit(spec: SmokeEmitterSpec, timeSec: number): void {
+    this.ensureCapacity(this.cursor + spec.count);
+
+    const e = spec.host.matrixWorld.elements;
+    const e0 = e[0]!, e1 = e[1]!, e2 = e[2]!;
+    const e4 = e[4]!, e5 = e[5]!, e6 = e[6]!;
+    const e8 = e[8]!, e9 = e[9]!, e10 = e[10]!;
+    const e12 = e[12]!, e13 = e[13]!, e14 = e[14]!;
+
+    const matArr = this.mesh.instanceMatrix.array as Float32Array;
+    const colArr = this.mesh.instanceColor!.array as Float32Array;
+    const opArr = this.opacityAttr.array as Float32Array;
+    SMOKE_COLOR.setHex(spec.color);
+    const cr = SMOKE_COLOR.r;
+    const cg = SMOKE_COLOR.g;
+    const cb = SMOKE_COLOR.b;
+
+    const count = spec.count;
+    const ox = spec.originX;
+    const oy = spec.originY;
+    const oz = spec.originZ;
+    const r = spec.baseRadius;
+
+    for (let i = 0; i < count; i++) {
+      let lx: number;
+      let ly: number;
+      let lz: number;
+      let sx: number;
+      let sy: number;
+      let sz: number;
+      let opacity: number;
+
+      if (spec.kind === "house") {
+        const phase = (((timeSec * spec.speed + spec.phaseOffset + i * 0.25) % 1) + 1) % 1;
+        lx = ox + Math.sin(phase * 4.6 + i) * 0.13 + phase * 0.08;
+        ly = oy + phase * spec.maxRise;
+        lz = oz + Math.cos(phase * 3.8 + i) * 0.09;
+        const s = (0.5 + phase * 1.45) * r;
+        sx = s * 1.1;
+        sy = s * 0.88;
+        sz = s;
+        opacity = Math.sin(phase * Math.PI) * spec.maxOpacity;
+      } else {
+        const phase = (((timeSec * spec.speed + spec.phaseOffset + i / count) % 1) + 1) % 1;
+        lx = ox + Math.sin(phase * 5.2 + i * 1.3) * 0.13;
+        ly = oy + phase * spec.maxRise;
+        lz = oz + Math.cos(phase * 4.1 + i * 0.9) * 0.09;
+        const s = (0.55 + phase * 1.35) * r;
+        sx = s;
+        sy = s;
+        sz = s;
+        opacity = Math.sin(phase * Math.PI) * spec.maxOpacity;
+      }
+
+      const wx = e0 * lx + e4 * ly + e8 * lz + e12;
+      const wy = e1 * lx + e5 * ly + e9 * lz + e13;
+      const wz = e2 * lx + e6 * ly + e10 * lz + e14;
+
+      const idx = this.cursor++;
+      const o = idx * 16;
+      matArr[o] = sx;
+      matArr[o + 1] = 0;
+      matArr[o + 2] = 0;
+      matArr[o + 3] = 0;
+      matArr[o + 4] = 0;
+      matArr[o + 5] = sy;
+      matArr[o + 6] = 0;
+      matArr[o + 7] = 0;
+      matArr[o + 8] = 0;
+      matArr[o + 9] = 0;
+      matArr[o + 10] = sz;
+      matArr[o + 11] = 0;
+      matArr[o + 12] = wx;
+      matArr[o + 13] = wy;
+      matArr[o + 14] = wz;
+      matArr[o + 15] = 1;
+
+      const cOff = idx * 3;
+      colArr[cOff] = cr;
+      colArr[cOff + 1] = cg;
+      colArr[cOff + 2] = cb;
+      opArr[idx] = opacity;
+    }
+  }
+
+  end(): void {
+    this.mesh.count = this.cursor;
+    this.mesh.visible = this.cursor > 0;
+    if (this.cursor > 0) {
+      this.mesh.instanceMatrix.needsUpdate = true;
+      if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+      this.opacityAttr.needsUpdate = true;
+    }
+  }
+
+  dispose(): void {
+    this.group.remove(this.mesh);
+    this.mesh.dispose();
+    this.geometry.dispose();
+    this.material.dispose();
+  }
+}
+
+// ============================================================================
+// VillagerBatch: 1 THREE.BatchedMesh for ALL building villagers (1 main + 1 shadow draw!)
+// Only updates the tiny 7-node villager root matrices instead of whole buildings.
+// ============================================================================
+
+interface BuildingVillagerRecord {
+  readonly meshes: THREE.Mesh[];
+  instanceIds: number[];
+  visible: boolean;
+}
+
+export class VillagerBatch {
+  readonly group = new THREE.Group();
+  private readonly material: THREE.MeshStandardMaterial;
+  private batchedMesh: THREE.BatchedMesh | null = null;
+  private records = new Map<number, BuildingVillagerRecord>();
+  private dirty = false;
+
+  constructor(private readonly multiDraw = false) {
+    this.group.name = "batched-building-villagers";
+    this.material = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.86,
+      metalness: 0.04,
+    });
+  }
+
+  /** Collects any `createVillager3D` limbs inside `buildingRoot`, moving them to Layer 1. */
+  registerBuilding(buildingId: number, buildingRoot: THREE.Object3D): boolean {
+    const meshes: THREE.Mesh[] = [];
+    buildingRoot.traverse((obj) => {
+      if (!obj.userData?.isVillager) return;
+      // Hand-held tools keep their own materials and still need their parents.
+      let hasAccessories = false;
+      obj.traverse((child) => {
+        if (
+          child instanceof THREE.Mesh &&
+          !(child instanceof THREE.InstancedMesh) &&
+          child.geometry.getAttribute("color") &&
+          child.geometry.getIndex()
+        ) {
+          child.layers.set(1);
+          meshes.push(child);
+        } else if (child instanceof THREE.Mesh || child instanceof THREE.Line || child instanceof THREE.Points) {
+          hasAccessories = true;
+        }
+      });
+      if (!hasAccessories) obj.visible = false;
+    });
+
+    if (meshes.length === 0) return false;
+    this.records.set(buildingId, { meshes, instanceIds: [], visible: false });
+    this.dirty = true;
+    return true;
+  }
+
+  unregisterBuilding(buildingId: number): void {
+    if (this.records.delete(buildingId)) {
+      this.dirty = true;
+    }
+  }
+
+  rebuildIfDirty(): void {
+    if (!this.dirty) return;
+    this.dirty = false;
+
+    if (this.batchedMesh) {
+      this.group.remove(this.batchedMesh);
+      this.batchedMesh.dispose();
+      this.batchedMesh = null;
+    }
+
+    let totalInstances = 0;
+    let totalVerts = 0;
+    let totalIndices = 0;
+
+    for (const rec of this.records.values()) {
+      for (let i = 0; i < rec.meshes.length; i++) {
+        const geo = rec.meshes[i]!.geometry;
+        totalInstances++;
+        totalVerts += geo.getAttribute("position").count;
+        totalIndices += geo.getIndex()!.count;
+      }
+    }
+
+    if (totalInstances === 0) return;
+
+    const bm = new THREE.BatchedMesh(
+      totalInstances,
+      Math.max(16, totalVerts),
+      Math.max(16, totalIndices),
+      this.material,
+    );
+    bm.name = "building-villagers-batch";
+    bm.castShadow = true;
+    bm.receiveShadow = true;
+    bm.frustumCulled = false;
+    // The building bounds already reject off-screen workers. Only test
+    // individual limbs when Three must submit each one separately.
+    bm.perObjectFrustumCulled = !this.multiDraw;
+    bm.sortObjects = false;
+    bm.matrixAutoUpdate = false;
+    bm.updateMatrix();
+
+    for (const rec of this.records.values()) {
+      rec.instanceIds = new Array<number>(rec.meshes.length);
+      rec.visible = false;
+      for (let i = 0; i < rec.meshes.length; i++) {
+        const mesh = rec.meshes[i]!;
+        const geoId = bm.addGeometry(mesh.geometry);
+        const instId = bm.addInstance(geoId);
+        bm.setVisibleAt(instId, false);
+        rec.instanceIds[i] = instId;
+      }
+    }
+
+    this.batchedMesh = bm;
+    this.group.add(bm);
+  }
+
+  syncBuilding(buildingId: number, visible: boolean): void {
+    const bm = this.batchedMesh;
+    if (!bm) return;
+    const rec = this.records.get(buildingId);
+    if (!rec) return;
+
+    if (!visible) {
+      if (rec.visible) {
+        rec.visible = false;
+        const ids = rec.instanceIds;
+        for (let i = 0; i < ids.length; i++) {
+          bm.setVisibleAt(ids[i]!, false);
+        }
+      }
+      return;
+    }
+
+    if (!rec.visible) {
+      rec.visible = true;
+      const ids = rec.instanceIds;
+      for (let i = 0; i < ids.length; i++) {
+        bm.setVisibleAt(ids[i]!, true);
+      }
+    }
+
+    for (let i = 0; i < rec.meshes.length; i++) {
+      bm.setMatrixAt(rec.instanceIds[i]!, rec.meshes[i]!.matrixWorld);
+    }
+  }
+
+  clear(): void {
+    if (this.batchedMesh) {
+      this.group.remove(this.batchedMesh);
+      this.batchedMesh.dispose();
+      this.batchedMesh = null;
+    }
+    this.records.clear();
+    this.dirty = false;
+  }
+
+  dispose(): void {
+    this.clear();
+    this.material.dispose();
   }
 }

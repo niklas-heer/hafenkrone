@@ -41,6 +41,7 @@ export interface ResidentCrowd {
     timeSec: number,
     sampleHeight: (x: number, z: number) => number,
     hour: number,
+    inView?: (x: number, y: number, z: number) => boolean,
   ): void;
   /** Disposes all resident-owned geometries, materials, and instanced buffers (leaves `mats` intact). */
   dispose(): void;
@@ -243,6 +244,7 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
       timeSec: number,
       sampleHeight: (x: number, z: number) => number,
       hour: number,
+      inView?: (x: number, y: number, z: number) => boolean,
     ): void {
       if (disposed) return;
 
@@ -259,6 +261,9 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
 
         const sampledY = sampleHeight(a.x, a.z);
         const groundY = Number.isFinite(sampledY) ? sampledY : LAND_ELEVATION + 0.05;
+        // Movement and conversations continue beyond the camera. Only
+        // assemble a pose when it or its shadow can enter the picture.
+        if (inView && !inView(a.x, groundY, a.z)) continue;
         const app = a.appearance;
 
         computeResidentPose(a, pose, state.trader);

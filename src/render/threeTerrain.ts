@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { GameState } from "../engine/types.ts";
+import { SpatialIndexChunks, type SpatialIndexChunk } from "./threeBatch.ts";
 import { createSparkleTexture } from "./threeTextures.ts";
 import {
   createCoastalRippleTexture,
@@ -76,6 +77,7 @@ interface SparkleSpec {
 
 export interface TerrainRig {
   terrainMesh: THREE.Mesh;
+  terrainChunks?: SpatialIndexChunks;
   group: THREE.Group;
   skyMesh?: THREE.Mesh;
   skyDirs?: Float32Array;
@@ -764,7 +766,19 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
   geo.computeVertexNormals();
 
   // Cull deep-seabed quads tucked entirely beneath seabedMesh (saves ~35% terrain tris on large maps)
-  const keptIndices: number[] = [];
+  // and bucket surviving quads into 12x12 world chunks with tight Box3 bounds for frustum compaction.
+  const CHUNK_TILES = 12;
+  const chunkCols = Math.max(1, Math.ceil(mw / CHUNK_TILES));
+  const chunkRows = Math.max(1, Math.ceil(mh / CHUNK_TILES));
+  const chunkBuckets: number[][] = Array.from({ length: chunkCols * chunkRows }, () => []);
+  const chunkMinX = new Float32Array(chunkCols * chunkRows).fill(Infinity);
+  const chunkMaxX = new Float32Array(chunkCols * chunkRows).fill(-Infinity);
+  const chunkMinY = new Float32Array(chunkCols * chunkRows).fill(Infinity);
+  const chunkMaxY = new Float32Array(chunkCols * chunkRows).fill(-Infinity);
+  const chunkMinZ = new Float32Array(chunkCols * chunkRows).fill(Infinity);
+  const chunkMaxZ = new Float32Array(chunkCols * chunkRows).fill(-Infinity);
+
+  let keptTotal = 0;
   for (let r = 0; r < segZ; r++) {
     const r0 = r * colsVerts;
     const r1 = (r + 1) * colsVerts;
@@ -781,10 +795,51 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
       ) {
         continue;
       }
-      keptIndices.push(a, b, d, b, cIdx, d);
+      const qx = (posAttr.getX(a) + posAttr.getX(cIdx)) * 0.5;
+      const qz = (posAttr.getZ(a) + posAttr.getZ(cIdx)) * 0.5;
+      const cx = Math.max(0, Math.min(chunkCols - 1, Math.floor(qx / CHUNK_TILES)));
+      const cz = Math.max(0, Math.min(chunkRows - 1, Math.floor(qz / CHUNK_TILES)));
+      const bi = cz * chunkCols + cx;
+      chunkBuckets[bi]!.push(a, b, d, b, cIdx, d);
+      keptTotal += 6;
+
+      for (const vi of [a, b, cIdx, d]) {
+        const vx = posAttr.getX(vi);
+        const vy = posAttr.getY(vi);
+        const vz = posAttr.getZ(vi);
+        if (vx < chunkMinX[bi]!) chunkMinX[bi] = vx;
+        if (vx > chunkMaxX[bi]!) chunkMaxX[bi] = vx;
+        if (vy < chunkMinY[bi]!) chunkMinY[bi] = vy;
+        if (vy > chunkMaxY[bi]!) chunkMaxY[bi] = vy;
+        if (vz < chunkMinZ[bi]!) chunkMinZ[bi] = vz;
+        if (vz > chunkMaxZ[bi]!) chunkMaxZ[bi] = vz;
+      }
     }
   }
-  geo.setIndex(keptIndices);
+
+  const useUint32 = vertCount > 65535;
+  const fullIndices = useUint32 ? new Uint32Array(keptTotal) : new Uint16Array(keptTotal);
+  const gpuIndices = useUint32 ? new Uint32Array(keptTotal) : new Uint16Array(keptTotal);
+  const terrainChunkList: SpatialIndexChunk[] = [];
+  let writeIdx = 0;
+  for (let bi = 0; bi < chunkBuckets.length; bi++) {
+    const arr = chunkBuckets[bi]!;
+    if (arr.length === 0) continue;
+    const start = writeIdx;
+    for (let k = 0; k < arr.length; k++) {
+      fullIndices[writeIdx++] = arr[k]!;
+    }
+    terrainChunkList.push({
+      box: new THREE.Box3(
+        new THREE.Vector3(chunkMinX[bi]!, chunkMinY[bi]!, chunkMinZ[bi]!),
+        new THREE.Vector3(chunkMaxX[bi]!, chunkMaxY[bi]!, chunkMaxZ[bi]!),
+      ),
+      start,
+      count: arr.length,
+    });
+  }
+  gpuIndices.set(fullIndices);
+  geo.setIndex(new THREE.BufferAttribute(gpuIndices, 1));
 
   const terrainMap = createPainterlyTerrainMap(seed);
   terrainMap.repeat.set(mw / 11, mh / 11);
@@ -801,7 +856,12 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
   });
   const terrainMesh = new THREE.Mesh(geo, terrainMat);
   terrainMesh.receiveShadow = true;
+  terrainMesh.frustumCulled = false;
+  terrainMesh.matrixAutoUpdate = false;
+  terrainMesh.updateMatrix();
   group.add(terrainMesh);
+  const terrainChunks =
+    terrainChunkList.length > 1 ? new SpatialIndexChunks(terrainMesh, terrainChunkList, fullIndices, false) : undefined;
 
   // Seamless radial-projected circular ocean plane (high density near island, circular horizon at R=320)
   const gridSegs = mapSpan <= 56 ? 72 : mapSpan <= 80 ? 78 : mapSpan <= 104 ? 84 : mapSpan <= 136 ? 88 : 92;
@@ -1013,6 +1073,7 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
   return {
     group,
     terrainMesh,
+    terrainChunks,
     skyMesh: sky.mesh,
     skyDirs: sky.dirs,
     starsMesh,
@@ -1036,7 +1097,24 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
   };
 }
 
+const lastWaterAnim = new WeakMap<TerrainRig, { timeSec: number; foamOpacityScale: number }>();
+
+export function cullTerrainToFrustum(rig: TerrainRig, camFrustum: THREE.Frustum): void {
+  rig.terrainChunks?.cull(camFrustum, null);
+}
+
 export function animateWater(rig: TerrainRig, timeSec: number, foamOpacityScale = 1): void {
+  const prev = lastWaterAnim.get(rig);
+  if (prev && prev.timeSec === timeSec && prev.foamOpacityScale === foamOpacityScale) {
+    return;
+  }
+  if (prev) {
+    prev.timeSec = timeSec;
+    prev.foamOpacityScale = foamOpacityScale;
+  } else {
+    lastWaterAnim.set(rig, { timeSec, foamOpacityScale });
+  }
+
   const pos = rig.waterMesh.geometry.attributes.position as THREE.BufferAttribute;
   const posArr = pos.array as Float32Array;
   const indices = rig.waterAnimatedIndices;
@@ -1111,22 +1189,36 @@ export function animateWater(rig: TerrainRig, timeSec: number, foamOpacityScale 
   }
 
   if (rig.sparkleMesh && rig.sparkleSpecs && rig.sparkleSpecs.length > 0) {
-    for (let i = 0; i < rig.sparkleSpecs.length; i++) {
-      const sp = rig.sparkleSpecs[i]!;
+    const arr = rig.sparkleMesh.instanceMatrix.array as Float32Array;
+    const specs = rig.sparkleSpecs;
+    for (let i = 0; i < specs.length; i++) {
+      const sp = specs[i]!;
       const waveY =
         Math.sin(sp.x * 0.44 + t1) * 0.03 +
         Math.cos(sp.z * 0.36 + t2) * 0.02;
-      const glint = Math.pow(0.5 + 0.5 * Math.sin(timeSec * sp.speed + sp.phase), 4);
-      const scale = sp.baseScale * (0.06 + glint * 1.15);
-      SPARKLE_DUMMY.position.set(
-        sp.x + Math.sin(timeSec * 0.5 + sp.phase) * 0.08,
-        WATER_LEVEL + 0.042 + waveY,
-        sp.z + Math.cos(timeSec * 0.42 + sp.phase) * 0.08,
-      );
-      SPARKLE_DUMMY.rotation.set(0, sp.rotY + timeSec * 0.15, 0);
-      SPARKLE_DUMMY.scale.setScalar(scale);
-      SPARKLE_DUMMY.updateMatrix();
-      rig.sparkleMesh.setMatrixAt(i, SPARKLE_DUMMY.matrix);
+      const g = 0.5 + 0.5 * Math.sin(timeSec * sp.speed + sp.phase);
+      const g2 = g * g;
+      const scale = sp.baseScale * (0.06 + g2 * g2 * 1.15);
+      const ry = sp.rotY + timeSec * 0.15;
+      const c = Math.cos(ry) * scale;
+      const s = Math.sin(ry) * scale;
+      const o = i * 16;
+      arr[o] = c;
+      arr[o + 1] = 0;
+      arr[o + 2] = -s;
+      arr[o + 3] = 0;
+      arr[o + 4] = 0;
+      arr[o + 5] = scale;
+      arr[o + 6] = 0;
+      arr[o + 7] = 0;
+      arr[o + 8] = s;
+      arr[o + 9] = 0;
+      arr[o + 10] = c;
+      arr[o + 11] = 0;
+      arr[o + 12] = sp.x + Math.sin(timeSec * 0.5 + sp.phase) * 0.08;
+      arr[o + 13] = WATER_LEVEL + 0.042 + waveY;
+      arr[o + 14] = sp.z + Math.cos(timeSec * 0.42 + sp.phase) * 0.08;
+      arr[o + 15] = 1;
     }
     rig.sparkleMesh.instanceMatrix.needsUpdate = true;
   }

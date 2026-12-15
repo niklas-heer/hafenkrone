@@ -4,6 +4,7 @@ import * as THREE from "three";
 import type { BuildingType, CitizenTier, Facing, GoodType } from "../engine/types.ts";
 import { buildGarden3D } from "./threeGardens.ts";
 import { buildDiscovery3D } from "./threeDiscoveries.ts";
+import { StaticMeshBuilder } from "./threeIndustryGeo.ts";
 import {
   createArchedPortal,
   createBellSpire,
@@ -47,8 +48,26 @@ export interface AnimatedModel {
   animate: (timeSec: number, islandHour?: number) => void;
 }
 
-function createSmokeEmitter(originX: number, originY: number, originZ: number): AnimatedModel {
+function createSmokeEmitter(
+  originX: number,
+  originY: number,
+  originZ: number,
+  phaseOffsetSec = 0,
+): AnimatedModel {
   const group = new THREE.Group();
+  group.userData.smokeEmitter = {
+    originX,
+    originY,
+    originZ,
+    count: 4,
+    color: 0xf7f2e6,
+    maxRise: 1.15,
+    baseRadius: 0.095,
+    maxOpacity: 0.44,
+    speed: 0.42,
+    phaseOffset: phaseOffsetSec * 0.42,
+    kind: "house",
+  };
   const puffs: THREE.Mesh[] = [];
   const geo = new THREE.DodecahedronGeometry(0.095, 1);
   for (let i = 0; i < 4; i++) {
@@ -1077,7 +1096,7 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     houseBody.add(
       createSteppedChimney(mats.stoneMasonry, mats.stoneDark, mats.roofTerracotta, 0.44, 1.66, -0.26, 0.56, 2),
     );
-    smoke = createSmokeEmitter(0.44, 2.34, -0.26);
+    smoke = createSmokeEmitter(0.44, 2.34, -0.26, seedId);
     houseBody.add(smoke.group);
 
     // Yard details: climbing vine, bench, rain barrel
@@ -1234,7 +1253,7 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     houseBody.add(
       createSteppedChimney(mats.stoneMasonry, mats.stoneDark, mats.roofTerracotta, 0.48, 2.08, -0.26, 0.62, 2),
     );
-    smoke = createSmokeEmitter(0.48, 2.82, -0.26);
+    smoke = createSmokeEmitter(0.48, 2.82, -0.26, seedId);
     houseBody.add(smoke.group);
   }
 
@@ -1340,7 +1359,7 @@ function buildWoodcutter3D(mats: PaintedMaterialBank, seedId: number): AnimatedM
   g.add(roof);
 
   g.add(createSteppedChimney(mats.stoneMasonry, mats.stoneDark, mats.roofTerracotta, cx - 0.3, 1.14, cz - 0.18, 0.48, 1));
-  const smoke = createSmokeEmitter(cx - 0.3, 1.74, cz - 0.18);
+  const smoke = createSmokeEmitter(cx - 0.3, 1.74, cz - 0.18, seedId);
   g.add(smoke.group);
 
   // Covered timber log rack with neatly stacked cut logs (visible warm end-grain caps)
@@ -1659,17 +1678,20 @@ function createOrganicSheep(mats: PaintedMaterialBank, darkFaceMat: THREE.Materi
     [-0.1, 0.065],
   ] as const) {
     const leg = makeMesh(legGeo, darkFaceMat, true, false);
+    leg.name = "sheep-leg";
     leg.position.set(lx, 0.14, lz);
     root.add(leg);
     legs.push(leg);
   }
 
-  // Sculpted multi-puff woolly fleece body (far more organic than a single sphere!)
-  const mainBody = makeMesh(new THREE.DodecahedronGeometry(0.155, 1), mats.woolWhite, true, true);
-  mainBody.scale.set(1.25, 0.88, 0.92);
-  mainBody.position.set(0, 0.21, 0);
-  root.add(mainBody);
-
+  // Sculpted multi-puff woolly fleece body merged into 1 draw call
+  const woolBuilder = new StaticMeshBuilder();
+  woolBuilder.add(new THREE.DodecahedronGeometry(0.155, 1), mats.woolWhite, {
+    pos: [0, 0.21, 0],
+    scale: [1.25, 0.88, 0.92],
+    castShadow: true,
+    receiveShadow: true,
+  });
   const puffGeo = new THREE.DodecahedronGeometry(0.105, 0);
   for (const [px, py, pz, s] of [
     [0.09, 0.25, 0.04, 0.9],
@@ -1677,34 +1699,47 @@ function createOrganicSheep(mats: PaintedMaterialBank, darkFaceMat: THREE.Materi
     [0.02, 0.27, -0.03, 0.85],
     [-0.16, 0.21, 0, 0.65], // fluffy tail rump
   ] as const) {
-    const p = makeMesh(puffGeo, mats.woolWhite, false, false);
-    p.position.set(px, py, pz);
-    p.scale.setScalar(s);
-    root.add(p);
+    woolBuilder.add(puffGeo, mats.woolWhite, {
+      pos: [px, py, pz],
+      scale: s,
+      castShadow: true,
+      receiveShadow: true,
+      keepGeometry: true,
+    });
   }
+  puffGeo.dispose();
+  woolBuilder.buildInto(root, "sheep-fleece");
 
   // Head assembly (pivots down smoothly when grazing!)
   const headGroup = new THREE.Group();
   headGroup.position.set(0.17, 0.24, 0);
 
-  const snout = makeMesh(new THREE.SphereGeometry(0.075, 7, 6), darkFaceMat, true, false);
-  snout.scale.set(1.25, 0.88, 0.82);
-  snout.position.set(0.055, -0.01, 0);
-  headGroup.add(snout);
-
+  const headBuilder = new StaticMeshBuilder();
+  headBuilder.add(new THREE.SphereGeometry(0.075, 7, 6), darkFaceMat, {
+    pos: [0.055, -0.01, 0],
+    scale: [1.25, 0.88, 0.82],
+    castShadow: true,
+    receiveShadow: false,
+  });
   // Cute wool topknot crown on forehead
-  const tuft = makeMesh(new THREE.DodecahedronGeometry(0.055, 0), mats.woolWhite, false, false);
-  tuft.position.set(0.02, 0.055, 0);
-  headGroup.add(tuft);
-
+  headBuilder.add(new THREE.DodecahedronGeometry(0.055, 0), mats.woolWhite, {
+    pos: [0.02, 0.055, 0],
+    castShadow: false,
+    receiveShadow: false,
+  });
   // Drooping organic sheep ears
   const earGeo = new THREE.BoxGeometry(0.035, 0.068, 0.02);
   for (const ez of [-0.068, 0.068]) {
-    const ear = makeMesh(earGeo, darkFaceMat, false, false);
-    ear.position.set(0.01, 0.005, ez);
-    ear.rotation.x = ez > 0 ? 0.55 : -0.55;
-    headGroup.add(ear);
+    headBuilder.add(earGeo, darkFaceMat, {
+      pos: [0.01, 0.005, ez],
+      rot: [ez > 0 ? 0.55 : -0.55, 0, 0],
+      castShadow: true,
+      receiveShadow: false,
+      keepGeometry: true,
+    });
   }
+  earGeo.dispose();
+  headBuilder.buildInto(headGroup, "sheep-head");
   root.add(headGroup);
 
   return { root, headGroup, legs };
@@ -2509,7 +2544,7 @@ function buildHealer3D(mats: PaintedMaterialBank): AnimatedModel {
   g.add(roof);
 
   g.add(createSteppedChimney(mats.stoneMasonry, mats.stoneDark, mats.roofTerracotta, -0.44, 1.32, -0.24, 0.5, 1));
-  const smoke = createSmokeEmitter(-0.44, 1.94, -0.24);
+  const smoke = createSmokeEmitter(-0.44, 1.94, -0.24, 1.3);
   g.add(smoke.group);
 
   // Framed white apothecary medallion & green cross mounted prominently on the front roof gable/eave

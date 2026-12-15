@@ -457,6 +457,29 @@ describe("threeResidents — instanced Hanseatic population", () => {
     }
   });
 
+  it("keeps off-screen walkers on their routes and restores the same poses on a paused pan", () => {
+    const mats = createPaintedMaterialBank();
+    const town = makeBustlingVillage();
+    const visible = createResidents(mats);
+    const hidden = createResidents(mats);
+    const ground = () => 0.57;
+    for (let i = 0; i <= 80; i++) {
+      visible.update(town, i / 10, ground, 10);
+      hidden.update(town, i / 10, ground, 10, () => false);
+    }
+    const before = getPool(visible.group, "residents-legs");
+    const after = getPool(hidden.group, "residents-legs");
+    expect(before.count).toBeGreaterThan(0);
+    expect(after.count).toBe(0);
+    hidden.update(town, 8, ground, 10, () => true);
+    expect(after.count).toBe(before.count);
+    expect(after.instanceMatrix.array.slice(0, after.count * 16))
+      .toEqual(before.instanceMatrix.array.slice(0, before.count * 16));
+    visible.dispose();
+    hidden.dispose();
+    disposePaintedMaterialBank(mats);
+  });
+
   it("articulates gait, smooth turning, and destination pausing deterministically without mutating GameState RNG", () => {
     const mats = createPaintedMaterialBank();
     const stateA = makeBustlingVillage();

@@ -1,6 +1,10 @@
 import * as THREE from "three";
 import { BUILDING_DEFS } from "../engine/buildings.ts";
 import type { GameState } from "../engine/types.ts";
+import {
+  SpatialInstancePool,
+  type SpatialInstanceCell,
+} from "./threeBatch.ts";
 import { hash2D, LAND_ELEVATION, sculptedSurfaceY, smoothNoise2D } from "./threeTerrain.ts";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
 import type { InstancedForestLayer } from "./threeNature.ts";
@@ -1426,6 +1430,18 @@ export function buildWoodlandForest(
   let usedConiferMat = false;
   let usedDeciduousMat = false;
 
+  const CELL_SIZE = 12;
+  const cellOf = (p: WoodlandPlacement) => Math.floor(p.z / CELL_SIZE) * 1024 + Math.floor(p.x / CELL_SIZE);
+
+  interface SpeciesPoolEntry {
+    barkMesh: THREE.InstancedMesh;
+    foliageMesh: THREE.InstancedMesh;
+    orig: Float32Array;
+    mini: Float32Array | null;
+    pool: SpatialInstancePool;
+  }
+  const speciesPools: SpeciesPoolEntry[] = [];
+
   for (const species of speciesOrder) {
     const list = bySpecies[species];
     const arch = archetypes[species];
@@ -1433,6 +1449,31 @@ export function buildWoodlandForest(
       arch.barkGeo.dispose();
       arch.foliageGeo.dispose();
       continue;
+    }
+
+    // Sort placements into contiguous 12x12 world cells with tight Box3 bounds for exact frustum/shadow compaction
+    list.sort((a, b) => cellOf(a) - cellOf(b));
+    const cells: SpatialInstanceCell[] = [];
+    let ci = 0;
+    while (ci < list.length) {
+      const key = cellOf(list[ci]!);
+      const start = ci;
+      let minX = Infinity, minY = Infinity, minZ = Infinity;
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+      while (ci < list.length && cellOf(list[ci]!) === key) {
+        const p = list[ci]!;
+        const r = p.crownRadius + 0.25;
+        const h = p.scaleY * 2.45;
+        if (p.x - r < minX) minX = p.x - r;
+        if (p.x + r > maxX) maxX = p.x + r;
+        if (p.y < minY) minY = p.y;
+        if (p.y + h > maxY) maxY = p.y + h;
+        if (p.z - r < minZ) minZ = p.z - r;
+        if (p.z + r > maxZ) maxZ = p.z + r;
+        ci++;
+      }
+      const box = new THREE.Box3(new THREE.Vector3(minX, minY, minZ), new THREE.Vector3(maxX, maxY, maxZ));
+      cells.push({ box, start, count: ci - start });
     }
 
     const isConifer = species === "spruce" || species === "scotsPine";
@@ -1449,6 +1490,12 @@ export function buildWoodlandForest(
     barkMesh.receiveShadow = true;
     foliageMesh.castShadow = true;
     foliageMesh.receiveShadow = true;
+    barkMesh.frustumCulled = false;
+    foliageMesh.frustumCulled = false;
+    barkMesh.matrixAutoUpdate = false;
+    barkMesh.updateMatrix();
+    foliageMesh.matrixAutoUpdate = false;
+    foliageMesh.updateMatrix();
 
     for (let i = 0; i < list.length; i++) {
       const p = list[i]!;
@@ -1474,6 +1521,19 @@ export function buildWoodlandForest(
     barkMesh.computeBoundingSphere();
     foliageMesh.computeBoundingSphere();
 
+    const orig = new Float32Array(barkMesh.instanceMatrix.array);
+    const pool = new SpatialInstancePool(
+      [barkMesh, foliageMesh],
+      cells,
+      [orig, orig],
+      [
+        barkMesh.instanceColor ? new Float32Array(barkMesh.instanceColor.array) : null,
+        foliageMesh.instanceColor ? new Float32Array(foliageMesh.instanceColor.array) : null,
+      ],
+      true,
+    );
+    speciesPools.push({ barkMesh, foliageMesh, orig, mini: null, pool });
+
     group.add(barkMesh);
     canopyGroup.add(foliageMesh);
   }
@@ -1486,59 +1546,64 @@ export function buildWoodlandForest(
   // zero-allocation memcpy with no Matrix4 math or bounding-sphere stalls on large islands.
   const PLAN_SCALE = 0.43;
   let planning = false;
-  const cachedMeshes: Array<{
-    mesh: THREE.InstancedMesh;
-    orig: Float32Array;
-    mini: Float32Array | null;
-  }> = [];
-  group.traverse((o) => {
-    if (o instanceof THREE.InstancedMesh) {
-      cachedMeshes.push({
-        mesh: o,
-        orig: new Float32Array(o.instanceMatrix.array),
-        mini: null,
-      });
+  let lastCamFrustum: THREE.Frustum | null = null;
+  let lastShadowFrustum: THREE.Frustum | null = null;
+
+  function ensureMini(entry: SpeciesPoolEntry): Float32Array {
+    if (entry.mini) return entry.mini;
+    const src = entry.orig;
+    const mini = new Float32Array(src.length);
+    const count = src.length / 16;
+    for (let i = 0; i < count; i++) {
+      const o = i * 16;
+      // Scale basis columns (0, 1, 2) by PLAN_SCALE while preserving translation (column 3)
+      mini[o] = src[o]! * PLAN_SCALE;
+      mini[o + 1] = src[o + 1]! * PLAN_SCALE;
+      mini[o + 2] = src[o + 2]! * PLAN_SCALE;
+      mini[o + 3] = src[o + 3]!;
+      mini[o + 4] = src[o + 4]! * PLAN_SCALE;
+      mini[o + 5] = src[o + 5]! * PLAN_SCALE;
+      mini[o + 6] = src[o + 6]! * PLAN_SCALE;
+      mini[o + 7] = src[o + 7]!;
+      mini[o + 8] = src[o + 8]! * PLAN_SCALE;
+      mini[o + 9] = src[o + 9]! * PLAN_SCALE;
+      mini[o + 10] = src[o + 10]! * PLAN_SCALE;
+      mini[o + 11] = src[o + 11]!;
+      mini[o + 12] = src[o + 12]!;
+      mini[o + 13] = src[o + 13]!;
+      mini[o + 14] = src[o + 14]!;
+      mini[o + 15] = src[o + 15]!;
     }
-  });
+    entry.mini = mini;
+    entry.pool.setAltMatrices([mini, mini]);
+    return mini;
+  }
 
   function setPlanningMode(active: boolean): void {
     if (planning === active) return;
     planning = active;
-    for (let m = 0; m < cachedMeshes.length; m++) {
-      const entry = cachedMeshes[m]!;
-      const target = entry.mesh.instanceMatrix.array as Float32Array;
-      if (active) {
-        if (!entry.mini) {
-          const src = entry.orig;
-          const mini = new Float32Array(src.length);
-          const count = entry.mesh.count;
-          for (let i = 0; i < count; i++) {
-            const o = i * 16;
-            // Scale basis columns (0, 1, 2) by PLAN_SCALE while preserving translation (column 3)
-            mini[o] = src[o]! * PLAN_SCALE;
-            mini[o + 1] = src[o + 1]! * PLAN_SCALE;
-            mini[o + 2] = src[o + 2]! * PLAN_SCALE;
-            mini[o + 3] = src[o + 3]!;
-            mini[o + 4] = src[o + 4]! * PLAN_SCALE;
-            mini[o + 5] = src[o + 5]! * PLAN_SCALE;
-            mini[o + 6] = src[o + 6]! * PLAN_SCALE;
-            mini[o + 7] = src[o + 7]!;
-            mini[o + 8] = src[o + 8]! * PLAN_SCALE;
-            mini[o + 9] = src[o + 9]! * PLAN_SCALE;
-            mini[o + 10] = src[o + 10]! * PLAN_SCALE;
-            mini[o + 11] = src[o + 11]!;
-            mini[o + 12] = src[o + 12]!;
-            mini[o + 13] = src[o + 13]!;
-            mini[o + 14] = src[o + 14]!;
-            mini[o + 15] = src[o + 15]!;
-          }
-          entry.mini = mini;
-        }
-        target.set(entry.mini);
+    for (let m = 0; m < speciesPools.length; m++) {
+      const entry = speciesPools[m]!;
+      if (active) ensureMini(entry);
+      if (lastCamFrustum) {
+        entry.pool.cull(lastCamFrustum, lastShadowFrustum, active);
       } else {
-        target.set(entry.orig);
+        const src = active ? entry.mini! : entry.orig;
+        (entry.barkMesh.instanceMatrix.array as Float32Array).set(src);
+        (entry.foliageMesh.instanceMatrix.array as Float32Array).set(src);
+        entry.barkMesh.instanceMatrix.needsUpdate = true;
+        entry.foliageMesh.instanceMatrix.needsUpdate = true;
       }
-      entry.mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  function cullToFrusta(camFrustum: THREE.Frustum, shadowFrustum: THREE.Frustum | null): void {
+    lastCamFrustum = camFrustum;
+    lastShadowFrustum = shadowFrustum;
+    for (let m = 0; m < speciesPools.length; m++) {
+      const entry = speciesPools[m]!;
+      if (planning) ensureMini(entry);
+      entry.pool.cull(camFrustum, shadowFrustum, planning);
     }
   }
 
@@ -1547,5 +1612,6 @@ export function buildWoodlandForest(
     canopyGroup,
     treeCount: placements.length,
     setPlanningMode,
+    cullToFrusta,
   };
 }

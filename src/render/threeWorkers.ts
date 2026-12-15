@@ -865,6 +865,7 @@ export function createVillager3D(
   const profile = resolveProfile(tunicColor, hatColor, options);
 
   const group = new THREE.Group();
+  group.userData.isVillager = true;
   const personMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,

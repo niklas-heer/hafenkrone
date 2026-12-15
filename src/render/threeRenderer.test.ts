@@ -348,6 +348,22 @@ describe("ThreeIslandRenderer picking, overlays, harborStage beacon, smoothing, 
     renderer.dispose();
   });
 
+  it("extends a paused placement grid immediately after surveying the island", () => {
+    const renderer = new ThreeIslandRenderer(dummyCanvas);
+    const state = createInitialState(1492);
+    const kc = buildingCenter(getKontor(state)!);
+    const cam = makeTestCamera(kc.x, kc.y, 18);
+    const { buildGridGroup } = renderer as unknown as { buildGridGroup: THREE.Group };
+    function gridSize() {
+      renderer.render(state, cam, { selectedTool: "house", previewPos: null, selectedBuildingId: null }, 0);
+      return (buildGridGroup.children[0] as THREE.LineSegments).geometry.getAttribute("position").count;
+    }
+    const before = gridSize();
+    state.discoveries = ["depots", "axles", "survey"];
+    expect(gridSize()).toBeGreaterThan(before);
+    renderer.dispose();
+  });
+
   it("refreshes translucent placement ghost and fishery anchor hints accurately when resources change", () => {
     const renderer = new ThreeIslandRenderer(dummyCanvas);
     const state = createInitialState(1492);

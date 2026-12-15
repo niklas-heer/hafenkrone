@@ -8,6 +8,10 @@ import {
   createFlowerStemGeometry,
   createGrassTuftGeometry,
 } from "./threeNatureGeo.ts";
+import {
+  SpatialInstancePool,
+  type SpatialInstanceCell,
+} from "./threeBatch.ts";
 import { hash2D, sculptedSurfaceY, smoothNoise2D } from "./threeTerrain.ts";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
 import { buildWoodlandForest } from "./threeWoodland.ts";
@@ -22,6 +26,7 @@ export interface NatureLayer {
   shrubCount: number;
   /** Recorded world XZ positions of all placed details (for verification/tests). */
   detailPositions: Array<{ x: number; z: number; kind: "rock" | "grass" | "flower" | "shrub" }>;
+  cullToFrusta?: (camFrustum: THREE.Frustum, shadowFrustum: THREE.Frustum | null) => void;
 }
 
 export interface InstancedForestLayer {
@@ -29,6 +34,7 @@ export interface InstancedForestLayer {
   canopyGroup: THREE.Group;
   treeCount: number;
   setPlanningMode: (active: boolean) => void;
+  cullToFrusta?: (camFrustum: THREE.Frustum, shadowFrustum: THREE.Frustum | null) => void;
 }
 
 const DUMMY = new THREE.Object3D();
@@ -463,8 +469,44 @@ export function buildGroundDetails(
     }
   }
 
+  const buildSpatialCells = <T extends { x: number; y: number; z: number }>(
+    items: T[],
+    padRadius: number,
+  ): SpatialInstanceCell[] => {
+    const CELL_SIZE = 12;
+    const cellOf = (it: T) => Math.floor(it.z / CELL_SIZE) * 1024 + Math.floor(it.x / CELL_SIZE);
+    items.sort((a, b) => cellOf(a) - cellOf(b));
+    const cells: SpatialInstanceCell[] = [];
+    let i = 0;
+    while (i < items.length) {
+      const key = cellOf(items[i]!);
+      const start = i;
+      let minX = Infinity, minY = Infinity, minZ = Infinity;
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+      while (i < items.length && cellOf(items[i]!) === key) {
+        const it = items[i]!;
+        if (it.x < minX) minX = it.x;
+        if (it.x > maxX) maxX = it.x;
+        if (it.y < minY) minY = it.y;
+        if (it.y > maxY) maxY = it.y;
+        if (it.z < minZ) minZ = it.z;
+        if (it.z > maxZ) maxZ = it.z;
+        i++;
+      }
+      const box = new THREE.Box3(
+        new THREE.Vector3(minX - padRadius, minY - 0.1, minZ - padRadius),
+        new THREE.Vector3(maxX + padRadius, maxY + padRadius, maxZ + padRadius),
+      );
+      cells.push({ box, start, count: i - start });
+    }
+    return cells;
+  };
+
+  const pools: SpatialInstancePool[] = [];
+
   // Instantiate stratified coastal rocks (1 draw call)
   if (rocks.length > 0) {
+    const rockCells = buildSpatialCells(rocks, 0.7);
     const rockGeo = createCoastalRockGeometry();
     const rockMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -475,6 +517,9 @@ export function buildGroundDetails(
     const rockMesh = new THREE.InstancedMesh(rockGeo, rockMat, rocks.length);
     rockMesh.castShadow = true;
     rockMesh.receiveShadow = true;
+    rockMesh.frustumCulled = false;
+    rockMesh.matrixAutoUpdate = false;
+    rockMesh.updateMatrix();
     for (let i = 0; i < rocks.length; i++) {
       const r = rocks[i]!;
       DUMMY.position.set(r.x, r.y, r.z);
@@ -489,10 +534,20 @@ export function buildGroundDetails(
     if (rockMesh.instanceColor) rockMesh.instanceColor.needsUpdate = true;
     rockMesh.computeBoundingSphere();
     group.add(rockMesh);
+    pools.push(
+      new SpatialInstancePool(
+        [rockMesh],
+        rockCells,
+        [new Float32Array(rockMesh.instanceMatrix.array)],
+        [rockMesh.instanceColor ? new Float32Array(rockMesh.instanceColor.array) : null],
+        true,
+      ),
+    );
   }
 
   // Instantiate multi-lobe botanical dune & woodland shrubs (1 draw call)
   if (shrubs.length > 0) {
+    const shrubCells = buildSpatialCells(shrubs, 0.7);
     const shrubGeo = createBotanicalShrubGeometry();
     const shrubMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -502,6 +557,9 @@ export function buildGroundDetails(
     const shrubMesh = new THREE.InstancedMesh(shrubGeo, shrubMat, shrubs.length);
     shrubMesh.castShadow = true;
     shrubMesh.receiveShadow = true;
+    shrubMesh.frustumCulled = false;
+    shrubMesh.matrixAutoUpdate = false;
+    shrubMesh.updateMatrix();
     for (let i = 0; i < shrubs.length; i++) {
       const sh = shrubs[i]!;
       DUMMY.position.set(sh.x, sh.y, sh.z);
@@ -516,10 +574,20 @@ export function buildGroundDetails(
     if (shrubMesh.instanceColor) shrubMesh.instanceColor.needsUpdate = true;
     shrubMesh.computeBoundingSphere();
     group.add(shrubMesh);
+    pools.push(
+      new SpatialInstancePool(
+        [shrubMesh],
+        shrubCells,
+        [new Float32Array(shrubMesh.instanceMatrix.array)],
+        [shrubMesh.instanceColor ? new Float32Array(shrubMesh.instanceColor.array) : null],
+        true,
+      ),
+    );
   }
 
   // Instantiate meadow grass & marram dune grass tufts (1 draw call)
   if (grasses.length > 0) {
+    const grassCells = buildSpatialCells(grasses, 0.6);
     const grassGeo = createGrassTuftGeometry();
     const grassMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -528,6 +596,7 @@ export function buildGroundDetails(
     });
     const grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, grasses.length);
     grassMesh.receiveShadow = true;
+    grassMesh.frustumCulled = false;
     for (let i = 0; i < grasses.length; i++) {
       const g = grasses[i]!;
       DUMMY.position.set(g.x, g.y, g.z);
@@ -543,10 +612,20 @@ export function buildGroundDetails(
     grassMesh.computeBoundingSphere();
     group.add(grassMesh);
     swayMeshes.push(grassMesh);
+    pools.push(
+      new SpatialInstancePool(
+        [grassMesh],
+        grassCells,
+        [new Float32Array(grassMesh.instanceMatrix.array)],
+        [grassMesh.instanceColor ? new Float32Array(grassMesh.instanceColor.array) : null],
+        false,
+      ),
+    );
   }
 
   // Instantiate 3-sprig wildflower stems + basal leaves and multi-blossom heads (2 draw calls)
   if (flowers.length > 0) {
+    const flowerCells = buildSpatialCells(flowers, 0.6);
     const stemGeo = createFlowerStemGeometry();
     const stemMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -554,6 +633,7 @@ export function buildGroundDetails(
       roughness: 0.92,
     });
     const stemMesh = new THREE.InstancedMesh(stemGeo, stemMat, flowers.length);
+    stemMesh.frustumCulled = false;
 
     const headGeo = createFlowerBlossomGeometry();
     const headMat = new THREE.MeshStandardMaterial({
@@ -563,6 +643,7 @@ export function buildGroundDetails(
       roughness: 0.76,
     });
     const headMesh = new THREE.InstancedMesh(headGeo, headMat, flowers.length);
+    headMesh.frustumCulled = false;
 
     for (let i = 0; i < flowers.length; i++) {
       const f = flowers[i]!;
@@ -582,6 +663,18 @@ export function buildGroundDetails(
     headMesh.computeBoundingSphere();
     group.add(stemMesh, headMesh);
     swayMeshes.push(stemMesh, headMesh);
+    pools.push(
+      new SpatialInstancePool(
+        [stemMesh, headMesh],
+        flowerCells,
+        [
+          new Float32Array(stemMesh.instanceMatrix.array),
+          new Float32Array(headMesh.instanceMatrix.array),
+        ],
+        [null, headMesh.instanceColor ? new Float32Array(headMesh.instanceColor.array) : null],
+        false,
+      ),
+    );
   }
 
   return {
@@ -593,5 +686,11 @@ export function buildGroundDetails(
     flowerCount: flowers.length,
     shrubCount: shrubs.length,
     detailPositions,
+    cullToFrusta(camFrustum, shadowFrustum) {
+      for (let i = 0; i < pools.length; i++) {
+        const pool = pools[i]!;
+        pool.cull(camFrustum, pool.castShadow ? shadowFrustum : null);
+      }
+    },
   };
 }

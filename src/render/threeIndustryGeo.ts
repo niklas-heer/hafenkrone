@@ -716,6 +716,19 @@ export function createIndustrySmokeRig(
   const group = new THREE.Group();
   group.name = "industry-smoke";
   group.userData.animated = true;
+  group.userData.smokeEmitter = {
+    originX,
+    originY,
+    originZ,
+    count,
+    color,
+    maxRise,
+    baseRadius,
+    maxOpacity,
+    speed,
+    phaseOffset,
+    kind: "industry",
+  };
 
   const puffGeo = new THREE.IcosahedronGeometry(baseRadius, 1);
   const puffs: Array<{ mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial }> = [];
