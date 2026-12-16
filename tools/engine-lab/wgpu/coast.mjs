@@ -66,10 +66,10 @@ async function harbour(browser, url, flags, name) {
 }
 
 // A caster just outside the picture may still darken a visible roof or street.
-async function district(browser, url, cull) {
+async function district(browser, url, cull, js = false) {
   const page = await browser.newPage({viewport, hasTouch:true});
   const clean = monitor(page);
-  await page.goto(url + "?scenario=district&panel=0&engine=wgpu-streets&cull=" + Number(cull));
+  await page.goto(url + "?scenario=district&panel=0&engine=wgpu-streets&cull=" + Number(cull) + (js ? "&split=js" : ""));
   await page.waitForFunction(()=>window.__hk?.error || (window.__hk?.ready && !__hk.planning));
   await page.evaluate(()=>{
     if (__hk.error) throw Error(__hk.error);
@@ -88,7 +88,7 @@ async function district(browser, url, cull) {
     assert.equal(main.saved > 0, cull);
     if (!cull) assert.equal(shadow.saved,0);
     if (cull && distance === 17) assert.ok(shadow.saved > 0);
-    pics.push(await page.screenshot({path:out+"/district-"+hour+"-"+Number(cull)+".png"}));
+    pics.push(await page.screenshot({path:out+"/district-"+hour+"-"+(js ? "js" : Number(cull))+".png"}));
   }
   clean();
   await page.close();
@@ -104,6 +104,8 @@ await withLab(async (browser,url)=>{
     assert.ok(full[view].equals(all[view]),"Culling changed the harbour at "+view);
   }
   const visible = await district(browser,url,true);
+  const javascript = await district(browser,url,true,true);
+  visible.forEach((frame,i)=>assert.ok(frame.equals(javascript[i]),"Rust spatial partition changed district view "+i));
   const reference = await district(browser,url,false);
   visible.forEach((frame,i)=>assert.ok(frame.equals(reference[i]),"Culling changed district view "+i));
   console.log("Day, sunset and night reflections, culling, pause, resize and island switch passed");

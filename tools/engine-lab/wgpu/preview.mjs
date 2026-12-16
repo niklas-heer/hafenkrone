@@ -7,9 +7,7 @@ import { generate } from "../../../src/dev/scenarios.ts";
 import { decodeArchive, encodeArchive, startArchive } from "../../../src/account/archive.ts";
 import { stepSimulation } from "../../../src/engine/simulation.ts";
 import { StreetRuntime } from "../../../src/mobility/runtime.ts";
-import { buildWasm } from "../build.mjs";
-
-buildWasm("wgpu","harbor_probe");
+import "./build.mjs";
 const outDir = ".lab/rust-preview";
 await build({
   mode:"rust",

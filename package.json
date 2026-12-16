@@ -7,7 +7,7 @@
   "license": "MIT",
   "scripts": {
     "dev": "vite --host",
-    "build": "node tools/locales.mjs && node tools/versions.mjs && vite build",
+    "build": "node tools/locales.mjs && node tools/versions.mjs && node tools/engine-lab/wgpu/build.mjs && vite build",
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

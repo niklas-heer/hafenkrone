@@ -1,4 +1,4 @@
-export const LIVE_FRAME_FLOATS = 116;
+export const LIVE_FRAME_FLOATS = 120;
 export const SHADOW_MAP_SIZE = 2048;
 export const FIGURE_STRIDE = 12;
 export const MAX_LOCAL_RESIDENTS = 96;
@@ -401,6 +401,18 @@ function setColor4(arr, offset, color, w) {
   arr[offset + 3] = w;
 }
 
+// The point StreetSightline aims at, with its depth along the camera axis.
+// The ring already stands on the highest curb beneath it. Zero depth is off.
+function packStreetFocus(frame, r, vp) {
+  const ring = r.street?.focus && r.followRing?.visible ? r.followRing.position : null;
+  if (!ring) {
+    setVec4(frame, 116, 0, 0, 0, 0);
+    return;
+  }
+  const y = ring.y + 0.19;
+  setVec4(frame, 116, ring.x, y, ring.z, vp[3] * ring.x + vp[7] * y + vp[11] * ring.z + vp[15]);
+}
+
 export function createFramePacker() {
   let vpMat = null;
   let invVpMat = null;
@@ -476,7 +488,7 @@ export function createFramePacker() {
     setVec4(frame, 52, sunDx / sunLen, sunDy / sunLen, sunDz / sunLen, sun.intensity);
     setColor4(frame, 56, d.keyColor, d.nightFactor);
     setColor4(frame, 60, d.hemiSky, d.hemiIntensity);
-    setColor4(frame, 64, d.hemiGround, r.renderer.toneMappingExposure || d.exposure);
+    setColor4(frame, 64, d.hemiGround, r.exposure ?? d.exposure);
     setVec4(frame, 68, fillPos.x / fillLen, fillPos.y / fillLen, fillPos.z / fillLen, d.fillIntensity);
     setColor4(frame, 72, d.fillColor, fogDensity);
     setColor4(frame, 76, d.fogColor, shadowNormalBias);
@@ -489,6 +501,7 @@ export function createFramePacker() {
     setVec4(frame, 104, state.mapWidth, state.mapHeight, seedOffX, seedOffZ);
     setColor4(frame, 108, d.foamColor, waterLayer);
     setColor4(frame, 112, d.waterEmissive, 1.0 / SHADOW_MAP_SIZE);
+    packStreetFocus(frame, r, vpMat.elements);
   };
 }
 

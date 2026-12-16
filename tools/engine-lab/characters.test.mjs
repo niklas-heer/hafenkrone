@@ -1,10 +1,15 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import * as THREE from "three";
 import { createServer } from "vite";
 import {
   CHARACTER_KEY_BASE,
+  WALKER_INPUT_FLOATS,
+  WALKER_TRANSFORM_FLOATS,
+  composeWalkers,
   createCharacters,
+  packRig,
   splitRichGeometryByUndyed,
 } from "./characters.mjs";
 import { FigureBuffer, packLiveCarts, packLiveWalkers } from "./live-pack.mjs";
@@ -323,4 +328,108 @@ test("near carts reuse CarrierFleet rig across cargo types and match Three.js ma
 
   chars.dispose();
   legacyChars.dispose();
+});
+
+// Solves real agents across speeds, gestures, props and idle times into `pose_walkers` rows.
+function poseRows() {
+  const rows = [];
+  const pose = {};
+  const props = ["none", "basket", "sack", "satchel", "lantern"];
+  let slot = 0;
+  for (const gesture of ["none", "chat", "browse", "cheer"]) {
+    for (const speed of [0, 0.5, 1.4]) {
+      for (let prop = 0; prop < props.length; prop++) {
+        const a = residentsSim.ResidentSimulation.createBlankAgent(slot);
+        Object.assign(a, {
+          gesture, speed, baseSpeed: 1.4, prop: props[prop],
+          gaitPhase: slot * 1.37, idleTime: 400 + slot * 0.61,
+          headYaw: Math.sin(slot) * 0.7, headPitch: Math.cos(slot) * 0.2,
+        });
+        residentsSim.computeResidentPose(a, pose);
+        rows.push(
+          slot * 1.9, 0.4 + (slot % 5) * 0.3, 113 - slot * 1.7, slot * 0.83 - 20,
+          0.58 + (slot % 7) * 0.08, 0.64 + (slot % 4) * 0.13,
+          pose.bobY, pose.torsoPitch, pose.torsoRoll, pose.torsoYaw, pose.leftLegX, pose.rightLegX,
+          pose.leftArmX, pose.leftArmZ, pose.rightArmX, pose.rightArmZ, pose.headYaw, pose.headPitch, prop,
+        );
+        slot++;
+      }
+    }
+  }
+  return Float64Array.from(rows);
+}
+
+test("one pose batch per frame drives every walker matrix and matches the fallback", () => {
+  const crowd = residentsMod.createResidents(mats);
+  const options = { computeResidentPose: residentsSim.computeResidentPose, rig: residentsGeo.RESIDENT_RIG, maxWalkers: 8 };
+  const fallbackViewer = makeViewer(true);
+  const rustViewer = makeViewer(true);
+  const calls = [];
+  rustViewer.pose_walkers = (inputs, rig) => {
+    calls.push(inputs.length / WALKER_INPUT_FLOATS);
+    return composeWalkers(inputs, rig);
+  };
+  const runs = [fallbackViewer, rustViewer].map(viewer => createCharacters(viewer, () => 0, options));
+  try {
+    const frame = (chars, walkers) => {
+      chars.begin({ crowd });
+      // Past `maxWalkers`, so input rows and part batches both have to grow.
+      for (let i = 0; i < walkers; i++) {
+        const a = residentsSim.ResidentSimulation.createBlankAgent(i);
+        Object.assign(a, { x: i, z: -i, yaw: i, prop: ["none", "basket", "sack", "satchel", "lantern"][i % 5] });
+        a.appearance = residentsGeo.generateResidentAppearance(i * 31, 1 + (i % 3));
+        assert.ok(chars.addWalker(a, 0.5, i % 4 === 0));
+      }
+      return chars.commit();
+    };
+    for (const walkers of [40, 3]) {
+      for (const chars of runs) assert.equal(frame(chars, walkers).walkers, walkers);
+      assert.deepEqual([...rustViewer.chunks], [...fallbackViewer.chunks]);
+    }
+    for (const chars of runs) frame(chars, 0);
+    assert.deepEqual(calls, [40, 3], "one call per frame with near walkers, none without");
+
+    // Every part stays at its own walker, not a neighbour's.
+    const rows = poseRows();
+    const transforms = composeWalkers(rows, packRig(residentsGeo.RESIDENT_RIG));
+    assert.equal(transforms.length / WALKER_TRANSFORM_FLOATS, rows.length / WALKER_INPUT_FLOATS);
+    for (let w = 0; w < rows.length / WALKER_INPUT_FLOATS; w++) {
+      for (let part = 0; part < 7; part++) {
+        const at = w * WALKER_TRANSFORM_FLOATS + part * 16 + 12;
+        const dx = transforms[at] - rows[w * WALKER_INPUT_FLOATS];
+        const dz = transforms[at + 2] - rows[w * WALKER_INPUT_FLOATS + 2];
+        assert.ok(Math.hypot(dx, dz) < 0.3, `walker ${w} part ${part} left its body`);
+      }
+    }
+  } finally {
+    for (const chars of runs) chars.dispose();
+    crowd.dispose();
+  }
+});
+
+test("real Wasm pose_walkers matches the Three.js matrices", async t => {
+  const pkg = new URL("../../.lab/engine-lab/pkg/", import.meta.url);
+  const glue = new URL("harbor_probe.js", pkg);
+  const wasm = existsSync(glue) ? await import(glue.href) : {};
+  if (!wasm.pose_walkers || !wasm.Viewer.prototype.pose_walkers) {
+    t.skip("rebuild first: node tools/engine-lab/wgpu/build.mjs");
+    return;
+  }
+  wasm.initSync({ module: readFileSync(new URL("harbor_probe_bg.wasm", pkg)) });
+  const rig = packRig(residentsGeo.RESIDENT_RIG);
+  const rows = poseRows();
+  const expected = composeWalkers(rows, rig);
+  const actual = wasm.pose_walkers(rows, rig);
+  assert.ok(actual instanceof Float32Array);
+  assert.equal(actual.length, expected.length);
+  let worst = 0;
+  for (let i = 0; i < expected.length; i++) {
+    const error = Math.abs(actual[i] - expected[i]);
+    assert.ok(error <= 1e-5, `walker ${Math.floor(i / WALKER_TRANSFORM_FLOATS)} float ${i % WALKER_TRANSFORM_FLOATS}: ${actual[i]} != ${expected[i]}`);
+    worst = Math.max(worst, error);
+  }
+  t.diagnostic(`${rows.length / WALKER_INPUT_FLOATS} walkers, largest difference ${worst}`);
+  assert.equal(wasm.pose_walkers(new Float64Array(0), rig).length, 0);
+  assert.throws(() => wasm.pose_walkers(rows.subarray(1), rig), /invalid walker pose stride/);
+  assert.throws(() => wasm.pose_walkers(rows, rig.subarray(1)), /invalid walker rig/);
 });

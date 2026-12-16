@@ -75,6 +75,12 @@ export async function play(browser, url, mode) {
   await page.touchscreen.tap(590,410);
   await frames(page,5);
   assert.equal(await page.evaluate(() => __hk.selected()),house.id);
+  if (mode === "wgpu-streets") {
+    const pick = await page.evaluate(() => window.engineLab.picking);
+    assert.ok(pick.queries && pick.hits, "the tap did not hit a building in Rust");
+    assert.ok(pick.targets > 0 && pick.targets < site.before, "first tap uploaded the whole city");
+    console.log("First tap", pick);
+  }
   clean();
   await page.close();
   const dt = live.samples.map(s => s.dt).sort((a,b) => a-b);

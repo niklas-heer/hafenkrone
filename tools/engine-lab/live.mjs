@@ -18,6 +18,7 @@ import {
   recordTiming,
   resolveCpuMode,
 } from "./live-pack.mjs";
+import { createBuildingPicker } from "./picking.mjs";
 import { stream } from "./scene.mjs";
 
 // Separate commuting clock, starting at morning rush hour. Restart the
@@ -89,15 +90,14 @@ async function commuters() {
   };
 }
 
-// Keep the lab's game loop, ray casting, DOM controls and saves.
-// In wgpu-streets, bypass Three.js-only culling, particles and GPU animation matrices
-// unless ?cpu=legacy is passed for baseline comparisons. No hook runs in production.
+// Both builds use the game's controls, clock and saves. Only the development
+// lab exposes diagnostic switches and legacy comparison modes.
 export async function install(host, options = {}) {
-  const preview = import.meta.env.MODE === "rust";
+  const preview = import.meta.env.PROD;
   const streets = preview || Boolean(options.streets);
   const { cpu, cpuBypass } = resolveCpuMode(preview ? "" : location.search, streets);
   const r = host.renderer;
-  const source = r.renderer.domElement;
+  const source = r.canvas;
   const canvas = document.createElement("canvas");
   canvas.id = "wgpu-view";
   canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none";
@@ -108,18 +108,15 @@ export async function install(host, options = {}) {
   const flags = new URLSearchParams(preview ? "" : location.search);
   const showEffects = streets && flags.get("effects") !== "0";
   const animate = streets && flags.get("motion") !== "0";
-  const originalRender = r.render;
-  const originalDraw = r.renderer.render;
-  const originalDispose = r.renderer.dispose;
   let closed = false;
   let faultCheck;
+  let picking;
   function detach() {
     if (closed) return;
     closed = true;
     clearInterval(faultCheck);
-    r.render = originalRender;
-    r.renderer.render = originalDraw;
-    r.renderer.dispose = originalDispose;
+    picking?.dispose();
+    r.setPresenter();
     if (cpuBypass) r.setExternalRender(false);
     canvas.remove();
     try { viewer.free(); } catch (error) { console.warn("WebGPU cleanup failed", error); }
@@ -127,8 +124,7 @@ export async function install(host, options = {}) {
   function fallback(error) {
     console.warn("WebGPU interrupted, restoring WebGL", error);
     detach();
-    options.fallback();
-    requestAnimationFrame(host.invalidateScene);
+    void options.fallback();
   }
   try {
     return await connect();
@@ -139,15 +135,10 @@ export async function install(host, options = {}) {
 
   async function connect() {
     if (cpuBypass) r.setExternalRender(true, showEffects);
-    const dispose = r.renderer.dispose.bind(r.renderer);
-    r.renderer.dispose = () => {
-      detach();
-      dispose();
-    };
     const commute = !preview && !streets && new URLSearchParams(location.search).has("commute") ? await commuters() : null;
     source.after(canvas);
     let district;
-    if (import.meta.env.MODE !== "rust" && !streets) {
+    if (!import.meta.env.PROD && !streets) {
       const { districtView } = await import("./crowd/view.mjs");
       district = await districtView(host);
     }
@@ -158,7 +149,7 @@ export async function install(host, options = {}) {
     const carts = new FigureBuffer(64);
     const itemsBuf = new ItemsBuffer(128);
     const cartMeta = new Map();
-    const { update, stats, textureLayer } = stream(viewer, flags.get("split") !== "0", animate);
+    const { update, stats, textureLayer } = stream(viewer, flags.get("split") !== "0", animate, flags.get("split") !== "js");
     const characters = streets && flags.get("characters") !== "0"
       ? createCharacters(viewer, textureLayer, { computeResidentPose, rig: RESIDENT_RIG })
       : null;
@@ -168,6 +159,12 @@ export async function install(host, options = {}) {
     const ocean = streets && flags.get("sea") !== "classic"
       ? (await import("./wgpu/ocean.mjs")).coastalWater(viewer, r, stats)
       : null;
+    picking = streets && flags.get("pick") !== "legacy" && typeof viewer.pick_building === "function"
+      ? createBuildingPicker(viewer)
+      : null;
+    if (picking) {
+      Object.defineProperty(stats, "picking", { enumerable: true, get() { return picking.stats(); } });
+    }
     // Read CPU-side statistics only when a test requests them.
     viewer.set_culling(flags.get("cull") !== "0");
     Object.defineProperty(stats, "culling", {enumerable: true, get() {
@@ -189,17 +186,9 @@ export async function install(host, options = {}) {
     stats.uploadBytes = 0;
     stats.timing = { hostMs: 0, sceneMs: 0, packMs: 0, submitMs: 0 };
     if (!preview) window.engineLab = stats;
-    const render = r.render.bind(r);
-    let islandTicks = 0;
-    let seconds = 0;
-    let renderStart = 0;
-    r.render = (...args) => {
-      renderStart = performance.now();
-      islandTicks = args[3] / TICK_MS;
-      seconds = args[3] / 1000;
-      render(...args);
-    };
-    const draw = () => {
+    const draw = (timeMs, renderStart) => {
+      const islandTicks = timeMs / TICK_MS;
+      const seconds = timeMs / 1000;
       const t0 = performance.now();
       const hostMs = renderStart ? t0 - renderStart : 0;
       const viewport = r.externalViewport ?? source;
@@ -209,6 +198,7 @@ export async function install(host, options = {}) {
         viewer.resize(canvas.width, canvas.height);
       }
       const state = host.state();
+      picking?.onFrame(r);
       // Production roads in wgpu-streets already include built-in footways.
       const legacyDistrict = !preview && !streets && __hk.scenario() === "district";
       const fixtures = update(r, state, frame, legacyDistrict);
@@ -264,12 +254,14 @@ export async function install(host, options = {}) {
       stats.draws++;
       recordTiming(stats.timing, stats.draws, hostMs, t1 - t0, t2 - t1, t3 - t2);
     };
-    r.renderer.render = preview ? () => {
+    r.setPresenter({dispose: detach,
+      pickBuilding: picking ? (...args) => picking.screenToBuildingId(r, ...args) : undefined,
+      draw: preview ? (timeMs, start) => {
       try {
         if (viewer.gpu_failed()) throw Error("WebGPU device lost");
-        draw();
+        draw(timeMs, start);
       } catch (error) { fallback(error); }
-    } : draw;
+    } : draw});
     // A paused island might not request another draw after the GPU is lost.
     if (preview) faultCheck = setInterval(() => {
       if (!closed && viewer.gpu_failed()) fallback(Error("WebGPU device lost"));

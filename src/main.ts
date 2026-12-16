@@ -113,7 +113,7 @@ if (!canvas || !hudRoot) {
   throw new Error("Missing #game-canvas or #hud-root");
 }
 
-// Overlap the session check with texture generation and WebGL setup.
+// Overlap the session check with texture generation and scene setup.
 const lab = import.meta.env.DEV && import.meta.env.MODE === "lab" ? await import("./dev/lab.ts") : null;
 const rustPreview = import.meta.env.MODE === "rust";
 const sample = rustPreview ? new URLSearchParams(location.search).get("island") : null;
@@ -2018,22 +2018,29 @@ window.addEventListener("storage", (event) => {
   refreshHud(true);
 });
 
-if (import.meta.env.MODE === "rust") {
+if (import.meta.env.PROD) {
   const label = (name: string) => {
     document.documentElement.dataset.renderer = name;
     document.querySelectorAll(".news-version [data-renderer]").forEach(node => { node.textContent = name; });
   };
-  label("WebGL");
+  const useWebGL = async () => {
+    await renderer.useWebGL();
+    label("WebGL");
+    invalidateScene();
+  };
   if ("gpu" in navigator && navigator.gpu && new URLSearchParams(location.search).get("engine") !== "webgl") {
     try {
       const { install } = await import("../tools/engine-lab/live.mjs");
       await install({ renderer, state: () => state, invalidateScene }, {
-        streets: true, fallback() { label("WebGL"); },
+        streets: true, fallback: useWebGL,
       });
       label("Rust · WebGPU");
     } catch (error) {
       console.warn("WebGPU unavailable, continuing with WebGL", error);
+      await useWebGL();
     }
+  } else {
+    await useWebGL();
   }
 }
 

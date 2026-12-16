@@ -26,9 +26,11 @@ async function runMode(browser, url, engine) {
   });
   page.setDefaultTimeout(90000);
 
-  await page.goto(`${url}?scenario=district&panel=0&engine=${engine}`);
+  const reference = engine === "three";
+  await page.goto(`${url}?scenario=district&panel=0&engine=${engine}${reference ? "&simulation=ts" : ""}`);
   await page.waitForFunction(() => window.__hk?.error || (window.__hk?.ready && !__hk.planning));
   assert.equal(await page.evaluate(() => __hk.error), "");
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.simulation), reference ? "ts" : "rust");
 
   const snapshotState = () =>
     page.evaluate(() => {

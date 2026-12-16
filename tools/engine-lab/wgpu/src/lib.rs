@@ -4,6 +4,9 @@ mod effects;
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 mod figures;
 mod ocean;
+mod picking;
+mod poses;
+mod spatial;
 
 use characters::PoseStream;
 use std::collections::BTreeMap;
@@ -20,7 +23,7 @@ const TEX_MIPS: u32 = 9; // 256 -> 128 -> 64 -> 32 -> 16 -> 8 -> 4 -> 2 -> 1
 #[cfg(target_arch = "wasm32")]
 const SHADOW_SIZE: u32 = 2048;
 const LIVE_MSAA: u32 = 4;
-const LIVE_FRAME_FLOATS: usize = 116;
+const LIVE_FRAME_FLOATS: usize = 120;
 const WORLD_VERTEX_FLOATS: usize = 12;
 const INSTANCE_FLOATS: usize = 20;
 const FIGURE_INSTANCE_FLOATS: usize = 12;
@@ -31,6 +34,7 @@ const ROLE_WATER: u32 = 2;
 const ROLE_FOAM: u32 = 3;
 
 struct WorldChunk {
+    first: u32,
     vertices: Buffer,
     indices: Buffer,
     count: u32,
@@ -45,6 +49,7 @@ struct InstancedChunk {
     instances: Buffer,
     instance_count: u32,
     pose: Option<(PoseStream, u32)>,
+    static_start: Option<u32>,
     local_bounds: Option<culling::Aabb>,
     world_bounds: Option<culling::Aabb>,
 }
@@ -115,6 +120,7 @@ pub struct Viewer {
     instanced_chunks: BTreeMap<u32, InstancedChunk>,
     culling_enabled: bool,
     cull_stats: culling::CullStats,
+    picking: picking::BuildingPicker,
 }
 
 fn srgb_to_linear_u8(v: u8) -> f32 {
@@ -519,7 +525,7 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
     // ------------------------------------------------------------------------
     let live_shader = device.create_shader_module(include_wgsl!("live.wgsl"));
     let live_frame = make_buf(
-        // Keep the original frame ABI. The optional effects stream writes the last vec4.
+        // The host writes the frame. The optional effects stream writes the last vec4.
         &vec![0u8; (LIVE_FRAME_FLOATS + 4) * 4],
         BufferUsages::UNIFORM | BufferUsages::COPY_DST,
     );
@@ -992,6 +998,7 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
         instanced_chunks: BTreeMap::new(),
         culling_enabled: true,
         cull_stats: culling::CullStats::default(),
+        picking: picking::BuildingPicker::default(),
     })
 }
 
@@ -999,7 +1006,7 @@ impl Viewer {
     // The camera, reflection and shadow passes must use the same pose offsets.
     fn instances<'a>(&'a self, chunk: &'a InstancedChunk) -> (&'a Buffer, u32) {
         match chunk.pose {
-            None => (&chunk.instances, 0),
+            None => (&chunk.instances, chunk.static_start.unwrap_or(0)),
             Some((PoseStream::Buildings, start)) => (self.building_poses.as_ref().unwrap(), start),
             Some((PoseStream::Characters, start)) => {
                 (self.character_poses.as_ref().unwrap(), start)
@@ -1177,6 +1184,7 @@ impl Viewer {
         self.world_chunks.insert(
             key,
             WorldChunk {
+                first: 0,
                 vertices,
                 indices: index_buf,
                 count: indices.len() as u32,
@@ -1235,6 +1243,7 @@ impl Viewer {
                 instances: instance_buf,
                 instance_count,
                 pose: None,
+                static_start: None,
                 local_bounds,
                 world_bounds,
             },
@@ -1251,6 +1260,9 @@ impl Viewer {
         };
         let count = (instances.len() / INSTANCE_FLOATS) as u32;
         let bytes = bytemuck::cast_slice(instances);
+        if chunk.static_start.is_some() {
+            return Err("replace static cells as a group".into());
+        }
         if bytes.len() as u64 > chunk.instances.size() {
             chunk.instances = self.device.create_buffer_init(&util::BufferInitDescriptor {
                 label: Some("inst_mat"),
@@ -1406,7 +1418,7 @@ impl Viewer {
                 }
                 sp.set_vertex_buffer(0, chunk.vertices.slice(..));
                 sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                sp.draw_indexed(0..chunk.count, 0, 0..1);
+                sp.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
             }
 
             if !self.instanced_chunks.is_empty() {
@@ -1506,7 +1518,7 @@ impl Viewer {
                 }
                 pass.set_vertex_buffer(0, chunk.vertices.slice(..));
                 pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                pass.draw_indexed(0..chunk.count, 0, 0..1);
+                pass.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
             }
 
             // Opaque buildings, roads, piers, sites
@@ -1522,7 +1534,7 @@ impl Viewer {
                 }
                 pass.set_vertex_buffer(0, chunk.vertices.slice(..));
                 pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                pass.draw_indexed(0..chunk.count, 0, 0..1);
+                pass.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
             }
 
             // Instanced forest trees, nature details, trader ship
@@ -1604,7 +1616,7 @@ impl Viewer {
                 }
                 pass.set_vertex_buffer(0, chunk.vertices.slice(..));
                 pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                pass.draw_indexed(0..chunk.count, 0, 0..1);
+                pass.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
             }
 
             // Coastal surf foam & ripple ribbons (alpha-blended, depth write off)
@@ -1621,7 +1633,7 @@ impl Viewer {
                     }
                     pass.set_vertex_buffer(0, chunk.vertices.slice(..));
                     pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                    pass.draw_indexed(0..chunk.count, 0, 0..1);
+                    pass.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
                 }
             }
             if let Some(fx) = &self.effects {

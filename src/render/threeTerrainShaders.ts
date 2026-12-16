@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import lightsFragment from "three/src/renderers/shaders/ShaderChunk/lights_fragment_begin.glsl.js";
 
 export interface ShaderTimeHandle {
   value: number;
@@ -377,7 +378,7 @@ export function applyWaterSurfaceShader(material: THREE.MeshStandardMaterial, ha
       )
       // On water the rippled sky remains visible inside the cast shadow.
       // Keep the full shadow map strength on buildings and terrain.
-      .replace("#include <lights_fragment_begin>", THREE.ShaderChunk.lights_fragment_begin.replace(
+      .replace("#include <lights_fragment_begin>", lightsFragment.replace(
         "directionalLightShadow.shadowIntensity,",
         "directionalLightShadow.shadowIntensity * (.31 + .21 * surge),",
       ))

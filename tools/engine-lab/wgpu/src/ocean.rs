@@ -357,7 +357,7 @@ impl Ocean {
         {
             pass.set_vertex_buffer(0, chunk.vertices.slice(..));
             pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-            pass.draw_indexed(0..chunk.count, 0, 0..1);
+            pass.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
         }
         // A quay can reflect a crane or a yard worker outside the ordinary camera.
         // Match the camera and shadow passes' offsets into the shared pose stream.

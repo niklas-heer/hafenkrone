@@ -2,7 +2,9 @@
 // Reuses the game's actual Three.js resident geometries (`threeResidentsGeo.ts`),
 // pose solver (`computeResidentPose`), and compacted handcart rig (`CarrierFleet`)
 // for characters near the camera, while distant crowds remain in the compact
-// 48-byte `FigureBuffer` path. No lab or `window.__hk` globals are referenced so
+// 48-byte `FigureBuffer` path. Rust composes every walker's part matrices in one
+// `Viewer.pose_walkers` call per frame; `composeWalkers` is the Three.js reference
+// and the fallback for a Wasm build without that method. No lab or `window.__hk` globals are referenced so
 // production `import.meta.env.MODE === "rust"` preview runs identically.
 
 import * as THREE from "three";
@@ -29,6 +31,117 @@ const DEFAULT_RIG = {
   handOffsetY: -0.194,
   handOffsetZ: 0.022,
 };
+
+// Keep this layout in step with `wgpu/src/poses.rs`.
+// Input row: x, y, z, yaw, width, height, the 12 solved joint values, prop code.
+export const WALKER_INPUT_FLOATS = 19;
+// Output: eight column-major mat4 per walker. The prop matrix is zero without a prop.
+export const WALKER_PARTS = 8;
+export const WALKER_TRANSFORM_FLOATS = WALKER_PARTS * 16;
+const LEFT_LEG = 0;
+const RIGHT_LEG = 1;
+const TORSO = 2;
+const COLLAR = 3;
+const LEFT_ARM = 4;
+const RIGHT_ARM = 5;
+const HEAD = 6;
+const PROP = 7;
+const PROP_CODES = { none: 0, basket: 1, sack: 2, satchel: 3, lantern: 4 };
+
+/** Rig offsets in the order `pose_walkers` expects. */
+export function packRig(rig) {
+  return Float64Array.of(
+    rig.hipY,
+    rig.hipHalfWidth,
+    rig.shoulderX,
+    rig.shoulderY,
+    rig.neckY,
+    rig.neckZ,
+    rig.collarY,
+    rig.handOffsetY,
+    rig.handOffsetZ,
+  );
+}
+
+const rootMat = new THREE.Matrix4();
+const localMat = new THREE.Matrix4();
+const torsoMat = new THREE.Matrix4();
+const armMat = new THREE.Matrix4();
+const partMat = new THREE.Matrix4();
+const tmpPos = new THREE.Vector3();
+const tmpScale = new THREE.Vector3();
+const tmpQuat = new THREE.Quaternion();
+const tmpEuler = new THREE.Euler(0, 0, 0, "YXZ");
+
+function composeLocal(tx, ty, tz, rx, ry, rz) {
+  tmpPos.set(tx, ty, tz);
+  tmpEuler.set(rx, ry, rz, "YXZ");
+  tmpQuat.setFromEuler(tmpEuler);
+  tmpScale.set(1, 1, 1);
+  return localMat.compose(tmpPos, tmpQuat, tmpScale);
+}
+
+/** Three.js reference for Rust's `pose_walkers`: same inputs, same output layout. */
+export function composeWalkers(inputs, rig) {
+  const [hip, hipHalfWidth, shoulderX, shoulderY, neckY, neckZ, collarY, handY, handZ] = rig;
+  const walkers = inputs.length / WALKER_INPUT_FLOATS;
+  const out = new Float32Array(walkers * WALKER_TRANSFORM_FLOATS);
+  for (let w = 0; w < walkers; w++) {
+    const i = w * WALKER_INPUT_FLOATS;
+    const o = w * WALKER_TRANSFORM_FLOATS;
+    const width = inputs[i + 4];
+    const hipY = hip + inputs[i + 6];
+    const rightArmX = inputs[i + 14];
+
+    tmpPos.set(inputs[i], inputs[i + 1], inputs[i + 2]);
+    tmpEuler.set(0, inputs[i + 3], 0, "YXZ");
+    tmpQuat.setFromEuler(tmpEuler);
+    tmpScale.set(width, inputs[i + 5], width);
+    rootMat.compose(tmpPos, tmpQuat, tmpScale);
+
+    // Left & right hip-pivoted booted legs
+    composeLocal(-hipHalfWidth, hipY, 0, inputs[i + 10], 0, 0);
+    partMat.multiplyMatrices(rootMat, localMat).toArray(out, o + LEFT_LEG * 16);
+    composeLocal(hipHalfWidth, hipY, 0, inputs[i + 11], 0, 0);
+    partMat.multiplyMatrices(rootMat, localMat).toArray(out, o + RIGHT_LEG * 16);
+
+    // Articulated upper torso with collar, arms and head hanging off it
+    composeLocal(0, hipY, 0, inputs[i + 7], inputs[i + 9], inputs[i + 8]);
+    torsoMat.multiplyMatrices(rootMat, localMat).toArray(out, o + TORSO * 16);
+    composeLocal(0, collarY, 0, 0, 0, 0);
+    partMat.multiplyMatrices(torsoMat, localMat).toArray(out, o + COLLAR * 16);
+    composeLocal(-shoulderX, shoulderY, 0, inputs[i + 12], 0, inputs[i + 13]);
+    partMat.multiplyMatrices(torsoMat, localMat).toArray(out, o + LEFT_ARM * 16);
+    composeLocal(shoulderX, shoulderY, 0, rightArmX, 0, inputs[i + 15]);
+    armMat.multiplyMatrices(torsoMat, localMat).toArray(out, o + RIGHT_ARM * 16);
+    composeLocal(0, neckY, neckZ, inputs[i + 17], inputs[i + 16], 0);
+    partMat.multiplyMatrices(torsoMat, localMat).toArray(out, o + HEAD * 16);
+
+    // Carried prop (basket / sack / satchel / evening lantern)
+    let parent = armMat;
+    switch (inputs[i + 18]) {
+      case PROP_CODES.basket: {
+        const tilt = -rightArmX * 0.82;
+        composeLocal(0.022, handY - 0.056 * Math.cos(tilt), handZ - 0.056 * Math.sin(tilt), tilt, 0, 0.14);
+        break;
+      }
+      case PROP_CODES.sack:
+        composeLocal(0.115, 0.165, 0.038, 0.14, 0.18, -0.22);
+        parent = torsoMat;
+        break;
+      case PROP_CODES.satchel:
+        composeLocal(0.032, handY + 0.008, handZ, -rightArmX * 0.5, 0, 0);
+        break;
+      case PROP_CODES.lantern:
+        composeLocal(0, handY, handZ + 0.014, -rightArmX * 0.85, 0, 0);
+        break;
+      default:
+        continue;
+    }
+    partMat.multiplyMatrices(parent, localMat).toArray(out, o + PROP * 16);
+  }
+  return out;
+}
 
 function compactRichMesh(srcVerts, rawIndices) {
   const vertCount = srcVerts.length / 12;
@@ -125,6 +238,8 @@ function makeBatch(key, meshData, initialCapacity = 8) {
     verts: meshData.verts,
     indices: meshData.indices,
     data: new Float32Array(initialCapacity * INSTANCE_FLOATS),
+    // Walker batches: where each instance's matrix starts in the composed transforms.
+    sources: new Uint32Array(initialCapacity),
     capacity: initialCapacity,
     count: 0,
     prevCount: 0,
@@ -132,21 +247,36 @@ function makeBatch(key, meshData, initialCapacity = 8) {
   };
 }
 
-function pushBatchInstance(batch, elements, rgb) {
+function reserveInstance(batch, rgb) {
   if (batch.count >= batch.capacity) {
     const nextCap = batch.capacity * 2;
     const nextData = new Float32Array(nextCap * INSTANCE_FLOATS);
     nextData.set(batch.data.subarray(0, batch.count * INSTANCE_FLOATS));
     batch.data = nextData;
+    const nextSources = new Uint32Array(nextCap);
+    nextSources.set(batch.sources);
+    batch.sources = nextSources;
     batch.capacity = nextCap;
   }
-  const o = batch.count++ * INSTANCE_FLOATS;
+  const index = batch.count++;
+  const o = index * INSTANCE_FLOATS;
   const d = batch.data;
-  for (let i = 0; i < 16; i++) d[o + i] = elements[i];
   d[o + 16] = rgb[0];
   d[o + 17] = rgb[1];
   d[o + 18] = rgb[2];
   d[o + 19] = 0;
+  return index;
+}
+
+function pushBatchInstance(batch, elements, rgb) {
+  const o = reserveInstance(batch, rgb) * INSTANCE_FLOATS;
+  const d = batch.data;
+  for (let i = 0; i < 16; i++) d[o + i] = elements[i];
+}
+
+function pushWalkerInstance(batch, source, rgb) {
+  const index = reserveInstance(batch, rgb);
+  batch.sources[index] = source;
 }
 
 export function createCharacters(viewer, textureLayer, options = {}) {
@@ -182,17 +312,6 @@ export function createCharacters(viewer, textureLayer, options = {}) {
     return rgb;
   };
 
-  // Scratch math objects reused every frame (zero heap allocations in hot loops)
-  const rootMat = new THREE.Matrix4();
-  const localMat = new THREE.Matrix4();
-  const torsoMat = new THREE.Matrix4();
-  const headMat = new THREE.Matrix4();
-  const armMat = new THREE.Matrix4();
-  const partMat = new THREE.Matrix4();
-  const tmpPos = new THREE.Vector3();
-  const tmpScale = new THREE.Vector3();
-  const tmpQuat = new THREE.Quaternion();
-  const tmpEuler = new THREE.Euler(0, 0, 0, "YXZ");
   const pose = {
     bobY: 0,
     torsoPitch: 0,
@@ -208,6 +327,8 @@ export function createCharacters(viewer, textureLayer, options = {}) {
     headPitch: 0,
   };
 
+  const rigInput = packRig(rig);
+  let walkerInputs = new Float64Array(Math.max(1, maxWalkers) * WALKER_INPUT_FLOATS);
   let bulkRanges = new Uint32Array(128);
   let bulkPoses = new Float32Array(256 * INSTANCE_FLOATS);
   let walkerCount = 0;
@@ -324,22 +445,13 @@ export function createCharacters(viewer, textureLayer, options = {}) {
     cartRig = { rig: fleet.rig, slots };
   }
 
-  function composeLocal(tx, ty, tz, rx, ry, rz) {
-    tmpPos.set(tx, ty, tz);
-    tmpEuler.set(rx, ry, rz, "YXZ");
-    tmpQuat.setFromEuler(tmpEuler);
-    tmpScale.set(1, 1, 1);
-    return localMat.compose(tmpPos, tmpQuat, tmpScale);
-  }
-
-  function pushPart(part, matrix, colorHex) {
+  function pushPart(part, source, colorHex) {
     if (!part) return;
-    const elements = matrix.elements;
     if (part.dyed) {
-      pushBatchInstance(part.dyed, elements, colorHex !== undefined ? linearRgb(colorHex) : WHITE_RGB);
+      pushWalkerInstance(part.dyed, source, colorHex !== undefined ? linearRgb(colorHex) : WHITE_RGB);
     }
     if (part.undyed) {
-      pushBatchInstance(part.undyed, elements, WHITE_RGB);
+      pushWalkerInstance(part.undyed, source, WHITE_RGB);
     }
   }
 
@@ -372,89 +484,79 @@ export function createCharacters(viewer, textureLayer, options = {}) {
   function addWalker(agent, groundY, scheduled, trader) {
     const rr = residentRig;
     if (!rr) return false;
-    walkerCount++;
+    const walker = walkerCount++;
 
     const app = agent.appearance;
     const width = app.buildScale * (scheduled ? 0.58 : 1);
     computePose(agent, pose, trader);
 
-    tmpPos.set(agent.x, groundY, agent.z);
-    tmpEuler.set(0, agent.yaw, 0, "YXZ");
-    tmpQuat.setFromEuler(tmpEuler);
-    tmpScale.set(width, app.heightScale * (scheduled ? 0.64 : 1), width);
-    rootMat.compose(tmpPos, tmpQuat, tmpScale);
-
-    const hipY = rig.hipY + pose.bobY;
-
-    // Left & right hip-pivoted booted legs
-    composeLocal(-rig.hipHalfWidth, hipY, 0, pose.leftLegX, 0, 0);
-    partMat.multiplyMatrices(rootMat, localMat);
-    pushPart(rr.leg, partMat, app.legColor);
-
-    composeLocal(rig.hipHalfWidth, hipY, 0, pose.rightLegX, 0, 0);
-    partMat.multiplyMatrices(rootMat, localMat);
-    pushPart(rr.leg, partMat, app.legColor);
-
-    // Articulated upper torso
-    composeLocal(0, hipY, 0, pose.torsoPitch, pose.torsoYaw, pose.torsoRoll);
-    torsoMat.multiplyMatrices(rootMat, localMat);
-    pushPart(rr.torsos[app.torsoStyle] ?? rr.torsos[0], torsoMat, app.garmentColor);
-
-    // Crisp collar / kerchief accent
-    composeLocal(0, rig.collarY, 0, 0, 0, 0);
-    partMat.multiplyMatrices(torsoMat, localMat);
-    pushPart(rr.collar, partMat, app.collarColor ?? 0xf5ecda);
-
-    // Left sleeve & hand
-    composeLocal(-rig.shoulderX, rig.shoulderY, 0, pose.leftArmX, 0, pose.leftArmZ);
-    armMat.multiplyMatrices(torsoMat, localMat);
-    pushPart(rr.sleeve, armMat, app.garmentColor);
-    pushPart(rr.hand, armMat, app.skinColor);
-
-    // Right sleeve & hand
-    composeLocal(rig.shoulderX, rig.shoulderY, 0, pose.rightArmX, 0, pose.rightArmZ);
-    armMat.multiplyMatrices(torsoMat, localMat);
-    pushPart(rr.sleeve, armMat, app.garmentColor);
-    pushPart(rr.hand, armMat, app.skinColor);
-
-    // Carried prop (basket / sack / satchel / evening lantern)
-    const propColor = app.propColor ?? 0xc89d60;
-    if (agent.prop === "basket") {
-      const tilt = -pose.rightArmX * 0.82;
-      composeLocal(
-        0.022,
-        rig.handOffsetY - 0.056 * Math.cos(tilt),
-        rig.handOffsetZ - 0.056 * Math.sin(tilt),
-        tilt,
-        0,
-        0.14,
-      );
-      partMat.multiplyMatrices(armMat, localMat);
-      pushPart(rr.basket, partMat, propColor);
-    } else if (agent.prop === "sack") {
-      composeLocal(0.115, 0.165, 0.038, 0.14, 0.18, -0.22);
-      partMat.multiplyMatrices(torsoMat, localMat);
-      pushPart(rr.sack, partMat, propColor);
-    } else if (agent.prop === "satchel") {
-      composeLocal(0.032, rig.handOffsetY + 0.008, rig.handOffsetZ, -pose.rightArmX * 0.5, 0, 0);
-      partMat.multiplyMatrices(armMat, localMat);
-      pushPart(rr.satchel, partMat, propColor);
-    } else if (agent.prop === "lantern") {
-      composeLocal(0, rig.handOffsetY, rig.handOffsetZ + 0.014, -pose.rightArmX * 0.85, 0, 0);
-      partMat.multiplyMatrices(armMat, localMat);
-      pushPart(rr.lantern, partMat);
+    const i = walker * WALKER_INPUT_FLOATS;
+    if (i === walkerInputs.length) {
+      const grown = new Float64Array(walkerInputs.length * 2);
+      grown.set(walkerInputs);
+      walkerInputs = grown;
     }
+    const d = walkerInputs;
+    d[i] = agent.x;
+    d[i + 1] = groundY;
+    d[i + 2] = agent.z;
+    d[i + 3] = agent.yaw;
+    d[i + 4] = width;
+    d[i + 5] = app.heightScale * (scheduled ? 0.64 : 1);
+    d[i + 6] = pose.bobY;
+    d[i + 7] = pose.torsoPitch;
+    d[i + 8] = pose.torsoRoll;
+    d[i + 9] = pose.torsoYaw;
+    d[i + 10] = pose.leftLegX;
+    d[i + 11] = pose.rightLegX;
+    d[i + 12] = pose.leftArmX;
+    d[i + 13] = pose.leftArmZ;
+    d[i + 14] = pose.rightArmX;
+    d[i + 15] = pose.rightArmZ;
+    d[i + 16] = pose.headYaw;
+    d[i + 17] = pose.headPitch;
+    d[i + 18] = PROP_CODES[agent.prop] ?? 0;
 
-    // Articulated head, hair & optional headgear
-    composeLocal(0, rig.neckY, rig.neckZ, pose.headPitch, pose.headYaw, 0);
-    headMat.multiplyMatrices(torsoMat, localMat);
-    pushPart(rr.head, headMat, app.skinColor);
-    pushPart(rr.hairs[app.hairStyle] ?? rr.hairs[0], headMat, app.hairColor);
+    // `commit` fills in the matrices once every near walker is known.
+    const o = walker * WALKER_TRANSFORM_FLOATS;
+    pushPart(rr.leg, o + LEFT_LEG * 16, app.legColor);
+    pushPart(rr.leg, o + RIGHT_LEG * 16, app.legColor);
+    pushPart(rr.torsos[app.torsoStyle] ?? rr.torsos[0], o + TORSO * 16, app.garmentColor);
+    pushPart(rr.collar, o + COLLAR * 16, app.collarColor ?? 0xf5ecda);
+    pushPart(rr.sleeve, o + LEFT_ARM * 16, app.garmentColor);
+    pushPart(rr.hand, o + LEFT_ARM * 16, app.skinColor);
+    pushPart(rr.sleeve, o + RIGHT_ARM * 16, app.garmentColor);
+    pushPart(rr.hand, o + RIGHT_ARM * 16, app.skinColor);
+
+    const propColor = app.propColor ?? 0xc89d60;
+    if (agent.prop === "basket") pushPart(rr.basket, o + PROP * 16, propColor);
+    else if (agent.prop === "sack") pushPart(rr.sack, o + PROP * 16, propColor);
+    else if (agent.prop === "satchel") pushPart(rr.satchel, o + PROP * 16, propColor);
+    else if (agent.prop === "lantern") pushPart(rr.lantern, o + PROP * 16);
+
+    pushPart(rr.head, o + HEAD * 16, app.skinColor);
+    pushPart(rr.hairs[app.hairStyle] ?? rr.hairs[0], o + HEAD * 16, app.hairColor);
     if (app.hatStyle !== null && app.hatStyle !== undefined) {
-      pushPart(rr.hats[app.hatStyle], headMat, app.hatColor);
+      pushPart(rr.hats[app.hatStyle], o + HEAD * 16, app.hatColor);
     }
 
     return true;
+  }
+
+  function fillWalkerMatrices() {
+    if (walkerCount === 0) return;
+    const inputs = walkerInputs.subarray(0, walkerCount * WALKER_INPUT_FLOATS);
+    const transforms = typeof viewer.pose_walkers === "function"
+      ? viewer.pose_walkers(inputs, rigInput)
+      : composeWalkers(inputs, rigInput);
+    for (let b = 0; b < residentBatches.length; b++) {
+      const { count, data, sources } = residentBatches[b];
+      for (let i = 0; i < count; i++) {
+        const o = i * INSTANCE_FLOATS;
+        const source = sources[i];
+        for (let k = 0; k < 16; k++) data[o + k] = transforms[source + k];
+      }
+    }
   }
 
   function addCart(x, y, z, yaw, cargoGood, phase, scale, moving) {
@@ -487,6 +589,7 @@ export function createCharacters(viewer, textureLayer, options = {}) {
   }
 
   function commit() {
+    fillWalkerMatrices();
     const hasBulk = typeof viewer.update_character_batches === "function";
     let draws = 0;
     let instances = 0;

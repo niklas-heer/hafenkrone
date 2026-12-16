@@ -1,4 +1,4 @@
-// Dev-only adapter. Read the CPU copies, including districts outside today's frustum.
+// Stream the complete scene, including districts outside today's frustum.
 // Repack on edits so retired districts don't reappear in the alternative renderer.
 
 import { createMotion } from "./motion.mjs";
@@ -25,6 +25,8 @@ const KIND_WATER = 2;
 const KIND_FOLIAGE = 3;
 const KIND_FOAM = 4;
 const KIND_RIPPLE = 5;
+// Spare top bit of the kind nibble. Buildings dissolve in front of a followed traveller.
+const SIGHTLINE_BIT = 1 << 27;
 
 export function pack(r, state) {
   const t = r.terrainRig;
@@ -204,7 +206,8 @@ export function richGeometry(parts, textureLayer) {
     const bumpBits = bumpTex && layer > 0
       ? Math.max(1, Math.min(7, Math.round((mat.bumpScale ?? 0) / 0.0052)))
       : 0;
-    const packed = (packMaterial(layer, roughness, hasEmissive ? 1.0 : 0.0, kind, metalness > 0.25) | (bumpBits << 29)) >>> 0;
+    const packed = (packMaterial(layer, roughness, hasEmissive ? 1.0 : 0.0, kind, metalness > 0.25) |
+      (bumpBits << 29) | (opts.sightline ? SIGHTLINE_BIT : 0)) >>> 0;
 
     const wm = opts.worldMatrix ? opts.worldMatrix.elements : null;
     // Upper 3x3 for transforming normals (handles uniform/non-uniform scale safely via normalize in shader)
@@ -322,6 +325,15 @@ export function richGeometry(parts, textureLayer) {
   }
 
   return { verts: f32, indices };
+}
+
+/** Moving parts belong to their building, but people and sheep stay solid. */
+export function machineryGeometry(parts, textureLayer) {
+  return richGeometry(parts.map(([mesh, indices, opts]) => {
+    let sightline = !mesh.name.startsWith("sheep-");
+    for (let at = mesh; at && sightline; at = at.parent) sightline = !at.userData.isVillager;
+    return [mesh, indices, { ...opts, sightline }];
+  }), textureLayer);
 }
 
 // Two stone footways beside the wheel tracks. Leave the mouths of side
@@ -507,7 +519,7 @@ function collectUnbatchedParts(root, parts, skipRotor = true, skip = null) {
     ) {
       const g = obj.geometry;
       const idx = g?.index ? g.index.array : null;
-      parts.push([obj, idx, { worldMatrix: obj.matrixWorld }]);
+      parts.push([obj, idx, { worldMatrix: obj.matrixWorld, sightline: true }]);
     }
     for (const child of obj.children) walk(child);
   };
@@ -517,8 +529,22 @@ function collectUnbatchedParts(root, parts, skipRotor = true, skip = null) {
 // A TownBlocks flush replaces the children of each changed 12x12 district.
 // Keep other buffers alive, even when a construction site becomes a house.
 // With animate, moving building parts are instanced and follow the models' clocks.
-export function stream(viewer, partition = true, animate = false) {
-  const instanceCells = data => partition ? splitInstances(data) : [data];
+export function stream(viewer, partition = true, animate = false, nativeCells = true) {
+  function uploadTrees(key, keys, verts, indices, data) {
+    // The Rust path shares the mesh and transforms across all spatial cells.
+    if (partition && nativeCells && viewer.upload_tree_cells) {
+      const count = viewer.upload_tree_cells(key, verts, indices, data);
+      for (let i = 0; i < count; i++) keys.add(key + i);
+      stats.uploads += count;
+      return key + count;
+    }
+    for (const cell of partition ? splitInstances(data) : [data]) {
+      keys.add(key);
+      viewer.upload_instanced(key++, verts, indices, cell);
+      stats.uploads++;
+    }
+    return key;
+  }
   let chunks = new Map();
   const splitGroups = new Map();
   let forestKeys = new Set();
@@ -597,7 +623,7 @@ export function stream(viewer, partition = true, animate = false) {
     return layer;
   }
 
-  const motion = animate ? createMotion(viewer, richGeometry, textureLayer, stats) : null;
+  const motion = animate ? createMotion(viewer, machineryGeometry, textureLayer, stats) : null;
 
   function update(r, state, frame, district) {
     const start = performance.now();
@@ -626,16 +652,22 @@ export function stream(viewer, partition = true, animate = false) {
         return;
       }
       const { verts, indices } = build();
-      const parts = partition ? splitWorldGeometry(verts, indices) : [{verts, indices}];
       const entries = [];
-      for (let i = 0; i < parts.length; i++) {
-        const part = parts[i];
-        const key = (baseKey + i) >>> 0;
-        viewer.upload_world(key, part.verts, part.indices, role);
-        const chunk = { version, triangles: part.indices.length / 3 };
+      function record(key, triangles) {
+        const chunk = { version, triangles };
         next.set(key, chunk);
         entries.push({ key, chunk });
         stats.uploads++;
+      }
+      if (partition && nativeCells && viewer.upload_world_cells) {
+        const counts = viewer.upload_world_cells(baseKey, verts, indices, role);
+        for (let i = 0; i < counts.length; i++) record(baseKey+i, counts[i]);
+      } else {
+        const parts = partition ? splitWorldGeometry(verts, indices) : [{verts, indices}];
+        for (const [i, part] of parts.entries()) {
+          viewer.upload_world(baseKey+i, part.verts, part.indices, role);
+          record(baseKey+i, part.indices.length/3);
+        }
       }
       splitGroups.set(baseKey, { version, entries });
     }
@@ -693,7 +725,7 @@ export function stream(viewer, partition = true, animate = false) {
     for (const { mesh } of r.blocks.entries()) {
       if (mesh.children.length) {
         syncWorld(mesh.id + 10, mesh.children[0], ROLE_OPAQUE, () =>
-          richGeometry(mesh.children.map(m => [m, m.geometry.index.array]), textureLayer)
+          richGeometry(mesh.children.map(m => [m, m.geometry.index.array, { sightline: true }]), textureLayer)
         );
       }
     }
@@ -750,13 +782,7 @@ export function stream(viewer, partition = true, animate = false) {
             const sway = kind === KIND_FOLIAGE ? 0.024 : 0.0;
             const { verts, indices } = richGeometry([[obj, obj.geometry.index?.array ?? null, { kind }]], textureLayer);
             if (!indices.length) return;
-            const cells = instanceCells(packInstances(obj, sway));
-            for (const cellData of cells) {
-              const k = (key++) >>> 0;
-              nextForest.add(k);
-              viewer.upload_instanced(k, verts, indices, cellData);
-              stats.uploads++;
-            }
+            key = uploadTrees(key, nextForest, verts, indices, packInstances(obj, sway));
           });
         };
         addForestGroup(r.forestLayer.group, false);
@@ -785,13 +811,7 @@ export function stream(viewer, partition = true, animate = false) {
           const kind = sway > 0 ? KIND_FOLIAGE : KIND_STANDARD;
           const { verts, indices } = richGeometry([[obj, obj.geometry.index?.array ?? null, { kind }]], textureLayer);
           if (!indices.length) return;
-          const cells = instanceCells(packInstances(obj, sway));
-          for (const cellData of cells) {
-            const k = (key++) >>> 0;
-            nextNature.add(k);
-            viewer.upload_instanced(k, verts, indices, cellData);
-            stats.uploads++;
-          }
+          key = uploadTrees(key, nextNature, verts, indices, packInstances(obj, sway));
         });
       }
 

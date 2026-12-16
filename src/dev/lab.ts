@@ -15,7 +15,7 @@ import { mount } from "./panel.ts";
 // The Rust replay extracts painted water from the original mesh.
 export function classicSea() {
   const params = new URLSearchParams(location.search);
-  return params.get("engine") === "wgpu" || params.get("sea") === "classic";
+  return ["wgpu", "wgpu-streets", "ocean", "three-gpu"].includes(params.get("engine") ?? "") || params.get("sea") === "classic";
 }
 
 class Sandbox extends Profile {

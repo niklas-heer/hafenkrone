@@ -1,4 +1,4 @@
-/** Keep the harbor above the HUD until WebGL submits the first island frame. */
+/** Keep the harbor above the HUD until the renderer submits the first island frame. */
 export function revealIsland() {
   const launch = document.getElementById("launch");
   if (!launch) return;

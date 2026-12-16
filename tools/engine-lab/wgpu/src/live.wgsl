@@ -19,6 +19,7 @@ struct LiveFrame {
     island_info: vec4f,     // x = map_w, y = map_h, z = seed_off_x, w = seed_off_z
     foam_color: vec4f,      // rgb = linear foam color, w = water_layer
     water_emissive: vec4f,  // rgb = linear water emissive, w = shadow_texel_size
+    street_focus: vec4f,    // xyz = followed traveller, w = view depth (0 = not following)
     beacon: vec4f, // world-space light position and animated intensity
 };
 
@@ -311,11 +312,27 @@ fn perturb_bump_normal(
     return safe_normalize(abs(det) * n - grad);
 }
 
+// Port of StreetSightline. Open a narrow screen-door view through buildings
+// between the camera and the followed traveller. Only the main colour pass
+// calls this, so shadows and reflections keep the whole building.
+fn hides_traveller(world_pos: vec3f, pixel: vec2f) -> bool {
+    let focus = live.street_focus;
+    let depth = (live.vp * vec4f(world_pos, 1.0)).w;
+    if focus.w <= depth + 0.56 { return false; }
+    // Extend the camera ray to the traveller's depth and measure the miss there.
+    let eye = live.camera_pos.xyz;
+    let sight = eye + (world_pos - eye) * (focus.w / depth) - focus.xyz;
+    let cut = 1.0 - smoothstep(0.54, 0.68, length(sight));
+    // All layers share one pattern, so overlapping walls fade like one surface.
+    let grain = fract(52.982 * fract(dot(pixel, vec2f(0.06711, 0.00584))));
+    return grain < cut;
+}
+
 @fragment fn fs_world(i: WorldOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let tex_layer = i.packed & 0xffu;
     let roughness = f32((i.packed >> 8u) & 0xffu) * (1.0 / 255.0);
     let emissive_mask = f32((i.packed >> 16u) & 0xffu) * 0.01;
-    let kind = (i.packed >> 24u) & 0x0fu;
+    let kind = (i.packed >> 24u) & 0x07u;
     let flags = (i.packed >> 28u) & 0x0fu;
     let metallic = select(0.0, 0.45, (flags & 1u) != 0u);
     let bump_bits = (flags >> 1u) & 0x07u;
@@ -327,6 +344,10 @@ fn perturb_bump_normal(
     let d_uv_dx = dpdx(i.uv);
     let d_uv_dy = dpdy(i.uv);
     let texel = textureSample(tex_array, tex_sampler, i.uv, i32(tex_layer));
+    // Bit 27 marks buildings. Discard after the derivatives and implicit-LOD tap.
+    if (i.packed & 0x08000000u) != 0u && hides_traveller(i.world_pos, i.position.xy) {
+        discard;
+    }
     let albedo = texel.rgb * i.color;
 
     var geo_n = safe_normalize(i.normal);

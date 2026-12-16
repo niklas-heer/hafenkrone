@@ -41,7 +41,7 @@ export class ReleaseHistory {
 const badge = `<span class="news-badge">${NEWS.badge}</span>`;
 
 export function newsLink(unread: number) {
-  const engine = import.meta.env.MODE === "rust"
+  const engine = import.meta.env.PROD
     ? `<b data-renderer>${document.documentElement.dataset.renderer ?? "WebGL"}</b><br>` : "";
   return `<button class="news-link" data-action="open-modal" data-modal="releases" aria-haspopup="dialog">
     ${icon("book")}<strong>${NEWS.title}</strong>${unread ? badge : ""}

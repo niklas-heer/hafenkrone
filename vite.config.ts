@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -66,6 +67,17 @@ function hafenkronePwaPlugin(): Plugin {
 export default defineConfig({
   plugins: [
     {
+      // The public "three" entry also evaluates the WebGL driver. Only the
+      // fallback modules need that entry. Both paths use the same scene classes.
+      name: "island-three-core",
+      apply: "build",
+      enforce: "pre",
+      resolveId(source, importer) {
+        if (source !== "three" || !importer || /\/render\/(webgl|threeOcean|threeSunFilter)\.ts$/.test(importer)) return;
+        return path.resolve(path.dirname(createRequire(import.meta.url).resolve("three")), "three.core.js");
+      },
+    },
+    {
       name: "hafenkrone-launch",
       transformIndexHtml(html) {
         return {
@@ -103,6 +115,7 @@ export default defineConfig({
           if (id.includes("/src/engine/")) return "simulation";
           // Terrain and models share the batcher and texture library. Keep those
           // below both chunks to avoid a cycle when one of the two changes.
+          if (/\/src\/render\/(webgl|threeOcean|threeOceanShaders|threeSunFilter)\.ts$/.test(id)) return "webgl-backend";
           if (/\/src\/render\/(instanceUpdates|three(Batch|Textures|LimbPool))\.ts$/.test(id)) return "render-base";
           if (/\/src\/render\/three(Terrain|Woodland|CanopyWind|Ocean|Bay|Seasons|Daylight|Waves)/.test(id)) return "landscape";
           if (id.includes("/src/render/three")) return "island";
