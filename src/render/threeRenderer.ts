@@ -520,6 +520,7 @@ export class ThreeIslandRenderer {
   private readonly landmarks = new Map<Thread, { model: AnimatedModel; stage: number; neighbor: boolean }>();
   private readonly crowd: ResidentCrowd;
   private street: StreetFrame | null = null;
+  private showFootways = false;
   private hasFootways = false;
   private externalRender = false;
   // Keep the input canvas in CSS pixels. Only the active GPU needs a full-size
@@ -540,7 +541,10 @@ export class ThreeIslandRenderer {
   private crowdCacheRoutines: Uint32Array | null = null;
   private crowdCacheCarts: StreetFrame["carts"] = undefined;
   private crowdCacheFocusId = -1;
-  public setStreetFrame(frame: StreetFrame | null) { this.street = frame; }
+  public setStreetFrame(frame: StreetFrame | null, showFootways = !!frame) {
+    this.street = frame;
+    this.showFootways = showFootways;
+  }
   /** Rust preview and lab only: skip Three.js-only culling, particles and GPU matrices when an external renderer draws the scene. */
   public setExternalRender(enabled: boolean, effects = false): void {
     if (!import.meta.env.PROD && import.meta.env.MODE !== "lab") return;
@@ -1808,8 +1812,8 @@ export class ThreeIslandRenderer {
   }
 
   private ensureRoads(state: GameState, layoutChanged: boolean): void {
-    if (this.hasFootways !== !!this.street) {
-      this.hasFootways = !!this.street;
+    if (this.hasFootways !== this.showFootways) {
+      this.hasFootways = this.showFootways;
       this.roadNetworks.clear();
       layoutChanged = true;
     }

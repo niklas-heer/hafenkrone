@@ -28,6 +28,12 @@ The game still builds the scene, model geometry and camera with Three.js. It als
 
 Rust computes the coastline, checks whether reflections are visible and poses nearby walkers and handcarts. JavaScript chooses gestures and packs the frame using camera and light data from the host. Both renderers read the same resident artwork. Only WebGL allocates its crowd instance buffers. The [character tests](characters.test.mjs) compare real Wasm poses with the original rigs. Rebuild Wasm first and check that no tests skipped.
 
+### Trace a pause when the first shoppers appear
+
+On 16 December 2026 we traced a 180 ms pause to rebuilding the district's roads. The first draw left out pavements while the planner worked. Its reply triggered a second build and upload of every road in both renderers. Choose pavements from the traffic mode before drawing the island. A delayed or missing plan must leave the road meshes intact.
+
+Build with `mise run rust-preview`, then run `TRACE_RUSH=1 mise exec -- node tools/engine-lab/wgpu/tablet.mjs` with Playwright WebKit installed. The trace reports when the planner started, when it replied and when the market timer appeared. Compare these times with the five longest frame intervals in the first five seconds. All timestamps start at navigation. The game still counts every frame in the 72-second run. Use the road identity test in `src/render/threeRenderer.test.ts` to check a late reply even when the planner normally finishes before the first draw.
+
 ### Keep wall fading out of ordinary views
 
 On 16 December 2026, desktop WebKit at 1180 × 820, pixel ratio 2, slowed down when the ordinary building shader included a conditional `discard`. The branch never ran outside a tour. In an 8.5-second market rush sample, removing that branch cut the median frame interval from 61 ms to 17 ms. This is consistent with the GPU losing early depth rejection. We did not measure the hardware counters.

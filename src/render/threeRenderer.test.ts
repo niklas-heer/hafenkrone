@@ -518,6 +518,29 @@ describe("ThreeIslandRenderer picking, overlays, harborStage beacon, smoothing, 
     renderer.dispose();
   });
 
+  it("keeps the original roads when a pending street plan arrives", () => {
+    const renderer = new ThreeIslandRenderer(dummyCanvas);
+    const state = createInitialState(1492);
+    const road = state.buildings.find(b => b.type === "road")!;
+    const cam = makeTestCamera(road.x, road.y, 7);
+    const overlay = { selectedTool: null, previewPos: null, selectedBuildingId: null };
+    const scene = (renderer as unknown as { scene: THREE.Scene }).scene;
+    renderer.setStreetFrame(null, true);
+    renderer.render(state, cam, overlay, 0);
+    const curbs = scene.getObjectByName("stone-street-curbs");
+    expect(curbs).toBeDefined();
+    renderer.setStreetFrame({
+      walkers: new Float32Array(), routines: new Uint32Array(),
+      purchased: () => false, slot: 0, fraction: 0, cartFraction: 0,
+    });
+    renderer.render(state, cam, overlay, 16);
+    expect(scene.getObjectByName("stone-street-curbs")).toBe(curbs);
+    renderer.setStreetFrame(null, true);
+    renderer.render(state, cam, overlay, 32);
+    expect(scene.getObjectByName("stone-street-curbs")).toBe(curbs);
+    renderer.dispose();
+  });
+
   it("poses the scheduled traffic together, keeps stopped carts still and restores a loaded cart on pause", () => {
     const renderer = new ThreeIslandRenderer(dummyCanvas);
     const state = createInitialState(1492);

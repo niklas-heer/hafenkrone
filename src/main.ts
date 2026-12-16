@@ -242,6 +242,9 @@ const camera: Camera3D = {
 };
 const goalCam: Camera3D = { ...camera };
 const streets = new StreetRuntime(invalidateScene);
+// Direct launches can plan routes while the GPU starts up. A slow worker
+// can still deliver the first walkers after the island is visible.
+if (trial) streets.prepare(state);
 let visit: TownVisit | StreetVisit | null = null;
 let returnCamera: Camera3D | undefined;
 
@@ -2171,7 +2174,8 @@ function loop(nowMs: number): void {
       Math.abs(camera.yaw - drawnCamera.yaw) > 1e-6 ||
       Math.abs(camera.pitchOffset - drawnCamera.pitchOffset) > 1e-6) {
     if (speed) renderer.sampleFrame(dt);
-    renderer.setStreetFrame(frame);
+    // Pavements belong to the island even on the title screen or while routes load.
+    renderer.setStreetFrame(frame, !probe?.classic);
     renderer.render(
       state, camera,
       { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites, roadKind, movingHouseId, gardenHome, facing, following: visit?.subject },
