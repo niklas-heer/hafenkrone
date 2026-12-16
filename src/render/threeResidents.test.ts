@@ -194,6 +194,14 @@ describe("threeResidents — instanced Hanseatic population", () => {
     expect(pose.elements[14]).toBeCloseTo(24,1);
     expect(heads.count).toBe(MAX_RESIDENTS);
     expect(heads.count+distant.count/3).toBe(400);
+    // At street level the far end of an avenue can fill the background.
+    // Only the followed person should keep a full pose beyond 14 tiles.
+    const avenue = {...frame, walkers:new Float32Array([0,14,14,14,14, 1,29,14,29,14, 2,30,14,30,14])};
+    crowd.update(state,5,()=>0,11,undefined,true,avenue,camera);
+    expect(heads.count).toBe(3);
+    crowd.update(state,5,()=>0,11,undefined,true,{...avenue,focus:{x:30,z:14,walkerId:2}},camera);
+    expect(heads.count).toBe(2);
+    expect(distant.count).toBe(3);
     camera.y = 42;
     crowd.update(state,6,()=>0,11,undefined,true,frame,camera);
     expect(heads.count).toBe(0);

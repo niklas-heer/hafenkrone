@@ -276,6 +276,9 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
       // A dense market may exhaust the detailed rigs before the person in
       // the brass ring. Give that person the first slot, even on a long pan.
       const focused = street ? streetLife.focusIndex : -1;
+      // The lower street camera sees along entire avenues. Keep the distant
+      // end of the crowd in the single silhouette draw during a tour.
+      const detailRangeSq = street?.focus ? 14 ** 2 : 22 ** 2;
       for (let order = focused < 0 ? 0 : -1; order < agents.length; order++) {
         if (order === focused && order >= 0) continue;
         const i = order < 0 ? focused : order;
@@ -289,7 +292,7 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
         // assemble a pose when it or its shadow can enter the picture.
         if (inView && !inView(a.x, groundY, a.z)) continue;
         if (heads.count >= MAX_RESIDENTS || (scheduled && i !== focused && camera &&
-            (camera.x-a.x)**2 + (camera.z-a.z)**2 + (camera.y-groundY)**2 > 22**2)) {
+            (camera.x-a.x)**2 + (camera.z-a.z)**2 + (camera.y-groundY)**2 > detailRangeSq)) {
           distant.add(a,groundY);
           continue;
         }
