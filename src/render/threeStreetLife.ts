@@ -85,6 +85,8 @@ export function travellerRing() {
 // The first slots belong to the neighbors and their conversations. The
 // inspector follows a commuter by schedule id even as other people go indoors.
 export class StreetLife {
+  /** Draw the followed walker first without reordering anyone's schedule. */
+  focusIndex = -1;
   private people: ResidentAgent[] = [];
   private active: ResidentAgent[] = [];
   private wardrobe: ResidentAppearance[] = [];
@@ -109,6 +111,7 @@ export class StreetLife {
       occupied.add(Math.round(c.nx) + width*Math.round(c.nz));
     }
     this.active.length = MAX_RESIDENTS;
+    this.focusIndex = -1;
     for (let i=0; i<walkers.length; i+=5) {
       const id = walkers[i]!, row = id*10;
       const x = walkers[i+1]!, z = walkers[i+2]!;
@@ -133,6 +136,7 @@ export class StreetLife {
       else a.prop = shopping ? "satchel" : a.seed%3 === 0 ? "sack" : "none";
       a.x = x + dx*fraction;
       a.z = z + dz*fraction;
+      if (id === frame.focus?.walkerId) this.focusIndex = this.active.length;
       a.yaw = Math.atan2(dx,dz);
       a.speed = 2;
       a.idleTime = time;

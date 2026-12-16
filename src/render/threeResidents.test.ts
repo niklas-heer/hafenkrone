@@ -186,6 +186,14 @@ describe("threeResidents — instanced Hanseatic population", () => {
     const distant = getPool(crowd.group,"street-walkers");
     expect(heads.count).toBe(MAX_RESIDENTS);
     expect(heads.count+distant.count/3).toBe(400);
+    // The last commuter would otherwise be reduced to the map silhouette.
+    crowd.update(state,5,()=>0,11,undefined,true,{...frame,focus:{x:24.125,z:24,walkerId:399}},camera);
+    const pose = new THREE.Matrix4();
+    heads.getMatrixAt(0,pose);
+    expect(pose.elements[12]).toBeCloseTo(24.125,1);
+    expect(pose.elements[14]).toBeCloseTo(24,1);
+    expect(heads.count).toBe(MAX_RESIDENTS);
+    expect(heads.count+distant.count/3).toBe(400);
     camera.y = 42;
     crowd.update(state,6,()=>0,11,undefined,true,frame,camera);
     expect(heads.count).toBe(0);

@@ -273,7 +273,12 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
       }
 
       distant.begin();
-      for (let i = 0; i < agents.length; i++) {
+      // A dense market may exhaust the detailed rigs before the person in
+      // the brass ring. Give that person the first slot, even on a long pan.
+      const focused = street ? streetLife.focusIndex : -1;
+      for (let order = focused < 0 ? 0 : -1; order < agents.length; order++) {
+        if (order === focused && order >= 0) continue;
+        const i = order < 0 ? focused : order;
         const a = agents[i]!;
         if (!a.active || a.activity === "indoors") continue;
 
@@ -283,8 +288,8 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
         // Movement and conversations continue beyond the camera. Only
         // assemble a pose when it or its shadow can enter the picture.
         if (inView && !inView(a.x, groundY, a.z)) continue;
-        if (scheduled && (heads.count >= MAX_RESIDENTS ||
-            (camera && (camera.x-a.x)**2 + (camera.z-a.z)**2 + (camera.y-groundY)**2 > 22**2))) {
+        if (heads.count >= MAX_RESIDENTS || (scheduled && i !== focused && camera &&
+            (camera.x-a.x)**2 + (camera.z-a.z)**2 + (camera.y-groundY)**2 > 22**2)) {
           distant.add(a,groundY);
           continue;
         }
@@ -340,7 +345,10 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
 
         // Carried bundle / market basket / satchel / glowing evening lantern
         if (a.prop === "basket") {
-          composeLocal(0.02, RESIDENT_RIG.handOffsetY, RESIDENT_RIG.handOffsetZ + 0.012, -pose.rightArmX * 0.65, 0, 0);
+          // Pivot at the handle so a full basket hangs below the hand.
+          const tilt = -pose.rightArmX * .82;
+          composeLocal(.022, RESIDENT_RIG.handOffsetY - .056 * Math.cos(tilt),
+            RESIDENT_RIG.handOffsetZ - .056 * Math.sin(tilt), tilt, 0, .14);
           partMat.multiplyMatrices(armMat, localMat);
           pushInstance(baskets, partMat, app.propColor);
         } else if (a.prop === "sack") {

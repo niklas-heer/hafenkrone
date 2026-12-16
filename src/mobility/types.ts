@@ -32,6 +32,6 @@ export interface StreetFrame {
   routines?: Uint32Array;
   slot?: number;
   purchased?: (id: number) => boolean;
-  focus?: { x: number; z: number };
+  focus?: { x: number; z: number; walkerId?: number };
   cartFraction: number;
 }

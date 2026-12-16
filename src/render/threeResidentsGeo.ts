@@ -202,6 +202,8 @@ interface SubPartSpec {
   geo: THREE.BufferGeometry;
   matrix?: THREE.Matrix4;
   color?: number;
+  /** Keep linen, leather and metal independent of the wearer's dye. */
+  undyed?: boolean;
   /** Optional vertical gradient: multiplies vertex color from bottomMul (minY) to topMul (maxY). */
   shade?: (x: number, y: number, z: number, out: THREE.Color) => void;
 }
@@ -215,6 +217,7 @@ function mergeColoredParts(parts: readonly SubPartSpec[]): THREE.BufferGeometry 
   const normals: number[] = [];
   const uvs: number[] = [];
   const colors: number[] = [];
+  const undyed: number[] = [];
   const indices: number[] = [];
 
   const v = new THREE.Vector3();
@@ -261,6 +264,7 @@ function mergeColoredParts(parts: readonly SubPartSpec[]): THREE.BufferGeometry 
         part.shade(v.x, v.y, v.z, c);
       }
       colors.push(c.r, c.g, c.b);
+      undyed.push(part.undyed ? 1 : 0);
     }
 
     const idx = geo.index;
@@ -282,6 +286,7 @@ function mergeColoredParts(parts: readonly SubPartSpec[]): THREE.BufferGeometry 
   merged.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
   merged.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   merged.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  merged.setAttribute("undyed", new THREE.Uint8BufferAttribute(undyed, 1));
   merged.setIndex(indices);
   merged.computeBoundingSphere();
   merged.computeBoundingBox();
@@ -320,7 +325,7 @@ function buildLegGeometry(): THREE.BufferGeometry {
     ],
     7,
   );
-  const foot = new THREE.BoxGeometry(0.056, 0.036, 0.092);
+  const foot = new THREE.CylinderGeometry(.026, .034, .035, 8);
   return mergeColoredParts([
     {
       geo: shaft,
@@ -337,10 +342,14 @@ function buildLegGeometry(): THREE.BufferGeometry {
     },
     {
       geo: foot,
-      matrix: matTRS(0, -0.177, 0.022),
-      color: 0x867468,
+      matrix: matTRS(0, -.177, .022, 0, 0, 0, 1, 1, 1.53),
+      color: 0x44291d, undyed: true,
     },
   ]);
+}
+
+function brass(x: number, y: number, z: number, radius = .008): SubPartSpec {
+  return {geo: new THREE.OctahedronGeometry(radius), matrix: matTRS(x, y, z), color: 0xffc15e, undyed: true};
 }
 
 function buildTunicTorsoGeometry(): THREE.BufferGeometry {
@@ -372,13 +381,18 @@ function buildTunicTorsoGeometry(): THREE.BufferGeometry {
     {
       geo: belt,
       matrix: matTRS(0, 0.058, 0, 0, 0, 0, 1.07, 1, 0.82),
-      color: 0x5b4636,
+      color: 0x533321, undyed: true,
     },
     {
       geo: pouch,
       matrix: matTRS(0.094, 0.036, 0.04, 0, 0.3, 0.1),
-      color: 0x7a5c3e,
+      color: 0x986039, undyed: true,
     },
+    {geo: new THREE.BoxGeometry(.033, .025, .009), matrix: matTRS(0, .058, .086), color: 0xe9a844, undyed: true},
+    {geo: new THREE.BoxGeometry(.017, .012, .006), matrix: matTRS(0, .058, .091), color: 0x54382a, undyed: true},
+    brass(0, .134, .089),
+    brass(0, .172, .095),
+    brass(.099, .039, .057),
   ]);
 }
 
@@ -395,8 +409,18 @@ function buildDressTorsoGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.068, 0.246),
     new THREE.Vector2(0.008, 0.248),
   ];
-  const dress = new THREE.LatheGeometry(pts, 10);
+  const dress = new THREE.LatheGeometry(pts, 12);
   const sash = new THREE.CylinderGeometry(0.09, 0.094, 0.028, 9);
+  // Follow the skirt in an open arc. Each pleat is part of the apron.
+  const apron = new THREE.LatheGeometry([
+    new THREE.Vector2(.16, -.133), new THREE.Vector2(.149, -.075),
+    new THREE.Vector2(.12, .005), new THREE.Vector2(.096, .065),
+  ], 10, -.81, 1.62);
+  const cloth = apron.getAttribute("position");
+  for (let i = 0; i < cloth.count; i++) {
+    if (Math.floor(i / 4) % 2) cloth.setZ(i, cloth.getZ(i) + .008);
+  }
+  apron.computeVertexNormals();
   return mergeColoredParts([
     {
       geo: dress,
@@ -412,8 +436,16 @@ function buildDressTorsoGeometry(): THREE.BufferGeometry {
     {
       geo: sash,
       matrix: matTRS(0, 0.068, 0, 0, 0, 0, 1.04, 1, 0.9),
-      color: 0xd8cdb8,
+      color: 0x763a26, undyed: true,
     },
+    {geo: apron, matrix: matTRS(0, 0, .002, 0, 0, 0, 1.04, 1, .88), color: 0xffefd0, undyed: true},
+    {geo: new THREE.CylinderGeometry(.156, .158, .016, 12, 1, true), matrix: matTRS(0, -.151, 0, 0, 0, 0, 1.04, 1, .88), color: 0xe5a553, undyed: true},
+    brass(0, .069, .089, .014),
+    ...[-1, 1].map(side => ({
+      geo: new THREE.BoxGeometry(.017, .15, .012),
+      matrix: matTRS(side * .044, .154, .076, .105, side * .43, -side * .19),
+      color: 0xffecd4, undyed: true,
+    })),
   ]);
 }
 
@@ -431,7 +463,6 @@ function buildCoatTorsoGeometry(): THREE.BufferGeometry {
   ];
   const coat = new THREE.LatheGeometry(pts, 9);
   const belt = new THREE.CylinderGeometry(0.114, 0.116, 0.03, 9);
-  const lapel = new THREE.BoxGeometry(0.088, 0.145, 0.036);
   return mergeColoredParts([
     {
       geo: coat,
@@ -445,13 +476,16 @@ function buildCoatTorsoGeometry(): THREE.BufferGeometry {
     {
       geo: belt,
       matrix: matTRS(0, 0.068, 0, 0, 0, 0, 1.09, 1, 0.84),
-      color: 0x524034,
+      color: 0x543423, undyed: true,
     },
-    {
-      geo: lapel,
-      matrix: matTRS(0, 0.155, 0.084),
-      color: 0xddd4c4,
-    },
+    ...[-1, 1].flatMap(side => [
+      {geo: new THREE.BoxGeometry(.031, .132, .014),
+        matrix: matTRS(side * .043, .172, .096, .04, side * .3, -side * .45),
+        color: 0xe3aa5b, undyed: true},
+      brass(side * .021, .112, .098),
+      brass(side * .019, .145, .103),
+    ]),
+    brass(0, .068, .098, .017),
   ]);
 }
 
@@ -495,8 +529,11 @@ function buildCapeTorsoGeometry(): THREE.BufferGeometry {
     {
       geo: belt,
       matrix: matTRS(0, 0.055, 0, 0, 0, 0, 1.06, 1, 0.82),
-      color: 0x523e2e,
+      color: 0x523e2e, undyed: true,
     },
+    {geo: new THREE.CylinderGeometry(.147, .151, .018, 9, 1, true),
+      matrix: matTRS(0, .099, -.012, .06, 0, 0, 1.06, 1, .92), color: 0xcf833c, undyed: true},
+    brass(0, .175, .125, .016),
   ]);
 }
 
@@ -519,8 +556,12 @@ function buildCollarGeometry(): THREE.BufferGeometry {
 
 function buildSleeveGeometry(): THREE.BufferGeometry {
   // Shoulder-pivoted sleeve with gentle elbow curve and linen wrist cuff
-  const upper = new THREE.CylinderGeometry(0.037, 0.031, 0.105, 6);
-  const fore = new THREE.CylinderGeometry(0.031, 0.027, 0.092, 6);
+  const upper = new THREE.LatheGeometry([
+    new THREE.Vector2(.032, -.059), new THREE.Vector2(.043, -.025),
+    new THREE.Vector2(.043, .024), new THREE.Vector2(.031, .049),
+    new THREE.Vector2(0, .059),
+  ], 7);
+  const fore = new THREE.CylinderGeometry(0.031, 0.027, 0.092, 6, 1, true);
   const cuff = new THREE.CylinderGeometry(0.031, 0.029, 0.024, 6);
   return mergeColoredParts([
     {
@@ -536,7 +577,7 @@ function buildSleeveGeometry(): THREE.BufferGeometry {
     {
       geo: cuff,
       matrix: matTRS(0, -0.178, 0.02, -0.16, 0, 0),
-      color: 0xe9dec8,
+      color: 0xffedcc, undyed: true,
     },
   ]);
 }
@@ -549,102 +590,90 @@ function buildHandGeometry(): THREE.BufferGeometry {
       matrix: matTRS(0, RESIDENT_RIG.handOffsetY, RESIDENT_RIG.handOffsetZ, 0, 0, 0, 0.92, 1.08, 0.95),
       color: 0xffffff,
     },
+    {geo: new THREE.IcosahedronGeometry(.012), matrix: matTRS(0, -.187, .046)},
   ]);
 }
 
 function buildHeadGeometry(): THREE.BufferGeometry {
-  const neck = new THREE.CylinderGeometry(0.034, 0.042, 0.044, 6);
-  const skull = new THREE.SphereGeometry(0.088, 9, 7);
-  const nose = new THREE.SphereGeometry(0.017, 5, 4);
-  return mergeColoredParts([
-    {
-      geo: neck,
-      matrix: matTRS(0, 0.008, 0),
-      color: 0xeddcc8,
-    },
+  // A broad forehead, full cheeks and a tapered jaw. Keep a meridian on
+  // the nose so the eyes sit at equal depths on either side of the face.
+  const skull = new THREE.SphereGeometry(1, 12, 8);
+  const position = skull.getAttribute("position");
+  for (let i = 0; i < position.count; i++) {
+    const y = position.getY(i);
+    const jaw = 1 + Math.min(0, y + .34) * .32;
+    position.setXYZ(i, position.getX(i) * .085 * jaw, .079 + y * .091, position.getZ(i) * .085);
+  }
+  skull.computeVertexNormals();
+  const parts: SubPartSpec[] = [
+    { geo: new THREE.CylinderGeometry(.034, .042, .044, 6), matrix: matTRS(0, .008, 0), color: 0xe7c7b2 },
     {
       geo: skull,
-      matrix: matTRS(0, 0.078, 0, 0, 0, 0, 0.94, 1.06, 0.96),
-      color: 0xffffff,
       shade: (x, y, z, out) => {
-        // Soft painterly cheek warmth & gentle under-chin shading
-        const chin = y < 0.035 ? 0.9 : 1.0;
-        const cheek = z > 0.045 && Math.abs(x) > 0.025 && y > 0.045 && y < 0.09 ? 1.03 : 1.0;
-        out.r = Math.min(1, out.r * chin * cheek);
-        out.g = Math.min(1, out.g * chin * (cheek > 1 ? 0.96 : 1));
-        out.b = Math.min(1, out.b * chin * (cheek > 1 ? 0.95 : 1));
+        if (y < .035) out.multiplyScalar(.84);
+        if (z > .04 && Math.abs(x) > .025 && y > .035 && y < .08) {
+          out.g *= .67;
+          out.b *= .68;
+        }
       },
     },
-    {
-      geo: nose,
-      matrix: matTRS(0, 0.072, 0.084, 0, 0, 0, 0.85, 0.95, 1.05),
-      color: 0xfae6d8,
-    },
-  ]);
+    { geo: new THREE.SphereGeometry(.016, 6, 4), matrix: matTRS(0, .066, .083, 0, 0, 0, .87, .94, 1.08), color: 0xffdaca },
+  ];
+  for (const side of [-1, 1]) {
+    const yaw = side * .36;
+    parts.push(
+      { geo: new THREE.SphereGeometry(1, 5, 3), matrix: matTRS(side * .081, .065, .002, 0, 0, 0, .013, .021, .015), color: 0xffdfd1 },
+      { geo: new THREE.SphereGeometry(1, 6, 4), matrix: matTRS(side * .032, .081, .077, 0, yaw, 0, .009, .013, .007), color: 0x321f20 },
+      { geo: new THREE.OctahedronGeometry(.0036), matrix: matTRS(side * .033 - .002, .085, .083), color: 0xffffff },
+      { geo: new THREE.BoxGeometry(.024, .006, .009), matrix: matTRS(side * .034, .104, .072, 0, yaw, -side * .14), color: 0x674233 },
+      { geo: new THREE.BoxGeometry(.019, .0045, .006), matrix: matTRS(side * .008, .041, .076, 0, side * .11, side * .22), color: 0x944135 },
+    );
+  }
+  return mergeColoredParts(parts);
+}
+
+// Lift the fringe above the brows and let the hairline fall to the nape.
+// The same outline fits under all four hats without a full sphere over the eyes.
+function hairCap(): SubPartSpec {
+  const cap = new THREE.SphereGeometry(1, 12, 5, 0, Math.PI * 2, 0, Math.PI * .83);
+  const p = cap.getAttribute("position");
+  for (let i = 0; i < p.count; i++) {
+    const angle = Math.atan2(p.getX(i), p.getZ(i));
+    const front = Math.max(0, Math.cos(angle));
+    const arc = Math.acos(p.getY(i)) * (1 - .59 * front - .055 * Math.sin(angle) * front);
+    const radius = p.getY(i) < -.8 ? .9 : 1;
+    p.setXYZ(i, Math.sin(angle) * Math.sin(arc) * .094 * radius,
+      .082 + Math.cos(arc) * .101 * radius, Math.cos(angle) * Math.sin(arc) * .097 * radius);
+  }
+  cap.computeVertexNormals();
+  return { geo: cap, shade: (x, y, z, out) => out.multiplyScalar(.72 + y * 1.8 + .09 * Math.cos(9 * Math.atan2(z, x))) };
 }
 
 function buildHairCropGeometry(): THREE.BufferGeometry {
-  const crown = new THREE.SphereGeometry(0.094, 9, 6);
-  const back = new THREE.SphereGeometry(0.084, 7, 5);
   return mergeColoredParts([
-    {
-      geo: crown,
-      matrix: matTRS(0, 0.098, -0.008, -0.14, 0, 0, 0.96, 0.82, 0.98),
-      color: 0xffffff,
-    },
-    {
-      geo: back,
-      matrix: matTRS(0, 0.064, -0.026, 0, 0, 0, 0.94, 0.84, 0.82),
-      color: 0xeeeeee,
-    },
+    hairCap(),
+    {geo: new THREE.SphereGeometry(1, 7, 4), matrix: matTRS(-.025, .134, .057, 0, -.26, .32, .055, .024, .026)},
   ]);
 }
 
 function buildHairBunGeometry(): THREE.BufferGeometry {
-  const crown = new THREE.SphereGeometry(0.094, 9, 6);
-  const bun = new THREE.SphereGeometry(0.048, 7, 5);
   return mergeColoredParts([
-    {
-      geo: crown,
-      matrix: matTRS(0, 0.098, -0.008, -0.12, 0, 0, 0.96, 0.82, 0.98),
-      color: 0xffffff,
-    },
-    {
-      geo: bun,
-      matrix: matTRS(0, 0.068, -0.094, 0, 0, 0, 1.06, 0.92, 0.9),
-      color: 0xebebeb,
-    },
+    hairCap(),
+    {geo: new THREE.SphereGeometry(1, 8, 5), matrix: matTRS(0, .078, -.098, 0, 0, 0, .055, .051, .043)},
+    {geo: new THREE.TorusGeometry(.046, .006, 3, 8), matrix: matTRS(0, .078, -.116), color: 0xba9986},
   ]);
 }
 
 function buildHairWavesGeometry(): THREE.BufferGeometry {
-  // Watertight sculpted shoulder-length bob framing sides and back while leaving face clear
-  const crown = new THREE.SphereGeometry(0.095, 9, 6);
-  const backWave = new THREE.SphereGeometry(0.086, 8, 6);
-  const leftLock = new THREE.SphereGeometry(0.048, 6, 5);
-  const rightLock = new THREE.SphereGeometry(0.048, 6, 5);
-  return mergeColoredParts([
-    {
-      geo: crown,
-      matrix: matTRS(0, 0.098, -0.008, -0.08, 0, 0, 0.98, 0.84, 0.98),
-      color: 0xffffff,
-    },
-    {
-      geo: backWave,
-      matrix: matTRS(0, 0.036, -0.042, 0.08, 0, 0, 1.08, 1.12, 0.78),
-      color: 0xefefef,
-    },
-    {
-      geo: leftLock,
-      matrix: matTRS(-0.072, 0.044, -0.006, 0, 0, 0.16, 0.72, 1.42, 0.88),
-      color: 0xf5f5f5,
-    },
-    {
-      geo: rightLock,
-      matrix: matTRS(0.072, 0.044, -0.006, 0, 0, -0.16, 0.72, 1.42, 0.88),
-      color: 0xf5f5f5,
-    },
-  ]);
+  const parts: SubPartSpec[] = [
+    hairCap(),
+    {geo: new THREE.SphereGeometry(1, 8, 5), matrix: matTRS(0, .044, -.052, 0, 0, 0, .092, .081, .058), color: 0xe0d4c9},
+  ];
+  for (const side of [-1,1]) {
+    parts.push({geo: new THREE.SphereGeometry(1, 6, 4),
+      matrix: matTRS(.071 * side, .056, .013, .14, 0, .18 * side, .027, .072, .038)});
+  }
+  return mergeColoredParts(parts);
 }
 
 function buildStrawHatGeometry(): THREE.BufferGeometry {
@@ -660,7 +689,7 @@ function buildStrawHatGeometry(): THREE.BufferGeometry {
     {
       geo: band,
       matrix: matTRS(0, 0.156, -0.008, -0.1, 0, 0),
-      color: 0x6b4634,
+      color: 0x80362c, undyed: true,
     },
     {
       geo: crown,
@@ -680,6 +709,10 @@ function buildBeretHatGeometry(): THREE.BufferGeometry {
       matrix: matTRS(0, 0.146, -0.004, -0.08, 0, 0.08),
       color: 0xe6e0d4,
     },
+    // A gull feather tucked behind a brass pin.
+    {geo: new THREE.OctahedronGeometry(1), matrix: matTRS(-.085, .202, .073, -.48, 0, .66, .021, .068, .009),
+      color: 0xfff0d2, undyed: true},
+    brass(-.053, .165, .098, .014),
     {
       geo: puff,
       matrix: matTRS(0.014, 0.172, -0.01, -0.08, 0, 0.16, 1.06, 0.44, 1.04),
@@ -695,7 +728,7 @@ function buildCoifHatGeometry(): THREE.BufferGeometry {
   return mergeColoredParts([
     {
       geo: hood,
-      matrix: matTRS(0, 0.108, -0.024, -0.2, 0, 0, 1.0, 0.92, 0.96),
+      matrix: matTRS(0, 0.108, -0.030, -0.2, 0, 0, 1.0, 0.92, 0.96),
       color: 0xffffff,
     },
     {
@@ -716,6 +749,9 @@ function buildMarinerCapGeometry(): THREE.BufferGeometry {
       matrix: matTRS(0, 0.138, -0.006, Math.PI / 2 - 0.14, 0, 0),
       color: 0xe5e5e5,
     },
+    // Match the nine facets and starting angle of the cuff underneath.
+    {geo: new THREE.CylinderGeometry(.107, .107, .011, 9, 1, true),
+      matrix: matTRS(0, .139, -.006, -.14, Math.PI / 2), color: 0xdfa454, undyed: true},
     {
       geo: dome,
       matrix: matTRS(0, 0.168, -0.024, -0.28, 0, 0, 0.94, 0.82, 1.1),
@@ -725,17 +761,16 @@ function buildMarinerCapGeometry(): THREE.BufferGeometry {
 }
 
 function buildBasketGeometry(): THREE.BufferGeometry {
-  // Woven market basket with arched handle & colorful bread/fruit mound
-  const tub = new THREE.CylinderGeometry(0.072, 0.052, 0.094, 8);
+  // Reed hoops and a linen cover over the shopping.
+  const tub = new THREE.CylinderGeometry(0.072, 0.052, 0.094, 8, 5);
   const rim = new THREE.TorusGeometry(0.072, 0.01, 4, 8);
   const handle = new THREE.TorusGeometry(0.068, 0.008, 4, 8, Math.PI);
-  const goodsA = new THREE.SphereGeometry(0.036, 6, 5);
-  const goodsB = new THREE.SphereGeometry(0.032, 6, 5);
   return mergeColoredParts([
     {
       geo: tub,
       matrix: matTRS(0, -0.058, 0),
       color: 0xffffff,
+      shade: (_, y, __, color) => color.multiplyScalar(Math.round((y + .011) / .0188) % 2 ? .59 : 1.31),
     },
     {
       geo: rim,
@@ -748,14 +783,14 @@ function buildBasketGeometry(): THREE.BufferGeometry {
       color: 0xd8be94,
     },
     {
-      geo: goodsA,
-      matrix: matTRS(-0.02, -0.008, 0.012, 0, 0, 0, 1.15, 0.72, 0.95),
-      color: 0xd48e48,
+      geo: new THREE.SphereGeometry(.067, 8, 4),
+      matrix: matTRS(0, -.01, 0, 0, 0, .1, 1, .41, 1),
+      color: 0xffebc6, undyed: true,
     },
     {
-      geo: goodsB,
-      matrix: matTRS(0.024, -0.006, -0.014, 0, 0, 0, 0.95, 0.85, 0.95),
-      color: 0xc85442,
+      geo: new THREE.BoxGeometry(.061, .044, .009),
+      matrix: matTRS(.005, -.025, .078, .06, .04, -.12),
+      color: 0xb44234, undyed: true,
     },
   ]);
 }
@@ -803,7 +838,7 @@ function buildSatchelGeometry(): THREE.BufferGeometry {
     {
       geo: clasp,
       matrix: matTRS(0, -0.038, 0),
-      color: 0xe2b44c,
+      color: 0xe2b44c, undyed: true,
     },
   ]);
 }
@@ -890,6 +925,14 @@ export function createResidentMaterials(mats: PaintedMaterialBank): ResidentMate
     roughness: 0.88,
     metalness: 0.02,
   });
+  // The trim shares the garment's geometry, shadow and instanced draw.
+  cloth.onBeforeCompile = shader => {
+    shader.vertexShader = "attribute float undyed;\n" + shader.vertexShader.replace(
+      "#include <color_vertex>",
+      `#include <color_vertex>
+       vColor.rgb = mix(vColor.rgb, color.rgb, undyed);`,
+    );
+  };
   const skin = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,

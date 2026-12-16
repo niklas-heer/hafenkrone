@@ -638,20 +638,30 @@ function buildHeadGeometry(profile: ResolvedProfile): THREE.BufferGeometry {
     shade: [0.9, 1.04],
   });
 
-  // Crisp dark eyes & expressive brows facing +Z
+  // Keep the eyes proud of the cheek at a three-quarter view. The brow
+  // and smile follow the curve of the face without adding separate meshes.
   for (const sx of [-1, 1]) {
-    b.add(new THREE.BoxGeometry(0.012, 0.011, 0.008), 0x261a14, {
-      pos: [sx * 0.02, headY + 0.008, 0.055],
+    b.add(new THREE.SphereGeometry(1, 5, 3), 0x261a14, {
+      pos: [sx * 0.021, headY + 0.005, 0.053],
+      rot: [0, sx * .36, 0],
+      scale: [.007, .01, .005],
       shade: [0.9, 1.0],
     });
-    b.add(new THREE.BoxGeometry(0.017, 0.0048, 0.007), profile.hairColor, {
-      pos: [sx * 0.021, headY + 0.019, 0.056],
-      rot: [0, 0, sx * -0.08],
-      shade: [0.86, 1.0],
+    b.add(new THREE.PlaneGeometry(.018, .0045), profile.hairColor, {
+      pos: [sx * .022, headY + .021, .054],
+      rot: [-.26, sx * .38, sx * -.17],
+      shade: [.64, .83],
     });
+    if (!profile.hasBeard) {
+      b.add(new THREE.PlaneGeometry(.015, .0036), 0x883a2e, {
+        pos: [sx * .0065, headY - .022, .057],
+        rot: [.25, sx * .15, sx * .21],
+      });
+    }
     if (profile.hatStyle !== "coif") {
-      b.add(new THREE.BoxGeometry(0.01, 0.02, 0.014), profile.skinColor, {
-        pos: [sx * 0.057, headY - 0.002, -0.004],
+      b.add(new THREE.OctahedronGeometry(1), profile.skinColor, {
+        pos: [sx * .054, headY - .004, .002],
+        scale: [.01, .016, .012],
         shade: [0.85, 0.98],
       });
     }
@@ -840,8 +850,9 @@ function buildArmGeometry(profile: ResolvedProfile, _side: -1 | 1): THREE.Buffer
   });
 
   // Sculpted hand at local y ≈ -0.194, z ≈ +0.028
-  b.add(new THREE.BoxGeometry(0.032, 0.042, 0.04), profile.skinColor, {
+  b.add(new THREE.IcosahedronGeometry(1), profile.skinColor, {
     pos: [0, -0.194, 0.028],
+    scale: [.021, .025, .023],
     shade: [0.88, 1.04],
   });
 

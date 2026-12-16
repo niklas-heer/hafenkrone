@@ -53,12 +53,14 @@ function surroundings(frame: StreetFrame) {
 
 // Look along an open street. Keep the chosen direction while walking, so
 // crossing a tile boundary cannot cause the camera to spin around a person.
-function entryAngle(s:GameState, x:number, z:number, origin:number) {
+function entryAngle(s:GameState, x:number, z:number, origin:number, heading?:number) {
   let best = -Infinity, angle = origin;
   for (let i=0; i<24; i++) {
     const yaw = i*Math.PI/12 + .12;
     const turn = Math.atan2(Math.sin(yaw-origin),Math.cos(yaw-origin));
+    // With two clear sightlines, favour seeing the walker's face on entry.
     let score = -Math.abs(turn)*.23;
+    if (heading !== undefined) score += Math.cos(yaw-heading)*1.5;
     for (let d=.15; d<=3.6; d+=.15) {
       const tile = getTile(s,Math.round(x+Math.sin(yaw)*d), Math.round(z+Math.cos(yaw)*d));
       const b = tile?.buildingId != null ? buildingById(s,tile.buildingId) : undefined;
@@ -144,7 +146,8 @@ export class StreetVisit {
       waiting:economy.traffic.waiting, detours:economy.detours, unserved:day.unserved,
     } : this.view!;
     let building: number | undefined;
-    let point: {x:number; z:number} | undefined;
+    let point: StreetFrame["focus"];
+    let heading: number | undefined;
     if (this.mode === "person") {
       if (this.pick || (refresh && !this.view?.walkers && walkers.length && this.index<0)) {
         // Prefer a busy crossing on the first cut. Further cuts cycle through
@@ -176,7 +179,9 @@ export class StreetVisit {
         if (phase%2) {
           for (let i=0; i<walkers.length; i+=5) {
             if (walkers[i]!==this.index) continue;
-            point = {x:mix(walkers[i+1]!,walkers[i+3]!,fraction),z:mix(walkers[i+2]!,walkers[i+4]!,fraction)};
+            const x = walkers[i+1]!, z = walkers[i+2]!, nx = walkers[i+3]!, nz = walkers[i+4]!;
+            if (enter && (nx !== x || nz !== z)) heading = Math.atan2(nx-x, nz-z);
+            point = {x:mix(x,nx,fraction), z:mix(z,nz,fraction), walkerId:this.index};
             break;
           }
         }
@@ -236,12 +241,12 @@ export class StreetVisit {
         cam.targetX = center.x; cam.targetZ = center.y;
       }
     } else if (point) {
-      if (enter) cam.yaw = entryAngle(s,point.x,point.z,cam.yaw);
+      if (enter) cam.yaw = entryAngle(s,point.x,point.z,cam.yaw,heading);
       frame.focus = point;
       cam.targetX = point.x; cam.targetZ = point.z;
     }
-    cam.distance = target ? 8.6 : 7.4;
-    cam.pitchOffset = target ? 0.36 : 0.48;
+    cam.distance = target ? 8.6 : this.mode === "person" ? 5.1 : 6.4;
+    cam.pitchOffset = target ? 0.36 : 0.21;
     this.pick = false;
     this.view = v;
   }
