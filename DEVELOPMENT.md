@@ -155,6 +155,14 @@ Players open **Was ist neu?** from the title screen or the game menu. The badge 
 
 The [update policy](decisions/2026-12-15_172551317_activate-updates-at-the-start-menu-after-saving-the-island.md) still applies. Keep the player-facing version separate from the archive format, playtest build identifier and service worker cache hash.
 
+## Inspect the street models
+
+Run `mise run model-check` to capture six residents in fixed poses and a walk through the market. Compare the images in `.lab/models/` at the same size across revisions. Use the line-up to check faces, clothing and hand positions. Use the street view to judge what players can see while following a resident.
+
+The same command turns the camera around a cargo crate at a quay position. It compares a 48 × 48 patch in the middle of the lid across 24 views. Flat colours and disabled shadows isolate the geometry. If the lid changes colour, check for two surfaces at the same depth before changing the sunlight. The [crate test](src/render/threeModelParts.test.ts) checks the clearance at three sizes.
+
+The second check holds the crate and sun still and pans one pixel at a time. It follows the same strip of ground through 16 frames. A change of more than ten levels in the red channel flags shimmer along the shadow edge. When upgrading Three.js, check that the [sun filter](src/render/threeSunFilter.ts) still uses a fixed sample pattern.
+
 ## Measure rendering and check a release
 
 - The optional [engine experiments](tools/engine-lab/README.md) compare Three.js, Rust/wgpu and Bevy, simulate 10,000 commuters and test GPU visibility. Run `mise run engine-lab` separately from regular benchmarks.

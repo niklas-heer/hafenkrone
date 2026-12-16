@@ -105,6 +105,10 @@ run = "pnpm exec playwright install chromium"
 description = "Play through four layouts, or pass --layout=desktop or --against=DIR"
 run = "node tools/browser.mjs"
 
+[tasks.model-check]
+description = "Capture residents and the market and check cargo for flicker during a camera turn"
+run = "node tools/models.mjs"
+
 [tasks.bench]
 description = "Measure real WebGL frames on three islands across six camera and lighting cases"
 run = "node tools/bench.mjs"

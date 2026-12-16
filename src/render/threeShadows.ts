@@ -23,16 +23,77 @@ export class IslandShadowFrustum extends THREE.Frustum {
   }
 }
 
+/** Step the shadow-casting sun direction once per island minute (0.25° azimuth)
+ * so 32–64 ms animated shadow refreshes do not rotate the shadow texel grid at 15–30 Hz. */
+export const SHADOW_SUN_HOUR_STEP = 1 / 60;
+
+/** Discrete orthographic shadow half-extents so zooming keeps texel scale constant
+ * across each band instead of resizing the grid on every spring frame. */
+export const SHADOW_FRUSTUM_BANDS = [26, 40, 54, 68] as const;
+const SHADOW_BAND_HYSTERESIS = 2;
+
+export function quantizeShadowHour(lightHour: number, stepHours = SHADOW_SUN_HOUR_STEP): number {
+  if (!Number.isFinite(lightHour)) return 10;
+  const wrapped = ((lightHour % 24) + 24) % 24;
+  const steps = Math.max(1, Math.round(24 / stepHours));
+  const idx = Math.round((wrapped / 24) * steps) % steps;
+  return (idx * 24) / steps;
+}
+
+export function selectShadowHalf(distance: number, currentHalf: number = SHADOW_FRUSTUM_BANDS[0]): number {
+  const raw = distance * 0.92;
+  if (raw > currentHalf) {
+    for (const band of SHADOW_FRUSTUM_BANDS) {
+      if (raw <= band) return band;
+    }
+    return SHADOW_FRUSTUM_BANDS[SHADOW_FRUSTUM_BANDS.length - 1]!;
+  }
+  for (const band of SHADOW_FRUSTUM_BANDS) {
+    if (band >= currentHalf) return currentHalf;
+    if (raw <= band - SHADOW_BAND_HYSTERESIS) return band;
+  }
+  return currentHalf;
+}
+
+/** Keeps PCF softening tight (less Vogel-disk shimmer), scales normalBias with the active
+ * shadow texel size to prevent angled self-shadowing across all zoom bands, and keeps
+ * constant depth bias small enough not to detach shadows around small crates. */
+export function shadowTuningForHalf(shadowHalf: number, mapSize: number) {
+  const texel = (shadowHalf * 2) / mapSize;
+  const sunScale = shadowHalf / SHADOW_FRUSTUM_BANDS[0];
+  return {
+    far: 110 * sunScale,
+    radius: 1.1,
+    bias: -0.0002,
+    normalBias: texel * 1.4,
+  };
+}
+
+/** Raises the perspective near plane when the camera sits well above the tallest roofs
+ * (≤ 5.5 units above LAND_ELEVATION), increasing view depth precision up to 23×. */
+export function cameraNearForHeight(heightAboveLand: number): number {
+  return Math.max(0.35, Math.min(8, (heightAboveLand - 5.5) * 0.5));
+}
+
 /** Align the map in the sun's own projection so a slow pan doesn't make
- * roof edges crawl. Translate the target and light together to preserve yaw. */
-export function alignShadowMap(light: THREE.DirectionalLight) {
+ * roof edges crawl. Translate the target and light together to preserve yaw.
+ * Pass a fixed island-center anchor so sun rotation pivots near the town rather than world origin. */
+export function alignShadowMap(
+  light: THREE.DirectionalLight,
+  anchor?: { readonly x: number; readonly y: number; readonly z: number },
+) {
   const camera = light.shadow.camera;
   const axes = camera.matrixWorld.elements;
-  const texel = (camera.right - camera.left) / light.shadow.mapSize.x;
+  const ax = anchor?.x ?? 0;
+  const ay = anchor?.y ?? 0;
+  const az = anchor?.z ?? 0;
+  const texelX = (camera.right - camera.left) / light.shadow.mapSize.x;
+  const texelY = (camera.top - camera.bottom) / light.shadow.mapSize.y;
   for (let i = 0; i <= 4; i += 4) {
+    const texel = i === 0 ? texelX : texelY;
     const x = axes[i]!, y = axes[i + 1]!, z = axes[i + 2]!;
     const p = light.position;
-    const offset = p.x * x + p.y * y + p.z * z;
+    const offset = (p.x - ax) * x + (p.y - ay) * y + (p.z - az) * z;
     const shift = Math.round(offset / texel) * texel - offset;
     p.x += shift * x;
     p.y += shift * y;

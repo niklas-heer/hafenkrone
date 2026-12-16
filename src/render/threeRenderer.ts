@@ -1,5 +1,14 @@
-import { alignShadowMap, IslandShadowFrustum } from "./threeShadows.ts";
+import {
+  alignShadowMap,
+  cameraNearForHeight,
+  IslandShadowFrustum,
+  quantizeShadowHour,
+  selectShadowHalf,
+  SHADOW_FRUSTUM_BANDS,
+  shadowTuningForHalf,
+} from "./threeShadows.ts";
 import { IslandResolution, islandPixelRatio } from "./instanceUpdates.ts";
+import { installSunFilter } from "./threeSunFilter.ts";
 import { chapter, chapterCount, THREADS, type Thread } from "../engine/neighborhood.ts";
 import { addBoardwalk } from "./threeBoardwalk.ts";
 import { councilQuay } from "./councilQuay.ts";
@@ -77,6 +86,7 @@ import {
   createDaylightSample,
   type DaylightSample,
   sampleDaylight,
+  sampleSunOffset,
 } from "./threeDaylight.ts";
 import {
   animateWater,
@@ -343,7 +353,9 @@ export class ThreeIslandRenderer {
   private sun: THREE.DirectionalLight;
   private baseFogDensity = 0.0064;
   private daylight: DaylightSample = createDaylightSample();
+  private sunOffset = this.daylight.keyOffset.clone();
   private lastDaylightHour = Number.NaN;
+  private lastSunHour = Number.NaN;
   private lastDaylightTerrainRig: TerrainRig | null = null;
   private lastSkyAppliedHour = Number.NaN;
   private lastSkyTerrainRig: TerrainRig | null = null;
@@ -392,7 +404,9 @@ export class ThreeIslandRenderer {
   private machinery = new Machinery();
   private shadowFrameMs = -Infinity;
   private shadowIslandMs = -Infinity;
-  private shadowHour = -Infinity;
+  private shadowSunHour = Number.NaN;
+  private shadowHalf: number = SHADOW_FRUSTUM_BANDS[0];
+  private readonly sunAnchor = { x: 0, y: LAND_ELEVATION, z: 0 };
   private shadowView?: Camera3D;
   private smokePool = new SmokePool();
   private villagerBatch: VillagerBatch;
@@ -473,12 +487,13 @@ export class ThreeIslandRenderer {
   private ndcVec = new THREE.Vector2();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -LAND_ELEVATION);
   private camFrustum = new THREE.Frustum();
-  private shadowFrustum = new IslandShadowFrustum(this.camFrustum, this.daylight.keyOffset);
+  private shadowFrustum = new IslandShadowFrustum(this.camFrustum, this.sunOffset);
   private frustumMat = new THREE.Matrix4();
   private cullSphere = new THREE.Sphere();
   private raySphere = new THREE.Sphere();
 
   constructor(canvas: HTMLCanvasElement) {
+    installSunFilter();
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
@@ -509,17 +524,18 @@ export class ThreeIslandRenderer {
 
     this.sun = new THREE.DirectionalLight(0xfff0d2, 2.05);
     this.sun.castShadow = true;
+    const d = SHADOW_FRUSTUM_BANDS[0];
+    const shadowTuning = shadowTuningForHalf(d, 2048);
     this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.radius = 2.2;
+    this.sun.shadow.radius = shadowTuning.radius;
     this.sun.shadow.camera.near = 2;
-    this.sun.shadow.camera.far = 110;
-    const d = 26;
+    this.sun.shadow.camera.far = shadowTuning.far;
     this.sun.shadow.camera.left = -d;
     this.sun.shadow.camera.right = d;
     this.sun.shadow.camera.top = d;
     this.sun.shadow.camera.bottom = -d;
-    this.sun.shadow.bias = -0.0005;
-    this.sun.shadow.normalBias = 0.03;
+    this.sun.shadow.bias = shadowTuning.bias;
+    this.sun.shadow.normalBias = shadowTuning.normalBias;
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
 
@@ -654,28 +670,39 @@ export class ThreeIslandRenderer {
       LAND_ELEVATION + vert,
       cam.targetZ + Math.cos(cam.yaw) * horiz,
     );
+    const nextNear = cameraNearForHeight(vert);
+    if (Math.abs(this.camera.near - nextNear) > 0.05) {
+      this.camera.near = nextNear;
+      this.camera.updateProjectionMatrix();
+    }
     this.camera.lookAt(cam.targetX, LAND_ELEVATION + 0.35, cam.targetZ);
     this.camera.updateMatrixWorld();
 
-    // Scale shadow frustum with zoom so zoomed-out views on 72x72 and 96x96 islands never clip shadows
-    const shadowHalf = Math.max(26, Math.min(68, cam.distance * 0.92));
-    const sunScale = shadowHalf / 26;
+    // Band shadow frustum by zoom with hysteresis so texel scale stays constant across pans/pinches
+    const nextHalf = selectShadowHalf(cam.distance, this.shadowHalf);
+    if (nextHalf !== this.shadowHalf) {
+      this.shadowHalf = nextHalf;
+      const sc = this.sun.shadow.camera;
+      const tuning = shadowTuningForHalf(nextHalf, this.sun.shadow.mapSize.x);
+      sc.left = -nextHalf;
+      sc.right = nextHalf;
+      sc.top = nextHalf;
+      sc.bottom = -nextHalf;
+      sc.near = 2;
+      sc.far = tuning.far;
+      sc.updateProjectionMatrix();
+      this.sun.shadow.bias = tuning.bias;
+      this.sun.shadow.normalBias = tuning.normalBias;
+      this.sun.shadow.radius = tuning.radius;
+      this.invalidateShadows();
+    }
+    const sunScale = this.shadowHalf / SHADOW_FRUSTUM_BANDS[0];
     this.sun.target.position.set(cam.targetX, LAND_ELEVATION, cam.targetZ);
     this.sun.position.set(
-      cam.targetX + this.daylight.keyOffset.x * sunScale,
-      LAND_ELEVATION + this.daylight.keyOffset.y * sunScale,
-      cam.targetZ + this.daylight.keyOffset.z * sunScale,
+      cam.targetX + this.sunOffset.x * sunScale,
+      LAND_ELEVATION + this.sunOffset.y * sunScale,
+      cam.targetZ + this.sunOffset.z * sunScale,
     );
-    const sc = this.sun.shadow.camera;
-    if (Math.abs(sc.right - shadowHalf) > 0.5) {
-      sc.left = -shadowHalf;
-      sc.right = shadowHalf;
-      sc.top = shadowHalf;
-      sc.bottom = -shadowHalf;
-      sc.near = 2;
-      sc.far = 110 * sunScale + 20;
-      sc.updateProjectionMatrix();
-    }
   }
 
   /** Shift the camera just far enough to keep all four possible front edges in view. */
@@ -731,7 +758,7 @@ export class ThreeIslandRenderer {
   // enters the view before falling below the lowest receiver.
   private castsIntoView(sphere: THREE.Sphere): boolean {
     if (!this.shadowFrustum.intersectsSphere(sphere)) return false;
-    const sun = this.daylight.keyOffset;
+    const sun = this.sunOffset;
     if (sun.y <= 0) return true;
     const reach = (sphere.center.y + sphere.radius + 1) / sun.y;
     for (const plane of this.camFrustum.planes) {
@@ -751,7 +778,7 @@ export class ThreeIslandRenderer {
     sc.position.copy(this.sun.position);
     sc.lookAt(this.sun.target.position);
     sc.updateMatrixWorld();
-    alignShadowMap(this.sun);
+    alignShadowMap(this.sun, this.sunAnchor);
     sc.position.copy(this.sun.position);
     sc.updateMatrixWorld();
     sc.matrixWorldInverse.copy(sc.matrixWorld).invert();
@@ -989,8 +1016,8 @@ export class ThreeIslandRenderer {
     const prev = this.shadowView;
     const walkerShadows = cam.distance < WALKER_SHADOW_DISTANCE;
     const interval = cam.distance < 14 ? 32 : walkerShadows ? 48 : 64;
-    const due = paused ? timeMs !== this.shadowIslandMs : frameMs - this.shadowFrameMs >= interval;
-    const refresh = layoutChanged || !prev || due || Math.abs(lightHour - this.shadowHour) > 0.02 ||
+    const due = paused ? timeMs !== this.shadowIslandMs : frameMs < this.shadowFrameMs || frameMs - this.shadowFrameMs >= interval;
+    const refresh = layoutChanged || !prev || due || this.lastSunHour !== this.shadowSunHour ||
       (prev.distance < WALKER_SHADOW_DISTANCE) !== walkerShadows ||
       Math.abs(prev.targetX - cam.targetX) + Math.abs(prev.targetZ - cam.targetZ) > 0.5 ||
       Math.abs(prev.distance - cam.distance) > 0.5 || Math.abs(prev.yaw - cam.yaw) * cam.distance > 0.9 ||
@@ -1091,7 +1118,7 @@ export class ThreeIslandRenderer {
     if (this.renderer.shadowMap.needsUpdate) {
       this.shadowFrameMs = frameMs;
       this.shadowIslandMs = timeMs;
-      this.shadowHour = lightHour;
+      this.shadowSunHour = this.lastSunHour;
       this.shadowView = Object.assign(prev ?? {}, cam);
     }
     this.renderer.render(this.scene, this.camera);
@@ -1136,6 +1163,7 @@ export class ThreeIslandRenderer {
     this.buildingEntries.clear();
     this.kontorBeacon = null;
     this.lastDaylightHour = Number.NaN;
+    this.lastSunHour = Number.NaN;
     this.lastDaylightTerrainRig = null;
     this.lastSkyTerrainRig = null;
     this.lastSkyAppliedHour = Number.NaN;
@@ -1190,6 +1218,11 @@ export class ThreeIslandRenderer {
     this.lastDaylightHour = lightHour;
     this.lastDaylightTerrainRig = this.terrainRig;
     const d = sampleDaylight(lightHour, this.daylight);
+    const sunHour = quantizeShadowHour(lightHour);
+    if (sunHour !== this.lastSunHour) {
+      this.lastSunHour = sunHour;
+      sampleSunOffset(sunHour, this.sunOffset);
+    }
 
     this.renderer.toneMappingExposure = d.exposure;
     if (this.scene.background instanceof THREE.Color) {
@@ -1382,6 +1415,9 @@ export class ThreeIslandRenderer {
     this.terrainSeed = state.seed;
     this.terrainMapW = state.mapWidth;
     this.terrainMapH = state.mapHeight;
+    this.sunAnchor.x = state.mapWidth * 0.5;
+    this.sunAnchor.y = LAND_ELEVATION;
+    this.sunAnchor.z = state.mapHeight * 0.5;
 
     // Ease horizon fog density smoothly on wider 72x72 and 96x96 islands so far coasts stay crisp
     const mapSpan = Math.max(48, state.mapWidth, state.mapHeight);

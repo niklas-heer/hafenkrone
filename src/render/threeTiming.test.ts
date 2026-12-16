@@ -245,6 +245,45 @@ describe("ThreeIslandRenderer simulation time", () => {
     renderer.dispose();
   });
 
+  it("holds static shadow projection steady across sub-minute daylight updates and scales bias and near plane with zoom", () => {
+    const { renderer, state, center } = port();
+    const internal = renderer as unknown as {
+      sun: THREE.DirectionalLight;
+      camera: THREE.PerspectiveCamera;
+      renderer: THREE.WebGLRenderer;
+    };
+    const cam = makeCamera(center.x, center.y);
+    cam.distance = 12;
+
+    renderer.render(state, cam, EMPTY_OVERLAY, 1000, 10.0, 10.0, { frameMs: 0, paused: false });
+    const sunPosA = internal.sun.position.clone();
+    const sunTargetA = internal.sun.target.position.clone();
+    const closeNear = internal.camera.near;
+    const closeNormalBias = internal.sun.shadow.normalBias;
+    expect(internal.sun.shadow.camera.right).toBe(26);
+    expect(internal.sun.shadow.radius).toBeLessThanOrEqual(1.2);
+
+    // Consecutive 32 ms animated shadow refreshes within the same island minute keep the sun projection locked
+    renderer.render(state, cam, EMPTY_OVERLAY, 1032, 10.0021, 10.0021, { frameMs: 32, paused: false });
+    expect(internal.renderer.shadowMap.needsUpdate).toBe(true);
+    expect(internal.sun.position.distanceTo(sunPosA)).toBe(0);
+    expect(internal.sun.target.position.distanceTo(sunTargetA)).toBe(0);
+
+    // Once daylight advances past an island minute, the sun moves cleanly
+    renderer.render(state, cam, EMPTY_OVERLAY, 1250, 10 + 1 / 60, 10 + 1 / 60, { frameMs: 250, paused: false });
+    expect(internal.sun.position.distanceTo(sunPosA)).toBeGreaterThan(0.01);
+
+    // Zooming out to overview raises near plane for better depth precision and scales normalBias with the wider frustum
+    cam.distance = 56;
+    renderer.render(state, cam, EMPTY_OVERLAY, 1250, 10 + 1 / 60, 10 + 1 / 60, { frameMs: 266, paused: true });
+    expect(internal.renderer.shadowMap.needsUpdate).toBe(true);
+    expect(internal.sun.shadow.camera.right).toBe(54);
+    expect(internal.sun.shadow.normalBias).toBeGreaterThan(closeNormalBias * 1.8);
+    expect(internal.camera.near).toBeGreaterThan(closeNear * 5);
+
+    renderer.dispose();
+  });
+
   it("keeps off-screen carts only on the sunward side and tracks their motion while hidden", () => {
     const { renderer, state, view, move } = port();
     const cart = state.carts[0]!;

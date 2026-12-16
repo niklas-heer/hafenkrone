@@ -469,6 +469,24 @@ function lerpNum(a: number, b: number, t: number): number {
 }
 
 /**
+ * Evaluates the continuous 24h solar/lunar shadow arc matching (-18, 27.5, -14) at 10:00,
+ * dipping smoothly at dawn (~06:00) and dusk (~18:00), and staying well above horizon all night.
+ */
+export function sampleSunOffset(lightHour: number, out = new THREE.Vector3()): THREE.Vector3 {
+  const h = normalizeLightHour(lightHour);
+  const azimuth = BASE_AZIMUTH + ((h - 10) / 24) * Math.PI * 2;
+  const noonPhase = ((h - 12) / 24) * Math.PI * 2;
+  const elevDeg = 36.32 + 8.5 * Math.cos(noonPhase) + 13.3 * Math.cos(2 * noonPhase);
+  const elevRad = (elevDeg * Math.PI) / 180;
+  const horiz = Math.cos(elevRad) * BASE_LIGHT_RADIUS;
+  return out.set(
+    Math.cos(azimuth) * horiz,
+    Math.sin(elevRad) * BASE_LIGHT_RADIUS,
+    Math.sin(azimuth) * horiz,
+  );
+}
+
+/**
  * Evaluates art-directed daylight, twilight, and moonlit night lighting continuously across 0..24h.
  * Mutates and returns `out` to avoid per-frame allocations.
  */
@@ -538,18 +556,10 @@ export function sampleDaylight(
 
   // Continuous 24h solar/lunar shadow arc matching (-18, 27.5, -14) at 10:00,
   // dipping smoothly at dawn (~06:00) and dusk (~18:00), and staying well above horizon all night.
-  const azimuth = BASE_AZIMUTH + ((h - 10) / 24) * Math.PI * 2;
-  const noonPhase = ((h - 12) / 24) * Math.PI * 2;
-  const elevDeg = 36.32 + 8.5 * Math.cos(noonPhase) + 13.3 * Math.cos(2 * noonPhase);
-  const elevRad = (elevDeg * Math.PI) / 180;
-  const horiz = Math.cos(elevRad) * BASE_LIGHT_RADIUS;
-  out.keyOffset.set(
-    Math.cos(azimuth) * horiz,
-    Math.sin(elevRad) * BASE_LIGHT_RADIUS,
-    Math.sin(azimuth) * horiz,
-  );
+  sampleSunOffset(h, out.keyOffset);
 
   // Counter-orbiting bay reflection fill keeps shadowed facades legible across the full cycle
+  const azimuth = BASE_AZIMUTH + ((h - 10) / 24) * Math.PI * 2;
   const fillAz = azimuth + BASE_FILL_AZIMUTH_DELTA;
   out.fillPosition.set(
     Math.cos(fillAz) * BASE_FILL_RADIUS,
