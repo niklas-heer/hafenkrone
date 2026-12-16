@@ -734,3 +734,294 @@ struct ActorOut {
     }
     return to_clip(live.light_vp, g.world_pos);
 }
+
+// ============================================================================
+// ARTICULATED WALKERS & FREIGHT HANDCARTS (per-frame poses + matching shadows)
+// ============================================================================
+fn srgb_u24_to_linear(word: u32) -> vec3f {
+    let s = vec3f(
+        f32((word >> 16u) & 0xffu),
+        f32((word >> 8u) & 0xffu),
+        f32(word & 0xffu),
+    ) * (1.0 / 255.0);
+    return select(
+        pow((s + 0.055) / 1.055, vec3f(2.4)),
+        s / 12.92,
+        s <= vec3f(0.04045),
+    );
+}
+
+fn rot_x(v: vec3f, ca: f32, sa: f32) -> vec3f {
+    return vec3f(v.x, v.y * ca - v.z * sa, v.y * sa + v.z * ca);
+}
+
+fn rot_y(v: vec3f, cy: f32, sy: f32) -> vec3f {
+    return vec3f(v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy);
+}
+
+struct FigureVertIn {
+    @location(0) pos: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) joint: vec4f, // x = pivot_y, y = swing_dir / pivot_z, z = part_id, w = swatch_id
+};
+
+struct WalkerInstIn {
+    @location(3) origin_yaw: vec4f, // xyz = world pos, w = yaw
+    @location(4) pose: vec4f,       // x = width_scale, y = height_scale, z = gait_phase, w = stride_amp
+    @location(5) wardrobe: vec4u,   // x = garment|(prop<<24)|(hat<<27), y = skin|(headYaw<<24), z = hat, w = leg|(tint<<24)
+};
+
+struct CartInstIn {
+    @location(3) origin_yaw: vec4f, // xyz = world pos, w = yaw
+    @location(4) motion: vec4f,     // x = scale, y = wheel_phase, z = moving_amp, w = cargo_height
+    @location(5) colors: vec4u,     // x = cargoMain|(hasCargo<<24), y = cargoAccent, z = coat, w = skin
+};
+
+struct FigureGeom {
+    world_pos: vec3f,
+    normal: vec3f,
+    color: vec3f,
+    emissive: f32,
+    visible: f32,
+};
+
+fn deform_walker(v: FigureVertIn, inst: WalkerInstIn) -> FigureGeom {
+    let part = u32(v.joint.z + 0.5);
+    let swatch = u32(v.joint.w + 0.5);
+    let prop_kind = (inst.wardrobe.x >> 24u) & 0x7u;
+    let has_hat = (inst.wardrobe.x >> 27u) & 0x1u;
+
+    // Cull optional parts cleanly (hat brim, hand prop, shoulder sack) in both main & shadow passes
+    if part == 5u && has_hat == 0u {
+        return FigureGeom(inst.origin_yaw.xyz, vec3f(0.0, 1.0, 0.0), vec3f(0.0), 0.0, 0.0);
+    }
+    if part == 6u && prop_kind != 1u && prop_kind != 3u && prop_kind != 4u {
+        return FigureGeom(inst.origin_yaw.xyz, vec3f(0.0, 1.0, 0.0), vec3f(0.0), 0.0, 0.0);
+    }
+    if part == 7u && prop_kind != 2u {
+        return FigureGeom(inst.origin_yaw.xyz, vec3f(0.0, 1.0, 0.0), vec3f(0.0), 0.0, 0.0);
+    }
+
+    var p = v.pos;
+    var n = v.normal;
+    let phase = inst.pose.z;
+    let stride = clamp(inst.pose.w, 0.0, 1.25);
+
+    // Shape lantern & satchel slightly differently from market basket
+    if part == 6u {
+        let center = vec3f(0.145, 0.155, 0.048);
+        if prop_kind == 4u {
+            // Compact glowing evening lantern
+            p = center + (p - center) * vec3f(0.68, 1.08, 0.68) + vec3f(0.0, 0.02, 0.025);
+        } else if prop_kind == 3u {
+            // Flatter leather satchel
+            p = center + (p - center) * vec3f(0.75, 0.88, 1.05);
+        }
+    }
+
+    // Articulated limb swing (legs + counter-swinging arms & hand props)
+    if part == 0u || part == 2u || part == 6u {
+        let amp = select(0.56, 0.48, part == 2u || part == 6u);
+        let angle = v.joint.y * sin(phase) * amp * stride;
+        let ca = cos(angle);
+        let sa = sin(angle);
+        let pivot = vec3f(0.0, v.joint.x, 0.0);
+        p = pivot + rot_x(p - pivot, ca, sa);
+        n = rot_x(n, ca, sa);
+    }
+
+    // Subtle upper-body stride bob & forward lean
+    if part >= 1u {
+        let bob = abs(cos(phase)) * 0.015 * stride;
+        p.y += bob;
+        if part == 1u || part == 7u {
+            let lean = 0.06 * stride;
+            let cl = cos(lean);
+            let sl = sin(lean);
+            let pivot = vec3f(0.0, 0.195, 0.0);
+            p = pivot + rot_x(p - pivot, cl, sl);
+            n = rot_x(n, cl, sl);
+        }
+    }
+
+    // Subtle head & hat glance yaw (packed in 0..126 so u32 bit patterns stay non-NaN in JS Float32Array)
+    if part == 3u || part == 4u || part == 5u {
+        let head_u7 = f32((inst.wardrobe.y >> 24u) & 0x7fu);
+        let head_yaw = (head_u7 * (1.0 / 126.0) - 0.5) * 0.9;
+        let ch = cos(head_yaw);
+        let sh = sin(head_yaw);
+        p = rot_y(p, ch, sh);
+        n = rot_y(n, ch, sh);
+    }
+
+    // Scale to resident proportions & rotate into world heading
+    let scale = vec3f(inst.pose.x, inst.pose.y, inst.pose.x);
+    p *= scale;
+    let cy = cos(inst.origin_yaw.w);
+    let sy = sin(inst.origin_yaw.w);
+    let wp = inst.origin_yaw.xyz + rot_y(p, cy, sy);
+    let wn = safe_normalize(rot_y(n / max(scale, vec3f(0.05)), cy, sy));
+
+    // Resolve Hanseatic clothing & prop colors
+    let garment = srgb_u24_to_linear(inst.wardrobe.x & 0xffffffu);
+    let skin = srgb_u24_to_linear(inst.wardrobe.y & 0xffffffu);
+    let hat = srgb_u24_to_linear(inst.wardrobe.z & 0xffffffu);
+    let leg = srgb_u24_to_linear(inst.wardrobe.w & 0xffffffu);
+    let tint_mix = f32((inst.wardrobe.w >> 24u) & 0x7fu) * (1.0 / 126.0);
+    let collar = vec3f(0.86, 0.79, 0.66);
+    let boot = leg * 0.55;
+    var prop_col = mix(vec3f(0.56, 0.34, 0.12), vec3f(0.38, 0.22, 0.09), tint_mix);
+    var emissive = 0.0;
+    if prop_kind == 2u {
+        prop_col = mix(vec3f(0.58, 0.45, 0.28), vec3f(0.42, 0.31, 0.18), tint_mix);
+    } else if prop_kind == 3u {
+        prop_col = mix(vec3f(0.32, 0.16, 0.07), vec3f(0.22, 0.12, 0.06), tint_mix);
+    } else if prop_kind == 4u {
+        prop_col = vec3f(1.0, 0.80, 0.36);
+        emissive = 1.0;
+    }
+
+    var color = garment;
+    if swatch == 1u {
+        color = skin;
+    } else if swatch == 2u {
+        color = hat;
+    } else if swatch == 3u {
+        color = leg;
+    } else if swatch == 4u {
+        color = collar;
+    } else if swatch == 5u {
+        color = prop_col;
+    } else if swatch == 6u {
+        color = boot;
+    }
+
+    return FigureGeom(wp, wn, color, emissive, 1.0);
+}
+
+fn deform_cart(v: FigureVertIn, inst: CartInstIn) -> FigureGeom {
+    let part = u32(v.joint.z + 0.5);
+    let swatch = u32(v.joint.w + 0.5);
+    let has_cargo = (inst.colors.x >> 24u) & 0x1u;
+
+    if part == 2u && has_cargo == 0u {
+        return FigureGeom(inst.origin_yaw.xyz, vec3f(0.0, 1.0, 0.0), vec3f(0.0), 0.0, 0.0);
+    }
+
+    var p = v.pos;
+    var n = v.normal;
+    let wheel_phase = inst.motion.y;
+    let moving = clamp(inst.motion.z, 0.0, 1.0);
+
+    if part == 1u {
+        // Rolling spoked wheels around local axle (0, 0.15, 0.14)
+        let angle = wheel_phase * 7.2;
+        let ca = cos(angle);
+        let sa = sin(angle);
+        let pivot = vec3f(0.0, v.joint.x, v.joint.y);
+        p = pivot + rot_x(p - pivot, ca, sa);
+        n = rot_x(n, ca, sa);
+    } else if part == 2u {
+        // Cargo height variation
+        let cargo_h = clamp(inst.motion.w, 0.55, 1.35);
+        p.y = 0.22 + (p.y - 0.22) * cargo_h;
+    } else if part == 3u {
+        // Carrier pusher striding legs (frozen when cart stops at a crossing)
+        let angle = v.joint.y * sin(wheel_phase * 5.2) * 0.48 * moving;
+        let ca = cos(angle);
+        let sa = sin(angle);
+        let pivot = vec3f(0.0, v.joint.x, -0.44);
+        p = pivot + rot_x(p - pivot, ca, sa);
+        n = rot_x(n, ca, sa);
+    } else if part == 4u {
+        // Subtle pusher stride bob
+        p.y += abs(cos(wheel_phase * 5.2)) * 0.014 * moving;
+    }
+
+    let scale = inst.motion.x;
+    p *= scale;
+    let cy = cos(inst.origin_yaw.w);
+    let sy = sin(inst.origin_yaw.w);
+    let wp = inst.origin_yaw.xyz + rot_y(p, cy, sy);
+    let wn = safe_normalize(rot_y(n, cy, sy));
+
+    let wood_light = vec3f(0.39, 0.23, 0.11);
+    let wood_dark = vec3f(0.18, 0.095, 0.045);
+    let wheel_col = vec3f(0.10, 0.055, 0.028);
+    let cargo_main = srgb_u24_to_linear(inst.colors.x & 0xffffffu);
+    let cargo_accent = srgb_u24_to_linear(inst.colors.y & 0xffffffu);
+    let coat = srgb_u24_to_linear(inst.colors.z & 0xffffffu);
+    let skin = srgb_u24_to_linear(inst.colors.w & 0xffffffu);
+    let trousers = vec3f(0.11, 0.08, 0.055);
+
+    var color = wood_light;
+    if swatch == 1u {
+        color = wood_dark;
+    } else if swatch == 2u {
+        color = wheel_col;
+    } else if swatch == 3u {
+        color = cargo_main;
+    } else if swatch == 4u {
+        color = cargo_accent;
+    } else if swatch == 5u {
+        color = coat;
+    } else if swatch == 6u {
+        color = skin;
+    } else if swatch == 7u {
+        color = trousers;
+    }
+
+    return FigureGeom(wp, wn, color, 0.0, 1.0);
+}
+
+struct FigureOut {
+    @builtin(position) position: vec4f,
+    @location(0) world_pos: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) color: vec3f,
+    @location(3) emissive: f32,
+};
+
+@vertex fn vs_walker(v: FigureVertIn, inst: WalkerInstIn) -> FigureOut {
+    let g = deform_walker(v, inst);
+    if g.visible < 0.5 {
+        return FigureOut(vec4f(2.0, 2.0, 2.0, 1.0), g.world_pos, g.normal, g.color, 0.0);
+    }
+    return FigureOut(to_clip(live.vp, g.world_pos), g.world_pos, g.normal, g.color, g.emissive);
+}
+
+@vertex fn vs_shadow_walker(v: FigureVertIn, inst: WalkerInstIn) -> @builtin(position) vec4f {
+    let g = deform_walker(v, inst);
+    if g.visible < 0.5 {
+        return vec4f(2.0, 2.0, 2.0, 1.0);
+    }
+    return to_clip(live.light_vp, g.world_pos);
+}
+
+@vertex fn vs_cart(v: FigureVertIn, inst: CartInstIn) -> FigureOut {
+    let g = deform_cart(v, inst);
+    if g.visible < 0.5 {
+        return FigureOut(vec4f(2.0, 2.0, 2.0, 1.0), g.world_pos, g.normal, g.color, 0.0);
+    }
+    return FigureOut(to_clip(live.vp, g.world_pos), g.world_pos, g.normal, g.color, g.emissive);
+}
+
+@vertex fn vs_shadow_cart(v: FigureVertIn, inst: CartInstIn) -> @builtin(position) vec4f {
+    let g = deform_cart(v, inst);
+    if g.visible < 0.5 {
+        return vec4f(2.0, 2.0, 2.0, 1.0);
+    }
+    return to_clip(live.light_vp, g.world_pos);
+}
+
+@fragment fn fs_figure(i: FigureOut) -> @location(0) vec4f {
+    let n = safe_normalize(i.normal);
+    let shadow = sample_shadow(i.world_pos, n);
+    var lit = shade_surface(i.color, n, i.world_pos, 0.86, 0.0, shadow, 0.0);
+    if i.emissive > 0.5 {
+        let glow = max(live.window_emissive.w, 0.45);
+        lit += live.window_emissive.rgb * glow * 1.15;
+    }
+    let fogged = apply_fog(lit, i.world_pos);
+    return vec4f(aces_srgb(fogged), 1.0);
+}

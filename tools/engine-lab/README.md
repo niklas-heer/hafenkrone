@@ -40,6 +40,7 @@ mise exec -- node tools/engine-lab/grove/check.mjs
 mise exec -- node tools/engine-lab/ocean/check.mjs
 mise exec -- node tools/engine-lab/three-gpu/check.mjs
 mise exec -- node tools/engine-lab/wgpu/verify-visual.mjs
+mise exec -- node tools/engine-lab/wgpu/parity.mjs
 ```
 
 After `mise run lab`, open one of the following views. Remove the `engine` parameter to return to the ordinary game.
@@ -47,11 +48,12 @@ After `mise run lab`, open one of the following views. Remove the `engine` param
 | Experiment | What to look for |
 | --- | --- |
 | [Three.js WebGPU](http://127.0.0.1:5187/?scenario=merchant&engine=three-gpu&panel=0) | The same island scene with node materials for the terrain, surf, smoke, moving parts and residents. The live view can fall back to WebGL. The comparison rejects fallback runs. |
-| [Rust and wgpu](http://127.0.0.1:5187/?scenario=merchant&engine=wgpu&panel=0) | A separate renderer draws the scene that Three.js builds. Run the Wasm build first. This view uses the older traffic simulation. |
+| [Rust and wgpu (legacy)](http://127.0.0.1:5187/?scenario=merchant&engine=wgpu&panel=0) | A separate renderer draws the scene that Three.js builds. Run the Wasm build first. This view keeps the older traffic simulation, legacy district and morning commute. |
+| [Rust and wgpu (streets)](http://127.0.0.1:5187/?scenario=district&engine=wgpu-streets&panel=0) | Uses the production street planner, economy, shoppers and handcarts from the regular game, with articulated low-poly walkers, carts and shadows in WGSL. |
 | [Crowds and trees](http://127.0.0.1:5187/?scenario=district&engine=grove&panel=0) | A vertex shader animates limbs on distant walkers and sways the trees and their shadows. Follow a resident to see the original close-up rig. |
 | [Sea and atmosphere](http://127.0.0.1:5187/?scenario=merchant&engine=ocean&panel=0) | Watch the quay and lanterns reflected in the water. Add `&mirror=0` to isolate the cost of the reflection pass. |
 
-The [comparison](islands.mjs) freezes the clock, checks the daylight image, warms up for 30 frames and moves the camera for 180 frames at 1180 × 820. It verifies the seed, building count, tick and camera pose, checks every redraw, then taps the zoom control. The harbour has extra sunset and night captures. The district starts at tick 390 with over 10,000 residents. The Rust district has a separate economy and timetable, so it only runs in the dedicated test below.
+The [comparison](islands.mjs) freezes the clock, checks the daylight image, warms up for 30 frames and moves the camera for 180 frames at 1180 × 820. It verifies the seed, building count, tick, camera pose and production street counts, checks every redraw, then taps the zoom control. The harbour has extra sunset and night captures. The district starts at tick 390 with over 10,000 residents. Use `wgpu-streets` to compare Rust on the production district; the legacy `wgpu` district keeps its separate economy in the dedicated test below.
 
 The CPU column measures the main loop, including submission. The p95 column measures intervals between browser callbacks. A result near 16.7 ms on a 60 Hz display tells us little about spare GPU capacity. Check the images too. The daylight test catches blank or very dark frames and misses smaller differences in lighting, materials and animation.
 
@@ -174,3 +176,19 @@ The [crowd test](grove/stress.mjs) put 10,000 walkers in a single draw without a
 The [visibility test](gpu/index.mjs) reused the earlier replay. With 99,716 objects, selecting and submitting visible instances took 1.85 ms on the CPU for a full scan, 0.46 ms with a grid index and 0.21 ms for GPU submission. The GPU spent 0.14 ms on compute. All three methods selected the same 2,252 objects on the last frame. With 3,044 objects, the corresponding CPU times were 0.12, 0.14 and 0.13 ms.
 
 These runs leave physical iPad performance, memory pressure and sustained heat unmeasured. Repeat with the same traffic and effects on each renderer before considering a switch.
+
+## Production street parity on Rust and wgpu, 16 December 2026
+
+The `wgpu-streets` lab mode pairs the Rust/wgpu renderer with the regular game's street planner, economy, shoppers and handcarts while keeping the legacy `wgpu` district, commute and replay paths intact. Procedural articulated walker and handcart meshes in [figures.rs](wgpu/src/figures.rs) animate limbs, head glances, carried props, rolling wheels, cargo loads and pushing carriers in [live.wgsl](wgpu/src/live.wgsl) from per-frame poses, with matching passes in the directional shadow map (48 bytes per walker or cart).
+
+In the [gameplay parity check](wgpu/parity.mjs) in Chrome 159 on an Apple M4 (1180 × 820), `three` and `wgpu-streets` produced identical economy totals, building counts, goods, active walker counts and street statistics across district ticks 200 (84 carts, 146 detours), 390 (10,014 residents, 5,100 purchases, 3,707 delivered baskets, 567 visible walkers, 58 carts) and 430 (289 detours). Running the live clock at tick 390 advanced ticks, moved sampled walkers and changed composited frame pixels with zero console or WebGPU warnings.
+
+In a 180-frame [live comparison](islands.mjs) run under active desktop load:
+
+| Mean CPU time per frame in ms (p95 interval) | City (851 bldgs) | Harbour (22 bldgs) | Shopping rush (2,394 bldgs, tick 390) |
+| --- | ---: | ---: | ---: |
+| Three.js WebGL | 6.77 (16.7) | 5.34 (16.7) | 10.66 (16.7) |
+| Rust and wgpu (legacy) | 4.35 (16.7) | 1.57 (16.8) | Separate economy |
+| Rust and wgpu (streets) | 2.99 (16.7) | 1.39 (16.8) | 11.38 (33.3, 12 frames >25 ms) |
+
+On the dense district rush (`634` drawn walkers, `58` carts, `33,216` bytes/frame uploaded), `wgpu-streets` still pays for Three.js's per-frame scene updates before substituting the final draw, and submits all opaque world chunks to both the 4x MSAA pass and the 2048 × 2048 shadow map without frustum culling. Decorative building-front villagers, smoke, wakes, bump maps, detailed windmill sails and physical iPad testing remain open.

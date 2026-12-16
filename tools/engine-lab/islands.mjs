@@ -8,7 +8,7 @@ import { viewport } from "./extract.mjs";
 import { buildWasm } from "./build.mjs";
 import { report } from "./report.mjs";
 
-const modes = ["three", "grove", "ocean", "three-gpu", "wgpu"];
+const modes = ["three", "grove", "ocean", "three-gpu", "wgpu", "wgpu-streets"];
 const scenes = ["city", "merchant", "district"];
 const { values } = parseArgs({options:{
   modes:{type:"string", default:modes.join(",")},
@@ -86,15 +86,15 @@ async function measure(page, url, mode, scene) {
     }
     const samples = __hk.samples.slice();
     const {seed, tick, buildings} = __hk.state();
-    const {backend,adapter,walkers,trees,uploadBytes,textures,mirrors,mirrorSize} = window.engineLab ?? {};
-    return {startTick,tick,seed,buildings:buildings.length,pose,samples,backend,adapter,walkers,trees,
+    const {backend,adapter,walkers,carts,trees,uploadBytes,textures,mirrors,mirrorSize} = window.engineLab ?? {};
+    return {startTick,tick,seed,buildings:buildings.length,pose,samples,backend,adapter,walkers,carts,trees,
       uploadBytes,textures,mirrors,mirrorSize,
       draws:draws()-before, traffic:__hk.streetStats()};
   }, count);
   clean();
   assert.equal(raw.startTick,raw.tick);
   if (mode === "three-gpu") assert.equal(raw.backend, "webgpu", "WebGL fallback cannot time WebGPU");
-  if (mode === "wgpu") assert.ok(raw.textures > 0, "Rust texture atlas is empty");
+  if (mode === "wgpu" || mode === "wgpu-streets") assert.ok(raw.textures > 0, "Rust texture atlas is empty");
   if (mode === "ocean" && scene === "merchant") assert.ok(raw.mirrors > 0, "Missing harbour reflection");
   assert.equal(raw.samples.length,count);
   assert.ok(raw.samples.every(s=>s.drawn), "Missing redraw during orbit");
@@ -102,6 +102,10 @@ async function measure(page, url, mode, scene) {
   if (mode === "grove" && scene === "district") {
     assert.ok(raw.walkers > 0 && raw.trees > 0 && raw.traffic.assigned >= 10000);
     assert.equal(raw.uploadBytes,raw.walkers*48);
+  }
+  if (mode === "wgpu-streets" && scene === "district") {
+    assert.ok(raw.walkers > 0 && raw.traffic.assigned >= 10000, "wgpu-streets missing district shoppers");
+    assert.equal(raw.uploadBytes, (raw.walkers + (raw.carts ?? 0)) * 48);
   }
   if (scene === "merchant") {
     for (const hour of [18.5,22]) {
@@ -130,16 +134,23 @@ const selected = values.modes.split(",");
 if (selected.includes("wgpu")) {
   buildWasm("crowd","harbor_crowd");
   buildWasm("wgpu","harbor_probe");
+} else if (selected.includes("wgpu-streets")) {
+  buildWasm("wgpu","harbor_probe");
 }
 await withLab(async (browser,url) => {
   const results=[];
+  const stripTiming = t => {
+    if (!t) return t;
+    const { planMs: _planMs, ...rest } = t;
+    return rest;
+  };
   for (const scene of values.scenes.split(",")) {
     assert.ok(scenes.includes(scene), "Unknown scene "+scene);
-    let reference;
+    let reference, streetReference;
     for (const mode of selected) {
       assert.ok(modes.includes(mode), "Unknown mode "+mode);
-      // The old Rust district uses an experimental economy with a different
-      // timetable. It has a dedicated runner and cannot serve as a comparison.
+      // The legacy Rust district uses an experimental economy with a different
+      // timetable. Use wgpu-streets for production street-planner parity.
       if (mode === "wgpu" && scene === "district") continue;
       const page = await browser.newPage({viewport, hasTouch:true});
       try {
@@ -147,6 +158,11 @@ await withLab(async (browser,url) => {
         const identity = [row.tick,row.seed,row.buildings,row.pose];
         reference ??= identity;
         assert.deepEqual(identity, reference);
+        if (mode !== "wgpu") {
+          const streetCounts = stripTiming(row.traffic);
+          streetReference ??= streetCounts;
+          assert.deepEqual(streetCounts, streetReference, `${mode} diverged from production street stats on ${scene}`);
+        }
         results.push(row);
       } finally { await page.close(); }
     }

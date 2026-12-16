@@ -1,3 +1,6 @@
+#[cfg(any(target_arch = "wasm32", test))]
+mod figures;
+
 use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
 use wgpu::{util::DeviceExt, *};
@@ -11,6 +14,7 @@ const LIVE_MSAA: u32 = 4;
 const LIVE_FRAME_FLOATS: usize = 116;
 const WORLD_VERTEX_FLOATS: usize = 12;
 const INSTANCE_FLOATS: usize = 20;
+const FIGURE_INSTANCE_FLOATS: usize = 12;
 
 const ROLE_OPAQUE: u32 = 0;
 const ROLE_TERRAIN: u32 = 1;
@@ -72,9 +76,22 @@ pub struct Viewer {
     water_pipeline: RenderPipeline,
     foam_pipeline: RenderPipeline,
     live_actor_pipeline: RenderPipeline,
+    walker_pipeline: RenderPipeline,
+    cart_pipeline: RenderPipeline,
     shadow_world_pipeline: RenderPipeline,
     shadow_instanced_pipeline: RenderPipeline,
     shadow_actor_pipeline: RenderPipeline,
+    shadow_walker_pipeline: RenderPipeline,
+    shadow_cart_pipeline: RenderPipeline,
+
+    walker_vertices: Buffer,
+    walker_indices: Buffer,
+    walker_index_count: u32,
+    walker_instances: Buffer,
+    cart_vertices: Buffer,
+    cart_indices: Buffer,
+    cart_index_count: u32,
+    cart_instances: Buffer,
 
     world_chunks: BTreeMap<u32, WorldChunk>,
     instanced_chunks: BTreeMap<u32, InstancedChunk>,
@@ -245,6 +262,7 @@ fn make_wear_texture(device: &Device, width: u32, height: u32) -> (Texture, Text
     (tex, view)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn make_live_bind_group(
     device: &Device,
     layout: &BindGroupLayout,
@@ -332,6 +350,36 @@ fn actor_instance_layout() -> VertexBufferLayout<'static> {
         array_stride: 16,
         step_mode: VertexStepMode::Instance,
         attributes: const { &vertex_attr_array![0 => Float32x4] },
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn figure_vertex_layout() -> VertexBufferLayout<'static> {
+    VertexBufferLayout {
+        array_stride: std::mem::size_of::<figures::FigureVertex>() as u64,
+        step_mode: VertexStepMode::Vertex,
+        attributes: const {
+            &vertex_attr_array![
+                0 => Float32x3,
+                1 => Float32x3,
+                2 => Float32x4
+            ]
+        },
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn figure_instance_layout() -> VertexBufferLayout<'static> {
+    VertexBufferLayout {
+        array_stride: (FIGURE_INSTANCE_FLOATS * 4) as u64,
+        step_mode: VertexStepMode::Instance,
+        attributes: const {
+            &vertex_attr_array![
+                3 => Float32x4,
+                4 => Float32x4,
+                5 => Uint32x4
+            ]
+        },
     }
 }
 
@@ -695,37 +743,38 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
         })
     };
 
-    let make_shadow_pipeline = |label: &str, vs: &str, buffers: &[Option<VertexBufferLayout<'_>>]| {
-        device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some(label),
-            layout: Some(&shadow_pl),
-            vertex: VertexState {
-                module: &live_shader,
-                entry_point: Some(vs),
-                compilation_options: Default::default(),
-                buffers,
-            },
-            fragment: None,
-            depth_stencil: Some(DepthStencilState {
-                format: TextureFormat::Depth32Float,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(CompareFunction::LessEqual),
-                stencil: Default::default(),
-                bias: DepthBiasState {
-                    constant: 2,
-                    slope_scale: 2.0,
-                    clamp: 0.0,
+    let make_shadow_pipeline =
+        |label: &str, vs: &str, buffers: &[Option<VertexBufferLayout<'_>>]| {
+            device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&shadow_pl),
+                vertex: VertexState {
+                    module: &live_shader,
+                    entry_point: Some(vs),
+                    compilation_options: Default::default(),
+                    buffers,
                 },
-            }),
-            primitive: PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        })
-    };
+                fragment: None,
+                depth_stencil: Some(DepthStencilState {
+                    format: TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: DepthBiasState {
+                        constant: 2,
+                        slope_scale: 2.0,
+                        clamp: 0.0,
+                    },
+                }),
+                primitive: PrimitiveState {
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
 
     let sky_pipeline = make_live_pipeline("sky", "vs_sky", "fs_sky", &[], None, false, None);
     let terrain_pipeline = make_live_pipeline(
@@ -782,6 +831,24 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
         true,
         None,
     );
+    let walker_pipeline = make_live_pipeline(
+        "walker",
+        "vs_walker",
+        "fs_figure",
+        &[Some(figure_vertex_layout()), Some(figure_instance_layout())],
+        Some(Face::Back),
+        true,
+        None,
+    );
+    let cart_pipeline = make_live_pipeline(
+        "cart",
+        "vs_cart",
+        "fs_figure",
+        &[Some(figure_vertex_layout()), Some(figure_instance_layout())],
+        Some(Face::Back),
+        true,
+        None,
+    );
 
     let shadow_world_pipeline = make_shadow_pipeline(
         "shadow_world",
@@ -797,6 +864,46 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
         "shadow_actor",
         "vs_shadow_actor",
         &[Some(actor_instance_layout())],
+    );
+    let shadow_walker_pipeline = make_shadow_pipeline(
+        "shadow_walker",
+        "vs_shadow_walker",
+        &[Some(figure_vertex_layout()), Some(figure_instance_layout())],
+    );
+    let shadow_cart_pipeline = make_shadow_pipeline(
+        "shadow_cart",
+        "vs_shadow_cart",
+        &[Some(figure_vertex_layout()), Some(figure_instance_layout())],
+    );
+
+    let walker_mesh = figures::build_walker_mesh();
+    let walker_vertices = make_buf(
+        bytemuck::cast_slice(&walker_mesh.vertices),
+        BufferUsages::VERTEX,
+    );
+    let walker_indices = make_buf(
+        bytemuck::cast_slice(&walker_mesh.indices),
+        BufferUsages::INDEX,
+    );
+    let walker_index_count = walker_mesh.indices.len() as u32;
+    let walker_instances = make_buf(
+        &[0u8; FIGURE_INSTANCE_FLOATS * 4],
+        BufferUsages::VERTEX | BufferUsages::COPY_DST,
+    );
+
+    let cart_mesh = figures::build_cart_mesh();
+    let cart_vertices = make_buf(
+        bytemuck::cast_slice(&cart_mesh.vertices),
+        BufferUsages::VERTEX,
+    );
+    let cart_indices = make_buf(
+        bytemuck::cast_slice(&cart_mesh.indices),
+        BufferUsages::INDEX,
+    );
+    let cart_index_count = cart_mesh.indices.len() as u32;
+    let cart_instances = make_buf(
+        &[0u8; FIGURE_INSTANCE_FLOATS * 4],
+        BufferUsages::VERTEX | BufferUsages::COPY_DST,
     );
 
     let msaa_color = make_msaa_color(&device, width, height, config.format);
@@ -836,9 +943,21 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
         water_pipeline,
         foam_pipeline,
         live_actor_pipeline,
+        walker_pipeline,
+        cart_pipeline,
         shadow_world_pipeline,
         shadow_instanced_pipeline,
         shadow_actor_pipeline,
+        shadow_walker_pipeline,
+        shadow_cart_pipeline,
+        walker_vertices,
+        walker_indices,
+        walker_index_count,
+        walker_instances,
+        cart_vertices,
+        cart_indices,
+        cart_index_count,
+        cart_instances,
         world_chunks: BTreeMap::new(),
         instanced_chunks: BTreeMap::new(),
     })
@@ -945,20 +1064,16 @@ impl Viewer {
             self.world_chunks.remove(&key);
             return Ok(());
         }
-        let vertices = self
-            .device
-            .create_buffer_init(&util::BufferInitDescriptor {
-                label: Some("world_vb"),
-                contents: bytemuck::cast_slice(data),
-                usage: BufferUsages::VERTEX,
-            });
-        let index_buf = self
-            .device
-            .create_buffer_init(&util::BufferInitDescriptor {
-                label: Some("world_ib"),
-                contents: bytemuck::cast_slice(indices),
-                usage: BufferUsages::INDEX,
-            });
+        let vertices = self.device.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("world_vb"),
+            contents: bytemuck::cast_slice(data),
+            usage: BufferUsages::VERTEX,
+        });
+        let index_buf = self.device.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("world_ib"),
+            contents: bytemuck::cast_slice(indices),
+            usage: BufferUsages::INDEX,
+        });
         self.world_chunks.insert(
             key,
             WorldChunk {
@@ -992,27 +1107,21 @@ impl Viewer {
             self.instanced_chunks.remove(&key);
             return Ok(());
         }
-        let vertices = self
-            .device
-            .create_buffer_init(&util::BufferInitDescriptor {
-                label: Some("inst_vb"),
-                contents: bytemuck::cast_slice(data),
-                usage: BufferUsages::VERTEX,
-            });
-        let index_buf = self
-            .device
-            .create_buffer_init(&util::BufferInitDescriptor {
-                label: Some("inst_ib"),
-                contents: bytemuck::cast_slice(indices),
-                usage: BufferUsages::INDEX,
-            });
-        let instance_buf = self
-            .device
-            .create_buffer_init(&util::BufferInitDescriptor {
-                label: Some("inst_mat"),
-                contents: bytemuck::cast_slice(instances),
-                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
-            });
+        let vertices = self.device.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("inst_vb"),
+            contents: bytemuck::cast_slice(data),
+            usage: BufferUsages::VERTEX,
+        });
+        let index_buf = self.device.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("inst_ib"),
+            contents: bytemuck::cast_slice(indices),
+            usage: BufferUsages::INDEX,
+        });
+        let instance_buf = self.device.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("inst_mat"),
+            contents: bytemuck::cast_slice(instances),
+            usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+        });
         self.instanced_chunks.insert(
             key,
             InstancedChunk {
@@ -1036,13 +1145,11 @@ impl Viewer {
         let count = (instances.len() / INSTANCE_FLOATS) as u32;
         let bytes = bytemuck::cast_slice(instances);
         if bytes.len() as u64 > chunk.instances.size() {
-            chunk.instances = self
-                .device
-                .create_buffer_init(&util::BufferInitDescriptor {
-                    label: Some("inst_mat"),
-                    contents: bytes,
-                    usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
-                });
+            chunk.instances = self.device.create_buffer_init(&util::BufferInitDescriptor {
+                label: Some("inst_mat"),
+                contents: bytes,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            });
         } else if !bytes.is_empty() {
             self.queue.write_buffer(&chunk.instances, 0, bytes);
         }
@@ -1054,25 +1161,64 @@ impl Viewer {
         self.instanced_chunks.remove(&key);
     }
 
-    /// Full live rendering pass: directional shadow map, 4x MSAA textured world,
-    /// painterly terrain, instanced woodland/nature, animated ocean & coastal foam,
-    /// sky dome, and lit/shadowed dynamic actors.
+    /// Full live rendering pass with legacy 4-float actor array only.
     pub fn draw_live(&mut self, frame: &[f32], agents: &[f32]) -> Result<(), JsValue> {
-        if frame.len() != LIVE_FRAME_FLOATS || !agents.len().is_multiple_of(4) {
+        self.draw_live_crowd(frame, agents, &[], &[])
+    }
+
+    /// Full live rendering pass: directional shadow map, 4x MSAA textured world,
+    /// painterly terrain, instanced woodland/nature, articulated walkers & handcarts
+    /// with matching shadows, animated ocean & coastal foam, sky dome, and legacy actors.
+    pub fn draw_live_crowd(
+        &mut self,
+        frame: &[f32],
+        agents: &[f32],
+        walkers: &[f32],
+        carts: &[f32],
+    ) -> Result<(), JsValue> {
+        if frame.len() != LIVE_FRAME_FLOATS
+            || !agents.len().is_multiple_of(4)
+            || !walkers.len().is_multiple_of(FIGURE_INSTANCE_FLOATS)
+            || !carts.len().is_multiple_of(FIGURE_INSTANCE_FLOATS)
+        {
             return Err("invalid live frame".into());
         }
-        let bytes = bytemuck::cast_slice(agents);
-        if bytes.len() as u64 > self.instances.size() {
-            self.instances = self.device.create_buffer(&BufferDescriptor {
-                label: Some("actor_instances"),
-                size: bytes.len().next_power_of_two() as u64,
-                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-        }
-        if !bytes.is_empty() {
-            self.queue.write_buffer(&self.instances, 0, bytes);
-        }
+        let upload_dynamic =
+            |device: &Device, queue: &Queue, buf: &mut Buffer, label: &str, data: &[f32]| {
+                let bytes = bytemuck::cast_slice(data);
+                if bytes.len() as u64 > buf.size() {
+                    *buf = device.create_buffer(&BufferDescriptor {
+                        label: Some(label),
+                        size: bytes.len().next_power_of_two() as u64,
+                        usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    });
+                }
+                if !bytes.is_empty() {
+                    queue.write_buffer(buf, 0, bytes);
+                }
+            };
+        upload_dynamic(
+            &self.device,
+            &self.queue,
+            &mut self.instances,
+            "actor_instances",
+            agents,
+        );
+        upload_dynamic(
+            &self.device,
+            &self.queue,
+            &mut self.walker_instances,
+            "walker_instances",
+            walkers,
+        );
+        upload_dynamic(
+            &self.device,
+            &self.queue,
+            &mut self.cart_instances,
+            "cart_instances",
+            carts,
+        );
         self.queue
             .write_buffer(&self.live_frame, 0, bytemuck::cast_slice(frame));
 
@@ -1083,6 +1229,8 @@ impl Viewer {
         let swapchain_view = target.texture.create_view(&Default::default());
         let mut cmd = self.device.create_command_encoder(&Default::default());
         let actor_count = (agents.len() / 4) as u32;
+        let walker_count = (walkers.len() / FIGURE_INSTANCE_FLOATS) as u32;
+        let cart_count = (carts.len() / FIGURE_INSTANCE_FLOATS) as u32;
 
         // 1. Directional Shadow Map Pass (2048x2048 Depth32Float)
         {
@@ -1128,6 +1276,22 @@ impl Viewer {
                 sp.set_pipeline(&self.shadow_actor_pipeline);
                 sp.set_vertex_buffer(0, self.instances.slice(..));
                 sp.draw(0..72, 0..actor_count);
+            }
+
+            if walker_count > 0 {
+                sp.set_pipeline(&self.shadow_walker_pipeline);
+                sp.set_vertex_buffer(0, self.walker_vertices.slice(..));
+                sp.set_vertex_buffer(1, self.walker_instances.slice(..));
+                sp.set_index_buffer(self.walker_indices.slice(..), IndexFormat::Uint32);
+                sp.draw_indexed(0..self.walker_index_count, 0, 0..walker_count);
+            }
+
+            if cart_count > 0 {
+                sp.set_pipeline(&self.shadow_cart_pipeline);
+                sp.set_vertex_buffer(0, self.cart_vertices.slice(..));
+                sp.set_vertex_buffer(1, self.cart_instances.slice(..));
+                sp.set_index_buffer(self.cart_indices.slice(..), IndexFormat::Uint32);
+                sp.draw_indexed(0..self.cart_index_count, 0, 0..cart_count);
             }
         }
 
@@ -1197,7 +1361,25 @@ impl Viewer {
                 }
             }
 
-            // Dynamic actors (pedestrians, commuters, freight carts, windmill sails, placement pads)
+            // Articulated walkers (per-frame poses, wardrobe, carried props & shadows)
+            if walker_count > 0 {
+                pass.set_pipeline(&self.walker_pipeline);
+                pass.set_vertex_buffer(0, self.walker_vertices.slice(..));
+                pass.set_vertex_buffer(1, self.walker_instances.slice(..));
+                pass.set_index_buffer(self.walker_indices.slice(..), IndexFormat::Uint32);
+                pass.draw_indexed(0..self.walker_index_count, 0, 0..walker_count);
+            }
+
+            // Articulated freight handcarts & pushers (rolling wheels, cargo & shadows)
+            if cart_count > 0 {
+                pass.set_pipeline(&self.cart_pipeline);
+                pass.set_vertex_buffer(0, self.cart_vertices.slice(..));
+                pass.set_vertex_buffer(1, self.cart_instances.slice(..));
+                pass.set_index_buffer(self.cart_indices.slice(..), IndexFormat::Uint32);
+                pass.draw_indexed(0..self.cart_index_count, 0, 0..cart_count);
+            }
+
+            // Dynamic actors (windmill sails, placement pads, fallback conifers)
             if actor_count > 0 {
                 pass.set_pipeline(&self.live_actor_pipeline);
                 pass.set_vertex_buffer(0, self.instances.slice(..));

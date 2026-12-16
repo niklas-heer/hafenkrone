@@ -2,8 +2,8 @@ import { writeFileSync } from "node:fs";
 
 // Keep the captures next to the report. Opening it from disk needs no server.
 export function report(out, { browser, count, viewport, results }) {
-  const names = {three:"Three.js · WebGL", "three-gpu":"Three.js · WebGPU", wgpu:"Rust · wgpu",
-    ocean:"Sea & atmosphere", grove:"Crowds & trees"};
+  const names = {three:"Three.js · WebGL", "three-gpu":"Three.js · WebGPU", wgpu:"Rust · wgpu (legacy)",
+    "wgpu-streets":"Rust · wgpu (streets)", ocean:"Sea & atmosphere", grove:"Crowds & trees"};
   const scenes = {merchant:"Harbour", city:"City", district:"Shopping rush"};
   const scenesPresent = Object.keys(scenes).filter(scene => results.some(r => r.scene===scene));
   const options = scenesPresent.flatMap(scene => {
@@ -58,7 +58,7 @@ export function report(out, { browser, count, viewport, results }) {
       row.innerHTML='<span>'+names[r.mode]+'</span><i class="'+(r.mode===mode.value?'picked':'')+'" style="width:'+100*r.cpuMs/max+'%"></i><span>'+r.cpuMs.toFixed(2)+'</span><span>'+r.p95Ms.toFixed(2)+'</span>';
       return row;
     }));
-    get("limits").textContent=left==="district"?"Rust uses a separate district economy, so this comparison omits it.":"Each renderer uses the same camera and buildings. Rust uses the older traffic simulation. Effects and lighting vary. These samples exclude loading.";
+    get("limits").textContent=left==="district"?"Rust · wgpu (streets) shares the production street planner and economy; the legacy Rust district experiment stays in its dedicated runner.":"Each renderer uses the same camera and buildings. Rust · wgpu (streets) shares the production street planner; legacy wgpu keeps the older traffic simulation. Effects and lighting vary. These samples exclude loading.";
     cut();
   }
   const photo=get("photo");

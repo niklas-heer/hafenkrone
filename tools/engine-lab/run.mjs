@@ -12,7 +12,7 @@ import { playDistrict } from "./crowd/browser.mjs";
 const root = "tools/engine-lab/";
 
 const modes = ["three","wgpu","bevy","cpu","indexed","gpu","cpu-wide","indexed-wide","gpu-wide"];
-const live = ["three","wgpu","crowd","three-gpu","ocean","grove"].map(mode => "live-"+mode);
+const live = ["three","wgpu","wgpu-streets","crowd","three-gpu","ocean","grove"].map(mode => "live-"+mode);
 const only = process.argv.slice(2);
 mkdirSync(out,{recursive:true});
 if (only.length === 0 || only.includes("district")) {

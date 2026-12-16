@@ -5,6 +5,116 @@ import { stream } from "./scene.mjs";
 
 const LIVE_FRAME_FLOATS = 116;
 const SHADOW_MAP_SIZE = 2048;
+const FIGURE_STRIDE = 12;
+const MAX_LOCAL_RESIDENTS = 96;
+
+const PROP_CODE = { none: 0, basket: 1, sack: 2, satchel: 3, lantern: 4 };
+
+const CARGO_STYLE = {
+  wood: [0x7a5230, 0x5c3a1e, 1.0],
+  fish: [0x9a754c, 0x4f789a, 0.95],
+  wool: [0xd8d2c2, 0xf2ede0, 1.15],
+  cloth: [0xb8463a, 0xd4a448, 1.05],
+  tools: [0x4f555c, 0xc99c3c, 0.9],
+  grain: [0xcfa144, 0xe5be5c, 1.1],
+  flour: [0xe6decb, 0xf6f1e4, 1.05],
+  bread: [0xb88b52, 0x9c5a2c, 0.95],
+  ore: [0x4b4e54, 0x6a6e76, 0.95],
+  apples: [0x9a7248, 0xb8382e, 0.95],
+  cider: [0x8f6239, 0xc89a42, 1.05],
+};
+
+const COMMUTER_COATS = [0x2a6676, 0xa83b2a, 0x457348, 0xc98b34, 0x5f4276, 0x366094];
+const COMMUTER_SKINS = [0xf2ccb0, 0xe7bc98, 0xd8a37c, 0xf6d8be, 0xc98e67];
+const COMMUTER_HATS = [0x4b3322, 0x7a5432, 0xc89b52, 0x3e4d5e, 0x6e4d30, 0x8b4236];
+const COMMUTER_LEGS = [0x4c3a2c, 0x3b383c, 0x5d4530, 0x364352];
+
+class FigureBuffer {
+  constructor(initialCapacity = 128) {
+    this.capacity = initialCapacity;
+    this.buf = new ArrayBuffer(initialCapacity * FIGURE_STRIDE * 4);
+    this.f32 = new Float32Array(this.buf);
+    this.u32 = new Uint32Array(this.buf);
+    this.count = 0;
+  }
+
+  reset() {
+    this.count = 0;
+  }
+
+  grow(minCapacity) {
+    let next = this.capacity;
+    while (next < minCapacity) next *= 2;
+    const buf = new ArrayBuffer(next * FIGURE_STRIDE * 4);
+    const f32 = new Float32Array(buf);
+    f32.set(this.f32.subarray(0, this.count * FIGURE_STRIDE));
+    this.capacity = next;
+    this.buf = buf;
+    this.f32 = f32;
+    this.u32 = new Uint32Array(buf);
+  }
+
+  pushWalker(
+    x,
+    y,
+    z,
+    yaw,
+    widthScale,
+    heightScale,
+    gaitPhase,
+    strideAmp,
+    garmentRgb,
+    skinRgb,
+    hatRgb,
+    legRgb,
+    propCode,
+    hasHat,
+    headYaw,
+    propTint,
+  ) {
+    if (this.count >= this.capacity) this.grow(this.count + 1);
+    const o = this.count++ * FIGURE_STRIDE;
+    const { f32, u32 } = this;
+    f32[o] = x;
+    f32[o + 1] = y;
+    f32[o + 2] = z;
+    f32[o + 3] = yaw;
+    f32[o + 4] = widthScale;
+    f32[o + 5] = heightScale;
+    f32[o + 6] = gaitPhase;
+    f32[o + 7] = strideAmp;
+    // Clamp top bytes to <= 0x7e so packed u32 values never produce NaN patterns when passed via Float32Array.
+    const headU7 = Math.max(0, Math.min(126, Math.round((headYaw / 0.9 + 0.5) * 126)));
+    const tintU7 = propTint & 0x7e;
+    u32[o + 8] = ((garmentRgb & 0xffffff) | ((propCode & 7) << 24) | ((hasHat & 1) << 27)) >>> 0;
+    u32[o + 9] = ((skinRgb & 0xffffff) | (headU7 << 24)) >>> 0;
+    u32[o + 10] = (hatRgb & 0xffffff) >>> 0;
+    u32[o + 11] = ((legRgb & 0xffffff) | (tintU7 << 24)) >>> 0;
+  }
+
+  pushCart(x, y, z, yaw, scale, wheelPhase, movingAmp, cargoGood, coatRgb = 0x3f6e99, skinRgb = 0xe7bc98) {
+    if (this.count >= this.capacity) this.grow(this.count + 1);
+    const o = this.count++ * FIGURE_STRIDE;
+    const { f32, u32 } = this;
+    const style = cargoGood ? CARGO_STYLE[cargoGood] ?? CARGO_STYLE.wood : null;
+    f32[o] = x;
+    f32[o + 1] = y;
+    f32[o + 2] = z;
+    f32[o + 3] = yaw;
+    f32[o + 4] = scale;
+    f32[o + 5] = wheelPhase;
+    f32[o + 6] = movingAmp;
+    f32[o + 7] = style ? style[2] : 0;
+    u32[o + 8] = (style ? ((style[0] & 0xffffff) | (1 << 24)) : 0) >>> 0;
+    u32[o + 9] = (style ? style[1] & 0xffffff : 0) >>> 0;
+    u32[o + 10] = (coatRgb & 0xffffff) >>> 0;
+    u32[o + 11] = (skinRgb & 0xffffff) >>> 0;
+  }
+
+  view() {
+    return this.f32.subarray(0, this.count * FIGURE_STRIDE);
+  }
+}
 
 // Separate commuting clock, starting at morning rush hour. Restart the
 // synthetic cohort on road edits. No simulation or archive fields change.
@@ -12,7 +122,7 @@ async function commuters() {
   const { default: initCrowd, City } = await import("../../.lab/engine-lab/pkg/harbor_crowd.js");
   await initCrowd();
   let city, network, tick, from, to;
-  return (r, state, seconds, items) => {
+  return (r, state, seconds, walkers) => {
     if (state.seed !== 1492 || state.mapWidth !== 160) return 0;
     const time = seconds * 4;
     const target = Math.floor(time);
@@ -41,14 +151,132 @@ async function commuters() {
       to = city.positions();
       tick++;
     }
-    const start = items.length, t = time - target;
+    const start = walkers.count;
+    const t = time - target;
     for (let i = 0; i < from.length; i += 2) {
-      if (from[i] === to[i] && from[i + 1] === to[i + 1]) continue;
-      const x = from[i] + (to[i] - from[i]) * t, z = from[i + 1] + (to[i + 1] - from[i + 1]) * t;
-      items.push(x, r.walkingHeight(x, z), z, 5 + (i / 2 % 256) / 256);
+      const dx = to[i] - from[i];
+      const dz = to[i + 1] - from[i + 1];
+      if (dx === 0 && dz === 0) continue;
+      const id = i >> 1;
+      const x = from[i] + dx * t;
+      const z = from[i + 1] + dz * t;
+      const yaw = Math.atan2(dx, dz);
+      walkers.pushWalker(
+        x,
+        r.walkingHeight(x, z),
+        z,
+        yaw,
+        0.62,
+        0.64,
+        seconds * 12 + (id & 255),
+        1.0,
+        COMMUTER_COATS[id % COMMUTER_COATS.length],
+        COMMUTER_SKINS[id % COMMUTER_SKINS.length],
+        COMMUTER_HATS[id % COMMUTER_HATS.length],
+        COMMUTER_LEGS[id % COMMUTER_LEGS.length],
+        0,
+        (id % 3) === 0 ? 1 : 0,
+        0,
+        id,
+      );
     }
-    return (items.length - start) / 4;
+    return walkers.count - start;
   };
+}
+
+function packLiveWalkers(r, walkers) {
+  if (r.crowd?.group && !r.crowd.group.visible) return;
+  const agents = r.pedestrians;
+  const inView = r.walkerInView;
+  for (let i = 0; i < agents.length; i++) {
+    const p = agents[i];
+    if (!p.active || p.activity === "indoors") continue;
+    const scheduled = i >= MAX_LOCAL_RESIDENTS;
+    const y = r.walkingHeight(p.x, p.z) + (scheduled ? 0.028 : 0);
+    if (inView && !inView(p.x, y, p.z)) continue;
+    const app = p.appearance;
+    const widthScale = app.buildScale * (scheduled ? 0.62 : 1.0);
+    const heightScale = app.heightScale * (scheduled ? 0.64 : 1.0);
+    const strideAmp = p.activity === "walking" ? Math.min(1.0, p.speed * 0.65) : 0.0;
+    const propCode = PROP_CODE[p.prop] ?? 0;
+    const hasHat = app.hatStyle !== null ? 1 : 0;
+    const hatRgb = hasHat ? app.hatColor : app.hairColor;
+    walkers.pushWalker(
+      p.x,
+      y,
+      p.z,
+      p.yaw,
+      widthScale,
+      heightScale,
+      p.gaitPhase,
+      strideAmp,
+      app.garmentColor,
+      app.skinColor,
+      hatRgb,
+      app.legColor,
+      propCode,
+      hasHat,
+      p.headYaw ?? 0,
+      p.seed & 0x7e,
+    );
+  }
+}
+
+function packLiveCarts(r, state, seconds, carts, cartMeta) {
+  cartMeta.clear();
+  const street = r.street;
+  if (street) {
+    if (street.carts) {
+      for (const c of street.carts) {
+        cartMeta.set(c.id, {
+          cargo: c.cargo ?? null,
+          stationary: c.stationary,
+          arrived: c.arrived,
+        });
+      }
+    } else {
+      for (const c of state.carts) {
+        cartMeta.set(c.id, {
+          cargo: c.amount > 0 ? c.good : null,
+          stationary: true,
+          arrived: false,
+        });
+      }
+    }
+    for (const [id, entry] of r.carrierEntries) {
+      const meta = cartMeta.get(id);
+      if (meta?.arrived && street.cartFraction >= 1) continue;
+      const yaw = entry.displayYaw;
+      const x = entry.displayX + Math.sin(yaw) * 0.075;
+      const z = entry.displayZ + Math.cos(yaw) * 0.075;
+      const y = r.sampleOverlayY ? r.sampleOverlayY(x, z, 0.058) : r.walkingHeight(x, z);
+      carts.pushCart(
+        x,
+        y,
+        z,
+        yaw,
+        0.78,
+        entry.moveElapsed,
+        meta?.stationary ? 0.0 : 1.0,
+        meta?.cargo ?? null,
+      );
+    }
+    return;
+  }
+
+  for (const c of state.carts) {
+    const carrying =
+      (c.role === "collect" && c.state === "to_home" && c.amount > 0) ||
+      (c.role !== "collect" && c.state === "to_target" && c.amount > 0);
+    cartMeta.set(c.id, { cargo: carrying ? c.good : null, stationary: false, arrived: false });
+  }
+  for (const [id, entry] of r.carrierEntries) {
+    const meta = cartMeta.get(id);
+    const x = entry.displayX;
+    const z = entry.displayZ;
+    const y = r.sampleOverlayY ? r.sampleOverlayY(x, z, 0.05) : r.walkingHeight(x, z);
+    carts.pushCart(x, y, z, entry.displayYaw, 1.0, seconds + id, 1.0, meta?.cargo ?? null);
+  }
 }
 
 function setVec4(arr, offset, x, y, z, w) {
@@ -147,7 +375,8 @@ function fillLiveFrame(frame, r, state, seconds, textureLayer) {
 
 // Keep the lab's game loop, Three scene updates, ray casting, DOM controls and saves.
 // Replace only the final WebGL submission. No hook runs in a production build.
-export async function install(host) {
+export async function install(host, options = {}) {
+  const streets = Boolean(options.streets);
   const r = host.renderer;
   const source = r.renderer.domElement;
   const canvas = document.createElement("canvas");
@@ -163,11 +392,18 @@ export async function install(host) {
     viewer.free();
     dispose();
   };
-  const commute = new URLSearchParams(location.search).has("commute") ? await commuters() : null;
+  const commute = !streets && new URLSearchParams(location.search).has("commute") ? await commuters() : null;
   source.after(canvas);
-  const district = await districtView(host);
+  const district = streets ? undefined : await districtView(host);
   const frame = new Float32Array(LIVE_FRAME_FLOATS);
+  const walkers = new FigureBuffer(256);
+  const carts = new FigureBuffer(64);
+  const cartMeta = new Map();
   const { update, stats, textureLayer } = stream(viewer);
+  stats.mode = streets ? "wgpu-streets" : "wgpu";
+  stats.walkers = 0;
+  stats.carts = 0;
+  stats.uploadBytes = 0;
   window.engineLab = stats;
   const render = r.render.bind(r);
   let islandTicks = 0;
@@ -184,14 +420,16 @@ export async function install(host) {
       viewer.resize(canvas.width, canvas.height);
     }
     const state = host.state();
-    const items = update(r, state, frame, __hk.scenario() === "district").slice();
-    const active = district.draw(r, state, islandTicks, items, stats);
-    if (!active && commute) stats.moving = commute(r, state, seconds, items);
-    if (!active) for (const p of r.pedestrians) {
-      if (p.active && p.activity !== "indoors") items.push(p.x, r.walkingHeight(p.x, p.z), p.z, 0);
-    }
-    if (!active) for (const { displayX: x, displayZ: z } of r.carrierEntries.values()) {
-      items.push(x, r.walkingHeight(x, z), z, 1);
+    // Production roads in wgpu-streets already include built-in footways.
+    const legacyDistrict = !streets && __hk.scenario() === "district";
+    const items = update(r, state, frame, legacyDistrict).slice();
+    walkers.reset();
+    carts.reset();
+    const active = district ? district.draw(r, state, islandTicks, items, stats) : false;
+    if (!active && commute) stats.moving = commute(r, state, seconds, walkers);
+    if (!active) {
+      packLiveWalkers(r, walkers);
+      packLiveCarts(r, state, seconds, carts, cartMeta);
     }
     for (const m of r.overlayGroup.children) {
       if (m.geometry?.type !== "PlaneGeometry") continue;
@@ -199,7 +437,12 @@ export async function install(host) {
       items.push(x, y, z, m.material.color.g > m.material.color.r ? 3 : 4);
     }
     fillLiveFrame(frame, r, state, seconds, textureLayer);
-    viewer.draw_live(frame, new Float32Array(items));
+    const walkerData = walkers.view();
+    const cartData = carts.view();
+    viewer.draw_live_crowd(frame, new Float32Array(items), walkerData, cartData);
+    stats.walkers = walkers.count;
+    stats.carts = carts.count;
+    stats.uploadBytes = (walkerData.byteLength + cartData.byteLength);
     stats.draws++;
   };
   host.invalidateScene();

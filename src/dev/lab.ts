@@ -64,10 +64,10 @@ export function attach(h: Host) {
   let district: District | undefined;
   let installing: Promise<void> | undefined;
   const engine = params.get("engine");
-  if (engine === "wgpu") {
+  if (engine === "wgpu" || engine === "wgpu-streets") {
     const adapter = "/tools/engine-lab/live.mjs";
     installing = import(/* @vite-ignore */ adapter).then(async module => {
-      district = await module.install(h);
+      district = await module.install(h, { streets: engine === "wgpu-streets" });
     });
   } else if (engine === "three-gpu" || engine === "ocean" || engine === "grove") {
     const adapter = `/tools/engine-lab/${engine}/live.mjs`;
