@@ -152,3 +152,25 @@ In the [day replay](../../tools/streets-day.mjs) on district seed 1492, 1,132 pe
 With the camera following a shopper, Chrome 159 on an Apple M4 drew 180 frames at an average of 59.3 fps. The 95th percentile frame interval was 16.7 ms. The sample began at tick 392 with 10,014 scheduled residents. The browser drew 1180 × 820 pixels with shadows and antialiasing. Other jobs were running on the Mac. This short run tells us how that scene played on one desktop. We still need a sustained test on iPad Safari. Repeat with `mise run bench -- --scenes=rush --layout=landscape --frames=180`.
 
 The opening took longer on Kapland. In a 15-minute beginner replay on seed 1240001492, the lighthouse lit after 4 minutes, up from 2 minutes 30 seconds at `bf37251`. The first festival moved from minute 6 to minute 9. Repeat with `mise run balance -- --base=bf37251 --minutes=15`. These times describe one scripted opening. They measure game progress, not rendering speed.
+
+## Four renderer experiments after 1.0, 16 December 2026
+
+The [live comparison](islands.mjs) at `a6da535` used Chrome 159 on an Apple M4. The city contained 851 buildings. We ran 180 frames per case at 1180 × 820 with an orbiting camera and a paused clock. Other workloads were active on the Mac. Use these results to spot large differences and repeat on an idle device before ranking the renderers.
+
+| Mean CPU time per frame in ms | City | Harbour | Shopping rush |
+| --- | ---: | ---: | ---: |
+| Three.js WebGL (1.0) | 5.62 | 2.38 | 3.26 |
+| Crowds and trees | 5.25 | 2.71 | 3.01 |
+| Sea and atmosphere | 4.29 | 2.47 | 4.68 |
+| Three.js WebGPU | 5.78 | 2.54 | 5.42 |
+| Rust and wgpu | 1.70 | 1.63 | Separate economy |
+
+The 95th percentile frame interval was 16.7 or 16.8 ms in all 14 cases.
+
+The Rust renderer uses the older traffic simulation, simpler people and fewer effects. Its lower CPU time is worth investigating. The Three.js WebGPU port preserves more of the picture but has [differences in shadows, stars and street views](three-gpu/README.md). In a separate live run all five modes passed placement, construction, reload and touch selection. In the [ocean check](ocean/check.mjs), the ordinary game and the new sea produced the same game state after 240 ticks. The mirror skips small moving objects and can miss buildings beyond the main camera.
+
+The [crowd test](grove/stress.mjs) put 10,000 walkers in a single draw without a town. Moving limb animation into the vertex shader cut mean CPU time from 3.34 to 0.72 ms and updates from 228 to 48 bytes per person. Triangle count rose from 600,000 to 1,080,000. Both paths stayed near the 60 Hz display limit. The final frame of the district run drew 634 distant walkers for 10,014 assigned residents.
+
+The [visibility test](gpu/index.mjs) reused the earlier replay. With 99,716 objects, selecting and submitting visible instances took 1.85 ms on the CPU for a full scan, 0.46 ms with a grid index and 0.21 ms for GPU submission. The GPU spent 0.14 ms on compute. All three methods selected the same 2,252 objects on the last frame. With 3,044 objects, the corresponding CPU times were 0.12, 0.14 and 0.13 ms.
+
+These runs leave physical iPad performance, memory pressure and sustained heat unmeasured. Repeat with the same traffic and effects on each renderer before considering a switch.
