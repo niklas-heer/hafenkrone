@@ -40,11 +40,8 @@ export function formatAge(seconds: number): string {
   return `${minutes} min ago`;
 }
 
-const COUNT_WORDS = ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
-
-/** "Your Weaver needs", "Your three Weavers need". The noun brings its verb along. */
-function howMany(n: number, one: string, many: string): string {
-  return n === 1 ? `Your ${one}` : `Your ${COUNT_WORDS[n - 2] ?? formatNumber(n)} ${many}`;
+function quantity(n: number, one: string, many: string): string {
+  return `${formatNumber(n)} ${n === 1 ? one : many}`;
 }
 
 /** Goods are capitalised as labels, but not in the middle of a sentence. */
@@ -461,22 +458,15 @@ export const DE = {
     blocked_pickup: (good: string, name: string) => `“${name}” has ${lower(good)} that no cart can collect. Clear a route to a market or build a Marketplace closer by.`,
     processing: (good: string, name: string) => `${name} is busy making ${lower(good)}. Wait for the next delivery.`,
     blocked_supply: (name: string) => `No cart can reach “${name}”. Clear a route to a market or build a Marketplace closer by.`,
-    /** `count`: workshops of this type. `users`: looms that wait for the wool. */
-    capacity: (p: { type: string; count: number; users: number }) => {
-      if (p.type === "fishery")
-        return p.count
-          ? `${howMany(p.count, "Fishing Hut doesn't", "Fishing Huts don't")} catch enough fish for all the families. Build another Fishing Hut.`
-          : "Your families need fish. Build a Fishing Hut on the shore.";
-      if (p.type === "weaver")
-        return p.count
-          ? `${howMany(p.count, "Weaver doesn't", "Weavers don't")} make enough cloth for all the families. Build another Weaver.`
-          : "Your families need cloth. Build a Weaver.";
-      const need = p.users
-        ? `${howMany(p.users, "Weaver needs", "Weavers need")} more wool.`
-        : "You need wool to make new cloth.";
-      return `${need} Build ${p.count ? "another" : "a"} Sheep Farm.`;
+    capacity: (residents: number, huts: number, farms: number, looms: number) => {
+      const people = quantity(residents, "resident", "residents");
+      if (huts) return `To feed ${people}, add ${quantity(huts, "Fishing Hut", "Fishing Huts")} on the shore.`;
+      const missing = [farms && quantity(farms, "Sheep Farm", "Sheep Farms"), looms && quantity(looms, "Weaver", "Weavers")];
+      return `To clothe ${people}, add ${missing.filter(Boolean).join(" and ")}.`;
     },
-    capacity_lack: (missing: number, what: string) => `For that you still need ${formatNumber(missing)} more ${unit(missing, what)}.`,
+    capacityCount: (name: string, count: number, target: number) =>
+      `${name} · ${count} built or planned, ${target} needed`,
+    capacity_lack: (missing: number, what: string, name: string) => `You need ${formatNumber(missing)} more ${unit(missing, what)} for one ${name}.`,
     wait_gold: () => "You don't have enough coins to build. Check in the treasury whether taxes cover the upkeep.",
     festival_wait: () => "Everything is ready. On the next festival day, the families will share three loaves of bread and three jugs of cider.",
     deliver_order: (p: { good: string; amount: number; gold: string }) =>
@@ -728,6 +718,8 @@ export const DE = {
     buildMaterial: "Building material",
     chainsTitle: "Production chains",
     chainsIntro: "From left to right: from raw material to finished goods.",
+    dailyDemand: (good: "cloth" | "fish", people: number, daily: number) =>
+      `Daily needs of ${quantity(people, "resident", "residents")} · ${formatNumber(daily)} ${good === "cloth" ? "bolts of cloth" : "meals"}`,
     chainNames: {
       wood: "Wood",
       fish: "Fish",

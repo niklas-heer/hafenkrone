@@ -830,6 +830,38 @@ button {
   font-weight: 550;
 }
 
+.supply-plan {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.supply-plan .supply-step {
+  display: flex;
+  flex: 1 0 auto;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 3px 7px 3px 4px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+
+.supply-plan span.supply-step {
+  background: rgb(104 69 27 / 7%);
+}
+
+.supply-img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+}
+
+.supply-step strong {
+  margin-left: auto;
+}
+
 .goal-actions {
   display: flex;
   flex-wrap: wrap;

@@ -2,6 +2,13 @@ import type { BuildingDef, BuildingType, CitizenTier, GoodType, TaxLevel } from 
 
 export const TICK_MS = 250; // 4 simulation ticks per second at 1x speed
 export const TAX_CYCLE_TICKS = 20; // every 5 seconds at 1x speed
+export const CONSUMPTION_TICKS = 32;
+
+/** Units per household supply round, before shoppers cover part of the meals. */
+export function householdDemand(good: "fish" | "cloth", residents: number): number {
+  return residents > 0 ? Math.max(1, Math.round(residents / (good === "fish" ? 22 : 28))) : 0;
+}
+
 export const BASE_STORAGE_CAPACITY = 60;
 export const EMERGENCY_EXTINGUISH_COST = 40;
 export const UPGRADE_SATISFACTION = { 1: 72, 2: 76 } as const;

@@ -3,7 +3,8 @@
  * functions are pure and DOM-free; `renderEconomy` turns them into the modal body.
  */
 import { renderFlows } from "./flows.ts";
-import { ALL_GOODS, BUILD_MENU_ORDER, BUILDING_DEFS, PROSPERITY_GOODS, TIER_CONFIGS } from "../engine/buildings.ts";
+import { ALL_GOODS, BUILD_MENU_ORDER, BUILDING_DEFS, CONSUMPTION_TICKS, PROSPERITY_GOODS, TIER_CONFIGS } from "../engine/buildings.ts";
+import { TICKS_PER_DAY } from "../engine/calendar.ts";
 import { isGarden } from "../engine/gardens.ts";
 import { getHarborStage, HARBOR_STAGE_COUNT } from "../engine/harbor.ts";
 import { isCoveredBy, isCoveredByMarketOrKontor, prosperitySummary } from "../engine/simulation.ts";
@@ -13,6 +14,7 @@ import {
   buildingCenterOf,
   consumersOf,
   costLines,
+  householdPlan,
   producerOf,
   productionChain,
   productionStatus,
@@ -313,6 +315,17 @@ function stepCard(step: ChainStep): string {
     </div>`;
 }
 
+function householdForecast(state: GameState, good: ChainKey): string {
+  if (good !== "cloth" && good !== "fish") return "";
+  const plan = householdPlan(state, good);
+  if (!plan) return "";
+  const daily = plan.demand * TICKS_PER_DAY / CONSUMPTION_TICKS;
+  const need = E.dailyDemand(good, plan.people, daily);
+  const targets = plan.steps.map(step => DE.advice.capacityCount(DE.buildings[step.type].name, step.count, step.target));
+  return `<div class="eco-forecast small"><strong>${escapeHtml(need)}</strong>
+    ${targets.map(text => `<span>${escapeHtml(text)}</span>`).join("")}</div>`;
+}
+
 function chainSection(state: GameState): string {
   const cards = economyChains(state)
     .map((chain) => {
@@ -338,6 +351,7 @@ function chainSection(state: GameState): string {
             <span class="eco-pill is-${chain.state}">${E.chainState[chain.state]}</span>
           </header>
           <div class="eco-flow">${flow.join("")}</div>
+          ${householdForecast(state, chain.key)}
         </article>`;
     })
     .join("");

@@ -19,6 +19,18 @@ function build(state: GameState, type: BuildingType): Building {
 }
 
 describe("economy planner", () => {
+  it("shows daily household needs even while the stores are full", () => {
+    const state = createInitialState(7);
+    Object.assign(build(state, "house"), { residents: 8 });
+    Object.assign(build(state, "house"), { residents: 24, tier: 3 });
+    Object.assign(state.goods, { wool: 60, cloth: 60 });
+    const html = renderEconomy(state, computeEconomySummary(state));
+    expect(html).toContain("Tagesbedarf für 24 Einwohner · 45 Ballen Stoff");
+    expect(html).toContain("Schaffarm · 0 gebaut oder geplant, 1 benötigt");
+    expect(html).toContain("Weberei · 0 gebaut oder geplant, 1 benötigt");
+    expect(html).toContain("Tagesbedarf für 32 Einwohner · 45 Mahlzeiten");
+  });
+
   it("lists every good with the shared storage limit", () => {
     const state = createInitialState(7);
     const econ = computeEconomySummary(state);

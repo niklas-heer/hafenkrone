@@ -10,6 +10,8 @@ import { shippingSummary, updateShipping } from "./shipping.ts";
 import {
   ALL_GOODS,
   BUILDING_DEFS,
+  CONSUMPTION_TICKS,
+  householdDemand,
   EMERGENCY_EXTINGUISH_COST,
   FESTIVAL_GOODS,
   FESTIVAL_INTERVAL_TICKS,
@@ -1135,7 +1137,7 @@ function updateHousesAndConsumption(state: GameState, services?: TownServices): 
   }
 
   const morale = (state.neighborhood ? bonuses(state).satisfaction : 0) + (state.story?.honors.garden !== undefined ? 5 : 0);
-  const consumeNow = state.tick % 32 === 0;
+  const consumeNow = state.tick % CONSUMPTION_TICKS === 0;
   let totalPop = 0;
   let clothConsumersPop = 0;
   for (const h of houses) {
@@ -1145,12 +1147,12 @@ function updateHousesAndConsumption(state: GameState, services?: TownServices): 
 
   if (consumeNow && totalPop > 0) {
     // Rounded (not ceiled) so one farm chain feeds the population it was sized for.
-    const meals = Math.max(1, Math.round(totalPop / 22));
+    const meals = householdDemand("fish", totalPop);
     const fishNeeded = meals - (services?.useMeals(meals) ?? 0);
     recordFlow(state, "fish", "used", Math.min(state.goods.fish, fishNeeded));
     state.goods.fish = Math.max(0, state.goods.fish - fishNeeded);
     if (clothConsumersPop > 0) {
-      const clothNeeded = Math.max(1, Math.round(clothConsumersPop / 28));
+      const clothNeeded = householdDemand("cloth", clothConsumersPop);
       recordFlow(state, "cloth", "used", Math.min(state.goods.cloth, clothNeeded));
       state.goods.cloth = Math.max(0, state.goods.cloth - clothNeeded);
     }
@@ -1254,7 +1256,7 @@ function updateHousesAndConsumption(state: GameState, services?: TownServices): 
  * Does nothing (and costs nothing) in a town without these services.
  */
 function updateProsperity(state: GameState): void {
-  const consumeNow = state.tick % 32 === 0;
+  const consumeNow = state.tick % CONSUMPTION_TICKS === 0;
   const festivalNow = state.tick % FESTIVAL_INTERVAL_TICKS === 0;
   if (!consumeNow && !festivalNow) return;
   const detail = prosperityDetail(state);

@@ -347,7 +347,8 @@ describe("household supply advice", () => {
     const s = clothTown();
     const { advice } = currentGoal(s);
     expect(advice).toMatchObject(needsFarm);
-    expect(formatAdvice(advice)).toBe("Deine drei Webereien brauchen mehr Wolle. Baue eine weitere Schaffarm.");
+    expect(formatAdvice(advice)).toBe("Stoff für 96 Einwohner. Baue noch 1 Schaffarm.");
+    expect(renderGoalCard(s, false)).toContain("Schaffarm · 2 gebaut oder geplant, 3 benötigt");
     expect(renderGoalCard(s, false)).toContain('data-tool="sheep_farm"');
     expect(renderGoalCard(s, true)).toContain("Engpass: Wolle");
   });
@@ -363,9 +364,63 @@ describe("household supply advice", () => {
     );
     expect(currentGoal(s).advice).toMatchObject(needsFarm);
     expect(followAmbition(s, "garden")).toBe(true);
-    expect(renderGoalCard(s, null)).toContain("Deine drei Webereien brauchen mehr Wolle.");
+    expect(renderGoalCard(s, null)).toContain("Baue noch 1 Schaffarm.");
     s.goods.cloth = 0;
     expect(goodAdvice(s, "cloth")).toMatchObject(needsFarm);
+  });
+
+  it("plans the whole chain once and counts each new site immediately", () => {
+    const s = clothTown(1, 1);
+    s.goods.cloth = 3;
+    s.goods.wood = 40;
+    const initial = currentGoal(s).advice;
+    expect(initial.plan).toEqual([
+      { type: "sheep_farm", count: 1, target: 3, add: 2 },
+      { type: "weaver", count: 1, target: 3, add: 2 },
+    ]);
+    expect(formatAdvice(initial)).toBe("Stoff für 96 Einwohner. Baue noch 2 Schaffarmen und 2 Webereien.");
+    const card = renderGoalCard(s, false);
+    expect(card).toContain('data-tool="sheep_farm"');
+    expect(card).toContain('data-tool="weaver"');
+    const placed: BuildingType[] = [];
+    for (let tick = 0; tick < 300; tick++) {
+      const { advice } = currentGoal(s);
+      if (tick <= 180) {
+        const type = placed.length % 2 ? "weaver" : "sheep_farm";
+        expect(advice.action, `tick ${tick}`).toEqual({ kind: "tool", tool: type });
+        if (tick % 60 === 0) {
+          expect(advice.plan?.find(p => p.type === type)?.add).toBe(placed.length < 2 ? 2 : 1);
+          const site = surveySites(s, type).best!;
+          expect(placeBuilding(s, type, site.x, site.y).ok).toBe(true);
+          placed.push(type);
+        }
+      } else expect(advice.code).not.toBe("capacity");
+      stepSimulation(s);
+      s.goods.fish = 120;
+      s.buildings.find(b => b.type === "house")!.residents = 96;
+    }
+    expect(placed).toEqual(["sheep_farm", "weaver", "sheep_farm", "weaver"]);
+  });
+
+  it("uses a day's wool reserve before adding farms and accounts for more efficient looms", () => {
+    const s = clothTown(1, 1);
+    s.goods.wool = 100;
+    expect(formatAdvice(currentGoal(s).advice)).toBe("Stoff für 96 Einwohner. Baue noch 2 Webereien.");
+    s.goods.wool = 0;
+    s.discoveries = ["craft"];
+    s.story = { firsts: {}, honors: { craft: s.tick } };
+    expect(formatAdvice(currentGoal(s).advice)).toBe("Stoff für 96 Einwohner. Baue noch 2 Schaffarmen und 1 Weberei.");
+    loomsOf(s)[0]!.paused = true;
+    expect(currentGoal(s).advice).toMatchObject({ code: "unpause", params: { type: "weaver" } });
+  });
+
+  it("counts everyone for fish but only settlers and citizens for cloth", () => {
+    const s = clothTown(1, 1, 110);
+    s.buildings.find(b => b.type === "house")!.tier = 1;
+    s.goods.fish = 0;
+    expect(currentGoal(s).advice.plan).toEqual([{type: "fishery", count: 3, target: 4, add: 1}]);
+    s.goods.fish = 120;
+    expect(currentGoal(s).advice.code).not.toBe("capacity");
   });
 
   it("stays on the sheep farm while the town runs dry, then clears once one is planned", () => {
@@ -401,8 +456,19 @@ describe("household supply advice", () => {
     const { advice } = currentGoal(s);
     expect(advice).toMatchObject({ code: "capacity", action: { kind: "modal", modal: "harbor", tab: "treasury" } });
     expect(formatAdvice(advice)).toBe(
-      "Deine drei Webereien brauchen mehr Wolle. Baue eine weitere Schaffarm. Dafür fehlen noch 40 Taler.",
+      "Stoff für 96 Einwohner. Baue noch 1 Schaffarm. Für eine Schaffarm fehlen noch 40 Taler.",
     );
+  });
+
+  it("keeps the shortcut to a missing building material alongside the plan", () => {
+    const s = clothTown();
+    delete s.stats.festivals;
+    s.goods.wood = 2;
+    s.trader.phase = "away";
+    const card = renderGoalCard(s, false);
+    expect(card).toContain("Baue noch 1 Schaffarm.");
+    expect(card).toContain('data-tool="woodcutter"');
+    expect(card).not.toContain('data-tool="sheep_farm"');
   });
 
   it("offers the short wait while income covers the missing gold, until the farm is affordable", () => {
@@ -421,7 +487,7 @@ describe("household supply advice", () => {
     const { advice } = currentGoal(clothTown(3, 2));
     expect(advice).toMatchObject({ code: "capacity", action: { kind: "tool", tool: "weaver" } });
     expect(formatAdvice(advice)).toBe(
-      "Deine zwei Webereien schaffen nicht genug Stoff für alle Familien. Baue eine weitere Weberei.",
+      "Stoff für 96 Einwohner. Baue noch 1 Weberei.",
     );
   });
 

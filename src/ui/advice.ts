@@ -7,6 +7,8 @@ import {
   FESTIVAL_MIN_HOUSES,
   FESTIVAL_GOODS,
   BUILDING_DEFS,
+  CONSUMPTION_TICKS,
+  householdDemand,
   TIER_CONFIGS,
   TRADER_PRICES,
   ALL_GOODS,
@@ -112,6 +114,8 @@ export interface Advice {
   code: AdviceCode;
   params?: Record<string, number | string>;
   action?: GoalAction;
+  /** Usable buildings including sites already placed, and the steady supply target. */
+  plan?: { type: BuildingType; count: number; target: number; add: number }[];
 }
 
 export interface GoalView {
@@ -326,7 +330,7 @@ export function goodAdvice(state: GameState, good: GoodType, consumer?: Building
   // One cart on the road does not close a lasting gap between farms and families.
   if (good === "fish" || good === "cloth") {
     const gap = householdShortage(state, good);
-    if (gap?.code === "capacity" && gap.params?.count) return gap;
+    if (gap && (gap.code !== "capacity" || gap.params?.count)) return gap;
   }
   const delivery = deliveryToStock(state, good);
   if (delivery) {
@@ -542,8 +546,6 @@ function nextBuildFor(state: GameState, step: ProsperityStep): Advice {
   };
 }
 
-/** Families eat and dress on this beat. */
-const CONSUMPTION_TICKS = 32;
 /** Units that always sit in a busy workshop and its carts. They are no reserve for the families. */
 const WORKING_STOCK = 2;
 
@@ -578,49 +580,63 @@ function unitsOnIsland(s: GameState, good: GoodType): number {
 }
 
 /**
- * The tightest step of a household chain, if it makes less than the families use and the
- * supplies run out within a day. Purchases and deliveries only move that moment.
+ * Each loom turns one wool into one cloth. Size both stages for the same
+ * households, starting with the raw material. A cart unloading or a loom
+ * consuming its last input must not change which building comes first.
  */
-function householdShortage(s: GameState, good: "fish" | "cloth"): Advice | null {
+export function householdPlan(s: GameState, good: "fish" | "cloth") {
   const { totalPopulation, populationByTier } = computeEconomySummary(s);
   const people = good === "fish" ? totalPopulation : totalPopulation - populationByTier[1];
-  if (!people) return null;
-  // Same rounding as the simulation.
-  const demand = Math.max(1, Math.round(people / (good === "fish" ? 22 : 28)));
-  const chain = productionChain(good);
-  const steps = chain.map((type, i) => {
+  const demand = householdDemand(good, people);
+  if (!demand) return null;
+  const steps = productionChain(good).map(type => {
     const list = ofType(s, type);
     const cutOff = list.filter(b => isWorking(b) && isCutOff(s, b));
-    const rate = (list.filter(isWorking).length - cutOff.length) * installedRate(s, type);
-    return { type, i, list, cutOff, rate };
-  }).sort((a, b) => a.rate - b.rate);
-  for (const { type, i, list, cutOff, rate } of steps) {
-    // A site or a burning workshop will soon add its share.
-    if (rate >= demand || list.some(b => !isDone(b) || b.onFire)) continue;
-    const output = BUILDING_DEFS[type].produces!;
-    // Wool already piles up in the store: more looms help before more sheep.
-    if (output !== good && s.goods[output] > demand * 2 && steps.some(later => later.i > i && later.rate < demand)) continue;
-    // Everything from this step onwards still becomes the finished good. Families take
-    // their share all at once, so spread it evenly: the advice must not flicker on that beat.
-    const goods = chain.slice(i).map(t => BUILDING_DEFS[t].produces!);
-    const eaten = (demand * (s.tick % CONSUMPTION_TICKS)) / CONSUMPTION_TICKS;
-    const inWork = WORKING_STOCK * chain.slice(i).reduce((n, t) => n + ofType(s, t).length, 0);
-    const supply = goods.reduce((n, g) => n + unitsOnIsland(s, g), -eaten - inWork);
-    const imported = s.shipping?.ships.some(ship => ship.route.auto && goods.some(g => g === ship.route.back));
-    if (supply > demand * 2 && (imported || supply / (demand - rate) > TICKS_PER_DAY / CONSUMPTION_TICKS)) continue;
+    // Construction and fire recovery finish automatically. Count each site
+    // once, even when more buildings of that type are still needed.
+    const count = list.filter(b => !b.paused).length - cutOff.length;
+    const unit = installedRate(s, type);
+    const target = Math.ceil(demand / unit);
+    return { type, count, target, rate: count * unit, cutOff, list, output: BUILDING_DEFS[type].produces! };
+  });
+  return { people, demand, steps };
+}
+
+function householdShortage(s: GameState, good: "fish" | "cloth"): Advice | null {
+  const plan = householdPlan(s, good);
+  if (!plan) return null;
+  const { people, demand, steps } = plan;
+  const gaps = steps.filter(({ count, target, rate }, i) => {
+    if (count >= target) return false;
+    // Finished goods and work in progress cover the same future demand.
+    // Spread each consumption round over the interval between withdrawals.
+    const downstream = steps.slice(i);
+    const eaten = demand * (s.tick % CONSUMPTION_TICKS) / CONSUMPTION_TICKS;
+    const supply = downstream.reduce((n, step) =>
+      n + unitsOnIsland(s, step.output) - WORKING_STOCK * step.count, -eaten);
+    const imported = s.shipping?.ships.some(ship => ship.route.auto && downstream.some(step => step.output === ship.route.back));
+    return supply <= demand * 2 || (!imported && supply <= (demand - rate) * TICKS_PER_DAY / CONSUMPTION_TICKS);
+  });
+  // Fix idle capacity anywhere in the chain before spending on new buildings.
+  for (const { type, output, cutOff, list } of gaps) {
     const found = (code: AdviceCode, b: Building): Advice => ({ code, params: { good: output, type }, action: focusOf(b) });
     const lost = cutOff[0];
     if (lost) return found(lost.outputBuffer >= 3 ? "blocked_pickup" : "blocked_supply", lost);
-    const paused = list.find(b => b.paused);
+    const paused = list.find(b => b.paused && isDone(b) && !b.onFire);
     if (paused) return found("unpause", paused);
-    const { consumes } = BUILDING_DEFS[type];
-    // Another loom cannot help while the existing ones wait for wool.
-    if (consumes && s.goods[consumes] < 1 && list.some(b => b.inputBuffer < 1 && !incoming(s, b))) continue;
-    const next = chain[i + 1];
-    const users = next ? ofType(s, next).filter(isDone).length : 0;
-    return { code: "capacity", params: { good, type, count: list.length, users }, action: { kind: "tool", tool: type } };
   }
-  return null;
+  // Keep the plan in production order, but highlight the slowest step.
+  const first = gaps.sort((a, b) => a.rate - b.rate)[0];
+  if (!first) return null;
+  return {
+    code: "capacity",
+    params: { good, people, type: first.type, count: first.count },
+    plan: steps.map(step => ({
+      type: step.type, count: step.count, target: step.target,
+      add: gaps.includes(step) ? step.target - step.count : 0,
+    })),
+    action: { kind: "tool", tool: first.type },
+  };
 }
 
 /** Food first. A fixed order keeps two shortages from taking turns on the card. */

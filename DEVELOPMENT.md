@@ -13,6 +13,10 @@ For a quick edit, run `mise run fast` and the test closest to your change. For e
 
 One simulation tick takes 250 ms at 1×. One calendar day takes 1,440 ticks. A season takes three days. **Step** advances whole ticks and leaves the island paused. Merchant and festival triggers simulate up to ten minutes waiting for a real event. Fire requires a selected building. Drought and fire inject conditions directly.
 
+To replay the wool and cloth shortage, run `mise exec -- pnpm exec vitest run src/ui/advice.test.ts -t "plans the whole chain"`. On the default island, 96 cloth users consume three bolts every 32 ticks, or 135 per island day. At normal yields they need three sheep farms and three weavers. The test starts with one of each and places a site every 60 ticks. The counts should change on placement, stay steady as carts arrive and clear after the fourth site.
+
+The goal card looks one day ahead and allows for stock already on the island. **Storage & economy** shows the buildings needed for steady production even if a recent purchase covers that day. Both estimates assume the current population and normal weather. Recheck the example when changing consumption, workshop rates or bonuses.
+
 ## Choose a starting point
 
 Run `mise run scenario` for the list. A seed override applies when you load a scenario. To encode a map number, select the shape and width, enter the number and click **Use map below**. The default is Kapland 128, map 1492, seed 1240001492. Custom seeds may never reach a particular milestone. Generation stops after 150 simulated minutes.
