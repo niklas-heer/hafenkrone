@@ -153,16 +153,16 @@ impl Viewer {
             return Ok(counts);
         }
         let ordered: Vec<_> = cells.iter().flatten().copied().collect();
-        let vertices = self.device.create_buffer_init(&util::BufferInitDescriptor {
+        let vertices = self.share(self.device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("island vertices"),
             contents: bytemuck::cast_slice(data),
             usage: BufferUsages::VERTEX,
-        });
-        let index = self.device.create_buffer_init(&util::BufferInitDescriptor {
+        }));
+        let index = self.share(self.device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("island indices"),
             contents: bytemuck::cast_slice(&ordered),
             usage: BufferUsages::INDEX,
-        });
+        }));
         let mut first = 0;
         let mut counts = Vec::with_capacity(cells.len());
         for (i, cell) in cells.iter().enumerate() {

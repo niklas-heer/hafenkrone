@@ -10,11 +10,14 @@ pub(super) struct Ocean {
     ship: RenderPipeline,
     walkers: RenderPipeline,
     carts: RenderPipeline,
-    reflection: TextureView,
-    depth: TextureView,
-    coast: Texture,
+    // Keep sampled tile textures owned so WebGPU re-init and teardown destroy them.
+    _waves: Owned<Texture>,
+    _pattern: Owned<Texture>,
+    reflection: Owned<TextureView>,
+    depth: Owned<TextureView>,
+    coast: Owned<Texture>,
     field: Option<coast::Coast>,
-    clock: Buffer,
+    clock: Owned<Buffer>,
     refresh: bool,
     frustum: culling::Frustum,
 }
@@ -71,7 +74,7 @@ fn upload(queue: &Queue, texture: &Texture, level: u32, data: &[u8]) {
 }
 
 // The source stores slopes, height and noise, so averaging uses linear values.
-fn tile(viewer: &Viewer, bytes: &[u8]) -> TextureView {
+fn tile(viewer: &Viewer, bytes: &[u8]) -> (Texture, TextureView) {
     let tex = image(
         &viewer.device,
         "swell",
@@ -99,7 +102,8 @@ fn tile(viewer: &Viewer, bytes: &[u8]) -> TextureView {
         }
         level.truncate(width * width);
     }
-    tex.create_view(&Default::default())
+    let view = tex.create_view(&Default::default());
+    (tex, view)
 }
 
 #[wasm_bindgen]
@@ -122,9 +126,10 @@ impl Viewer {
         {
             return Err("invalid sea maps".into());
         }
+        let explicit_destroy = self.is_webgpu();
         let device = &self.device;
-        let waves = tile(self, waves);
-        let pattern = tile(self, pattern);
+        let (waves_tex, waves) = tile(self, waves);
+        let (pattern_tex, pattern) = tile(self, pattern);
         let coast = image(
             device,
             "coast distance",
@@ -278,11 +283,13 @@ impl Viewer {
             group,
             masonry,
             ship,
-            reflection,
-            depth,
-            coast,
+            _waves: Owned::new(waves_tex, explicit_destroy),
+            _pattern: Owned::new(pattern_tex, explicit_destroy),
+            reflection: Owned::new(reflection, explicit_destroy),
+            depth: Owned::new(depth, explicit_destroy),
+            coast: Owned::new(coast, explicit_destroy),
             field: None,
-            clock,
+            clock: Owned::new(clock, explicit_destroy),
             refresh: false,
             frustum: culling::Frustum::unbounded(),
         });

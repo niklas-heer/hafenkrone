@@ -7,10 +7,12 @@ mod figures;
 mod ocean;
 mod picking;
 mod poses;
+mod resources;
 mod spatial;
 mod surface;
 
 use characters::PoseStream;
+use resources::{GpuResource, Owned, Shared};
 use std::collections::BTreeMap;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -38,18 +40,18 @@ const ROLE_FOAM: u32 = 3;
 
 struct WorldChunk {
     first: u32,
-    vertices: Buffer,
-    indices: Buffer,
+    vertices: Shared<Buffer>,
+    indices: Shared<Buffer>,
     count: u32,
     role: u32,
     bounds: Option<culling::Aabb>,
 }
 
 struct InstancedChunk {
-    vertices: Buffer,
-    indices: Buffer,
+    vertices: Shared<Buffer>,
+    indices: Shared<Buffer>,
     index_count: u32,
-    instances: Buffer,
+    instances: Shared<Buffer>,
     instance_count: u32,
     pose: Option<(PoseStream, u32)>,
     static_start: Option<u32>,
@@ -68,35 +70,35 @@ pub struct Viewer {
     // Legacy replay path (6-float verts, 20-float frame)
     pipeline: RenderPipeline,
     actors: RenderPipeline,
-    instances: Buffer,
-    replay_depth: Option<TextureView>,
-    camera: Buffer,
+    instances: Owned<Buffer>,
+    replay_depth: Option<Owned<TextureView>>,
     group: BindGroup,
-    chunks: BTreeMap<u32, (Buffer, Buffer, u32)>,
+    camera: Owned<Buffer>,
+    chunks: BTreeMap<u32, (Owned<Buffer>, Owned<Buffer>, u32)>,
 
     // Live textured + shadowed + animated-water path
     ocean: Option<ocean::Ocean>,
     effects: Option<effects::Effects>,
-    building_poses: Option<Buffer>,
-    character_poses: Option<Buffer>,
-    live_frame: Buffer,
+    building_poses: Option<Owned<Buffer>>,
+    character_poses: Option<Owned<Buffer>>,
     live_layout: BindGroupLayout,
     live_group: BindGroup,
     shadow_group: BindGroup,
-    tex_array: Texture,
+    live_frame: Owned<Buffer>,
+    tex_array: Owned<Texture>,
     tex_view: TextureView,
     tex_sampler: Sampler,
-    shadow_view: TextureView,
+    shadow_view: Owned<TextureView>,
     shadow_sampler: Sampler,
-    wear_texture: Texture,
+    wear_texture: Owned<Texture>,
     wear_view: TextureView,
     wear_sampler: Sampler,
     wear_size: (u32, u32),
     sample_count: u32,
     max_texture_dim: u32,
     backend_name: &'static str,
-    msaa_color: Option<TextureView>,
-    msaa_depth: TextureView,
+    msaa_color: Option<Owned<TextureView>>,
+    msaa_depth: Owned<TextureView>,
 
     sky_pipeline: RenderPipeline,
     terrain_pipeline: RenderPipeline,
@@ -115,20 +117,22 @@ pub struct Viewer {
     shadow_walker_pipeline: RenderPipeline,
     shadow_cart_pipeline: RenderPipeline,
 
-    walker_vertices: Buffer,
-    walker_indices: Buffer,
+    walker_vertices: Owned<Buffer>,
+    walker_indices: Owned<Buffer>,
     walker_index_count: u32,
-    walker_instances: Buffer,
-    cart_vertices: Buffer,
-    cart_indices: Buffer,
+    walker_instances: Owned<Buffer>,
+    cart_vertices: Owned<Buffer>,
+    cart_indices: Owned<Buffer>,
     cart_index_count: u32,
-    cart_instances: Buffer,
+    cart_instances: Owned<Buffer>,
 
     world_chunks: BTreeMap<u32, WorldChunk>,
     instanced_chunks: BTreeMap<u32, InstancedChunk>,
     culling_enabled: bool,
     cull_stats: culling::CullStats,
     picking: picking::BuildingPicker,
+    // Last field: destroys the WebGPU device after all owned/shared resources drop.
+    _teardown: Option<Owned<Device>>,
 }
 
 fn srgb_to_linear_u8(v: u8) -> f32 {
@@ -477,6 +481,8 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         })
         .await
         .map_err(|e| e.to_string())?;
+    let explicit_destroy = !webgl;
+    let teardown = explicit_destroy.then(|| Owned::new(device.clone(), true));
     let failed = Arc::new(AtomicBool::new(false));
     let lost = failed.clone();
     device.set_device_lost_callback(move |_, _| lost.store(true, Ordering::Relaxed));
@@ -572,11 +578,14 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
     let actors = make_legacy_pipeline("actor", actor_instance_layout());
 
     let make_buf = |contents: &[u8], usage| {
-        device.create_buffer_init(&util::BufferInitDescriptor {
-            label: None,
-            contents,
-            usage,
-        })
+        Owned::new(
+            device.create_buffer_init(&util::BufferInitDescriptor {
+                label: None,
+                contents,
+                usage,
+            }),
+            explicit_destroy,
+        )
     };
     let instances = make_buf(&[0; 16], BufferUsages::VERTEX | BufferUsages::COPY_DST);
     let camera = make_buf(&[0; 80], BufferUsages::UNIFORM | BufferUsages::COPY_DST);
@@ -599,20 +608,23 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         BufferUsages::UNIFORM | BufferUsages::COPY_DST,
     );
 
-    let tex_array = device.create_texture(&TextureDescriptor {
-        label: Some("artwork_atlas"),
-        size: Extent3d {
-            width: TEX_SIZE,
-            height: TEX_SIZE,
-            depth_or_array_layers: TEX_LAYERS,
-        },
-        mip_level_count: TEX_MIPS,
-        sample_count: 1,
-        dimension: TextureDimension::D2,
-        format: TextureFormat::Rgba8UnormSrgb,
-        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
+    let tex_array = Owned::new(
+        device.create_texture(&TextureDescriptor {
+            label: Some("artwork_atlas"),
+            size: Extent3d {
+                width: TEX_SIZE,
+                height: TEX_SIZE,
+                depth_or_array_layers: TEX_LAYERS,
+            },
+            mip_level_count: TEX_MIPS,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8UnormSrgb,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        }),
+        explicit_destroy,
+    );
     // Layer 0 is solid opaque white for untextured / vertex-colored materials.
     let white = vec![255u8; (TEX_SIZE * TEX_SIZE * 4) as usize];
     upload_texture_mips(&queue, &tex_array, 0, &white);
@@ -647,7 +659,10 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
-    let shadow_view = shadow_tex.create_view(&Default::default());
+    let shadow_view = Owned::new(
+        shadow_tex.create_view(&Default::default()),
+        explicit_destroy,
+    );
     let shadow_sampler = device.create_sampler(&SamplerDescriptor {
         label: Some("shadow_sampler"),
         address_mode_u: AddressMode::ClampToEdge,
@@ -659,6 +674,7 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
     });
 
     let (wear_texture, wear_view) = make_wear_texture(&device, 1, 1);
+    let wear_texture = Owned::new(wear_texture, explicit_destroy);
     queue.write_texture(
         TexelCopyTextureInfo {
             texture: &wear_texture,
@@ -1024,9 +1040,16 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         BufferUsages::VERTEX | BufferUsages::COPY_DST,
     );
 
-    let msaa_color = (sample_count > 1)
-        .then(|| make_msaa_color(&device, width, height, config.format, sample_count));
-    let msaa_depth = make_depth(&device, width, height, sample_count);
+    let msaa_color = (sample_count > 1).then(|| {
+        Owned::new(
+            make_msaa_color(&device, width, height, config.format, sample_count),
+            explicit_destroy,
+        )
+    });
+    let msaa_depth = Owned::new(
+        make_depth(&device, width, height, sample_count),
+        explicit_destroy,
+    );
 
     Ok(Viewer {
         failed,
@@ -1038,17 +1061,17 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         actors,
         instances,
         replay_depth: None,
-        camera,
         group,
+        camera,
         chunks: BTreeMap::new(),
         ocean: None,
         effects: None,
         building_poses: None,
         character_poses: None,
-        live_frame,
         live_layout,
         live_group,
         shadow_group,
+        live_frame,
         tex_array,
         tex_view,
         tex_sampler,
@@ -1092,17 +1115,32 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         culling_enabled: true,
         cull_stats: culling::CullStats::default(),
         picking: picking::BuildingPicker::default(),
+        _teardown: teardown,
     })
 }
 
 impl Viewer {
+    fn is_webgpu(&self) -> bool {
+        self.backend_name == "webgpu"
+    }
+
+    fn own<T: GpuResource>(&self, resource: T) -> Owned<T> {
+        Owned::new(resource, self.is_webgpu())
+    }
+
+    fn share<T: GpuResource>(&self, resource: T) -> Shared<T> {
+        Shared::new(resource, self.is_webgpu())
+    }
+
     // The camera, reflection and shadow passes must use the same pose offsets.
     fn instances<'a>(&'a self, chunk: &'a InstancedChunk) -> (&'a Buffer, u32) {
         match chunk.pose {
             None => (&chunk.instances, chunk.static_start.unwrap_or(0)),
-            Some((PoseStream::Buildings, start)) => (self.building_poses.as_ref().unwrap(), start),
+            Some((PoseStream::Buildings, start)) => {
+                (self.building_poses.as_deref().unwrap(), start)
+            }
             Some((PoseStream::Characters, start)) => {
-                (self.character_poses.as_ref().unwrap(), start)
+                (self.character_poses.as_deref().unwrap(), start)
             }
         }
     }
@@ -1137,6 +1175,7 @@ impl Viewer {
         }
         let bytes = bytemuck::cast_slice(poses);
         if !bytes.is_empty() {
+            let explicit_destroy = self.is_webgpu();
             let (buffer, label) = match stream {
                 PoseStream::Buildings => (&mut self.building_poses, "building poses"),
                 PoseStream::Characters => (&mut self.character_poses, "character poses"),
@@ -1145,14 +1184,18 @@ impl Viewer {
                 .as_ref()
                 .is_none_or(|b| b.size() < bytes.len() as u64)
             {
-                *buffer = Some(self.device.create_buffer(&BufferDescriptor {
-                    label: Some(label),
-                    size: bytes.len().next_power_of_two() as u64,
-                    usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                }));
+                *buffer = Some(Owned::new(
+                    self.device.create_buffer(&BufferDescriptor {
+                        label: Some(label),
+                        size: bytes.len().next_power_of_two() as u64,
+                        usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    }),
+                    explicit_destroy,
+                ));
             }
-            self.queue.write_buffer(buffer.as_ref().unwrap(), 0, bytes);
+            self.queue
+                .write_buffer(buffer.as_deref().unwrap(), 0, bytes);
         }
         Ok(())
     }
@@ -1174,17 +1217,25 @@ impl Viewer {
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
+        let explicit_destroy = self.is_webgpu();
         self.replay_depth = None;
+        self.msaa_color = None;
         self.msaa_color = (self.sample_count > 1).then(|| {
-            make_msaa_color(
-                &self.device,
-                width,
-                height,
-                self.config.format,
-                self.sample_count,
+            Owned::new(
+                make_msaa_color(
+                    &self.device,
+                    width,
+                    height,
+                    self.config.format,
+                    self.sample_count,
+                ),
+                explicit_destroy,
             )
         });
-        self.msaa_depth = make_depth(&self.device, width, height, self.sample_count);
+        self.msaa_depth = Owned::new(
+            make_depth(&self.device, width, height, self.sample_count),
+            explicit_destroy,
+        );
     }
 
     pub fn remove(&mut self, key: u32) {
@@ -1193,11 +1244,11 @@ impl Viewer {
 
     pub fn upload(&mut self, key: u32, data: &[f32], triangles: &[u32]) {
         let make = |contents: &[u8], usage| {
-            self.device.create_buffer_init(&util::BufferInitDescriptor {
+            self.own(self.device.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,
                 contents,
                 usage,
-            })
+            }))
         };
         let vertices = make(bytemuck::cast_slice(data), BufferUsages::VERTEX);
         let indices = make(bytemuck::cast_slice(triangles), BufferUsages::INDEX);
@@ -1224,7 +1275,8 @@ impl Viewer {
         }
         if self.wear_size != (width, height) {
             let (tex, view) = make_wear_texture(&self.device, width, height);
-            self.wear_texture = tex;
+            let next_wear = self.own(tex);
+            let old_texture = std::mem::replace(&mut self.wear_texture, next_wear);
             self.wear_view = view;
             self.wear_size = (width, height);
             self.live_group = make_live_bind_group(
@@ -1238,6 +1290,7 @@ impl Viewer {
                 &self.wear_view,
                 &self.wear_sampler,
             );
+            drop(old_texture);
         }
         self.queue.write_texture(
             TexelCopyTextureInfo {
@@ -1275,16 +1328,16 @@ impl Viewer {
             self.world_chunks.remove(&key);
             return Ok(());
         }
-        let vertices = self.device.create_buffer_init(&util::BufferInitDescriptor {
+        let vertices = self.share(self.device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("world_vb"),
             contents: bytemuck::cast_slice(data),
             usage: BufferUsages::VERTEX,
-        });
-        let index_buf = self.device.create_buffer_init(&util::BufferInitDescriptor {
+        }));
+        let index_buf = self.share(self.device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("world_ib"),
             contents: bytemuck::cast_slice(indices),
             usage: BufferUsages::INDEX,
-        });
+        }));
         let bounds = culling::world_chunk_bounds(data, WORLD_VERTEX_FLOATS, role);
         self.world_chunks.insert(
             key,
@@ -1321,21 +1374,22 @@ impl Viewer {
             self.instanced_chunks.remove(&key);
             return Ok(());
         }
-        let vertices = self.device.create_buffer_init(&util::BufferInitDescriptor {
+        let vertices = self.share(self.device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("inst_vb"),
             contents: bytemuck::cast_slice(data),
             usage: BufferUsages::VERTEX,
-        });
-        let index_buf = self.device.create_buffer_init(&util::BufferInitDescriptor {
+        }));
+        let index_buf = self.share(self.device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("inst_ib"),
             contents: bytemuck::cast_slice(indices),
             usage: BufferUsages::INDEX,
-        });
-        let instance_buf = self.device.create_buffer_init(&util::BufferInitDescriptor {
-            label: Some("inst_mat"),
-            contents: bytemuck::cast_slice(instances),
-            usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
-        });
+        }));
+        let instance_buf =
+            self.share(self.device.create_buffer_init(&util::BufferInitDescriptor {
+                label: Some("inst_mat"),
+                contents: bytemuck::cast_slice(instances),
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            }));
         let local_bounds = culling::local_mesh_bounds(data, WORLD_VERTEX_FLOATS);
         let world_bounds =
             culling::instanced_chunk_bounds(local_bounds, instances, INSTANCE_FLOATS);
@@ -1360,6 +1414,7 @@ impl Viewer {
         if !instances.len().is_multiple_of(INSTANCE_FLOATS) {
             return Err("invalid instance update".into());
         }
+        let explicit_destroy = self.is_webgpu();
         let Some(chunk) = self.instanced_chunks.get_mut(&key) else {
             return Ok(());
         };
@@ -1369,11 +1424,14 @@ impl Viewer {
             return Err("replace static cells as a group".into());
         }
         if bytes.len() as u64 > chunk.instances.size() {
-            chunk.instances = self.device.create_buffer_init(&util::BufferInitDescriptor {
-                label: Some("inst_mat"),
-                contents: bytes,
-                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
-            });
+            chunk.instances = Shared::new(
+                self.device.create_buffer_init(&util::BufferInitDescriptor {
+                    label: Some("inst_mat"),
+                    contents: bytes,
+                    usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                }),
+                explicit_destroy,
+            );
         } else if !bytes.is_empty() {
             self.queue.write_buffer(&chunk.instances, 0, bytes);
         }
@@ -1430,16 +1488,20 @@ impl Viewer {
         {
             return Err("invalid live frame".into());
         }
+        let explicit_destroy = self.is_webgpu();
         let upload_dynamic =
-            |device: &Device, queue: &Queue, buf: &mut Buffer, label: &str, data: &[f32]| {
+            |device: &Device, queue: &Queue, buf: &mut Owned<Buffer>, label: &str, data: &[f32]| {
                 let bytes = bytemuck::cast_slice(data);
                 if bytes.len() as u64 > buf.size() {
-                    *buf = device.create_buffer(&BufferDescriptor {
-                        label: Some(label),
-                        size: bytes.len().next_power_of_two() as u64,
-                        usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
-                        mapped_at_creation: false,
-                    });
+                    *buf = Owned::new(
+                        device.create_buffer(&BufferDescriptor {
+                            label: Some(label),
+                            size: bytes.len().next_power_of_two() as u64,
+                            usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                            mapped_at_creation: false,
+                        }),
+                        explicit_destroy,
+                    );
                 }
                 if !bytes.is_empty() {
                     queue.write_buffer(buf, 0, bytes);
@@ -1588,7 +1650,7 @@ impl Viewer {
         // 2. Main Color Pass (4x MSAA when supported, 1x fallback otherwise)
         {
             let (color_view, resolve_target, color_store) = match &self.msaa_color {
-                Some(msaa) => (msaa, Some(&swapchain_view), StoreOp::Discard),
+                Some(msaa) => (&**msaa, Some(&swapchain_view), StoreOp::Discard),
                 None => (&swapchain_view, None, StoreOp::Store),
             };
             let mut pass = cmd.begin_render_pass(&RenderPassDescriptor {
@@ -1777,12 +1839,12 @@ impl Viewer {
         }
         let bytes = bytemuck::cast_slice(agents);
         if bytes.len() as u64 > self.instances.size() {
-            self.instances = self.device.create_buffer(&BufferDescriptor {
+            self.instances = self.own(self.device.create_buffer(&BufferDescriptor {
                 label: None,
                 size: bytes.len().next_power_of_two() as u64,
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
-            });
+            }));
         }
         if !bytes.is_empty() {
             self.queue.write_buffer(&self.instances, 0, bytes);
@@ -1795,8 +1857,12 @@ impl Viewer {
             .write_buffer(&self.camera, 0, bytemuck::cast_slice(view));
         let color = target.texture.create_view(&Default::default());
         // Live play only needs the MSAA depth attachment.
+        let explicit_destroy = self.is_webgpu();
         let depth = self.replay_depth.get_or_insert_with(|| {
-            make_depth(&self.device, self.config.width, self.config.height, 1)
+            Owned::new(
+                make_depth(&self.device, self.config.width, self.config.height, 1),
+                explicit_destroy,
+            )
         });
         let mut cmd = self.device.create_command_encoder(&Default::default());
         {

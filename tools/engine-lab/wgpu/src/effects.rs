@@ -12,14 +12,14 @@ const CASTS: u32 = 4;
 const OFFSCREEN: u32 = 8;
 
 struct Mesh {
-    vertices: Buffer,
-    indices: Buffer,
+    vertices: Owned<Buffer>,
+    indices: Owned<Buffer>,
     count: u32,
 }
 
 pub(super) struct Effects {
     meshes: BTreeMap<u32, Mesh>,
-    poses: Buffer,
+    poses: Owned<Buffer>,
     draws: Vec<u32>,
     pipelines: [RenderPipeline; 4],
     shadow: RenderPipeline,
@@ -148,9 +148,10 @@ impl Viewer {
             multiview_mask: None,
             cache: None,
         });
+        let explicit_destroy = self.is_webgpu();
         self.effects = Some(Effects {
             meshes: BTreeMap::new(),
-            poses: stream_buffer(device, 4096),
+            poses: Owned::new(stream_buffer(device, 4096), explicit_destroy),
             draws: Vec::new(),
             pipelines: [
                 surface(PrimitiveTopology::TriangleList, true),
@@ -181,6 +182,7 @@ impl Viewer {
         vertices: &[f32],
         indices: &[u32],
     ) -> Result<(), JsValue> {
+        let explicit_destroy = self.is_webgpu();
         let fx = self.effects.as_mut().ok_or("effects not initialized")?;
         if vertices.is_empty() {
             fx.meshes.remove(&id);
@@ -200,12 +202,18 @@ impl Viewer {
             fx.meshes.insert(
                 id,
                 Mesh {
-                    vertices: stream_buffer(&self.device, data.len() as u64),
-                    indices: self.device.create_buffer_init(&util::BufferInitDescriptor {
-                        label: Some("effect triangles"),
-                        contents: bytemuck::cast_slice(indices),
-                        usage: BufferUsages::INDEX,
-                    }),
+                    vertices: Owned::new(
+                        stream_buffer(&self.device, data.len() as u64),
+                        explicit_destroy,
+                    ),
+                    indices: Owned::new(
+                        self.device.create_buffer_init(&util::BufferInitDescriptor {
+                            label: Some("effect triangles"),
+                            contents: bytemuck::cast_slice(indices),
+                            usage: BufferUsages::INDEX,
+                        }),
+                        explicit_destroy,
+                    ),
                     count: indices.len() as u32,
                 },
             );
@@ -224,6 +232,7 @@ impl Viewer {
         draws: &[u32],
         lamp: &[f32],
     ) -> Result<(), JsValue> {
+        let explicit_destroy = self.is_webgpu();
         let fx = self.effects.as_mut().ok_or("effects not initialized")?;
         if lamp.len() != 4
             || !instances.len().is_multiple_of(INSTANCE)
@@ -255,7 +264,10 @@ impl Viewer {
         fx.draws.extend_from_slice(draws);
         let data: &[u8] = bytemuck::cast_slice(instances);
         if data.len() as u64 > fx.poses.size() {
-            fx.poses = stream_buffer(&self.device, data.len() as u64);
+            fx.poses = Owned::new(
+                stream_buffer(&self.device, data.len() as u64),
+                explicit_destroy,
+            );
         }
         if !data.is_empty() {
             self.queue.write_buffer(&fx.poses, 0, data);

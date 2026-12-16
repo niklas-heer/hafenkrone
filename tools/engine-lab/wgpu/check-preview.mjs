@@ -112,12 +112,36 @@ try {
       // Rotate while WebGL is idle, then lose the device while paused.
       const backing = id => page.locator(id).evaluate(c => [c.width,c.height]);
       const idleSize = await backing("#game-canvas");
+      const landscape = await backing("#wgpu-view");
+      await page.evaluate(async () => {
+        // Simulate one unavailable frame during rotation on a paused island.
+        const url = performance.getEntriesByType("resource").find(e => /\/harbor_probe-[\w-]+\.js$/.test(e.name)).name;
+        const {Viewer} = await import(url);
+        const draw = Viewer.prototype.draw_live_crowd;
+        window.drawAttempts = 0;
+        Viewer.prototype.draw_live_crowd = function(...args) {
+          if (++window.drawAttempts === 1) return false;
+          Viewer.prototype.draw_live_crowd = draw;
+          return draw.apply(this, args);
+        };
+        const destroy = GPUTexture.prototype.destroy;
+        window.releasedTargets = [];
+        GPUTexture.prototype.destroy = function() {
+          window.releasedTargets.push([this.width, this.height, this.format]);
+          return destroy.call(this);
+        };
+      });
       await page.setViewportSize({width:height, height:width});
       await page.waitForFunction(()=> {
         const c = document.querySelector("#wgpu-view");
         return c && c.height > c.width;
       });
       const portrait = await backing("#wgpu-view");
+      await page.waitForFunction(() => window.drawAttempts >= 2, null, {timeout:5000});
+      const released = await page.evaluate(([w,h]) => window.releasedTargets
+        .filter(([x,y]) => x === w && y === h).map(([, ,format]) => format), landscape);
+      assert.ok(released.some(format => format.includes("depth")), "released landscape depth attachment");
+      assert.ok(released.some(format => !format.includes("depth")), "released landscape MSAA attachment");
       assert.deepEqual(await backing("#game-canvas"),idleSize);
       await page.evaluate(()=>window.testDevice.destroy());
       await page.waitForFunction(()=>document.documentElement.dataset.renderer==="WebGL",null,{timeout:6000});
