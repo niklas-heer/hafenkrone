@@ -7,6 +7,28 @@ import { buildIndustry3D } from "./threeIndustries.ts";
 import { createPaintedMaterialBank, disposePaintedMaterialBank } from "./threeTextures.ts";
 
 describe("town rendering", () => {
+  it("repartitions the same houses on switching to the WebGL fallback", () => {
+    const town = new TownBlocks();
+    const homes = [1, 5, 6, 11].map(x => {
+      const home = new THREE.Group();
+      home.position.x = x;
+      return home;
+    });
+    const addHomes = () => {
+      for (const home of homes) town.change(home, true);
+      town.flush();
+      return [...town.entries()].map(block => [...block.members].map(m => m.position.x));
+    };
+    expect(addHomes()).toEqual([[1, 5, 6, 11]]);
+    town.clear(6);
+    expect(addHomes()).toEqual([[1, 5], [6, 11]]);
+    for (const home of homes.slice(2)) town.change(home, false);
+    town.flush();
+    expect(town.group.children).toHaveLength(1);
+    town.clear();
+    expect(addHomes()).toEqual([[1, 5, 6, 11]]);
+  });
+
   it("keeps the large parts of every house in both passes through zoom and edits", () => {
     const town = new TownBlocks();
     const layer = new MergedTownLayer();

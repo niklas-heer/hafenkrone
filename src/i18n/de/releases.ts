@@ -11,6 +11,15 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.1.0-rust.5",
+    date: "2026-12-16",
+    title: "Rund um den Markt",
+    art: "cart",
+    changes: [
+      ["road", "Weniger Ruckler beim Drehen", "Wenn du die Kamera in einer belebten Stadt drehst, kann WebGL jetzt mehr Straßen und Häuser außerhalb des Bildes überspringen. Auf dem Pflaster und den Dächern bleiben alle Details erhalten."],
+    ],
+  },
+  {
     version: "1.1.0-rust.4",
     date: "2026-12-16",
     title: "Eine Insel, zwei Ansichten",

@@ -402,6 +402,7 @@ function findBuildingIdOnHierarchy(obj: THREE.Object3D | null): number | null {
 const devWebGL = import.meta.env?.DEV && !THREE.nativeScene ? await import("./webgl.ts") : undefined;
 
 interface Presenter {
+  townBlockSize?: 6 | 12;
   pickBuilding?: ThreeIslandRenderer["screenToBuildingId"];
   screenToGrid?: ThreeIslandRenderer["screenToGrid"];
   framePoint?: ThreeIslandRenderer["framePoint"];
@@ -1690,7 +1691,7 @@ export class ThreeIslandRenderer {
 
   private resetDynamicWorldState(): void {
     this.machinery.release();
-    this.blocks.clear();
+    this.blocks.clear(this.presenter?.townBlockSize);
     this.mergedTown.clear();
     this.villagerBatch.clear();
     this.smokePool.begin();

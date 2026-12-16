@@ -733,7 +733,7 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
       syncWorld(0xffffffff, r.roadTopologyVersion, ROLE_OPAQUE, () => sidewalksRich(state, r, cobbleLayer));
     }
 
-    // 4. Incremental 12x12 town building districts (unchanged districts cached on GPU)
+    // 4. Incremental town blocks (unchanged blocks stay on the GPU)
     for (const { mesh } of r.blocks.entries()) {
       if (mesh.children.length) {
         syncWorld(mesh.id + 10, mesh.children[0], ROLE_OPAQUE, () =>

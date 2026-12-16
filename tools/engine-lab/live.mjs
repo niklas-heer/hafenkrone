@@ -292,6 +292,8 @@ export async function install(host, options = {}) {
       canvas.addEventListener("webglcontextlost", loseContext);
     }
     r.setPresenter({dispose: detach,
+      // Finer culling keeps dense blocks off the WebKit WebGL queue during a turn.
+      townBlockSize: webgl ? 6 : 12,
       pickBuilding: picking ? (...args) => picking.screenToBuildingId(r, ...args) : undefined,
       screenToGrid: picking && typeof viewer.pick_plane === "function"
         ? (...args) => picking.screenToGrid(r, ...args)

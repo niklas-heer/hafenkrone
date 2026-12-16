@@ -4,6 +4,15 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.1.0-rust.5",
+    date: "2026-12-16",
+    title: "A turn through the market",
+    art: "cart",
+    changes: [
+      ["road", "Smaller sections, fewer stalls", "When you turn the camera in a busy town, WebGL can now skip more streets and houses outside the view. The cobbles and rooftops keep all their detail."],
+    ],
+  },
+  {
     version: "1.1.0-rust.4",
     date: "2026-12-16",
     title: "One island, two ways to draw it",

@@ -112,9 +112,10 @@ export class TownBlocks {
   readonly group = new THREE.Group();
   private blocks = new Map<string, { members: Set<THREE.Group>; mesh: THREE.Group }>();
   private dirty = new Set<string>();
+  private blockSize = 12;
 
   change(model: THREE.Group, add: boolean) {
-    const key = Math.floor(model.position.x / 12) + "," + Math.floor(model.position.z / 12);
+    const key = Math.floor(model.position.x / this.blockSize) + "," + Math.floor(model.position.z / this.blockSize);
     let block = this.blocks.get(key);
     if (!block) {
       if (!add) return;
@@ -168,8 +169,10 @@ export class TownBlocks {
     group.clear();
   }
 
-  clear() {
+  // Change the grid only when all old keys are being discarded.
+  clear(blockSize: 6 | 12 = 12) {
     for (const block of this.blocks.values()) this.release(block.mesh);
+    this.blockSize = blockSize;
     this.group.clear();
     this.blocks.clear();
     this.dirty.clear();
