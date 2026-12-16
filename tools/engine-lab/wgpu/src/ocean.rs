@@ -23,7 +23,7 @@ pub(super) struct Ocean {
 }
 
 const TILE: u32 = 128;
-const MIRROR: u32 = 512;
+const MIRROR: u32 = 384;
 const UNIFORMS: usize = 36;
 
 fn extent(w: u32, h: u32) -> Extent3d {
@@ -377,7 +377,14 @@ impl Viewer {
 }
 
 impl Ocean {
-    pub fn reflect(&self, viewer: &Viewer, cmd: &mut CommandEncoder, walkers: u32, carts: u32) {
+    pub fn reflect(
+        &self,
+        viewer: &Viewer,
+        cmd: &mut CommandEncoder,
+        walkers: u32,
+        carts: u32,
+        cam_pos: [f32; 3],
+    ) {
         if !self.refresh {
             return;
         }
@@ -407,11 +414,15 @@ impl Ocean {
         let mut last_vb0 = 0usize;
         let mut last_vb1 = 0usize;
         let mut last_ib = 0usize;
-        for chunk in viewer
-            .world_chunks
-            .values()
-            .filter(|c| c.role == ROLE_OPAQUE && self.frustum.intersects_aabb(c.bounds))
-        {
+        const MIRROR_MAX_DIST_SQ: f32 = 64.0 * 64.0;
+        for chunk in viewer.world_chunks.values().filter(|c| {
+            c.role == ROLE_OPAQUE
+                && c.overview_count > 0
+                && c.bounds.is_none_or(|b| {
+                    b.max[1] > 0.02 && b.dist_sq_to_point(cam_pos) <= MIRROR_MAX_DIST_SQ
+                })
+                && self.frustum.intersects_aabb(c.bounds)
+        }) {
             let vb = (&*chunk.vertices as *const Buffer) as usize;
             let ib = (&*chunk.indices as *const Buffer) as usize;
             if vb != last_vb0 {
@@ -422,7 +433,7 @@ impl Ocean {
                 pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
                 last_ib = ib;
             }
-            pass.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
+            pass.draw_indexed(chunk.first..chunk.first + chunk.overview_count, 0, 0..1);
         }
         // A quay can reflect a crane or a yard worker outside the ordinary camera.
         // Match the camera and shadow passes' offsets into the shared pose stream.

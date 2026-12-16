@@ -174,6 +174,7 @@ impl Viewer {
                     indices: index.clone(),
                     first,
                     count,
+                    overview_count: count,
                     role,
                     bounds: bounds(data, cell, role),
                 },

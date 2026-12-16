@@ -151,13 +151,25 @@ const reliefEnabled = typeof location === "undefined" ||
 export function richGeometry(parts, textureLayer) {
   let vertCount = 0;
   let indexCount = 0;
+  let overviewTotal = 0;
+  let hasOverviewSplit = false;
   for (const part of parts) {
     const m = part[0];
     const idx = part[1];
+    const opts = part[2];
     const p = m.geometry?.attributes?.position;
     if (!p || !p.count) continue;
+    const len = idx ? idx.length : p.count;
     vertCount += p.count;
-    indexCount += idx ? idx.length : p.count;
+    indexCount += len;
+    if (opts?.splitOverview) {
+      const ov = m.geometry.userData?.overviewCount;
+      const partOv = ov !== undefined ? Math.max(0, Math.min(len, ov)) : len;
+      overviewTotal += partOv;
+      if (partOv < len) hasOverviewSplit = true;
+    } else {
+      overviewTotal += len;
+    }
   }
   const buf = new ArrayBuffer(vertCount * 48);
   const f32 = new Float32Array(buf);
@@ -165,6 +177,7 @@ export function richGeometry(parts, textureLayer) {
   const indices = new Uint32Array(indexCount);
   let base = 0;
   let at = 0;
+  let detailAt = hasOverviewSplit ? overviewTotal : indexCount;
 
   for (const part of parts) {
     const [m, idx, opts = {}] = part;
@@ -330,7 +343,18 @@ export function richGeometry(parts, textureLayer) {
       }
     }
 
-    if (idx) {
+    if (hasOverviewSplit && opts.splitOverview) {
+      const len = idx ? idx.length : p.count;
+      const ov = g.userData?.overviewCount;
+      const partOv = ov !== undefined ? Math.max(0, Math.min(len, ov)) : len;
+      if (idx) {
+        for (let k = 0; k < partOv; k++) indices[at++] = base + idx[k];
+        for (let k = partOv; k < len; k++) indices[detailAt++] = base + idx[k];
+      } else {
+        for (let k = 0; k < partOv; k++) indices[at++] = base + k;
+        for (let k = partOv; k < len; k++) indices[detailAt++] = base + k;
+      }
+    } else if (idx) {
       for (let k = 0; k < idx.length; k++) indices[at++] = base + idx[k];
     } else {
       for (let k = 0; k < p.count; k++) indices[at++] = base + k;
@@ -338,7 +362,7 @@ export function richGeometry(parts, textureLayer) {
     base += p.count;
   }
 
-  return { verts: f32, indices };
+  return hasOverviewSplit ? { verts: f32, indices, overviewCount: overviewTotal } : { verts: f32, indices };
 }
 
 /** Moving parts belong to their building, but people and sheep stay solid. */
@@ -650,9 +674,15 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
     function syncWorld(key, version, role, build) {
       let chunk = chunks.get(key);
       if (!chunk || chunk.version !== version) {
-        const { verts, indices } = build();
-        if (indices.length) viewer.upload_world(key, verts, indices, role);
-        else viewer.remove_world(key);
+        const { verts, indices, overviewCount } = build();
+        if (indices.length) {
+          viewer.upload_world(key, verts, indices, role);
+          if (overviewCount !== undefined && overviewCount < indices.length) {
+            viewer.set_world_overview?.(key, overviewCount);
+          }
+        } else {
+          viewer.remove_world(key);
+        }
         chunk = { version, triangles: indices.length / 3 };
         stats.uploads++;
       }
@@ -739,7 +769,7 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
     for (const { mesh } of r.blocks.entries()) {
       if (mesh.children.length) {
         syncWorld(mesh.id + 10, mesh.children[0], ROLE_OPAQUE, () =>
-          richGeometry(mesh.children.map(m => [m, m.geometry.index.array, { sightline: true }]), textureLayer)
+          richGeometry(mesh.children.map(m => [m, m.geometry.index.array, { sightline: true, splitOverview: true }]), textureLayer)
         );
       }
     }

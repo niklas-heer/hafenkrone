@@ -58,6 +58,32 @@ impl Aabb {
         }
     }
 
+    /// Squared distance from point `p` to the closest point in this AABB (0 if inside).
+    pub fn dist_sq_to_point(self, p: [f32; 3]) -> f32 {
+        let dx = if p[0] < self.min[0] {
+            self.min[0] - p[0]
+        } else if p[0] > self.max[0] {
+            p[0] - self.max[0]
+        } else {
+            0.0
+        };
+        let dy = if p[1] < self.min[1] {
+            self.min[1] - p[1]
+        } else if p[1] > self.max[1] {
+            p[1] - self.max[1]
+        } else {
+            0.0
+        };
+        let dz = if p[2] < self.min[2] {
+            self.min[2] - p[2]
+        } else if p[2] > self.max[2] {
+            p[2] - self.max[2]
+        } else {
+            0.0
+        };
+        dx * dx + dy * dy + dz * dz
+    }
+
     /// Exact AABB of the 8 corners of `self` transformed by the affine top-3x4
     /// portion of column-major matrix `m` (matches `(model * vec4(pos, 1.0)).xyz`
     /// in `vs_instanced` and `vs_shadow_instanced`).
@@ -845,5 +871,16 @@ mod tests {
                 1320, // shadow_triangles_culled: 120 + 40*30
             ]
         );
+    }
+
+    #[test]
+    fn aabb_dist_sq_to_point_handles_inside_face_and_corner() {
+        let b = Aabb {
+            min: [10.0, 0.0, 20.0],
+            max: [16.0, 4.0, 26.0],
+        };
+        assert_eq!(b.dist_sq_to_point([12.0, 2.0, 22.0]), 0.0);
+        assert_eq!(b.dist_sq_to_point([7.0, 2.0, 22.0]), 9.0);
+        assert_eq!(b.dist_sq_to_point([20.0, 7.0, 26.0]), 25.0);
     }
 }

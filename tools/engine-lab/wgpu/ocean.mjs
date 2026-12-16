@@ -12,7 +12,7 @@ export function coastalWater(viewer, r, stats) {
   let terrain, layout, walls, towerX, towerZ;
   let width, height, age = Infinity, hour, aspect, zoom;
   stats.mirrors = 0;
-  stats.mirrorSize = [512, 512];
+  stats.mirrorSize = [384, 384];
   stats.coastUploads = 0;
 
   function updateCoast(state) {
@@ -75,9 +75,12 @@ export function coastalWater(viewer, r, stats) {
     const fade = Math.max(0, Math.min(1, (y-31)/20));
     const strength = allowMirror ? 1 - fade*fade*(3-2*fade) : 0;
     const visible = strength > 0 && viewer.near_coast(frame);
-    const refresh = visible && (++age >= 4 || camera.aspect !== aspect || camera.zoom !== zoom ||
-      Math.abs(hour - r.daylight.hour) >= .05 || (px-x)**2 + (py-y)**2 + (pz-z)**2 > .64 ||
-      fx*axis[8] + fy*axis[9] + fz*axis[10] < .9995);
+    const movedSq = (px-x)**2 + (py-y)**2 + (pz-z)**2;
+    const turned = fx*axis[8] + fy*axis[9] + fz*axis[10];
+    const jump = camera.aspect !== aspect || camera.zoom !== zoom ||
+      Math.abs(hour - r.daylight.hour) >= .05 || movedSq > 9 || turned < .96;
+    const refresh = visible && (++age >= 6 || jump ||
+      (age >= 2 && (movedSq > 2.25 || turned < .996)));
     if (!visible) age = Infinity;
     if (refresh) {
       for (let j = 0; j < 16; j++) params[j] = frame[j];

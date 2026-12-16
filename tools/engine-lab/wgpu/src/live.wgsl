@@ -76,7 +76,7 @@ fn sample_shadow(world_pos: vec3f, normal: vec3f) -> f32 {
     if live.sun_dir.w <= 0.001 {
         return 1.0;
     }
-    let sun_l = normalize(live.sun_dir.xyz);
+    let sun_l = live.sun_dir.xyz;
     let ndl = max(dot(normal, sun_l), 0.0);
     let slope_bias = live.fog_color.w * (0.45 + 0.85 * (1.0 - ndl));
     let biased = world_pos + normal * slope_bias + sun_l * (live.fog_color.w * 0.2);
@@ -119,8 +119,8 @@ fn shade_surface(
     wrap_foliage: f32,
 ) -> vec3f {
     let n = safe_normalize(normal);
-    let sun_l = normalize(live.sun_dir.xyz);
-    let fill_l = normalize(live.fill_dir.xyz);
+    let sun_l = live.sun_dir.xyz;
+    let fill_l = live.fill_dir.xyz;
     let v = normalize(live.camera_pos.xyz - world_pos);
 
     let ndl_raw = dot(n, sun_l);
@@ -140,18 +140,23 @@ fn shade_surface(
     let key_diff = live.key_color.rgb * (live.sun_dir.w * 0.44 * ndl * shadow);
     let fill_diff = live.fill_color.rgb * (live.fill_dir.w * 0.22 * fill_ndl);
 
-    // Blinn-Phong / microfacet-inspired specular
-    let h = normalize(sun_l + v);
-    let ndh = max(dot(n, h), 0.0);
+    // Blinn-Phong / microfacet-inspired specular (skip on back-lit or fully shadowed fragments)
     let r = clamp(roughness, 0.08, 1.0);
-    let spec_pow = mix(140.0, 6.0, r * r);
-    let spec_norm = (spec_pow + 8.0) / 28.0;
     let f0 = mix(vec3f(0.04), albedo, metallic);
-    let spec_term = pow(ndh, spec_pow) * spec_norm * (1.0 - r * 0.88) * 0.09;
-    let spec = f0 * live.key_color.rgb * (live.sun_dir.w * spec_term * max(ndl_raw, 0.0) * shadow);
+    var spec = vec3f(0.0);
+    if ndl_raw > 0.0 && shadow > 0.001 && live.sun_dir.w > 0.001 {
+        let h = normalize(sun_l + v);
+        let ndh = max(dot(n, h), 0.0);
+        let spec_pow = mix(140.0, 6.0, r * r);
+        let spec_norm = (spec_pow + 8.0) / 28.0;
+        let spec_term = pow(ndh, spec_pow) * spec_norm * (1.0 - r * 0.88) * 0.09;
+        spec = f0 * live.key_color.rgb * (live.sun_dir.w * spec_term * ndl_raw * shadow);
+    }
 
     // Subtle rim/ambient sky bounce for metallic surfaces
-    let fresnel = pow(1.0 - max(dot(n, v), 0.0), 4.0);
+    let omv = 1.0 - max(dot(n, v), 0.0);
+    let omv2 = omv * omv;
+    let fresnel = omv2 * omv2;
     let env_spec = f0 * mix(live.hemi_ground.rgb, live.hemi_sky.rgb, hemi_t) * ((1.0 - r) * (0.14 + 0.25 * fresnel));
 
     var direct = key_diff + fill_diff;

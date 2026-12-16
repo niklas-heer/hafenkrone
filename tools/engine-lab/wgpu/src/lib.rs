@@ -65,13 +65,28 @@ fn shadow_vp_reusable(cached: &[f32; 16], next: &[f32]) -> bool {
         && (cached[15] - next[15]).abs() <= 1e-4
 }
 
+const WORLD_LOD_DIST_SQ: f32 = 34.0 * 34.0;
+
 struct WorldChunk {
     first: u32,
     vertices: Shared<Buffer>,
     indices: Shared<Buffer>,
     count: u32,
+    overview_count: u32,
     role: u32,
     bounds: Option<culling::Aabb>,
+}
+
+impl WorldChunk {
+    fn lod_count(&self, cam: [f32; 3]) -> u32 {
+        if self.overview_count >= self.count {
+            return self.count;
+        }
+        match self.bounds {
+            Some(bounds) if bounds.dist_sq_to_point(cam) > WORLD_LOD_DIST_SQ => self.overview_count,
+            _ => self.count,
+        }
+    }
 }
 
 struct InstancedChunk {
@@ -1428,6 +1443,7 @@ impl Viewer {
                 vertices,
                 indices: index_buf,
                 count: indices.len() as u32,
+                overview_count: indices.len() as u32,
                 role,
                 bounds,
             },
@@ -1436,6 +1452,20 @@ impl Viewer {
             self.static_shadow_dirty = true;
         }
         Ok(())
+    }
+
+    /// Marks the leading `overview_count` indices of a world chunk as its primary
+    /// silhouette geometry. Distant blocks, shadows and reflections skip trailing fine trim.
+    pub fn set_world_overview(&mut self, key: u32, overview_count: u32) {
+        if let Some(chunk) = self.world_chunks.get_mut(&key) {
+            let clamped = (overview_count.min(chunk.count) / 3) * 3;
+            if chunk.overview_count != clamped {
+                chunk.overview_count = clamped;
+                if chunk.role == ROLE_OPAQUE {
+                    self.static_shadow_dirty = true;
+                }
+            }
+        }
     }
 
     pub fn remove_world(&mut self, key: u32) {
@@ -1674,6 +1704,7 @@ impl Viewer {
             culling::Frustum::unbounded()
         };
         let sun = [frame[52], frame[53], frame[54]];
+        let cam_pos = [frame[48], frame[49], frame[50]];
         let casts_into_view = |bounds| {
             shadow_frustum.intersects_aabb(bounds) && main_frustum.receives_shadow(bounds, sun)
         };
@@ -1708,11 +1739,12 @@ impl Viewer {
                 let mut last_vb1 = 0usize;
                 let mut last_ib = 0usize;
                 for chunk in self.world_chunks.values() {
-                    if chunk.role != ROLE_OPAQUE {
+                    if chunk.role != ROLE_OPAQUE || chunk.overview_count == 0 {
                         continue;
                     }
                     let visible = shadow_frustum.intersects_aabb(chunk.bounds);
-                    cull_stats.record_shadow_world(visible, chunk.count / 3);
+                    let draw_count = chunk.overview_count;
+                    cull_stats.record_shadow_world(visible, draw_count / 3);
                     if !visible {
                         continue;
                     }
@@ -1726,7 +1758,7 @@ impl Viewer {
                         sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
                         last_ib = ib;
                     }
-                    sp.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
+                    sp.draw_indexed(chunk.first..chunk.first + draw_count, 0, 0..1);
                 }
                 if !self.instanced_chunks.is_empty() {
                     sp.set_pipeline(&self.shadow_instanced_pipeline);
@@ -1898,11 +1930,12 @@ impl Viewer {
                 let mut last_vb1 = 0usize;
                 let mut last_ib = 0usize;
                 for chunk in self.world_chunks.values() {
-                    if chunk.role != ROLE_OPAQUE {
+                    if chunk.role != ROLE_OPAQUE || chunk.overview_count == 0 {
                         continue;
                     }
                     let visible = casts_into_view(chunk.bounds);
-                    cull_stats.record_shadow_world(visible, chunk.count / 3);
+                    let draw_count = chunk.overview_count;
+                    cull_stats.record_shadow_world(visible, draw_count / 3);
                     if !visible {
                         continue;
                     }
@@ -1916,7 +1949,7 @@ impl Viewer {
                         sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
                         last_ib = ib;
                     }
-                    sp.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
+                    sp.draw_indexed(chunk.first..chunk.first + draw_count, 0, 0..1);
                 }
 
                 if !self.instanced_chunks.is_empty() {
@@ -1993,7 +2026,7 @@ impl Viewer {
         }
 
         if let Some(sea) = &self.ocean {
-            sea.reflect(self, &mut cmd, walker_count, cart_count);
+            sea.reflect(self, &mut cmd, walker_count, cart_count, cam_pos);
         }
 
         // 2. Main Color Pass (4x MSAA when supported, 1x fallback otherwise)
@@ -2069,8 +2102,16 @@ impl Viewer {
                     continue;
                 }
                 let visible = main_frustum.intersects_aabb(chunk.bounds);
-                cull_stats.record_main_world(visible, chunk.count / 3);
-                if !visible {
+                let draw_count = if visible { chunk.lod_count(cam_pos) } else { 0 };
+                cull_stats.record_main_world(
+                    visible,
+                    if visible {
+                        draw_count / 3
+                    } else {
+                        chunk.count / 3
+                    },
+                );
+                if !visible || draw_count == 0 {
                     continue;
                 }
                 let vb0 = (&*chunk.vertices as *const Buffer) as usize;
@@ -2083,7 +2124,7 @@ impl Viewer {
                     pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
                     last_ib = ib;
                 }
-                pass.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
+                pass.draw_indexed(chunk.first..chunk.first + draw_count, 0, 0..1);
             }
 
             // Instanced forest trees, nature details, trader ship

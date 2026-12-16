@@ -61,10 +61,14 @@ fn sky_at(d: vec3f) -> vec3f {
     let low = mix(live.sky_horizon.rgb,live.sky_haze.rgb,smoothstep(0.,.16,h));
     let high = mix(low,live.sky_zenith.rgb,smoothstep(.12,.84,h));
     let facing = clamp(dot(d,live.sun_dir.xyz),0.,1.);
-    let glow = live.sky_glow.rgb * live.sky_zenith.w * (pow(facing,3.) * .5 + pow(facing,14.) * .48);
+    let f2 = facing * facing;
+    let f3 = f2 * facing;
+    let f6 = f3 * f3;
+    let f14 = f6 * f6 * f2;
+    let glow = live.sky_glow.rgb * live.sky_zenith.w * (f3 * .5 + f14 * .48);
     let lit = mix(live.sky_haze.rgb,live.key_color.rgb,.37*(1.-live.key_color.w)) + glow;
     let cloud = mix(lit,live.sky_zenith.rgb,.55*density);
-    let disc = smoothstep(.9992,.9996,facing) + .38 * pow(facing,420.);
+    let disc = smoothstep(.9992,.9996,facing) + select(0., .38 * pow(facing,420.), facing > .95);
     return mix(high + glow,cloud,density) + live.key_color.rgb * disc * (1.-density);
 }
 @fragment fn fs_clouds(i: SkyOut) -> @location(0) vec4f {
@@ -86,6 +90,8 @@ fn lantern(offset: vec2f, sight: vec2f, ripple: f32, reach: f32) -> f32 {
 
 @fragment fn fs_ocean(i: WaterOut) -> @location(0) vec4f {
     let p = i.world_pos.xz;
+    let dpx = dpdx(p);
+    let dpy = dpdy(p);
     let delta = live.camera_pos.xyz - i.world_pos;
     let dist = length(delta);
     let view = delta / dist;
@@ -102,9 +108,11 @@ fn lantern(offset: vec2f, sight: vec2f, ripple: f32, reach: f32) -> f32 {
     let n = normalize(vec3f(-slope.x,1.,-slope.y));
     let r = reflect(-view,n);
     let ray = vec3f(r.x,abs(r.y),r.z);
-    let fresnel = .03 + .85 * pow(1.-clamp(dot(n,view),0.,1.),4.);
+    let omv = 1.-clamp(dot(n,view),0.,1.);
+    let omv2 = omv*omv;
+    let fresnel = .03 + .85 * omv2 * omv2;
     var shadow = 1.0;
-    if off < 18.0 {
+    if off < 18.0 && dist < 72.0 && live.sun_dir.w > 0.001 {
         shadow = sample_shadow(i.world_pos, n);
     }
     let sun = .5 * live.sun_dir.w * mix(.22,1.,shadow);
@@ -116,12 +124,27 @@ fn lantern(offset: vec2f, sight: vec2f, ripple: f32, reach: f32) -> f32 {
                    .35*smoothstep(.25,.9,depth) + .65*smoothstep(1.,8.5,off+a.z*1.6));
     body *= mix(.8,1.16,gust);
     body += vec3f(.008,.058,.056) * smoothstep(0.,.34,a.z*.5+b.z*.8+c.z*.35) * lee;
-    let lace = textureSample(pattern, wave_sampler, (p+slope*1.7)*.19 + weather.currents.xy).g*.62
-             + textureSample(pattern, wave_sampler, p*.47 - weather.currents.zw).g*.5;
-    let shallow = (1.-smoothstep(.08,.62,depth))*smoothstep(0.,.14,off);
-    let col = body * (ambient + key * (.42 + .5*dot(n,live.sun_dir.xyz)))
-            + vec3f(.5,.78,.62) * key * lace * shallow * .12;
-    let glint = pow(clamp(dot(ray,live.sun_dir.xyz),0.,1.),48.);
+    var col = body * (ambient + key * (.42 + .5*dot(n,live.sun_dir.xyz)));
+    var foam = 0.0;
+    if off < 2.4 || depth < 0.65 {
+        let lace = textureSampleGrad(pattern, wave_sampler, (p+slope*1.7)*.19 + weather.currents.xy, dpx*.19, dpy*.19).g*.62
+                 + textureSampleGrad(pattern, wave_sampler, p*.47 - weather.currents.zw, dpx*.47, dpy*.47).g*.5;
+        let shallow = (1.-smoothstep(.08,.62,depth))*smoothstep(0.,.14,off);
+        col += vec3f(.5,.78,.62) * key * lace * shallow * .12;
+        // The local coast distance directs each breaker toward the nearest beach or pier.
+        let phase = fract(off*.92 + weather.tide.y + gust*1.6 + a.z*.35);
+        let trail = smoothstep(0.,.07,phase)*pow(1.-phase,2.6);
+        let reach = (1.-smoothstep(.35,2.3,off))*smoothstep(.30,.70,gust)*step(.001,off);
+        let crest = smoothstep(.98-trail,1.36-trail*.9,lace+reach*.5)*reach*.85;
+        let lip = (1.-smoothstep(.06,.34,off+b.z*.2-.05*weather.tide.z))*smoothstep(.22,.7,lace+.25)*.82;
+        foam = max(crest,lip);
+    }
+    let g = clamp(dot(ray,live.sun_dir.xyz),0.,1.);
+    let g2 = g*g;
+    let g4 = g2*g2;
+    let g8 = g4*g4;
+    let g16 = g8*g8;
+    let glint = g16*g16*g16;
     var lit = mix(col,sky_at(ray),min(.84,fresnel+.04)) + key*glint*(.35+max(0.,b.z+c.z));
     if night > .01 && distance(p,weather.lamps.xy) < 12. {
         let sight = normalize(delta.xz + vec2f(.0001));
@@ -129,32 +152,27 @@ fn lantern(offset: vec2f, sight: vec2f, ripple: f32, reach: f32) -> f32 {
             lantern(p-weather.lamps.xy-vec2f(-1.24,1.48),sight,b.x,2.8);
         lit += vec3f(1.,.51,.115) * ribbon * night * (.04+.8*smoothstep(-.06,.40,b.z+c.z));
     }
-    // The local coast distance directs each breaker toward the nearest beach or pier.
-    let phase = fract(off*.92 + weather.tide.y + gust*1.6 + a.z*.35);
-    let trail = smoothstep(0.,.07,phase)*pow(1.-phase,2.6);
-    let reach = (1.-smoothstep(.35,2.3,off))*smoothstep(.30,.70,gust)*step(.001,off);
-    let crest = smoothstep(.98-trail,1.36-trail*.9,lace+reach*.5)*reach*.85;
-    let lip = (1.-smoothstep(.06,.34,off+b.z*.2-.05*weather.tide.z))*smoothstep(.22,.7,lace+.25)*.82;
-    let foam = max(crest,lip);
     lit = mix(lit,(ambient*.8 + key*.58)*mix(1.,.42,night),foam);
     var result = aces_srgb(apply_fog(lit,i.world_pos));
-    if weather.tide.x > 0. {
+    if weather.tide.x > 0. && off < 32.0 {
         // Reproject with the exact camera that drew the cached reflection.
         let clip = weather.mirror_vp * vec4f(p.x,0.,p.y,1.);
         let uv = vec2f(.5) + vec2f(.5,-.5)*clip.xy/max(.0001,clip.w);
         let rim = smoothstep(vec2f(0.),vec2f(.05),min(uv,vec2f(1.)-uv));
-        let bend = slope*vec2f(.045,-.12)*smoothstep(0.,.45,off)*min(1.,22./dist);
-        let streak = vec2f(0.,min(.026,.42/dist));
-        let m = mirror_at(uv+bend)*.5 + mirror_at(uv+bend*1.5-streak)*.27 + mirror_at(uv+bend*.6+streak)*.23;
         let weight = rim.x*rim.y*weather.tide.x*(1.-foam);
-        result = mix(result,m.rgb/max(.25,m.a),min(.76,m.a*weight*.48*(1.+fresnel)));
-        if night > .02 {
-            var lamps = vec3f(0.);
-            for(var k=0.; k<5.; k+=1.) {
-                let l = mirror_at(uv+bend*(1.+k*.35)-streak*(k-1.5)).rgb;
-                lamps += l*smoothstep(.55,.95,l.r)*smoothstep(.08,.35,l.r-l.b);
+        if weight > 0.001 {
+            let bend = slope*vec2f(.045,-.12)*smoothstep(0.,.45,off)*min(1.,22./dist);
+            let streak = vec2f(0.,min(.026,.42/dist));
+            let m = mirror_at(uv+bend)*.5 + mirror_at(uv+bend*1.5-streak)*.27 + mirror_at(uv+bend*.6+streak)*.23;
+            result = mix(result,m.rgb/max(.25,m.a),min(.76,m.a*weight*.48*(1.+fresnel)));
+            if night > .02 {
+                var lamps = vec3f(0.);
+                for(var k=0.; k<5.; k+=1.) {
+                    let l = mirror_at(uv+bend*(1.+k*.35)-streak*(k-1.5)).rgb;
+                    lamps += l*smoothstep(.55,.95,l.r)*smoothstep(.08,.35,l.r-l.b);
+                }
+                result += lamps*vec3f(1.,.7,.36)*(.06+.13*smoothstep(-.05,.3,c.z+b.z))*night*weight;
             }
-            result += lamps*vec3f(1.,.7,.36)*(.06+.13*smoothstep(-.05,.3,c.z+b.z))*night*weight;
         }
     }
     return vec4f(result,max(foam,mix(.6,.985,smoothstep(.03,.46,depth))));
