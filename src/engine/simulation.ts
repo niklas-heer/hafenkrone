@@ -826,11 +826,23 @@ function travelTime(state: GameState, path: GridPos[]): number {
 }
 
 function dispatchCarriers(state: GameState, services?: TownServices): void {
-  const hubs = state.buildings.filter(
-    (b) => (b.type === "kontor" || b.type === "market") && isActive(b),
-  );
+  const hubs: Building[] = [];
   const cap = getStorageCapacity(state);
-  const targetedByRole = new Set(state.carts.map((c) => `${c.role}:${c.targetBuildingId}`));
+  const targetedBuild = new Set<number>();
+  const targetedSupply = new Set<number>();
+  const targetedCollect = new Set<number>();
+  const targetedHouse = new Set<number>();
+  const busy = new Set<number>();
+  const cartsFrom = new Map<number, number>();
+  for (let i = 0; i < state.carts.length; i++) {
+    const c = state.carts[i]!;
+    busy.add(c.homeBuildingId);
+    cartsFrom.set(c.homeBuildingId, (cartsFrom.get(c.homeBuildingId) ?? 0) + 1);
+    if (c.role === "build") targetedBuild.add(c.targetBuildingId);
+    else if (c.role === "supply") targetedSupply.add(c.targetBuildingId);
+    else if (c.role === "collect") targetedCollect.add(c.targetBuildingId);
+    else if (c.role === "deliver_house") targetedHouse.add(c.targetBuildingId);
+  }
   const revision = pathRevision(state);
   const previous = routes.get(state);
   const cache: PathCache = previous?.revision === revision ? previous.paths : new Map();
@@ -842,60 +854,74 @@ function dispatchCarriers(state: GameState, services?: TownServices): void {
   const unfinished: Building[] = [];
   const consumers: Building[] = [];
   const makers: Building[] = [];
-  for (const b of state.buildings) {
+  const housesAll: Building[] = [];
+  const deliverHouses = (!services || services.shops) && state.tick % 24 === 0 &&
+    (state.goods.fish > 0 || state.goods.cloth > 0 || state.goods.bread > 0 || state.goods.cider > 0);
+  for (let i = 0; i < state.buildings.length; i++) {
+    const b = state.buildings[i]!;
+    if (b.type === "road") continue;
     if (b.buildProgress < 100) {
       unfinished.push(b);
       continue;
     }
+    const active = !b.onFire && !b.paused;
+    if ((b.type === "kontor" || b.type === "market") && active) hubs.push(b);
+    if (deliverHouses && b.type === "house" && !b.onFire) housesAll.push(b);
     const def = BUILDING_DEFS[b.type];
-    if (def.consumes !== undefined && isActive(b)) consumers.push(b);
+    if (def.consumes !== undefined && active) consumers.push(b);
     if (def.produces) makers.push(b);
   }
 
   // 1. Direct producer -> workshop deliveries (Schaffarm -> Weberei, Kornfeld -> Mühle,
   //    Mühle -> Bäckerei, ...), nearest reachable producer of the needed good first.
-  const workshopsNeedingInput = consumers.filter(
-    (b) =>
-      b.inputBuffer < SUPPLY_REQUEST_BELOW &&
-      !targetedByRole.has(`supply:${b.id}`),
-  );
-  for (const workshop of workshopsNeedingInput) {
+  for (let i = 0; i < consumers.length; i++) {
+    const workshop = consumers[i]!;
+    if (workshop.inputBuffer >= SUPPLY_REQUEST_BELOW || targetedSupply.has(workshop.id)) continue;
     const good = BUILDING_DEFS[workshop.type].consumes!;
-    const sources = makers
-      .filter(
-        (source) =>
-          source !== workshop &&
-          BUILDING_DEFS[source.type].produces === good &&
-          source.outputBuffer >= 1 &&
-          !source.onFire &&
-          inReach(source, workshop, DIRECT_SUPPLY_RANGE),
-      )
-      .sort((a, b) => distanceBetween(a, workshop) - distanceBetween(b, workshop));
+    const sources: Building[] = [];
+    for (let j = 0; j < makers.length; j++) {
+      const source = makers[j]!;
+      if (
+        source !== workshop &&
+        BUILDING_DEFS[source.type].produces === good &&
+        source.outputBuffer >= 1 &&
+        !source.onFire &&
+        inReach(source, workshop, DIRECT_SUPPLY_RANGE)
+      ) {
+        sources.push(source);
+      }
+    }
+    if (!sources.length) continue;
+    if (sources.length > 1) sources.sort((a, b) => distanceBetween(a, workshop) - distanceBetween(b, workshop));
     const pick = pickReachable(sources, (source) => cachedPath(state, cache, source, workshop, 64));
     if (!pick) continue;
     const source = pick.target;
     const take = Math.min(2, source.outputBuffer);
     source.outputBuffer -= take;
-    targetedByRole.add(`supply:${workshop.id}`);
+    targetedSupply.add(workshop.id);
     spawnCart(state, "supply", source, workshop, good, take, pick.path);
   }
 
   // 1b. Workshops with their own carrier haul full loads to the nearest reachable hub,
   //     so a growing production district does not wait on Kontor and market carts.
   if (hubs.length > 0) {
-    const busy = new Set(state.carts.map((c) => c.homeBuildingId));
-    for (const workshop of makers) {
+    for (let i = 0; i < makers.length; i++) {
+      const workshop = makers[i]!;
       const def = BUILDING_DEFS[workshop.type];
       if (!def.produces || !isActive(workshop) || busy.has(workshop.id)) continue;
       // Basic producers lend a hand when the market falls behind. Leave small
       // batches to collectors and never race a cart already on its way.
       if (workshop.outputBuffer < (def.ownCart ? OWN_CART_MIN_LOAD : 3)) continue;
-      if (targetedByRole.has(`collect:${workshop.id}`)) continue;
+      if (targetedCollect.has(workshop.id)) continue;
       const good = def.produces;
       if (state.goods[good] >= cap) continue;
-      const near = hubs
-        .filter((hub) => inReach(hub, workshop, BUILDING_DEFS[hub.type].serviceRadius ?? 16))
-        .sort((a, b) => distanceBetween(a, workshop) - distanceBetween(b, workshop));
+      const near: Building[] = [];
+      for (let j = 0; j < hubs.length; j++) {
+        const hub = hubs[j]!;
+        if (inReach(hub, workshop, BUILDING_DEFS[hub.type].serviceRadius ?? 16)) near.push(hub);
+      }
+      if (!near.length) continue;
+      if (near.length > 1) near.sort((a, b) => distanceBetween(a, workshop) - distanceBetween(b, workshop));
       const pick = pickReachable(near, (hub) => cachedPath(state, cache, workshop, hub));
       if (!pick) continue;
       const take = Math.min(OWN_CART_MAX_LOAD, workshop.outputBuffer);
@@ -906,13 +932,19 @@ function dispatchCarriers(state: GameState, services?: TownServices): void {
   }
 
   // A hub sends at most one cart per tick, after its own count has been read.
-  const cartsFrom = new Map<number, number>();
-  for (const c of state.carts) cartsFrom.set(c.homeBuildingId, (cartsFrom.get(c.homeBuildingId) ?? 0) + 1);
   const available = hubs.filter(hub => {
     const maxCarts = (BUILDING_DEFS[hub.type].maxCarts ?? 3) + (hub.type === "kontor" && state.story?.honors.study !== undefined ? 2 : 0) + (hub.type === "kontor" && library ? DISCOVERY_EFFECTS.libraryKontorCarts : 0);
     return (cartsFrom.get(hub.id) ?? 0) < maxCarts;
   });
-  for (const [index, hub] of available.entries()) {
+  if (!available.length) return;
+  const activeConsumers = consumers.filter(
+    (b) => b.inputBuffer < SUPPLY_REQUEST_BELOW && !targetedSupply.has(b.id),
+  );
+  const activeProducers = makers.filter(
+    (b) => b.outputBuffer > 0 && !targetedCollect.has(b.id),
+  );
+  for (let index = 0; index < available.length; index++) {
+    const hub = available[index]!;
     const radius = BUILDING_DEFS[hub.type].serviceRadius ?? 16;
     const fromHub = (target: Building): GridPos[] | null => {
       const path = cachedPath(state, cache, hub, target);
@@ -931,75 +963,91 @@ function dispatchCarriers(state: GameState, services?: TownServices): void {
     };
 
     // 2. Send planks to active Baustellen, nearest first
-    const sites = unfinished
-      .filter((b) => inReach(hub, b, radius + 3) && !targetedByRole.has(`build:${b.id}`))
-      .sort((a, b) => distanceBetween(hub, a) - distanceBetween(hub, b));
-    const site = pickReachable(sites, fromHub);
-    if (site) {
-      targetedByRole.add(`build:${site.target.id}`);
-      spawnCart(state, "build", hub, site.target, "wood", 1, site.path);
-      continue;
+    if (unfinished.length) {
+      const sites: Building[] = [];
+      for (let i = 0; i < unfinished.length; i++) {
+        const b = unfinished[i]!;
+        if (!targetedBuild.has(b.id) && inReach(hub, b, radius + 3)) sites.push(b);
+      }
+      if (sites.length) {
+        if (sites.length > 1) sites.sort((a, b) => distanceBetween(hub, a) - distanceBetween(hub, b));
+        const site = pickReachable(sites, fromHub);
+        if (site) {
+          targetedBuild.add(site.target.id);
+          spawnCart(state, "build", hub, site.target, "wood", 1, site.path);
+          continue;
+        }
+      }
     }
 
     // 3. Supply raw goods from storage to the hungriest reachable workshop
-    const workshops = consumers
-      .filter(
-        (b) =>
+    if (activeConsumers.length) {
+      const workshops: Building[] = [];
+      for (let i = 0; i < activeConsumers.length; i++) {
+        const b = activeConsumers[i]!;
+        if (
+          !targetedSupply.has(b.id) &&
           state.goods[BUILDING_DEFS[b.type].consumes!] >= 1 &&
-          b.inputBuffer < SUPPLY_REQUEST_BELOW &&
-          inReach(hub, b, radius) &&
-          !targetedByRole.has(`supply:${b.id}`),
-      )
-      .sort((a, b) => a.inputBuffer - b.inputBuffer || distanceBetween(hub, a) - distanceBetween(hub, b));
-    const workshop = pickReachable(workshops, fromHub);
-    if (workshop) {
-      const input = BUILDING_DEFS[workshop.target.type].consumes!;
-      const take = Math.min(2, state.goods[input]);
-      state.goods[input] -= take;
-      targetedByRole.add(`supply:${workshop.target.id}`);
-      spawnCart(state, "supply", hub, workshop.target, input, take, workshop.path);
-      continue;
+          inReach(hub, b, radius)
+        ) {
+          workshops.push(b);
+        }
+      }
+      if (workshops.length) {
+        if (workshops.length > 1) {
+          workshops.sort((a, b) => a.inputBuffer - b.inputBuffer || distanceBetween(hub, a) - distanceBetween(hub, b));
+        }
+        const workshop = pickReachable(workshops, fromHub);
+        if (workshop) {
+          const input = BUILDING_DEFS[workshop.target.type].consumes!;
+          const take = Math.min(2, state.goods[input]);
+          state.goods[input] -= take;
+          targetedSupply.add(workshop.target.id);
+          spawnCart(state, "supply", hub, workshop.target, input, take, workshop.path);
+          continue;
+        }
+      }
     }
 
     // 4. Collect finished goods: fullest reachable producer first
-    const producers = makers
-      .filter(
-        (b) =>
-          b.outputBuffer > 0 &&
+    if (activeProducers.length) {
+      const producers: Building[] = [];
+      for (let i = 0; i < activeProducers.length; i++) {
+        const b = activeProducers[i]!;
+        if (
+          !targetedCollect.has(b.id) &&
           state.goods[BUILDING_DEFS[b.type].produces!] < cap &&
-          inReach(hub, b, radius) &&
-          !targetedByRole.has(`collect:${b.id}`),
-      )
-      .sort(
-        (a, b) => Number(state.goods[BUILDING_DEFS[b.type].produces!] < 4)
-          - Number(state.goods[BUILDING_DEFS[a.type].produces!] < 4)
-          || b.outputBuffer - a.outputBuffer || distanceBetween(hub, a) - distanceBetween(hub, b),
-      );
-    const producer = pickReachable(producers, fromHub);
-    if (producer) {
-      const good = BUILDING_DEFS[producer.target.type].produces!;
-      targetedByRole.add(`collect:${producer.target.id}`);
-      spawnCart(state, "collect", hub, producer.target, good, 0, producer.path);
-      continue;
+          inReach(hub, b, radius)
+        ) {
+          producers.push(b);
+        }
+      }
+      if (producers.length) {
+        if (producers.length > 1) {
+          producers.sort(
+            (a, b) => Number(state.goods[BUILDING_DEFS[b.type].produces!] < 4)
+              - Number(state.goods[BUILDING_DEFS[a.type].produces!] < 4)
+              || b.outputBuffer - a.outputBuffer || distanceBetween(hub, a) - distanceBetween(hub, b),
+          );
+        }
+        const producer = pickReachable(producers, fromHub);
+        if (producer) {
+          const good = BUILDING_DEFS[producer.target.type].produces!;
+          targetedCollect.add(producer.target.id);
+          spawnCart(state, "collect", hub, producer.target, good, 0, producer.path);
+          continue;
+        }
+      }
     }
 
     // 5. Shoppers carry food. Homes without a shopping route still receive
     // market carts, and cloth and cider continue to travel by cart.
-    if (
-      (!services || services.shops) && state.tick % 24 === 0 &&
-      (state.goods.fish > 0 ||
-        state.goods.cloth > 0 ||
-        state.goods.bread > 0 ||
-        state.goods.cider > 0)
-    ) {
-      const houses = state.buildings.filter(
-        (b) =>
-          b.type === "house" &&
-          b.buildProgress >= 100 &&
-          !b.onFire &&
-          inReach(hub, b, radius) &&
-          !targetedByRole.has(`deliver_house:${b.id}`),
-      );
+    if (deliverHouses && housesAll.length) {
+      const houses: Building[] = [];
+      for (let i = 0; i < housesAll.length; i++) {
+        const b = housesAll[i]!;
+        if (!targetedHouse.has(b.id) && inReach(hub, b, radius)) houses.push(b);
+      }
       if (houses.length > 0) {
         const pick = randomInt(state.rngState, 0, houses.length - 1);
         state.rngState = pick.nextState;
@@ -1012,7 +1060,7 @@ function dispatchCarriers(state: GameState, services?: TownServices): void {
             else if (state.goods.cider > 0) good = "cider";
             else continue;
           }
-          targetedByRole.add(`deliver_house:${house.id}`);
+          targetedHouse.add(house.id);
           spawnCart(state, "deliver_house", hub, house, good, 1, path);
         }
       }

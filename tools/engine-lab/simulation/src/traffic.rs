@@ -22,7 +22,7 @@ const CART_STEP_ON_ROAD: f64 = 0.68;
 const CART_STEP_PAVED: f64 = 0.8;
 const CART_STEP_OFF_ROAD: f64 = 0.32;
 
-const EMPTY_KEY: i32 = i32::MIN;
+const EMPTY_ENTRY: u64 = u64::MAX;
 
 #[inline]
 pub fn clock(tick: i32) -> usize {
@@ -67,14 +67,22 @@ impl MotionStep {
     }
 }
 
-/// Compact open-addressed integer hash set for quarter-grid walker cells.
+/// Compact open-addressed hash table mapping integer tiles `(tx, tz)` to a
+/// 4×4 quarter-tile occupancy bitmask (16 bits). Replaces up to 20 quarter-tile
+/// probes per half-step with 1–4 integer-tile probes while remaining bit-exact.
 struct WalkerSet {
-    table: Vec<i32>,
+    table: Vec<u64>,
     mask: usize,
     len: usize,
 }
 
 impl WalkerSet {
+    #[inline]
+    fn encode_key(tx: i32, tz: i32) -> u64 {
+        // Pack signed 24-bit tile coordinates cleanly into the upper 48 bits.
+        (((tx as u32 & 0x00ff_ffff) as u64) << 40) | (((tz as u32 & 0x00ff_ffff) as u64) << 16)
+    }
+
     fn from_frame(frame: &[f32]) -> Self {
         let segments = frame.len() / 5;
         if segments == 0 {
@@ -88,7 +96,7 @@ impl WalkerSet {
         let needed = (segments * 4).max(8);
         let cap = needed.next_power_of_two();
         let mut set = Self {
-            table: vec![EMPTY_KEY; cap],
+            table: vec![EMPTY_ENTRY; cap],
             mask: cap - 1,
             len: 0,
         };
@@ -98,8 +106,7 @@ impl WalkerSet {
                 let fx = f64::from(frame[j]) * 4.0 + 0.5;
                 let fz = f64::from(frame[j + 1]) * 4.0 + 0.5;
                 if fx.fract() == 0.0 && fz.fract() == 0.0 {
-                    let key = (fx as i32) + 1024 * (fz as i32);
-                    set.insert(key);
+                    set.insert_cell(fx as i32, fz as i32);
                 }
             }
             i += 5;
@@ -108,21 +115,26 @@ impl WalkerSet {
     }
 
     #[inline]
-    fn hash(key: i32) -> usize {
-        (key as u32).wrapping_mul(0x9E37_79B9) as usize
+    fn hash(key_hi: u64) -> usize {
+        ((key_hi >> 16).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize
     }
 
     #[inline]
-    fn insert(&mut self, key: i32) {
-        let mut idx = Self::hash(key) & self.mask;
+    fn insert_cell(&mut self, x: i32, z: i32) {
+        let tx = x >> 2;
+        let tz = z >> 2;
+        let bit = 1u64 << (((z & 3) << 2) | (x & 3));
+        let key_hi = Self::encode_key(tx, tz);
+        let mut idx = Self::hash(key_hi) & self.mask;
         loop {
             let entry = self.table[idx];
-            if entry == key {
+            if entry == EMPTY_ENTRY {
+                self.table[idx] = key_hi | bit;
+                self.len += 1;
                 return;
             }
-            if entry == EMPTY_KEY {
-                self.table[idx] = key;
-                self.len += 1;
+            if (entry & !0xffffu64) == key_hi {
+                self.table[idx] = entry | bit;
                 return;
             }
             idx = (idx + 1) & self.mask;
@@ -130,18 +142,16 @@ impl WalkerSet {
     }
 
     #[inline]
-    fn contains(&self, key: i32) -> bool {
-        if self.len == 0 {
-            return false;
-        }
-        let mut idx = Self::hash(key) & self.mask;
+    fn tile_bits(&self, tx: i32, tz: i32) -> u16 {
+        let key_hi = Self::encode_key(tx, tz);
+        let mut idx = Self::hash(key_hi) & self.mask;
         loop {
             let entry = self.table[idx];
-            if entry == key {
-                return true;
+            if entry == EMPTY_ENTRY {
+                return 0;
             }
-            if entry == EMPTY_KEY {
-                return false;
+            if (entry & !0xffffu64) == key_hi {
+                return (entry & 0xffff) as u16;
             }
             idx = (idx + 1) & self.mask;
         }
@@ -156,10 +166,31 @@ impl WalkerSet {
         let x1 = ((rect.right + WALKER_RADIUS) * 4.0 + 0.5).floor() as i32;
         let z0 = ((rect.top - WALKER_RADIUS) * 4.0 + 0.5).ceil() as i32;
         let z1 = ((rect.bottom + WALKER_RADIUS) * 4.0 + 0.5).floor() as i32;
-        for z in z0..=z1 {
-            let row = 1024 * z;
-            for x in x0..=x1 {
-                if self.contains(x + row) {
+        if x0 > x1 || z0 > z1 {
+            return false;
+        }
+        let tx0 = x0 >> 2;
+        let tx1 = x1 >> 2;
+        let tz0 = z0 >> 2;
+        let tz1 = z1 >> 2;
+        for tz in tz0..=tz1 {
+            let bz0 = (z0 - (tz << 2)).max(0) as u32;
+            let bz1 = (z1 - (tz << 2)).min(3) as u32;
+            let mut z_rows = 0u16;
+            for bz in bz0..=bz1 {
+                z_rows |= 0x000fu16 << (bz * 4);
+            }
+            for tx in tx0..=tx1 {
+                let bits = self.tile_bits(tx, tz);
+                if bits == 0 {
+                    continue;
+                }
+                let bx0 = (x0 - (tx << 2)).max(0) as u32;
+                let bx1 = (x1 - (tx << 2)).min(3) as u32;
+                let row_cols = ((1u16 << (bx1 - bx0 + 1)) - 1) << bx0;
+                // Replicate 4-bit column mask across all 4 rows, then intersect with active z rows.
+                let query = (row_cols * 0x1111u16) & z_rows;
+                if (bits & query) != 0 {
                     return true;
                 }
             }

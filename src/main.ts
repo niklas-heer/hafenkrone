@@ -2203,7 +2203,8 @@ function loop(nowMs: number): void {
 
   if (autosaveCounter >= 60) {
     autosaveCounter = 0;
-    persist();
+    // Defer periodic autosave out of the active render frame so serialization never hitches animation.
+    setTimeout(() => { if (!atTitle) persist(); }, 0);
   }
 
   const { hour, phase } = islandTime(islandMs / TICK_MS);

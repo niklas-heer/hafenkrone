@@ -171,6 +171,7 @@ const REGION_LAYOUT = `
 
 /** Minimum time between routine (non-forced) renders. */
 const RENDER_INTERVAL_MS = 120;
+const CALM_HUD_INTERVAL_MS = 450;
 /** Keep the HUD still this long after a release, until the synthesized click arrives. */
 const RELEASE_HOLD_MS = 400;
 const DAYLIGHT_KEY = "hafenkrone.ui.daylightOnly";
@@ -372,7 +373,11 @@ export class HudController {
       return;
     }
     // A render deferred by a press is flushed right away; routine ticks are throttled.
-    if (!force && this.pendingView === null && now - this.lastRenderAt < RENDER_INTERVAL_MS) return;
+    const interval =
+      !view.selectedTool && !view.activeModal && !view.visit && view.selectedBuildingId === null
+        ? CALM_HUD_INTERVAL_MS
+        : RENDER_INTERVAL_MS;
+    if (!force && this.pendingView === null && now - this.lastRenderAt < interval) return;
     // Most camera frames share a simulation tick. The visit caption follows
     // sub-tick movement, but the ledger, building list and goals do not.
     const account = this.paintedAccount;

@@ -38,8 +38,17 @@ export const INDUSTRY = [
 export const CAMPUS = ["school", "library", "observatory"] as const;
 
 export function objectives(s: GameState, kind: Ambition) {
-  const built = (type: BuildingType) =>
-    s.buildings.some((b) => b.type === type && b.buildProgress >= 100 && !b.onFire && !b.paused);
+  let builtTypes: Set<BuildingType> | undefined;
+  const built = (type: BuildingType) => {
+    if (!builtTypes) {
+      builtTypes = new Set();
+      for (let i = 0; i < s.buildings.length; i++) {
+        const b = s.buildings[i]!;
+        if (b.buildProgress >= 100 && !b.onFire && !b.paused) builtTypes.add(b.type);
+      }
+    }
+    return builtTypes.has(type);
+  };
   const homes = () =>
     s.buildings.filter((b) => b.type === "house" && b.buildProgress >= 100 && b.residents && !b.onFire);
   const goal = (key: string, value: number, target: number) => ({ key, value, target });

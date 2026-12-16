@@ -56,10 +56,12 @@ function releaseWorker(worker: Worker, ctor: typeof Worker | undefined): void {
 // and other routine changes leave walking routes intact.
 export function planKey(state: GameState): number {
   let key = state.seed;
-  for (const b of state.buildings) {
+  const list = state.buildings;
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i]!;
     const active = b.buildProgress >= 100 && !b.onFire && !b.paused;
     key = Math.imul(key ^ b.id, 16777619);
-    key = Math.imul(key ^ (b.x + b.y * 256 + (active ? 65536 : 0) +
+    key = Math.imul(key ^ (b.x + (b.y << 8) + (active ? 65536 : 0) +
       (b.type === "house" ? Math.floor(b.residents) * 131072 : 0)), 16777619);
   }
   return key;
