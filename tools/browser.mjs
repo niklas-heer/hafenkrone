@@ -145,6 +145,9 @@ async function play(browser, url, layout) {
         ? ".modal button"
         : ".hud-top button,.visit-strip button,.inspector button";
       for (const b of document.querySelectorAll(selector)) {
+        // Chromium can give a button inside a closed <details> a full-size
+        // rectangle. Only hit-test it once the player can see it.
+        if (!b.checkVisibility()) continue;
         const r = b.getBoundingClientRect(),
           x = r.left + r.width / 2,
           y = r.top + r.height / 2;
@@ -393,6 +396,7 @@ async function play(browser, url, layout) {
     await tap('[data-tab="goals"][data-action="book-tab"]');
     await tap(".public-works > summary");
     await tap(".public-works > div:first-of-type summary");
+    assert.ok(await page.locator(".public-works > div:first-of-type [data-action=commission]").evaluate(b => b.checkVisibility()));
     await shot("works");
     if (layout === "desktop") {
       // Fund a visual fixture in the isolated lab. Every stage must still pass the real invoice.
