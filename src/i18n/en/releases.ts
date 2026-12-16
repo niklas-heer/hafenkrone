@@ -4,6 +4,17 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.1.0-rust.6",
+    date: "2026-12-16",
+    title: "Keep an eye on the frame rate",
+    art: "kontor",
+    changes: [
+      ["chart", "Performance overlay", "Open Menu and choose FPS or Details. The graph shows the last 120 frames. On a keyboard, F8 cycles through the views."],
+      ["road", "Smoother journeys", "Carts now account for freshly paved streets straight away when reserving space at crossings."],
+      ["island", "Restore the view", "If WebGL stops drawing the island, you can retry without reloading the game."],
+    ],
+  },
+  {
     version: "1.1.0-rust.5",
     date: "2026-12-16",
     title: "A turn through the market",

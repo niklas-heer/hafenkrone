@@ -52,6 +52,8 @@ export function measureRush(camera: {yaw:number; distance:number}, speed: (s:0|1
     const report = complete && frameReport(times);
     const {body} = panel(T.measure);
     const query = new URLSearchParams({island:"rush",lang:language,measure:"1"});
+    const perf = document.querySelector<HTMLElement>(".frame-meter")?.dataset.mode;
+    if (perf === "fps" || perf === "details") query.set("perf", perf);
     if (engine === rust) query.set("engine","webgl");
     const result = report ? `<table class="rush-results">
       <thead><tr><th></th><th scope="col">${engine}</th>${previous ? `<th scope="col">${other}</th>` : ""}</tr></thead>

@@ -152,6 +152,18 @@ try {
         await inspector.locator('[data-action="close-inspector"]').tap();
         await inspector.waitFor({ state:"detached" });
       }
+      const meter = page.locator(".frame-meter");
+      const testMeter = name === "harbour" || name === "town";
+      if (testMeter) {
+        assert.equal(await meter.count(), 0);
+        await page.locator('[data-modal="menu"]').tap();
+        const details = page.locator('[data-action="performance"][data-id="details"]');
+        await details.tap();
+        assert.equal(await details.getAttribute("aria-pressed"), "true");
+        await page.locator('.modal-head [data-modal=""]').tap();
+        await meter.waitFor();
+        assert.equal(await meter.evaluate(e => getComputedStyle(e).pointerEvents), "none");
+      }
       await page.locator('[data-action="speed"][data-speed="1"]').tap();
       if (name === "manual") {
         // A draw can fail even without a webglcontextlost event. Use the actual
@@ -173,6 +185,23 @@ try {
       const first = await page.screenshot({clip});
       await frames(page,30);
       assert.ok(!first.equals(await page.screenshot({clip})),name+" should move");
+      if (testMeter) {
+        assert.match(await meter.locator("strong").innerText(), /\d+ FPS/);
+        assert.match(await meter.locator(".meter-device").innerText(), /WebGPU\s+\d+×\d+/);
+        assert.ok(await meter.locator(".meter-line").getAttribute("d"));
+        assert.ok(await meter.evaluate(e => {
+          const m = e.getBoundingClientRect();
+          return [...document.querySelectorAll(".hud-top .bar, .voyage-bar, .time-badge")].every(el => {
+            const b = el.getBoundingClientRect();
+            return m.right <= b.left || m.left >= b.right || m.bottom <= b.top || m.top >= b.bottom;
+          });
+        }), "overlay leaves controls readable");
+        await page.screenshot({path:captures+"/meter-"+name+".png"});
+        for (const mode of ["off", "fps", "details", "off"]) {
+          await page.keyboard.press("F8");
+          assert.equal(await meter.evaluateAll(nodes => nodes[0]?.dataset.mode ?? "off"), mode);
+        }
+      }
       await paused.tap();
       if (name === "harbour" || name === "manual") {
         await page.locator(".trial-button").tap();

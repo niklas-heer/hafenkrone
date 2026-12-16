@@ -11,6 +11,17 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.1.0-rust.6",
+    date: "2026-12-16",
+    title: "Die Bildrate im Blick",
+    art: "kontor",
+    changes: [
+      ["chart", "Leistungsanzeige", "Wähle im Menü FPS oder Details. Die Grafik zeigt die letzten 120 Bilder. Mit F8 wechselst du zwischen den Ansichten."],
+      ["road", "Freie Fahrt", "Wenn Karren ihren Platz an einer Kreuzung reservieren, berücksichtigen sie frisch gepflasterte Straßen jetzt sofort."],
+      ["island", "Ansicht wiederherstellen", "Wenn WebGL die Insel nicht mehr zeichnet, kannst du die Ansicht wiederherstellen, ohne das Spiel neu zu laden."],
+    ],
+  },
+  {
     version: "1.1.0-rust.5",
     date: "2026-12-16",
     title: "Rund um den Markt",

@@ -697,9 +697,14 @@ export const DE = {
   },
 
   menu: {
+    title: "Menü",
+    performance: "Leistungsanzeige",
     renderFailed: "Die Inselansicht ist ausgefallen. Das Spiel pausiert.",
     retryView: "Inselansicht wiederherstellen",
-    title: "Menü",
+    modes: { off: "Aus", fps: "FPS", details: "Details" },
+    frame: "Bild",
+    loop: "Spielschleife",
+    overlayHint: "F8 wechselt die Ansicht. Details zeigt die letzten 120 Bilder und zählt Pausen über 100 ms seit dem Einschalten.",
     newIslandQuestion: "Diese Insel besiedeln? Der bisherige Spielstand auf der freien Insel wird ersetzt. Die fünf Atlasinseln und deine Reisestadt bleiben erhalten.",
     newIslandConfirm: "Insel besiedeln",
     controls: "Steuerung",

@@ -38,6 +38,7 @@ import { purchaseForExhibition, chooseCharter, contribute, currentStage, finishS
 import { shippingAction } from "./engine/shipping.ts";
 import { parseName } from "./account/rules.ts";
 import "./styles/main.css";
+import "./styles/performance.css";
 import "./styles/planning.css";
 import "./styles/economy.css";
 import "./styles/flows.css";
@@ -1850,6 +1851,11 @@ window.addEventListener("keydown", (ev) => {
     return;
   }
   if (activeModal || accountBusy) return;
+  if (key === "f8") {
+    ev.preventDefault();
+    if (!ev.repeat) hud.performanceOverlay.cycle();
+    return;
+  }
   if (key === " ") {
     // Space belongs to a focused dialog control when a dialog is open.
     ev.preventDefault();
@@ -1897,6 +1903,7 @@ window.addEventListener("blur", () => {
 });
 document.addEventListener("visibilitychange", () => {
   // A background tab has no reliable frame cadence. Discard its elapsed wall time.
+  hud.performanceOverlay.suspend();
   lastFrameMs = performance.now();
   restoreView();
   if (document.hidden) {
@@ -2129,6 +2136,9 @@ let lastDaylight = false;
 const drawnCamera = { ...camera };
 
 function loop(nowMs: number): void {
+  const overlay = hud.performanceOverlay;
+  const started = overlay.mode === "details" ? performance.now() : 0;
+  let drawn = false;
   const dt = Math.min(100, Math.max(0, nowMs - lastFrameMs));
   lastFrameMs = nowMs;
 
@@ -2210,6 +2220,7 @@ function loop(nowMs: number): void {
       islandMs, probe?.lightHour ?? (hud.daylightOnly ? 11 : hour), hour, { frameMs: nowMs, paused: !speed },
     );
     probe?.drawn();
+    drawn = true;
     Object.assign(drawnCamera, camera);
     lastIslandMs = islandMs;
     lastDaylight = hud.daylightOnly;
@@ -2219,6 +2230,7 @@ function loop(nowMs: number): void {
   refreshHud();
   hud.syncTraderPulse(islandMs);
   probe?.frame(nowMs);
+  if (overlay.mode !== "off") overlay.frame(nowMs, drawn, !!stopped, started);
   requestAnimationFrame(loop);
 }
 

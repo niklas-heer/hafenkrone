@@ -1,6 +1,6 @@
 {
   "name": "hafenkrone",
-  "version": "1.1.0-rust.5",
+  "version": "1.1.0-rust.6",
   "private": false,
   "type": "module",
   "description": "Hafenkrone — ein friedliches, isometrisches Insel-Aufbauspiel für Browser und iPad.",

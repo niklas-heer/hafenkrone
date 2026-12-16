@@ -31,6 +31,7 @@ import { ISLANDS, type Progress } from "../engine/voyages.ts";
 import { renderAccount, renderCompass, type AccountAction, type Confirmation } from "./account.ts";
 import { renderAtlas } from "./atlas.ts";
 import { streetHit, streetPoint, streetBounds } from "./streetChart.ts";
+import { PerformanceOverlay } from "./performanceOverlay.ts";
 import { computeEconomySummary, getBuildingAt } from "../engine/simulation.ts";
 import type { GameState, GoodType, GridPos, TaxLevel } from "../engine/types.ts";
 import { currentGoal, NudgeGuide, TRADE_STEP, type GoalView } from "./advice.ts";
@@ -177,6 +178,7 @@ const GOAL_COLLAPSED_KEY = "hafenkrone.ui.goalCollapsed";
 const NUDGE_KEY = "hafenkrone.ui.nudges.";
 
 export class HudController {
+  readonly performanceOverlay: PerformanceOverlay;
   private readonly root: HTMLElement;
   private readonly cb: HudCallbacks;
   private readonly regions = new Map<RegionKey, HTMLElement>();
@@ -241,6 +243,7 @@ export class HudController {
     this.root = root;
     this.cb = cb;
     root.innerHTML = REGION_LAYOUT;
+    this.performanceOverlay = new PerformanceOverlay(root, trial);
     for (const el of root.querySelectorAll<HTMLElement>("[data-region]")) {
       this.regions.set(el.dataset.region as RegionKey, el);
     }
@@ -486,6 +489,7 @@ export class HudController {
       council:this.council,point:view.point,streets:this.streets,
       campaign: { gift:this.gift, id: this.mission, browse: this.browse, confirm: this.confirmMission, saved, seals: view.seals ?? [] },
       daylightOnly: this.fixedDaylight,
+      performanceMode: this.performanceOverlay.mode,
       bookTab: this.bookTab,
       tradeAmount: this.tradeAmount,
       tradeRules: this.tradeRules,
@@ -812,6 +816,10 @@ export class HudController {
           this.root.querySelector<HTMLElement>(".modal-campaign .modal-body")?.scrollTo({top:0});
         return;
       }
+      case "performance":
+        this.performanceOverlay.select(d.id);
+        this.repaint();
+        return;
       case "set-daylight":
       case "toggle-daylight":
         this.fixedDaylight = d.action === "set-daylight" ? d.id === "true" : !this.fixedDaylight;

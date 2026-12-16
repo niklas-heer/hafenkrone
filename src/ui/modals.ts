@@ -42,6 +42,7 @@ export type ModalKind = "releases" | "neighbors" | "title" | "newgame" | "saves"
 export type BookTab = "goals" | "treasury" | "chronicle";
 
 import { PLAY } from "../i18n/playtest.ts";
+import { performanceModes, type PerformanceMode } from "./performanceOverlay.ts";
 
 export interface ModalUiState {
   trial?: boolean;
@@ -61,6 +62,7 @@ export interface ModalUiState {
   confirmNewIsland: boolean;
   frontier?: FrontierSettings;
   daylightOnly?: boolean;
+  performanceMode?: PerformanceMode;
 }
 
 export function shell(id: string, iconName: IconName, title: string, body: string, footer = "", cls = ""): string {
@@ -303,6 +305,14 @@ function renderMenu(ui: ModalUiState): string {
       <strong>${CAL.daylightTitle}</strong>
       <div>${[true,false].map(fixed => `<button class="btn ${ui.daylightOnly===fixed ? "btn-teal" : "btn-ghost"}" data-action="set-daylight" data-id="${fixed}" aria-pressed="${ui.daylightOnly===fixed}">${ui.daylightOnly===fixed ? icon("check") : ""}${fixed ? CAL.steady : CAL.changing}</button>`).join("")}</div>
       <small>${CAL.cycleHint}</small>
+    </section>
+    <section class="light-choice performance-choice" aria-label="${DE.menu.performance}">
+      <strong>${DE.menu.performance}</strong>
+      <div>${performanceModes.map(mode => {
+        const selected = (ui.performanceMode ?? "off") === mode;
+        return `<button class="btn ${selected ? "btn-teal" : "btn-ghost"}" data-action="performance" data-id="${mode}" aria-pressed="${selected}">${selected ? icon("check") : ""}${DE.menu.modes[mode]}</button>`;
+      }).join("")}</div>
+      <small>${DE.menu.overlayHint}</small>
     </section>
     <div class="menu-list">
       ${recordingLink()}

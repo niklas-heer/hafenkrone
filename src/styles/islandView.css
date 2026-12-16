@@ -373,7 +373,7 @@
 .island-list button .icon:first-child {
   color: var(--bad);
 }
-#hud-root.visiting > :not(.hud-visit, .hud-modal) {
+#hud-root.visiting > :not(.hud-visit, .hud-modal, .frame-meter) {
   display: none;
 }
 .hud-visit {

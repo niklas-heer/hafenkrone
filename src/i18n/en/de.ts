@@ -704,9 +704,14 @@ export const DE = {
   },
 
   menu: {
+    title: "Menu",
+    performance: "Performance overlay",
     renderFailed: "The island view stopped working. The game is paused.",
     retryView: "Restore island view",
-    title: "Menu",
+    modes: { off: "Off", fps: "FPS", details: "Details" },
+    frame: "Frame",
+    loop: "Game loop",
+    overlayHint: "F8 switches views. Details shows the last 120 frames and counts gaps over 100 ms since you switched it on.",
     newIslandQuestion: "Settle this island? It replaces your current saved game on the free island. The five Atlas islands and your travelling town will be kept.",
     newIslandConfirm: "Settle island",
     controls: "Controls",

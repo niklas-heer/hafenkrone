@@ -146,7 +146,7 @@
 .bar-camera .watch-island span {
   display: none;
 }
-#hud-root.observing > :not(.hud-right, .hud-modal),
+#hud-root.observing > :not(.hud-right, .hud-modal, .frame-meter),
 #hud-root.observing .camera-quick,
 #hud-root.observing .camera-options {
   display: none;
