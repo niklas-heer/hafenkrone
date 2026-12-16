@@ -13,6 +13,7 @@ import {
   createWheatTuftGeo,
   StaticMeshBuilder,
 } from "./threeIndustryGeo.ts";
+import { harborModel } from "./threeHarbor.ts";
 import type { AnimatedModel } from "./threeModels.ts";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
 
@@ -276,114 +277,9 @@ function buildGrainFarm3D(mats: PaintedMaterialBank, seedId: number): AnimatedMo
 function buildWindmill3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel {
   const g = new THREE.Group();
   g.name = "industry-windmill";
-  const sb = new StaticMeshBuilder();
+  g.add(harborModel("windmill", mats));
 
-  // Octagonal cobblestone courtyard & stone foundation step
-  sb.addCylinder(0.92, 0.96, 0.08, 8, mats.cobble, {
-    pos: [0, 0.04, 0],
-    castShadow: false,
-    receiveShadow: true,
-  });
-  sb.addCylinder(0.7, 0.76, 0.16, 12, mats.stoneDark, { pos: [0, 0.14, 0] });
-
-  // Gracefully tapered round stone tower (LatheGeometry with gentle coastal batter)
-  const towerPts = [
-    new THREE.Vector2(0.64, 0.2),
-    new THREE.Vector2(0.6, 0.55),
-    new THREE.Vector2(0.53, 1.05),
-    new THREE.Vector2(0.46, 1.55),
-    new THREE.Vector2(0.41, 2.02),
-    new THREE.Vector2(0.44, 2.06),
-  ];
-  sb.add(new THREE.LatheGeometry(towerPts, 14), mats.stoneMasonry);
-
-  // Carved stone belt rings & warm glowing mill windows
-  sb.addCylinder(0.57, 0.58, 0.06, 14, mats.stoneDark, { pos: [0, 0.82, 0] });
-  sb.addCylinder(0.45, 0.43, 0.08, 14, mats.stoneDark, { pos: [0, 2.02, 0] });
-
-  // Arched stone mill doorway facing front-left
-  const doorAngle = -0.45;
-  const doorR = 0.59;
-  sb.add(createStoneArchwayGeo(0.42, 0.56, 0.16, 0.08, 0.08), mats.stoneDark, {
-    pos: [Math.sin(doorAngle) * doorR, 0.2, Math.cos(doorAngle) * doorR],
-    rot: [0, doorAngle, 0],
-  });
-  sb.addBox(0.24, 0.44, 0.08, mats.woodDark, {
-    pos: [Math.sin(doorAngle) * (doorR - 0.02), 0.42, Math.cos(doorAngle) * (doorR - 0.02)],
-    rot: [0, doorAngle, 0],
-  });
-
-  // Glowing casement windows around the tapered shaft
-  for (const [wy, ang, wr] of [
-    [1.34, 0.35, 0.49],
-    [1.34, -1.9, 0.49],
-    [1.68, 1.65, 0.44],
-  ] as const) {
-    sb.addBox(0.15, 0.24, 0.08, mats.woodDark, {
-      pos: [Math.sin(ang) * wr, wy, Math.cos(ang) * wr],
-      rot: [0, ang, 0],
-    });
-    sb.addBox(0.1, 0.18, 0.09, mats.windowGlow, {
-      pos: [Math.sin(ang) * (wr + 0.006), wy, Math.cos(ang) * (wr + 0.006)],
-      rot: [0, ang, 0],
-    });
-  }
-
-  // Corbelled timber miller's gallery deck + balustrade (Galerieholländer)
-  sb.addCylinder(0.74, 0.74, 0.06, 8, mats.woodPlank, { pos: [0, 0.84, 0] });
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    // Angled timber corbel strut under deck
-    sb.addBox(0.055, 0.28, 0.055, mats.woodDark, {
-      pos: [ca * 0.62, 0.71, sa * 0.62],
-      rot: [0, -a, 0.55],
-    });
-    // Railing post
-    sb.addBox(0.04, 0.22, 0.04, mats.woodDark, { pos: [ca * 0.71, 0.97, sa * 0.71] });
-  }
-  const railGeo = new THREE.TorusGeometry(0.71, 0.022, 5, 16);
-  railGeo.rotateX(Math.PI / 2);
-  sb.add(railGeo, mats.woodDark, { pos: [0, 1.08, 0] });
-
-  // Boat-shaped / ogee slate windmill cap
-  const capPts = [
-    new THREE.Vector2(0.47, 0),
-    new THREE.Vector2(0.45, 0.14),
-    new THREE.Vector2(0.36, 0.34),
-    new THREE.Vector2(0.2, 0.48),
-    new THREE.Vector2(0.02, 0.56),
-  ];
-  sb.add(new THREE.LatheGeometry(capPts, 12), mats.roofSlate, {
-    pos: [0, 2.04, 0],
-    scale: [1.0, 1.0, 1.15],
-  });
-  // Rear wooden tailpole brace descending toward the gallery
-  sb.addBox(0.06, 0.06, 0.92, mats.woodDark, {
-    pos: [0, 1.72, -0.58],
-    rot: [0.95, 0, 0],
-  });
-  sb.addBox(0.04, 0.04, 0.72, mats.woodPlank, {
-    pos: [-0.22, 1.76, -0.52],
-    rot: [0.9, -0.25, 0],
-  });
-  sb.addBox(0.04, 0.04, 0.72, mats.woodPlank, {
-    pos: [0.22, 1.76, -0.52],
-    rot: [0.9, 0.25, 0],
-  });
-
-  // Flour sacks & grain barrels beside the base
-  const sackGeo = new THREE.SphereGeometry(0.125, 7, 6);
-  sb.add(sackGeo, mats.woolWhite, { pos: [0.58, 0.2, 0.48], scale: [1.0, 1.35, 0.9], keepGeometry: true });
-  sb.add(sackGeo, mats.woolWhite, { pos: [0.42, 0.18, 0.62], scale: [0.95, 1.2, 0.95] });
-  const barrelGeo = createBarrelGeo(0.105, 0.13, 0.28, 10);
-  addBandedBarrel(sb, mats, barrelGeo, -0.62, 0.08, 0.56);
-  barrelGeo.dispose();
-
-  sb.buildInto(g, "windmill-static");
-
-  // Animated 4-blade wooden lattice & billowing canvas sail rotor
+  // Animated 4-blade authentic Hanseatic wooden lattice & curved billowing linen sail rotor
   const rotorGroup = new THREE.Group();
   rotorGroup.name = "windmill-rotor";
   rotorGroup.userData.animated = true;
@@ -392,20 +288,24 @@ function buildWindmill3D(mats: PaintedMaterialBank, seedId: number): AnimatedMod
   rotorGroup.rotation.x = -0.1;
 
   const rb = new StaticMeshBuilder();
-  // Windshaft axle + gilded brass hub boss
-  rb.addCylinder(0.085, 0.095, 0.34, 8, mats.woodDark, {
-    pos: [0, 0, -0.1],
+  // Heavy iron-collared windshaft axle + turned gilded brass hub boss
+  rb.addCylinder(0.088, 0.102, 0.36, 10, mats.woodDark, {
+    pos: [0, 0, -0.11],
     rot: [Math.PI / 2, 0, 0],
   });
-  rb.add(new THREE.SphereGeometry(0.105, 8, 6), mats.gold, { pos: [0, 0, 0.08] });
+  rb.addCylinder(0.112, 0.112, 0.06, 10, mats.stoneDark, {
+    pos: [0, 0, -0.02],
+    rot: [Math.PI / 2, 0, 0],
+  });
+  rb.add(new THREE.SphereGeometry(0.115, 10, 8), mats.gold, { pos: [0, 0, 0.085] });
 
-  // 4 lattice sails merged cleanly into 3 meshes (woodDark frame, pennantCream cloth, sailCloth stripe)
-  const sailLen = 0.96;
-  const sailW = 0.27;
+  // 4 detailed wooden lattice sails with leading-edge windboard, 7 cross-bars & curved linen sailcloth
+  const sailLen = 0.99;
+  const sailW = 0.28;
   for (let i = 0; i < 4; i++) {
     const a = (i * Math.PI) / 2;
     const armQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), a);
-    const pitchQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.22);
+    const pitchQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.24);
     const sailQ = armQ.clone().multiply(pitchQ);
 
     const placeOnArm = (
@@ -422,29 +322,40 @@ function buildWindmill3D(mats: PaintedMaterialBank, seedId: number): AnimatedMod
       rb.add(geo, mat, { matrix: m });
     };
 
-    // Main stock spar
-    placeOnArm(new THREE.BoxGeometry(0.055, sailLen, 0.055), mats.woodDark, 0, sailLen * 0.5, 0, false);
-    // Outer lattice rail along the trailing edge
-    placeOnArm(new THREE.BoxGeometry(0.025, sailLen * 0.78, 0.025), mats.woodDark, sailW, sailLen * 0.61, 0.02);
-    // 5 wooden lattice cross-bars
-    for (let r = 0; r < 5; r++) {
-      const ry = 0.24 + r * 0.17;
-      placeOnArm(new THREE.BoxGeometry(sailW + 0.04, 0.022, 0.026), mats.woodDark, sailW * 0.5, ry, 0.01);
+    // Tapered main oak stock spar
+    placeOnArm(new THREE.CylinderGeometry(0.021, 0.036, sailLen, 6), mats.woodDark, 0, sailLen * 0.5, 0, false);
+    // Leading-edge wooden windboard (characteristic of real Northern European mills)
+    placeOnArm(new THREE.BoxGeometry(0.068, sailLen * 0.78, 0.016), mats.woodPlank, -0.044, sailLen * 0.60, -0.008);
+    // Outer lattice hem rail + mid stringer
+    placeOnArm(new THREE.BoxGeometry(0.024, sailLen * 0.80, 0.024), mats.woodDark, sailW, sailLen * 0.60, 0.02);
+    placeOnArm(new THREE.BoxGeometry(0.016, sailLen * 0.80, 0.018), mats.woodDark, sailW * 0.5, sailLen * 0.60, 0.015);
+    // 7 wooden lattice cross-bars (rungs)
+    for (let r = 0; r < 7; r++) {
+      const ry = 0.21 + r * 0.128;
+      placeOnArm(new THREE.BoxGeometry(sailW + 0.06, 0.020, 0.024), mats.woodDark, sailW * 0.46, ry, 0.012);
     }
-    // Billowing cream linen sail sheet + heraldic golden stripe accent
+    // Gently billowing segmented cream linen sailcloth (two angled cloth bays for authentic wind curve)
     placeOnArm(
-      new THREE.BoxGeometry(sailW - 0.02, sailLen * 0.74, 0.018),
-      mats.pennantCream,
-      sailW * 0.52,
-      sailLen * 0.61,
-      0.028,
+      new THREE.BoxGeometry(sailW * 0.48, sailLen * 0.76, 0.015),
+      mats.woolWhite,
+      sailW * 0.28,
+      sailLen * 0.60,
+      0.032,
     );
     placeOnArm(
-      new THREE.BoxGeometry(0.055, sailLen * 0.74, 0.022),
-      mats.sailCloth,
-      0.06,
-      sailLen * 0.61,
-      0.032,
+      new THREE.BoxGeometry(sailW * 0.48, sailLen * 0.76, 0.015),
+      mats.pennantCream,
+      sailW * 0.74,
+      sailLen * 0.60,
+      0.040,
+    );
+    // Warm crimson guild trim band near sail tip
+    placeOnArm(
+      new THREE.BoxGeometry(sailW - 0.02, 0.085, 0.020),
+      mats.pennantRed,
+      sailW * 0.50,
+      sailLen * 0.90,
+      0.042,
     );
   }
   rb.buildInto(rotorGroup, "windmill-sails");
@@ -1359,95 +1270,12 @@ function buildCiderPress3D(mats: PaintedMaterialBank, seedId: number): AnimatedM
 function buildTavern3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel {
   const g = new THREE.Group();
   g.name = "industry-tavern";
-  const sb = new StaticMeshBuilder();
+  g.add(harborModel("tavern", mats));
 
-  // Warm cobblestone tavern terrace
-  sb.addBox(1.88, 0.08, 1.88, mats.cobble, {
-    pos: [0, 0.04, 0],
-    castShadow: false,
-    receiveShadow: true,
-  });
-
-  // Two-story jettied (overhanging) half-timbered Hanseatic tavern
   const ix = -0.14;
   const iz = -0.24;
-  // Ground limestone story
-  sb.addBox(1.26, 0.48, 1.02, mats.stoneMasonry, { pos: [ix, 0.32, iz] });
-  // Arched tavern portal & glowing warm windows
-  sb.add(createStoneArchwayGeo(0.46, 0.44, 0.14, 0.09, 0.06), mats.stoneDark, {
-    pos: [ix - 0.16, 0.08, iz + 0.5],
-  });
-  sb.addBox(0.28, 0.38, 0.08, mats.woodDark, { pos: [ix - 0.16, 0.27, iz + 0.47] });
-  sb.addBox(0.24, 0.22, 0.08, mats.windowGlow, { pos: [ix + 0.32, 0.36, iz + 0.5] });
-  sb.addBox(0.28, 0.04, 0.1, mats.woodDark, { pos: [ix + 0.32, 0.24, iz + 0.52] });
-
-  // Corbel brackets supporting cantilevered Fachwerk upper story
-  for (const cx of [-0.52, -0.14, 0.24, 0.52]) {
-    sb.addBox(0.07, 0.12, 0.16, mats.woodDark, { pos: [ix + cx * 0.9, 0.55, iz + 0.52] });
-  }
-  sb.addBox(1.38, 0.66, 1.14, mats.plasterFachwerk, { pos: [ix, 0.89, iz] });
-
-  // Steep bell-cast crimson gable roof + charming front dormer + stone chimney
-  const roof = createBellCastGableRoofParts(1.4, 1.18, 0.88, 0.12);
-  sb.add(roof.shell, mats.roofCrimson, { pos: [ix, 1.22, iz] });
-  sb.add(roof.gable, mats.plasterPlain, { pos: [ix, 1.22, iz] });
-  sb.addBox(1.62, 0.06, 0.07, mats.woodDark, { pos: [ix, 2.15, iz] });
-
-  // Projecting front dormer window
-  sb.addBox(0.42, 0.34, 0.38, mats.plasterFachwerk, { pos: [ix - 0.1, 1.56, iz + 0.44] });
-  sb.addBox(0.2, 0.2, 0.05, mats.windowGlow, { pos: [ix - 0.1, 1.55, iz + 0.63] });
-  const dormerRoof = createBellCastGableRoofParts(0.46, 0.42, 0.28, 0.06, 0.05);
-  sb.add(dormerRoof.shell, mats.roofCrimson, { pos: [ix - 0.1, 1.72, iz + 0.44], rot: [0, Math.PI / 2, 0] });
-  sb.add(dormerRoof.gable, mats.plasterPlain, { pos: [ix - 0.1, 1.72, iz + 0.44], rot: [0, Math.PI / 2, 0] });
-
-  // Cozy stone hearth chimney
-  sb.addBox(0.24, 0.72, 0.24, mats.stoneMasonry, { pos: [ix + 0.42, 1.86, iz - 0.24] });
-  sb.addBox(0.3, 0.07, 0.3, mats.stoneDark, { pos: [ix + 0.42, 2.24, iz - 0.24] });
-
-  // Projecting wrought-iron tavern sign bracket on front-right corner
   const signPostX = 0.66;
   const signPostZ = 0.28;
-  sb.addBox(0.065, 1.16, 0.065, mats.woodDark, { pos: [signPostX, 0.64, signPostZ] });
-  sb.addBox(0.44, 0.05, 0.05, mats.roofSlate, { pos: [signPostX, 1.18, signPostZ + 0.14], rot: [0, Math.PI / 2, 0] });
-  sb.addBox(0.04, 0.26, 0.04, mats.roofSlate, { pos: [signPostX, 1.07, signPostZ + 0.1], rot: [0.75, 0, 0] });
-
-  // Outdoor beer-garden patio: two oak tables with benches & golden ale mugs!
-  const addPatioTable = (tx: number, tz: number): void => {
-    sb.addBox(0.54, 0.055, 0.32, mats.woodPlank, { pos: [tx, 0.32, tz] });
-    sb.addBox(0.055, 0.24, 0.26, mats.woodDark, { pos: [tx - 0.2, 0.2, tz] });
-    sb.addBox(0.055, 0.24, 0.26, mats.woodDark, { pos: [tx + 0.2, 0.2, tz] });
-    // Twin benches
-    sb.addBox(0.5, 0.04, 0.11, mats.woodPlank, { pos: [tx, 0.18, tz - 0.24] });
-    sb.addBox(0.5, 0.04, 0.11, mats.woodPlank, { pos: [tx, 0.18, tz + 0.24] });
-    // Pair of golden ale mugs with creamy foam tops
-    sb.addCylinder(0.032, 0.036, 0.07, 6, mats.gold, { pos: [tx - 0.12, 0.38, tz - 0.04] });
-    sb.addCylinder(0.034, 0.034, 0.02, 6, mats.woolWhite, { pos: [tx - 0.12, 0.42, tz - 0.04] });
-    sb.addCylinder(0.032, 0.036, 0.07, 6, mats.gold, { pos: [tx + 0.1, 0.38, tz + 0.05] });
-    sb.addCylinder(0.034, 0.034, 0.02, 6, mats.woolWhite, { pos: [tx + 0.1, 0.42, tz + 0.05] });
-  };
-  addPatioTable(-0.46, 0.62);
-  addPatioTable(0.28, 0.64);
-
-  // Cheerful blue-striped patio sun canopy over left table + warm patio lantern post
-  sb.addBox(0.76, 0.045, 0.56, mats.stripeBlue, {
-    pos: [-0.46, 0.96, 0.58],
-    rot: [0.22, 0, 0],
-  });
-  sb.addBox(0.05, 0.88, 0.05, mats.woodDark, { pos: [-0.82, 0.48, 0.78] });
-  sb.addBox(0.05, 0.88, 0.05, mats.woodDark, { pos: [-0.1, 0.48, 0.78] });
-
-  // Warm patio lantern post at front-right corner
-  sb.addCylinder(0.026, 0.034, 0.96, 6, mats.woodDark, { pos: [0.8, 0.56, 0.76] });
-  sb.addCylinder(0.06, 0.05, 0.13, 6, mats.windowGlow, { pos: [0.8, 1.06, 0.76] });
-  sb.addCone(0.085, 0.07, 6, mats.copperPatina, { pos: [0.8, 1.15, 0.76] });
-
-  // Stacked ale barrels beside the entrance
-  const barrelGeo = createBarrelGeo(0.105, 0.13, 0.28, 10);
-  addBandedBarrel(sb, mats, barrelGeo, 0.68, 0.08, -0.06);
-  addBandedBarrel(sb, mats, barrelGeo, -0.78, 0.08, 0.18);
-  barrelGeo.dispose();
-
-  sb.buildInto(g, "tavern-static");
 
   // Animated 1: Swinging painted wooden tavern sign hanging from the bracket
   const signPivot = new THREE.Group();
@@ -1528,154 +1356,23 @@ function buildTavern3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel
 function buildGuildhall3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel {
   const g = new THREE.Group();
   g.name = "industry-guildhall";
-  const sb = new StaticMeshBuilder();
-
-  // Grand stepped civic stone plaza & ceremonial front stairway
-  sb.addBox(2.84, 0.14, 2.84, mats.cobble, {
-    pos: [0, 0.07, 0],
-    castShadow: false,
-    receiveShadow: true,
-  });
-  sb.addBox(2.58, 0.14, 2.36, mats.stoneMasonry, { pos: [0, 0.2, -0.06] });
-  sb.addBox(2.64, 0.05, 2.42, mats.stoneDark, { pos: [0, 0.285, -0.06] });
-
-  // Ceremonial front stone steps descending along +Z
-  sb.addBox(1.36, 0.1, 0.24, mats.stoneMasonry, { pos: [0, 0.19, 1.2] });
-  sb.addBox(1.5, 0.08, 0.22, mats.stoneDark, { pos: [0, 0.1, 1.32] });
+  g.add(harborModel("guildhall", mats));
 
   const baseY = 0.3;
   const hallZ = -0.14;
-
-  // Ground-floor Romanesque stone arcade cloister (open stone arches front + sides!)
-  const frontArchZ = hallZ + 0.78;
-  for (const ax of [-0.66, 0, 0.66]) {
-    sb.add(createStoneArchwayGeo(0.66, 0.78, 0.2, 0.12, 0.1), mats.stoneMasonry, {
-      pos: [ax, baseY, frontArchZ],
-    });
-  }
-  // Recessed inner cloister core wall with warm glowing guildhall portals
-  sb.addBox(1.96, 0.76, 1.34, mats.stoneDark, { pos: [0, baseY + 0.38, hallZ - 0.04] });
-  sb.addBox(0.42, 0.56, 0.08, mats.woodDark, { pos: [0, baseY + 0.28, hallZ + 0.64] });
-  sb.addBox(0.32, 0.18, 0.09, mats.windowGlow, { pos: [0, baseY + 0.52, hallZ + 0.65] });
-  for (const sideX of [-0.66, 0.66]) {
-    sb.addBox(0.28, 0.42, 0.08, mats.windowGlow, { pos: [sideX, baseY + 0.36, hallZ + 0.64] });
-  }
-  // Flanking side stone arches
-  for (const sideX of [-1.04, 1.04]) {
-    for (const sz of [-0.34, 0.26]) {
-      sb.add(createStoneArchwayGeo(0.6, 0.78, 0.18, 0.11, 0.09), mats.stoneMasonry, {
-        pos: [sideX, baseY, hallZ + sz],
-        rot: [0, Math.PI / 2, 0],
-      });
-    }
-  }
-  // Carved dark stone belt cornice separating arcade from piano nobile
-  sb.addBox(2.26, 0.08, 1.78, mats.stoneDark, { pos: [0, baseY + 0.8, hallZ] });
-
-  // Stately upper civic council hall (Piano Nobile)
   const upperY = baseY + 0.84;
-  sb.addBox(2.12, 0.88, 1.56, mats.plasterPlain, { pos: [0, upperY + 0.44, hallZ] });
-  // Dressed stone pilasters & corner quoins
-  for (const px of [-1.02, -0.36, 0.36, 1.02]) {
-    sb.addBox(0.14, 0.9, 0.14, mats.stoneMasonry, { pos: [px, upperY + 0.45, hallZ + 0.76] });
-    sb.addBox(0.14, 0.9, 0.14, mats.stoneMasonry, { pos: [px, upperY + 0.45, hallZ - 0.76] });
-  }
-  // Tall glowing arched council windows on front, back & sides
-  for (const wx of [-0.68, 0, 0.68]) {
-    sb.addBox(0.28, 0.48, 0.08, mats.stoneDark, { pos: [wx, upperY + 0.46, hallZ + 0.78] });
-    sb.addBox(0.2, 0.4, 0.09, mats.windowGlow, { pos: [wx, upperY + 0.46, hallZ + 0.79] });
-    sb.addBox(0.24, 0.42, 0.08, mats.windowGlow, { pos: [wx, upperY + 0.46, hallZ - 0.78] });
-  }
-  for (const sideX of [-1.07, 1.07]) {
-    for (const wz of [-0.34, 0.28]) {
-      sb.addBox(0.08, 0.44, 0.24, mats.windowGlow, { pos: [sideX, upperY + 0.46, hallZ + wz] });
-    }
-  }
-  // Upper stone cornice
-  sb.addBox(2.28, 0.09, 1.72, mats.stoneDark, { pos: [0, upperY + 0.9, hallZ] });
-
-  // Grand bell-cast hipped crimson civic roof with gilded ridge cresting & twin front dormers
   const roofY = upperY + 0.94;
-  sb.add(createHippedRoofGeo(2.38, 1.82, 0.94, 0.44, 0.91, 0.1), mats.roofCrimson, {
-    pos: [0, roofY, hallZ],
-  });
-  sb.addBox(1.52, 0.07, 0.08, mats.gold, { pos: [0, roofY + 0.95, hallZ] });
-  for (const dx of [-0.64, 0.64]) {
-    sb.addBox(0.36, 0.34, 0.36, mats.plasterPlain, { pos: [dx, roofY + 0.24, hallZ + 0.6] });
-    sb.addBox(0.16, 0.18, 0.06, mats.windowGlow, { pos: [dx, roofY + 0.24, hallZ + 0.78] });
-    sb.add(createHippedRoofGeo(0.44, 0.44, 0.28, 0.22, 0.22, 0.06), mats.copperPatina, {
-      pos: [dx, roofY + 0.4, hallZ + 0.6],
-    });
-  }
-
-  // Twin octagonal front flanking corner turrets crowned with patinated copper spires!
-  for (const tx of [-1.08, 1.08]) {
-    const tz = hallZ + 0.76;
-    sb.addCylinder(0.24, 0.27, 1.86, 8, mats.stoneMasonry, { pos: [tx, baseY + 0.93, tz] });
-    sb.addCylinder(0.28, 0.26, 0.08, 8, mats.stoneDark, { pos: [tx, baseY + 0.82, tz] });
-    sb.addCylinder(0.28, 0.25, 0.09, 8, mats.stoneDark, { pos: [tx, baseY + 1.86, tz] });
-    sb.addBox(0.1, 0.24, 0.08, mats.windowGlow, { pos: [tx, baseY + 1.44, tz + 0.23] });
-    sb.add(createOnionSpireGeo(0.27, 0.92, 12), mats.copperPatina, { pos: [tx, baseY + 1.9, tz] });
-    sb.add(new THREE.SphereGeometry(0.055, 8, 6), mats.gold, { pos: [tx, baseY + 2.86, tz] });
-  }
-
-  // Soaring central civic bell & clock tower
   const towerZ = hallZ - 0.06;
-  sb.addBox(0.84, 1.24, 0.84, mats.stoneMasonry, { pos: [0, roofY + 0.48, towerZ] });
-  sb.addBox(0.92, 0.09, 0.92, mats.stoneDark, { pos: [0, roofY + 1.1, towerZ] });
-
-  // Gilded circular civic clock faces on front & rear of tower
-  for (const czSign of [1, -1] as const) {
-    const cz = towerZ + czSign * 0.43;
-    sb.addCylinder(0.23, 0.23, 0.05, 12, mats.gold, {
-      pos: [0, roofY + 0.72, cz],
-      rot: [Math.PI / 2, 0, 0],
-    });
-    sb.addCylinder(0.185, 0.185, 0.06, 12, mats.pennantCream, {
-      pos: [0, roofY + 0.72, cz + czSign * 0.008],
-      rot: [Math.PI / 2, 0, 0],
-    });
-    // Clock hands
-    sb.addBox(0.025, 0.13, 0.03, mats.woodDark, { pos: [0, roofY + 0.77, cz + czSign * 0.04] });
-    sb.addBox(0.1, 0.025, 0.03, mats.woodDark, { pos: [0.04, roofY + 0.72, cz + czSign * 0.04] });
-  }
-
-  // Open 4-arch stone belfry lantern stage (so swinging golden bell reads clearly from any angle!)
   const belfryY = roofY + 1.14;
   const belfryH = 0.56;
-  sb.add(createStoneArchwayGeo(0.76, belfryH, 0.12, 0.14, 0.08), mats.stoneMasonry, {
-    pos: [0, belfryY, towerZ + 0.34],
-  });
-  sb.add(createStoneArchwayGeo(0.76, belfryH, 0.12, 0.14, 0.08), mats.stoneMasonry, {
-    pos: [0, belfryY, towerZ - 0.34],
-  });
-  sb.add(createStoneArchwayGeo(0.76, belfryH, 0.12, 0.14, 0.08), mats.stoneMasonry, {
-    pos: [0.34, belfryY, towerZ],
-    rot: [0, Math.PI / 2, 0],
-  });
-  sb.add(createStoneArchwayGeo(0.76, belfryH, 0.12, 0.14, 0.08), mats.stoneMasonry, {
-    pos: [-0.34, belfryY, towerZ],
-    rot: [0, Math.PI / 2, 0],
-  });
-  sb.addBox(0.88, 0.08, 0.88, mats.stoneDark, { pos: [0, belfryY + belfryH, towerZ] });
-
-  // Grand tiered verdigris patinated copper onion dome & slender civic spire
   const spireBaseY = belfryY + belfryH + 0.04;
-  sb.add(createOnionSpireGeo(0.44, 1.04, 14), mats.copperPatina, { pos: [0, spireBaseY, towerZ] });
-  sb.add(new THREE.SphereGeometry(0.08, 8, 7), mats.gold, { pos: [0, spireBaseY + 1.06, towerZ] });
 
-  // Ceremonial banner cross-bars mounted on arcade piers & outer turret brackets
   const bannerAnchors: ReadonlyArray<readonly [number, number, number, THREE.Material]> = [
     [-0.36, upperY + 0.56, hallZ + 0.89, mats.pennantBlue],
     [0.36, upperY + 0.56, hallZ + 0.89, mats.pennantBlue],
     [-1.24, baseY + 1.48, hallZ + 0.76, mats.pennantRed],
     [1.24, baseY + 1.48, hallZ + 0.76, mats.pennantOchre],
   ];
-  for (const [bx, by, bz] of bannerAnchors) {
-    sb.addBox(0.28, 0.032, 0.032, mats.gold, { pos: [bx, by, bz] });
-  }
-
-  sb.buildInto(g, "guildhall-static");
 
   // Animated 1: Swinging golden civic bell suspended inside the open stone belfry
   const bellPivot = new THREE.Group();

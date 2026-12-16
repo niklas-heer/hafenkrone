@@ -121,7 +121,7 @@ export default defineConfig({
           const pack = id.match(/\/src\/i18n\/([^/]+)\/([^/]+)\.ts$/);
           if (pack && !["language", "entrance", "recording"].includes(pack[2]!)) return "messages-" + pack[1];
           if (id.includes("/src/audio/")) return "coastal-audio";
-          if (id.includes("/render/art/")) return "harbor";
+          if (id.includes("/render/art/") || id.endsWith("/src/render/threeHarbor.ts")) return "harbor";
           if (/\/src\/render\/three(Industries|IndustryGeo|Discoveries)\.ts$/.test(id)) return "civic-models";
           if (id.includes("/src/simulation/generated/")) return "simulation-wasm";
           if (id.includes("/src/engine/")) return "simulation";

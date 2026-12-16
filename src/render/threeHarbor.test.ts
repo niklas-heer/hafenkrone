@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { batchArchitecture } from "./threeBatch.ts";
-import { harborModel } from "./threeHarbor.ts";
+import { harborModel, mirrorBlenderModel, type BlenderModelName } from "./threeHarbor.ts";
 import { buildBuilding3D, buildTraderShip3D } from "./threeModels.ts";
 import { createPaintedMaterialBank, disposePaintedMaterialBank } from "./threeTextures.ts";
 
@@ -114,6 +114,53 @@ describe("Blender harbor art", () => {
     kontor.animate(61, 0);
     expect(minute.rotation.z).toBeCloseTo(0);
     expect(hour.rotation.z).toBeCloseTo(0);
+    disposePaintedMaterialBank(mats);
+  });
+
+  it("loads all Blender town buildings and houses with raytraced vertex AO and clean mirroring", () => {
+    const mats = createPaintedMaterialBank();
+    const assets: BlenderModelName[] = [
+      "windmill",
+      "chapel",
+      "market",
+      "tavern",
+      "guildhall",
+      "house_t1_0",
+      "house_t1_1",
+      "house_t1_2",
+      "house_t1_3",
+      "house_t2_0",
+      "house_t2_1",
+      "house_t2_2",
+      "house_t2_3",
+      "house_t3_0",
+      "house_t3_1",
+      "house_t3_2",
+      "house_t3_3",
+    ];
+    for (const name of assets) {
+      const model = harborModel(name, mats);
+      expect(model.children.length).toBeGreaterThan(2);
+      let aoMeshes = 0;
+      for (const child of model.children) {
+        const mesh = child as THREE.Mesh;
+        const pos = mesh.geometry.getAttribute("position");
+        const uv = mesh.geometry.getAttribute("uv");
+        expect(uv.count).toBe(pos.count);
+        if (mesh.material !== mats.windowGlow) {
+          const col = mesh.geometry.getAttribute("color");
+          expect(col, `${name} AO color`).toBeDefined();
+          expect(col.count).toBe(pos.count);
+          aoMeshes++;
+        }
+      }
+      expect(aoMeshes).toBeGreaterThan(1);
+      mirrorBlenderModel(model);
+      model.updateMatrixWorld(true);
+      for (const child of model.children) {
+        expect(child.matrixWorld.determinant()).toBeGreaterThan(0);
+      }
+    }
     disposePaintedMaterialBank(mats);
   });
 });
