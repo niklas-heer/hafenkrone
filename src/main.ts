@@ -120,7 +120,7 @@ const demo = sample === "harbour" || sample === "town" || sample === "rush" ? sa
 const exampleId = lab || demo ? null : new URLSearchParams(location.search).get("spielprobe");
 const session = lab || demo ? { user: null, offline: false } : resumeUser(exampleId === null);
 const sound = new SoundEngine(!demo && exampleId === null);
-const renderer = new ThreeIslandRenderer(canvas);
+const renderer = new ThreeIslandRenderer(canvas, { classicSea: lab?.classicSea() });
 // WebGL keeps the last presented picture until the next draw. Edits can
 // change that picture even while the clock is stopped.
 let sceneDirty = true;

@@ -11,6 +11,17 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.1.0-rust.2",
+    date: "2026-12-16",
+    title: "Über die Bucht",
+    art: "trader_ship",
+    changes: [
+      ["ship", "Wellen am Kai", "Schau vom Kai zum Strand, wo sich die Wellen brechen. In der Dämmerung spiegeln sich das Schiff und die Lichter der Häuser in der Bucht."],
+      ["people", "Ein Gang durch die Stadt", "Zoome über einer belebten Straße heraus. Selbst aus der Ferne siehst du die Arme der Fußgänger beim Gehen schwingen. Windböen ziehen durch die Baumkronen."],
+      ["anchor", "Mehr Bewegung am Hafen", "Die Bewegungen von Menschen und Karren gehen jetzt gemeinsam an den Grafikchip. Fällt WebGPU aus, übernimmt WebGL an derselben Stelle."],
+    ],
+  },
+  {
     version: "1.1.0-rust.1",
     date: "2026-12-16",
     title: "Hafenkrone mit Rust ausprobieren",

@@ -31,6 +31,11 @@ interface BucketStats {
   transparentDraws: number;
 }
 
+function instanceCount(mesh: THREE.Mesh): number {
+  if (mesh instanceof THREE.InstancedMesh) return mesh.count;
+  return mesh.geometry instanceof THREE.InstancedBufferGeometry ? mesh.geometry.instanceCount : 1;
+}
+
 function geoTriangles(geo: THREE.BufferGeometry): number {
   const idx = geo.getIndex();
   const total = idx ? idx.count : (geo.getAttribute("position")?.count ?? 0);
@@ -158,7 +163,7 @@ function measureRenderWorkload(renderer: ThreeIslandRenderer) {
           b.shadowTris += shadowBatchedTris;
         }
       } else {
-        const count = obj instanceof THREE.InstancedMesh ? obj.count : 1;
+        const count = instanceCount(obj);
         const tris = count > 0 ? geoTriangles(obj.geometry) * count : 0;
         if (tris > 0) {
           const b = ensure(label);
@@ -183,7 +188,7 @@ function measureRenderWorkload(renderer: ThreeIslandRenderer) {
               null as unknown as THREE.Material,
               null as unknown as THREE.Group,
             );
-            const sCount = obj instanceof THREE.InstancedMesh ? obj.count : 1;
+            const sCount = instanceCount(obj);
             const sTris = sCount > 0 ? geoTriangles(obj.geometry) * sCount : 0;
             obj.onAfterShadow(
               fakeRenderer,

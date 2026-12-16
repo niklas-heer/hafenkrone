@@ -1,3 +1,4 @@
+import { createOcean, type Ocean } from "./threeOcean.ts";
 import { cameraPitch, CAMERA_FOV, CAMERA_AIM_HEIGHT } from "./cameraNavigation.ts";
 import {
   alignShadowMap,
@@ -400,6 +401,7 @@ function findBuildingIdOnHierarchy(obj: THREE.Object3D | null): number | null {
 
 export class ThreeIslandRenderer {
   private renderer: THREE.WebGLRenderer;
+  private readonly ocean?: Ocean;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private mats: PaintedMaterialBank;
@@ -592,7 +594,7 @@ export class ThreeIslandRenderer {
   private cullSphere = new THREE.Sphere();
   private raySphere = new THREE.Sphere();
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, { classicSea = false } = {}) {
     installSunFilter();
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -714,6 +716,15 @@ export class ThreeIslandRenderer {
     batchArchitecture(this.traderShip);
     this.scene.add(this.traderShip.group);
 
+    if (!classicSea && typeof this.renderer.setRenderTarget === "function") {
+      this.renderer.info.autoReset = false;
+      this.ocean = createOcean(this.renderer, this.scene, [
+        this.overlayGroup, this.buildGridGroup, this.siteGroup, this.roadGroup, this.natureGroup,
+        this.bay.group, this.followRing, this.delivery, this.life, this.smokePool.group, this.flock,
+        this.crowd.group, this.fleet.group, this.villagerBatch.group, this.lanterns, this.festival.mesh,
+      ]);
+    }
+
     for (let i = 0; i < 4; i++) {
       const bird = buildSeagull3D(this.mats);
       this.scene.add(bird.group);
@@ -768,6 +779,7 @@ export class ThreeIslandRenderer {
   /** WebGL has lost its palette textures. Re-submit every visible pose
    * on the first frame back, even when the island clock is paused. */
   public restoreView(): void {
+    this.ocean?.invalidate();
     this.invalidateShadows();
     for (const entry of this.buildingEntries.values()) entry.lastPose = undefined;
   }
@@ -779,6 +791,7 @@ export class ThreeIslandRenderer {
   public resize(width: number, height: number): void {
     this.invalidateShadows();
     this.viewportWidth = Math.max(1, width);
+    this.ocean?.invalidate();
     this.viewportHeight = Math.max(1, height);
     const touch = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio : 1;
@@ -1311,7 +1324,7 @@ export class ThreeIslandRenderer {
     this.syncTraderAndBirds(state, timeSec, dtSec, worldReset);
     this.syncLandmarks(state, timeSec, worldReset);
     if (effects) {
-      this.bay.update(state, timeSec, lightHour, this.traderShip.group.visible ? this.traderShip.group : null, worldReset);
+      this.bay.update(state, timeSec, lightHour, this.traderShip.group.visible ? this.traderShip.group : null, worldReset, !!this.ocean && !external);
     }
     this.syncOverlay(state, overlay, layoutHash);
     if (this.externalEffects && this.terrainRig) {
@@ -1327,14 +1340,11 @@ export class ThreeIslandRenderer {
     if (!external) {
       if (this.terrainRig) {
         const water = this.terrainRig.waterMesh.material as THREE.MeshStandardMaterial;
-        water.bumpScale = 0.052 * (1 - THREE.MathUtils.smoothstep(cam.distance, 36, 115));
+        if (!this.ocean) water.bumpScale = 0.052 * (1 - THREE.MathUtils.smoothstep(cam.distance, 36, 115));
         animateWater(this.terrainRig, timeSec, this.daylight.foamOpacityScale);
       }
 
-      if (this.forestLayer) {
-        this.forestLayer.canopyGroup.position.x = Math.sin(timeSec * 1.15) * 0.022;
-        this.forestLayer.canopyGroup.position.z = Math.cos(timeSec * 0.9) * 0.014;
-      }
+      this.forestLayer?.setWindTime(timeSec);
 
       if (this.natureLayer) {
         const swayX = Math.sin(timeSec * 1.75) * 0.012;
@@ -1352,6 +1362,11 @@ export class ThreeIslandRenderer {
         this.shadowSunHour = this.lastSunHour;
         this.shadowView = Object.assign(prev ?? {}, cam);
       }
+    }
+    if (!external && this.ocean && this.terrainRig) {
+      this.renderer.info.reset();
+      this.ocean.prepare(state, this.terrainRig, this.camera, this.sun, this.daylight, timeSec,
+        layoutChanged, paused, this.resolution.ratio < this.resolution.ceiling);
     }
     this.renderer.render(this.scene, this.camera);
   }
@@ -1457,6 +1472,7 @@ export class ThreeIslandRenderer {
     this.sun.dispose();
     this.hemi.dispose();
     this.reflected.dispose();
+    this.ocean?.dispose();
     this.renderer.dispose();
   }
 
@@ -1506,7 +1522,7 @@ export class ThreeIslandRenderer {
     this.gridLineMat.opacity = 0.24 + d.nightFactor * 0.08;
 
     if (this.terrainRig) {
-      applyWaterDaylight(this.terrainRig, d);
+      if (!this.ocean || this.externalRender) applyWaterDaylight(this.terrainRig, d);
       if (!this.externalRender) {
         const skyChanged =
           this.lastSkyTerrainRig !== this.terrainRig ||
@@ -1664,7 +1680,7 @@ export class ThreeIslandRenderer {
       disposeTerrainRig(this.terrainRig);
       this.terrainRig = null;
     }
-    this.terrainRig = buildThreeTerrain(state, this.mats.cobble.map);
+    this.terrainRig = buildThreeTerrain(state, this.mats.cobble.map, this.ocean);
     this.terrainRig.waterMesh.renderOrder = TRANSPARENT_ORDER.water;
     if (this.terrainRig.rippleMesh) this.terrainRig.rippleMesh.renderOrder = TRANSPARENT_ORDER.shoreRipple;
     if (this.terrainRig.foamMesh) this.terrainRig.foamMesh.renderOrder = TRANSPARENT_ORDER.shoreFoam;

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BUILDING_DEFS } from "../engine/buildings.ts";
 import { createInitialState, placeBuilding } from "../engine/simulation.ts";
 import { buildInstancedForest, computeForestHash, sculptedSurfaceY } from "./threeNature.ts";
@@ -334,17 +334,35 @@ describe("Woodland archetypes and procedural forest", () => {
     expect(meshes.length).toBeLessThanOrEqual(8);
 
     // Shadows enabled on every bark and foliage instanced mesh; bark reuses mats.bark directly
+    // and foliage meshes share a per-tree wind customDepthMaterial for synced shadows.
+    const depthMats = new Set<THREE.Material>();
     for (const mesh of meshes) {
       expect(mesh.castShadow).toBe(true);
       expect(mesh.receiveShadow).toBe(true);
       if (mesh.name.endsWith("-bark")) {
         expect(mesh.material).toBe(mats.bark);
+        expect(mesh.customDepthMaterial).toBeUndefined();
       } else {
         const std = mesh.material as THREE.MeshStandardMaterial;
         expect(std.vertexColors).toBe(true);
         expect(std.map).toBeNull();
+        expect(std.customProgramCacheKey()).toContain("canopy-wind-v1");
+        expect(mesh.customDepthMaterial).toBeInstanceOf(THREE.MeshDepthMaterial);
+        const depth = mesh.customDepthMaterial as THREE.MeshDepthMaterial;
+        expect(depth.depthPacking).toBe(THREE.RGBADepthPacking);
+        expect(depth.customProgramCacheKey()).toContain("canopy-wind-v1");
+        depthMats.add(depth);
       }
     }
+    expect(depthMats.size).toBe(1);
+
+    // Wind clock advances cleanly with simulation time and freezes identically on pause.
+    expect(forest.windTime).toBe(0);
+    forest.setWindTime(4.75);
+    expect(forest.windTime).toBeCloseTo(4.75, 6);
+    forest.setWindTime(4.75);
+    expect(forest.windTime).toBeCloseTo(4.75, 6);
+    expect(forest.canopyGroup.position.lengthSq()).toBe(0);
 
     // Survey/planning mode miniaturizes in place at root coordinates and restores exact transforms
     const sampleMesh = meshes[0]!;
@@ -373,8 +391,15 @@ describe("Woodland archetypes and procedural forest", () => {
     sampleMesh.getMatrixAt(0, afterMat);
     expect(afterMat.equals(beforeMat)).toBe(true);
 
-    // Disposing the forest layer must not dispose shared PaintedMaterialBank materials or bark texture
+    // Disposing the forest layer must dispose the canopy depth material while preserving PaintedMaterialBank
+    const depthDisposed = vi.fn();
+    for (const depth of depthMats) depth.addEventListener("dispose", depthDisposed);
+    const bankDisposed = vi.fn();
+    mats.bark.addEventListener("dispose", bankDisposed);
+
     disposeObject3D(forest.group, bankSet);
+    expect(depthDisposed).toHaveBeenCalledTimes(1);
+    expect(bankDisposed).not.toHaveBeenCalled();
     expect(mats.bark).toBeDefined();
     disposePaintedMaterialBank(mats);
     disposeTerrainRig(rig);

@@ -12,6 +12,12 @@ import type { Camera3D, ThreeIslandRenderer } from "../render/threeRenderer.ts";
 import { restore, snapshot, DEFAULT_SEED, inject, type Shot, type Scenario } from "./scenarios.ts";
 import { mount } from "./panel.ts";
 
+// The Rust replay extracts painted water from the original mesh.
+export function classicSea() {
+  const params = new URLSearchParams(location.search);
+  return params.get("engine") === "wgpu" || params.get("sea") === "classic";
+}
+
 class Sandbox extends Profile {
   override save() {
     return true;
@@ -146,6 +152,7 @@ export function attach(h: Host) {
         info = gl.getExtension("WEBGL_debug_renderer_info");
       return {
         gpu: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+        passes: gpu.info.render.frame,
         ratio: gpu.getPixelRatio(),
         width: gl.drawingBufferWidth,
         height: gl.drawingBufferHeight,

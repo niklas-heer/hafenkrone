@@ -132,6 +132,10 @@ run = "node tools/browser.mjs"
 description = "Capture residents and the market and check cargo for flicker during a camera turn"
 run = "node tools/models.mjs"
 
+[tasks.coast]
+description = "Check harbour reflections, camera movement, pause and island changes in WebGL"
+run = "node tools/coast.mjs"
+
 [tasks.bench]
 description = "Measure real WebGL frames on three islands across six camera and lighting cases"
 run = "node tools/bench.mjs"

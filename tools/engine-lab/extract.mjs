@@ -1,4 +1,4 @@
-import { frames, start, watch } from "../browser-kit.mjs";
+import { frames, watch } from "../browser-kit.mjs";
 import { writeFileSync } from "node:fs";
 
 export const viewport = { width: 1180, height: 820 };
@@ -13,7 +13,10 @@ export async function extract(browser, url) {
     const code = (await response.text()).replace("function attach(h) {","$& globalThis.host = h;");
     await route.fulfill({response, body:code});
   });
-  await start(page, url, "city");
+  await page.goto(url + "?scenario=city&panel=0&sea=classic");
+  await page.waitForFunction(() => window.__hk?.ready || window.__hk?.error);
+  const error = await page.evaluate(() => __hk.error);
+  if (error) throw Error(error);
   await page.evaluate(() => { __hk.lightHour = 11; __hk.preset("overview"); });
   await frames(page, 6);
   for (const key of ["verts","indices","props","agents"]) {

@@ -5,6 +5,13 @@ import {
   SpatialInstancePool,
   type SpatialInstanceCell,
 } from "./threeBatch.ts";
+import {
+  applyCanopyWindShader,
+  bindCanopyDepthDisposal,
+  createCanopyWindDepthMaterial,
+  wrapCanopyWindTime,
+  type CanopyWindClock,
+} from "./threeCanopyWind.ts";
 import { hash2D, LAND_ELEVATION, sculptedSurfaceY, smoothNoise2D } from "./threeTerrain.ts";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
 import type { InstancedForestLayer } from "./threeNature.ts";
@@ -1429,6 +1436,8 @@ export function buildWoodlandForest(
   const speciesOrder: readonly WoodlandSpecies[] = ["spruce", "scotsPine", "oak", "beech"];
   let usedConiferMat = false;
   let usedDeciduousMat = false;
+  const windClock: CanopyWindClock = { value: 0 };
+  const canopyMeshes: THREE.InstancedMesh[] = [];
 
   const CELL_SIZE = 12;
   const cellOf = (p: WoodlandPlacement) => Math.floor(p.z / CELL_SIZE) * 1024 + Math.floor(p.x / CELL_SIZE);
@@ -1536,10 +1545,18 @@ export function buildWoodlandForest(
 
     group.add(barkMesh);
     canopyGroup.add(foliageMesh);
+    canopyMeshes.push(foliageMesh);
   }
 
-  if (!usedConiferMat) coniferFoliageMat.dispose();
-  if (!usedDeciduousMat) deciduousFoliageMat.dispose();
+  if (usedConiferMat) applyCanopyWindShader(coniferFoliageMat, windClock);
+  else coniferFoliageMat.dispose();
+  if (usedDeciduousMat) applyCanopyWindShader(deciduousFoliageMat, windClock);
+  else deciduousFoliageMat.dispose();
+
+  if (canopyMeshes.length > 0) {
+    const canopyDepthMat = createCanopyWindDepthMaterial(windClock);
+    bindCanopyDepthDisposal(canopyMeshes, canopyDepthMat);
+  }
 
   // Miniaturize trees in place on the survey/planning map while keeping exact root anchors.
   // Lazily cache pre-scaled Float32Array buffers so toggling planning mode is a single
@@ -1608,10 +1625,18 @@ export function buildWoodlandForest(
     }
   }
 
+  function setWindTime(timeSec: number): void {
+    windClock.value = wrapCanopyWindTime(timeSec);
+  }
+
   return {
     group,
     canopyGroup,
     treeCount: placements.length,
+    get windTime() {
+      return windClock.value;
+    },
+    setWindTime,
     setPlanningMode,
     cullToFrusta,
   };
