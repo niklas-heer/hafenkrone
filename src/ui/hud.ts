@@ -33,7 +33,7 @@ import { renderAtlas } from "./atlas.ts";
 import { streetHit, streetPoint, streetBounds } from "./streetChart.ts";
 import { computeEconomySummary, getBuildingAt } from "../engine/simulation.ts";
 import type { GameState, GoodType, GridPos, TaxLevel } from "../engine/types.ts";
-import { NudgeGuide, TRADE_STEP, type GoalView } from "./advice.ts";
+import { currentGoal, NudgeGuide, TRADE_STEP, type GoalView } from "./advice.ts";
 import { renderInspector } from "./inspector.ts";
 import { ReleaseHistory } from "./releases.ts";
 import { renderTitle } from "./title.ts";
@@ -521,9 +521,10 @@ export class HudController {
       return `<button class="btn btn-sm wait-control" data-action="short-wait" aria-pressed="${view.waiting}"
         title="${hint}" aria-label="${label}. ${hint}">${icon(view.waiting ? "close" : "clock")}${label}</button>`;
     };
+    const goalView = lesson ? undefined : currentGoal(state);
     this.patch("goal", lesson
       ? renderTutorial(state, waitControl())
-      : renderGoalCard(state, tool ? !this.expandedDuringPlacement : this.goalCollapsed, waitControl));
+      : renderGoalCard(state, tool ? !this.expandedDuringPlacement : this.goalCollapsed, waitControl, goalView));
     this.patch("town",lesson || view.selectedTool || selected || (!state.stats.peakPopulation && state.tick < 240) ? "" : renderTownLinks(state));
     this.root.classList.toggle("visiting", Boolean(view.visit));
     this.patch("visit",view.visit?renderVisit(view.visit):"");
@@ -540,7 +541,7 @@ export class HudController {
     this.patch("notices", notices);
     // News and toasts come first. The suggestion waits until the player has free hands.
     const free = !view.tutorial && !tool && !selected && !view.visit && !view.activeModal && !view.toast && !notices && !honorBanner;
-    this.patch("nudge", renderNudge(state, this.nudges.update(state, free, goalOpen)));
+    this.patch("nudge", renderNudge(state, this.nudges.update(state, free, goalOpen, goalView)));
     this.patch("camera", renderCameraControls());
     this.patch(
       "place",

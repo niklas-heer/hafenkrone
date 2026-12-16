@@ -131,8 +131,12 @@ export function renderTopBar(
   `;
 }
 
-export function renderGoalCard(state: GameState, collapsed: boolean | null, waitControl?: (goal: GoalView) => string): string {
-  const goal = currentGoal(state);
+export function renderGoalCard(
+  state: GameState,
+  collapsed: boolean | null,
+  waitControl?: (goal: GoalView) => string,
+  goal = currentGoal(state),
+): string {
   const sandbox = goal.index >= goal.total;
   // Surface a stalled supply chain without forgetting the player's chosen ambition.
   const urgent = ["capacity", "blocked_pickup", "blocked_supply", "unpause", "build_woodcutter", "wait_material", "wait_gold", "buy_material"].includes(goal.advice.code);

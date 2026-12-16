@@ -884,8 +884,7 @@ function isLull(goal: GoalView): boolean {
 const GARDEN_RESERVE = { gold: 150, wood: 12 };
 
 /** Suggestions for this lull, most timely first. Market day does not wait for a repair once the town stands. */
-export function nudges(state: GameState): Nudge[] {
-  const goal = currentGoal(state);
+export function nudges(state: GameState, goal = currentGoal(state)): Nudge[] {
   if (isLull(goal)) return suggestions(state, goal);
   return goal.index >= goal.total ? suggestions(state, goal).filter((n) => n.code === "market") : [];
 }
@@ -946,8 +945,7 @@ function suggestions(state: GameState, goal: GoalView): Nudge[] {
 }
 
 /** Where to pick up the thread after a break. The followed dream outranks an optional building. */
-function resumeNudge(state: GameState): Nudge | null {
-  const goal = currentGoal(state);
+function resumeNudge(state: GameState, goal = currentGoal(state)): Nudge | null {
   const dream = goal.index >= goal.total && !REPAIRS.has(goal.advice.code) && state.story?.focus;
   const action: GoalAction | undefined = dream ? { kind: "modal", modal: "harbor", tab: "goals" } : goal.advice.action;
   return action ? { key: "resume", code: "resume", advice: goal.advice, action } : null;
@@ -1000,7 +998,7 @@ export class NudgeGuide {
    * `free` is false while the player builds, inspects, reads or follows the introduction.
    * `goalOpen` means that the goal card already shows the next step.
    */
-  public update(state: GameState, free: boolean, goalOpen: boolean): Nudge | null {
+  public update(state: GameState, free: boolean, goalOpen: boolean, sharedGoal?: GoalView): Nudge | null {
     if (state !== this.state) this.enter(state);
     const passed = Math.max(0, state.tick - this.lastTick);
     this.lastTick = state.tick;
@@ -1009,7 +1007,7 @@ export class NudgeGuide {
       return null;
     }
     if (this.returning) {
-      const resume = goalOpen ? null : resumeNudge(state);
+      const resume = goalOpen ? null : resumeNudge(state, sharedGoal);
       if (resume) return this.show(resume, passed);
       this.returning = false;
       this.current = null;
@@ -1018,14 +1016,14 @@ export class NudgeGuide {
     if (this.current) {
       // Hold a visible suggestion steady. Only a required building of the harbor goals takes its place.
       const { key } = this.current;
-      const goal = currentGoal(state);
+      const goal = sharedGoal ?? currentGoal(state);
       const kept =
         (goal.index >= goal.total || isLull(goal)) && suggestions(state, goal).find((n) => n.key === key);
       if (kept) return this.show(kept, passed);
       this.rest(NUDGE_TIMING.afterInterruption);
       return null;
     }
-    const next = nudges(state).find((n) => !this.done.has(n.key) && !this.ignored.has(n.key) && !this.tooSoon(n));
+    const next = nudges(state, sharedGoal).find((n) => !this.done.has(n.key) && !this.ignored.has(n.key) && !this.tooSoon(n));
     this.calmFor = next ? this.calmFor + passed : 0;
     return next && this.calmFor >= NUDGE_TIMING.settle ? this.show(next, passed) : null;
   }

@@ -7,8 +7,9 @@
 
 import { HarborVoice, type Greeting } from "./harborVoice.ts";
 import type { WarmRequest } from "./warm.worker.ts";
+import { renderCoast, type Coast } from "./coast.ts";
 import { Rng } from "./dsp.ts";
-import { INSTRUMENTS, INSTRUMENT_MIX, noteShape, renderReverbImpulse, sampleFor, type InstrumentName, type RenderedSample } from "./instruments.ts";
+import { INSTRUMENTS, INSTRUMENT_MIX, noteShape, sampleFor, type InstrumentName, type RenderedSample } from "./instruments.ts";
 import { composePiece, nextTheme, THEME_IDS, type NoteEvent, type Piece, type ThemeId } from "./music.ts";
 import { SFX_NAMES, SFX_SAMPLE_RATE, renderSfx, selectSfxFor, speedSfxFor, type GameSpeed, type SfxName } from "./sfx.ts";
 
@@ -61,8 +62,23 @@ const SPEED_CUE_CHOKE_S = 0.04;
 /** Pause between background renders, so preparing sounds never stalls a frame for long. */
 const WARM_STEP_MS = 120;
 /** Everyday effects render first; the music's instruments follow in the order the score needs them. */
-const WARM_FIRST: SfxName[] = ["tap", "build", "road", "coin", "demolish", "upgrade"];
-
+const WARM_FIRST: SfxName[] = [
+  "tap",
+  "build",
+  "road",
+  "coin",
+  "demolish",
+  "upgrade",
+  "ship",
+  "alert",
+  "danger",
+  "speed_01",
+  "speed_10",
+  "speed_12",
+  "speed_21",
+  "speed_23",
+  "speed_32",
+];
 
 /** Nodes that play together and are stopped and disconnected together. */
 interface Voice {
@@ -113,38 +129,6 @@ function writeSetting(key: string, value: boolean | number): void {
   }
 }
 
-/** Five seconds of warm pink noise (Paul Kellet's filter) with a click-free loop seam. */
-function createSurfNoise(ctx: BaseAudioContext): AudioBuffer {
-  const length = ctx.sampleRate * 5;
-  const fade = Math.floor(ctx.sampleRate * 0.35);
-  const raw = new Float32Array(length + fade);
-  let [b0, b1, b2, b3, b4, b5, b6] = [0, 0, 0, 0, 0, 0, 0];
-  let peak = 0.001;
-  for (let i = 0; i < raw.length; i++) {
-    const white = Math.random() * 2 - 1;
-    b0 = 0.99886 * b0 + white * 0.0555179;
-    b1 = 0.99332 * b1 + white * 0.0750759;
-    b2 = 0.969 * b2 + white * 0.153852;
-    b3 = 0.8665 * b3 + white * 0.3104856;
-    b4 = 0.55 * b4 + white * 0.5329522;
-    b5 = -0.7616 * b5 - white * 0.016898;
-    raw[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.08;
-    b6 = white * 0.115926;
-    peak = Math.max(peak, Math.abs(raw[i]!));
-  }
-
-  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-  const channel = buffer.getChannelData(0);
-  const norm = 0.65 / peak;
-  for (let i = 0; i < length; i++) {
-    // Crossfade the head with the overflow tail so the loop point is inaudible.
-    const alpha = i < fade ? 0.5 - 0.5 * Math.cos((Math.PI * i) / fade) : 1;
-    const tail = i < fade ? raw[length + i]! : 0;
-    channel[i] = (raw[i]! * alpha + tail * (1 - alpha)) * norm;
-  }
-  return buffer;
-}
-
 type CachedNote = Pick<RenderedSample, "loopStart" | "loopEnd"> & { buffer: AudioBuffer };
 
 export class SoundEngine {
@@ -159,6 +143,7 @@ export class SoundEngine {
   private gullTimer: ReturnType<typeof setTimeout> | null = null;
   private duck: GainNode | null = null;
   private readonly channels = new Map<InstrumentName, AudioNode>();
+  private reverb: ConvolverNode | null = null;
   private surfNoise: AudioBuffer | null = null;
   private ambience: Voice | null = null;
   private readonly voices = new Set<Voice>();
@@ -188,11 +173,19 @@ export class SoundEngine {
   private readonly musicRng = new Rng(Math.floor(Math.random() * 2 ** 31));
   private nextRoadAt = 0;
   private speedCue: { voice: Voice; gain: GainNode } | null = null;
+  private speedCueToken = 0;
   private readonly warmNotes = (Object.keys(INSTRUMENTS) as InstrumentName[]).flatMap((name) =>
     INSTRUMENTS[name].roots.map((root) => `${name}:${root}`),
   );
   private readonly warmEffects = [...WARM_FIRST, ...SFX_NAMES.filter((name) => !WARM_FIRST.includes(name))];
+  private readonly urgentEffects: Array<{
+    name: SfxName;
+    variant: number;
+    key: string;
+    callbacks: Array<(buffer: AudioBuffer) => void>;
+  }> = [];
   private warmer?: Worker;
+  private workerBusy = false;
   private workerFailed = false;
   private warmTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -254,6 +247,8 @@ export class SoundEngine {
     this._effectsEnabled = active;
     if (this.persistSettings) writeSetting(EFFECTS_STORAGE_KEY, active);
     if (!active) {
+      this.speedCueToken++;
+      for (const effect of this.urgentEffects) effect.callbacks.length = 0;
       this.cancel(this.gullTimer);
       if (this.duck && this.ctx) {
         const g = this.duck.gain;
@@ -436,7 +431,6 @@ export class SoundEngine {
 
   /** A merchant ship docking: ship's bell, the hull against the quay, ropes taking the strain. */
   public playShip(): void {
-    this.unlockFromGesture();
     this.sfx("ship");
   }
 
@@ -466,9 +460,16 @@ export class SoundEngine {
     this.unlockFromGesture();
     const ctx = this._effectsEnabled && this.canPlay() ? this.context() : null;
     if (!ctx) return;
+    const token = ++this.speedCueToken;
     this.chokeSpeedCue(ctx.currentTime);
     // Exact tuning: the cue's pitch tells the speed, and it sits in key with the music.
-    this.speedCue = this.sfx(name, { rate: 1 });
+    this.sfx(name, {
+      rate: 1,
+      shouldPlay: () => token === this.speedCueToken,
+      onPlay: (cue) => {
+        this.speedCue = cue;
+      },
+    });
   }
 
   // Upgrade and alert sounds come from simulation notices, never from a gesture,
@@ -579,11 +580,7 @@ export class SoundEngine {
 
     if (typeof ctx.createConvolver === "function") {
       const reverb = ctx.createConvolver();
-      const [left, right] = renderReverbImpulse(ctx.sampleRate, 1.9, 7);
-      const ir = ctx.createBuffer(2, left.length, ctx.sampleRate);
-      ir.getChannelData(0).set(left);
-      ir.getChannelData(1).set(right);
-      reverb.buffer = ir;
+      this.reverb = reverb;
       const wet = ctx.createGain();
       wet.gain.value = 0.55;
       reverb.connect(wet);
@@ -618,16 +615,24 @@ export class SoundEngine {
     this.duck = duck;
   }
 
+  private installCoast(ctx: AudioContext, { left, right, surf }: Coast): void {
+    this.surfNoise = this.toBuffer(ctx, surf, ctx.sampleRate);
+    if (this.reverb) {
+      const ir = ctx.createBuffer(2, left.length, ctx.sampleRate);
+      ir.getChannelData(0).set(left);
+      ir.getChannelData(1).set(right);
+      this.reverb.buffer = ir;
+    }
+    if (this.canPlay() && this._effectsEnabled && !this.ambience) this.startAmbience(ctx);
+  }
+
   /** Resumes playback and starts the coastal ambience and music if sound is allowed right now. */
   private resume(delay = this.musicPlayedOnce ? RESUME_MUSIC_DELAY_MS : FIRST_MUSIC_DELAY_MS): void {
     const ctx = this.canPlay() ? this.context() : null;
     if (!ctx) return;
     // A previous suspend may still be queued even when the reported state is running.
     void ctx.resume().catch(() => {});
-    if (this._effectsEnabled && !this.ambience) {
-      this.startAmbience(ctx);
-      this.scheduleGull(8_000 + Math.random() * 7_000);
-    }
+    if (this.surfNoise && this._effectsEnabled && !this.ambience) this.startAmbience(ctx);
     this.startMusicSoon(delay);
     this.warm();
   }
@@ -639,6 +644,8 @@ export class SoundEngine {
     this.timers.clear();
     this.gullTimer = null;
     this.nextRoadAt = 0;
+    this.speedCueToken += 1;
+    this.urgentEffects.length = 0;
     for (const voice of this.voices) this.release(voice);
     this.ambience = null;
     this.music = null;
@@ -708,94 +715,193 @@ export class SoundEngine {
     return buffer;
   }
 
-  /** Cycles through a few rendered variants so repeated effects never sound identical. */
-  private sfxBuffer(ctx: AudioContext, name: SfxName): AudioBuffer {
-    const count = this.sfxCounts.get(name) ?? 0;
-    this.sfxCounts.set(name, count + 1);
-    return this.sfxVariant(ctx, name, count % sfxVariants(name));
-  }
-
   private stopWarmer() {
     this.warmer?.terminate();
     this.warmer = undefined;
+    this.workerBusy = false;
+  }
+
+  private canUseWorker(): boolean {
+    return !this.workerFailed && typeof Worker !== "undefined";
+  }
+
+  private hasWarmWork(): boolean {
+    return (
+      (this._effectsEnabled && (this.urgentEffects.length > 0 || this.warmEffects.length > 0)) ||
+      (this._musicEnabled && this.warmNotes.length > 0)
+    );
+  }
+
+  private pumpWorker(): void {
+    const worker = this.warmer;
+    const ctx = this.ctx;
+    if (!worker || this.workerBusy) return;
+    if (!ctx || !this.canPlay() || !this.hasWarmWork()) return this.stopWarmer();
+
+    if (!this.surfNoise) {
+      this.workerBusy = true;
+      worker.onmessage = ({ data }: MessageEvent<Coast>) => {
+        if (worker !== this.warmer) return;
+        this.workerBusy = false;
+        this.installCoast(ctx, data);
+        this.pumpWorker();
+      };
+      worker.postMessage({ coast: ctx.sampleRate } satisfies WarmRequest);
+      return;
+    }
+
+    const urgent = this._effectsEnabled ? this.urgentEffects[0] : undefined;
+    const effect = !urgent && this._effectsEnabled ? this.warmEffects[0] : undefined;
+    const job: WarmRequest = urgent
+      ? urgent.variant > 0
+        ? { effect: urgent.name, variant: urgent.variant }
+        : { effect: urgent.name }
+      : effect && (WARM_FIRST.includes(effect) || !this._musicEnabled || !this.warmNotes.length)
+        ? { effect }
+        : { note: this.warmNotes[0]! };
+
+    this.workerBusy = true;
+    worker.onmessage = ({ data: sample }: MessageEvent<RenderedSample>) => {
+      if (worker !== this.warmer) return;
+      this.workerBusy = false;
+      if (urgent) {
+        const idx = this.urgentEffects.indexOf(urgent);
+        if (idx !== -1) this.urgentEffects.splice(idx, 1);
+        let buffer = this.sfxBuffers.get(urgent.key);
+        if (!buffer) {
+          buffer = this.toBuffer(ctx, sample.data, sample.sampleRate);
+          this.sfxBuffers.set(urgent.key, buffer);
+        }
+        if (urgent.variant === 0) {
+          const warmIdx = this.warmEffects.indexOf(urgent.name);
+          if (warmIdx !== -1) this.warmEffects.splice(warmIdx, 1);
+        }
+        for (const cb of urgent.callbacks) cb(buffer);
+      } else if ("effect" in job) {
+        this.warmEffects.shift();
+        const key = job.effect + ":0";
+        if (!this.sfxBuffers.has(key)) this.sfxBuffers.set(key, this.toBuffer(ctx, sample.data, sample.sampleRate));
+      } else {
+        this.warmNotes.shift();
+        if (!this.samples.has(job.note)) {
+          this.samples.set(job.note, this.cacheNote(ctx, sample));
+        }
+      }
+      this.pumpWorker();
+    };
+    worker.postMessage(job);
+  }
+
+  private queueEffectRender(name: SfxName, variant: number, onReady?: (buffer: AudioBuffer) => void): void {
+    const key = `${name}:${variant}`;
+    let entry = this.urgentEffects.find((item) => item.key === key);
+    if (!entry) {
+      entry = { name, variant, key, callbacks: [] };
+      this.urgentEffects.push(entry);
+    }
+    if (onReady) entry.callbacks.push(onReady);
+    this.warm();
+    this.pumpWorker();
   }
 
   /** Only one synthesis job can be outstanding. Keep its place in the
    * queue until delivery so suspension or a worker failure loses no notes. */
   private warm(): void {
     if (this.warmTimer !== null || this.warmer) return;
-    const pending = () => (this._effectsEnabled && this.warmEffects.length) || (this._musicEnabled && this.warmNotes.length);
-    if (!pending()) return;
+    if (!this.hasWarmWork()) return;
 
     const step = (): void => {
       this.warmTimer = null;
       const ctx = this.ctx;
-      if (!ctx || !this.canPlay() || !pending()) return this.stopWarmer();
-      const effect = this._effectsEnabled && this.warmEffects[0];
-      const job: WarmRequest = effect && (WARM_FIRST.includes(effect) || !this._musicEnabled || !this.warmNotes.length)
-        ? { effect } : { note: this.warmNotes[0]! };
-      const worker = this.warmer;
-      if (worker) {
-        worker.onmessage = ({ data: sample }: MessageEvent<RenderedSample>) => {
-          if (worker !== this.warmer) return;
-          if ("effect" in job) {
-            this.warmEffects.shift();
-            const key = job.effect + ":0";
-            if (!this.sfxBuffers.has(key)) this.sfxBuffers.set(key, this.toBuffer(ctx, sample.data, sample.sampleRate));
-          } else {
-            this.warmNotes.shift();
-            if (!this.samples.has(job.note)) {
-              this.samples.set(job.note, this.cacheNote(ctx, sample));
-            }
-          }
-          step();
-        };
-        worker.postMessage(job);
-        return;
+      if (!ctx || !this.canPlay() || !this.hasWarmWork()) return this.stopWarmer();
+      const urgent = this._effectsEnabled ? this.urgentEffects.shift() : undefined;
+      if (urgent) {
+        const buffer = this.sfxVariant(ctx, urgent.name, urgent.variant);
+        for (const cb of urgent.callbacks) cb(buffer);
+      } else {
+        const effect = this._effectsEnabled && this.warmEffects[0];
+        if (effect && (WARM_FIRST.includes(effect) || !this._musicEnabled || !this.warmNotes.length)) {
+          this.sfxVariant(ctx, this.warmEffects.shift()!, 0);
+        } else {
+          this.sampleByKey(ctx, this.warmNotes.shift()!);
+        }
       }
-
-      // Browsers without workers keep the original staggered preparation.
-      if ("effect" in job) this.sfxVariant(ctx, this.warmEffects.shift()!, 0);
-      else this.sampleByKey(ctx, this.warmNotes.shift()!);
-      if (pending()) this.warmTimer = this.later(WARM_STEP_MS, step);
+      if (this.hasWarmWork()) this.warmTimer = this.later(WARM_STEP_MS, step);
     };
 
-    if (!this.workerFailed && typeof Worker !== "undefined") {
+    if (this.canUseWorker()) {
       try {
         const worker = new Worker(new URL("./warm.worker.ts", import.meta.url), { type: "module" });
         this.warmer = worker;
-        worker.onerror = event => {
+        worker.onerror = (event) => {
           event.preventDefault();
           if (worker !== this.warmer) return;
           this.workerFailed = true;
           this.stopWarmer();
           this.warm();
         };
-        step();
+        this.pumpWorker();
         return;
       } catch {
         this.stopWarmer();
         this.workerFailed = true;
       }
     }
+    if (!this.surfNoise && this.ctx) this.installCoast(this.ctx, renderCoast(this.ctx.sampleRate));
     this.warmTimer = this.later(WARM_STEP_MS, step);
   }
 
-  private sfx(name: SfxName, opts: { at?: number; gain?: number; rate?: number } = {}): { voice: Voice; gain: GainNode } | null {
+  private sfx(
+    name: SfxName,
+    opts: {
+      at?: number;
+      gain?: number;
+      rate?: number;
+      shouldPlay?: () => boolean;
+      onPlay?: (cue: { voice: Voice; gain: GainNode }) => void;
+    } = {},
+  ): { voice: Voice; gain: GainNode } | null {
     const ctx = this.canPlay() ? this.context() : null;
     if (!ctx || !this._effectsEnabled || !this.sfxBus) return null;
-    const buffer = this.sfxBuffer(ctx, name);
-    const start = Math.max(ctx.currentTime, opts.at ?? 0);
-    // A slight random tuning keeps repeated effects from sounding mechanical.
-    const rate = opts.rate ?? 1 + (Math.random() * 2 - 1) * 0.025;
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.playbackRate.value = rate;
-    const gain = ctx.createGain();
-    gain.gain.value = opts.gain ?? 1;
-    source.connect(gain);
-    gain.connect(this.sfxBus);
-    return { voice: this.play([source], [source, gain], start, start + buffer.duration / rate + 0.05), gain };
+    const playBuffer = (buffer: AudioBuffer) => {
+      if (opts.shouldPlay && !opts.shouldPlay()) return null;
+      const start = Math.max(ctx.currentTime, opts.at ?? 0);
+      // A slight random tuning keeps repeated effects from sounding mechanical.
+      const rate = opts.rate ?? 1 + (Math.random() * 2 - 1) * 0.025;
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.playbackRate.value = rate;
+      const gain = ctx.createGain();
+      gain.gain.value = opts.gain ?? 1;
+      source.connect(gain);
+      gain.connect(this.sfxBus!);
+      const cue = { voice: this.play([source], [source, gain], start, start + buffer.duration / rate + 0.05), gain };
+      opts.onPlay?.(cue);
+      return cue;
+    };
+
+    const count = this.sfxCounts.get(name) ?? 0;
+    this.sfxCounts.set(name, count + 1);
+    const variant = count % sfxVariants(name);
+    const key = `${name}:${variant}`;
+    const cached = this.sfxBuffers.get(key);
+    if (cached) return playBuffer(cached);
+
+    if (this.canUseWorker()) {
+      if (variant > 0) {
+        const fallback = this.sfxBuffers.get(`${name}:0`);
+        if (fallback) {
+          this.queueEffectRender(name, variant);
+          return playBuffer(fallback);
+        }
+      }
+      this.queueEffectRender(name, variant, (buffer) => {
+        if (this.ctx === ctx && this._effectsEnabled && this.sfxBus && this.canPlay()) playBuffer(buffer);
+      });
+      return null;
+    }
+
+    return playBuffer(this.sfxVariant(ctx, name, variant));
   }
 
   /** Fades out a speed cue that is still ringing, without a click. */
@@ -972,7 +1078,8 @@ export class SoundEngine {
   private startAmbience(ctx: AudioContext): void {
     const bus = this.ambienceBus!;
     const now = ctx.currentTime;
-    this.surfNoise ??= createSurfNoise(ctx);
+    if (!this.surfNoise) return;
+    this.scheduleGull(8_000 + Math.random() * 7_000);
     const voice: Voice = { sources: [], nodes: [], music: false };
 
     for (const layer of WAVE_LAYERS) {

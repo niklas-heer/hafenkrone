@@ -1,3 +1,4 @@
+import type { Coast } from "./coast.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FIRST_MUSIC_DELAY_MS, MUSIC_STORAGE_KEY, SOUND_STORAGE_KEY, SoundEngine } from "./sound.ts";
 
@@ -262,12 +263,14 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     }
   }
 
+  const coast = { data: { surf: new Float32Array(20), left: new Float32Array(20), right: new Float32Array(20) } };
+
   it("prepares sound away from the render loop and resumes the interrupted job", () => {
     const workers: FakeWorker[] = [];
     class FakeWorker {
       postMessage = vi.fn();
       terminate = vi.fn();
-      onmessage?: (event: { data: { data: Float32Array; sampleRate: number } }) => void;
+      onmessage?: (event: { data: Coast | { data: Float32Array; sampleRate: number } }) => void;
       onerror?: (event: { preventDefault(): void }) => void;
       constructor() { workers.push(this); }
     }
@@ -278,6 +281,11 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     sound.unlock();
     expect(workers).toHaveLength(1);
     const first = workers[0]!;
+    const ctx = FakeAudioContext.instances[0]!;
+    expect(first.postMessage).toHaveBeenCalledWith({ coast: ctx.sampleRate });
+    expect(ctx.bufferSources).toHaveLength(0);
+    first.onmessage!(coast);
+    expect(ctx.bufferSources).toHaveLength(2);
     expect(first.postMessage).toHaveBeenCalledWith({ effect: "tap" });
     const sample = { data: { data: new Float32Array(20), sampleRate: 22050 } };
     first.onmessage!(sample);
@@ -292,6 +300,76 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     expect(resumed.terminate).toHaveBeenCalledOnce();
     vi.advanceTimersByTime(200);
     expect(workers).toHaveLength(2);
+    sound.dispose();
+  });
+
+  it("ignores late surf after suspension and restores ambience if the worker fails", () => {
+    const workers: FakeWorker[] = [];
+    class FakeWorker {
+      postMessage = vi.fn();
+      terminate = vi.fn();
+      onmessage?: (event: { data: Coast }) => void;
+      onerror?: (event: { preventDefault(): void }) => void;
+      constructor() { workers.push(this); }
+    }
+    vi.stubGlobal("Worker", FakeWorker);
+    const sound = new SoundEngine();
+    sound.unlock();
+    const ctx = FakeAudioContext.instances[0]!;
+    emitVisibility(true);
+    workers[0]!.onmessage!(coast);
+    expect(ctx.bufferSources).toHaveLength(0);
+    emitVisibility(false);
+    expect(workers[1]!.postMessage).toHaveBeenCalledWith({ coast: ctx.sampleRate });
+    workers[1]!.onerror!({ preventDefault: vi.fn() });
+    expect(ctx.bufferSources).toHaveLength(2);
+    expect(ctx.bufferSources.every(source => source.loop)).toBe(true);
+    sound.dispose();
+  });
+
+  it("renders un-warmed ship and speed effects on the worker without blocking and drops stale cues", () => {
+    const workers: FakeWorker[] = [];
+    class FakeWorker {
+      postMessage = vi.fn();
+      terminate = vi.fn();
+      onmessage?: (event: { data: Coast | { data: Float32Array; sampleRate: number } }) => void;
+      onerror?: (event: { preventDefault(): void }) => void;
+      constructor() { workers.push(this); }
+    }
+    vi.stubGlobal("Worker", FakeWorker);
+
+    // Simulation notice must never construct an AudioContext even with transient user activation.
+    Object.defineProperty(navigator.userActivation, "isActive", { value: true });
+    const silent = new SoundEngine();
+    silent.playShip();
+    expect(FakeAudioContext.instances).toHaveLength(0);
+    silent.dispose();
+
+    const sound = new SoundEngine();
+    sound.unlock();
+    const ctx = FakeAudioContext.instances[0]!;
+    const worker = workers[0]!;
+    worker.onmessage!(coast);
+    expect(worker.postMessage).toHaveBeenCalledWith({ effect: "tap" });
+    const baseSources = ctx.bufferSources.length;
+
+    // Requesting un-warmed speed_01 and ship enqueues urgent worker jobs without synchronous playback.
+    sound.playSpeedChange(0, 1);
+    sound.playSpeedChange(1, 2); // supersedes speed_01 before worker finishes
+    sound.playShip();
+    expect(ctx.bufferSources).toHaveLength(baseSources);
+
+    const sample = { data: { data: new Float32Array(20), sampleRate: 32000 } };
+    worker.onmessage!(sample); // finishes initial "tap"
+    expect(worker.postMessage).toHaveBeenLastCalledWith({ effect: "speed_01" });
+    worker.onmessage!(sample); // finishes superseded speed_01: cached, NOT played
+    expect(ctx.bufferSources).toHaveLength(baseSources);
+    expect(worker.postMessage).toHaveBeenLastCalledWith({ effect: "speed_12" });
+    worker.onmessage!(sample); // finishes latest speed_12: played
+    expect(ctx.bufferSources).toHaveLength(baseSources + 1);
+    expect(worker.postMessage).toHaveBeenLastCalledWith({ effect: "ship" });
+    worker.onmessage!(sample); // finishes ship: played
+    expect(ctx.bufferSources).toHaveLength(baseSources + 2);
     sound.dispose();
   });
 

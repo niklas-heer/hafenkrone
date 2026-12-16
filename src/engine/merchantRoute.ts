@@ -91,7 +91,7 @@ function routeKey(state: GameState, kontor: Building): string {
   return `${state.mapWidth}:${state.mapHeight}:${kontor.x}:${kontor.y}:${h >>> 0}`;
 }
 
-/** Dijkstra over 8-connected grid cells; start and goal are always allowed. */
+/** A* over 8-connected grid cells with a Euclidean lower bound; start and goal are always allowed. */
 function gridPath(
   state: GameState,
   start: GridPos,
@@ -115,38 +115,81 @@ function gridPath(
   ok[startI] = 1;
   ok[goalI] = 1;
   const cost = new Float64Array(n).fill(Infinity);
+  const est = new Float64Array(n).fill(Infinity);
   const prev = new Int32Array(n).fill(-1);
-  const queued = new Uint8Array(n);
-  const frontier = [startI];
-  cost[startI] = 0;
-
-  while (frontier.length > 0) {
-    let best = 0;
-    for (let k = 1; k < frontier.length; k++) {
-      if (cost[frontier[k]!]! < cost[frontier[best]!]!) best = k;
+  // A lower cost for a queued cell must sift that entry up in place.
+  // Nonnegative slots are in the heap, -1 is unseen and -2 is settled.
+  const slot = new Int32Array(n).fill(-1);
+  const heap: number[] = [];
+  const push = (id: number) => {
+    let i = slot[id]!;
+    if (i === -1) i = heap.length;
+    const f = est[id]!;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (est[heap[p]!]! <= f) break;
+      heap[i] = heap[p]!;
+      slot[heap[i]!] = i;
+      i = p;
     }
-    const cur = frontier[best]!;
-    frontier[best] = frontier[frontier.length - 1]!;
-    frontier.pop();
-    queued[cur] = 0;
+    heap[i] = id;
+    slot[id] = i;
+  };
+  const pop = (): number => {
+    const top = heap[0]!;
+    const last = heap.pop()!;
+    if (heap.length > 0) {
+      let i = 0;
+      const f = est[last]!;
+      const len = heap.length;
+      while (true) {
+        const l = (i << 1) + 1;
+        const r = l + 1;
+        let smallest = i;
+        let sf = f;
+        if (l < len && est[heap[l]!]! < sf) {
+          smallest = l;
+          sf = est[heap[l]!]!;
+        }
+        if (r < len && est[heap[r]!]! < sf) smallest = r;
+        if (smallest === i) break;
+        heap[i] = heap[smallest]!;
+        slot[heap[i]!] = i;
+        i = smallest;
+      }
+      heap[i] = last;
+      slot[last] = i;
+    }
+    return top;
+  };
+
+  cost[startI] = 0;
+  est[startI] = Math.hypot(goal.x - start.x, goal.y - start.y);
+  push(startI);
+
+  while (heap.length > 0) {
+    const cur = pop();
+    slot[cur] = -2;
     if (cur === goalI) break;
 
     const cx = cur % w;
     const cy = Math.floor(cur / w) + minY;
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
-        if ((dx === 0 && dy === 0) || !open(cx + dx, cy + dy)) continue;
+        if (dx === 0 && dy === 0) continue;
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (!open(nx, ny)) continue;
         // Diagonal steps may not cut past a blocked corner
-        if (dx !== 0 && dy !== 0 && !(open(cx + dx, cy) && open(cx, cy + dy))) continue;
-        const next = index(cx + dx, cy + dy);
-        const c = cost[cur]! + Math.hypot(dx, dy);
+        if (dx !== 0 && dy !== 0 && !(open(nx, cy) && open(cx, ny))) continue;
+        const next = index(nx, ny);
+        if (slot[next] === -2) continue;
+        const c = cost[cur]! + (dx !== 0 && dy !== 0 ? Math.SQRT2 : 1);
         if (c < cost[next]!) {
           cost[next] = c;
+          est[next] = c + Math.hypot(goal.x - nx, goal.y - ny);
           prev[next] = cur;
-          if (!queued[next]) {
-            queued[next] = 1;
-            frontier.push(next);
-          }
+          push(next);
         }
       }
     }
