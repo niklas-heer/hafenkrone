@@ -55,6 +55,8 @@ import { IslandLife } from "./threeIslandLife.ts";
 import { Machinery } from "./threeMachinery.ts";
 import { Flock } from "./threeFlock.ts";
 import { BUILDING_DEFS, TICK_MS } from "../engine/buildings.ts";
+import { islandTime } from "../engine/calendar.ts";
+import { islandDay, weather } from "../engine/islandLife.ts";
 import { getHarborStage, HARBOR_STAGE_COUNT } from "../engine/harbor.ts";
 import { facingFromYaw } from "../engine/coast.ts";
 import { buildingFacing, previewHouseMove } from "../engine/housing.ts";
@@ -481,7 +483,31 @@ export class ThreeIslandRenderer {
   private readonly crowd: ResidentCrowd;
   private street: StreetFrame | null = null;
   private hasFootways = false;
+  private externalRender = false;
+  private crowdCacheState: GameState | null = null;
+  private crowdCacheTick = -1;
+  private crowdCacheTimeSec = Number.NaN;
+  private crowdCacheHour = Number.NaN;
+  private crowdCacheLayout = -1;
+  private crowdCacheHasStreet = false;
+  private crowdCacheWalkers: Float32Array | null = null;
+  private crowdCacheFraction = Number.NaN;
+  private crowdCacheSlot = -1;
+  private crowdCacheRoutines: Uint32Array | null = null;
+  private crowdCacheCarts: StreetFrame["carts"] = undefined;
+  private crowdCacheFocusId = -1;
   public setStreetFrame(frame: StreetFrame | null) { this.street = frame; }
+  /** Lab-only gate: skip Three.js-only culling, particles and GPU matrices when an external renderer draws the scene. */
+  public setExternalRender(enabled: boolean): void {
+    if (!import.meta.env.DEV || import.meta.env.MODE !== "lab") return;
+    this.externalRender = enabled;
+    this.crowdCacheState = null;
+    if (enabled) {
+      for (const entry of this.buildingEntries.values()) {
+        entry.model.group.visible = true;
+      }
+    }
+  }
   public podPosition(timeSec: number) { return this.bay.podPosition(timeSec); }
   public get pedestrians() { return this.crowd.agents; }
   public carrierPosition(id: number) { return this.carrierEntries.get(id); }
@@ -955,11 +981,12 @@ export class ThreeIslandRenderer {
         const model = buildCouncilLandmark(this.mats, thread, level, choice);
         addBoardwalk(model.group, this.mats, state, thread, level, x, y, (wx,wz) => this.sampleOverlayY(wx,wz,0));
         model.group.position.set(x, WATER_LEVEL, y);
+        model.group.updateMatrixWorld(true);
         this.scene.add(model.group);
         entry = {model, stage, neighbor};
         this.landmarks.set(thread, entry);
       }
-      entry.model.animate(t);
+      if (!this.externalRender) entry.model.animate(t);
     }
   }
 
@@ -1001,6 +1028,9 @@ export class ThreeIslandRenderer {
         (b.y & 0x1ff) ^
         (done << 31) ^
         (rk << 29);
+      // A paused edit can turn or upgrade a building without advancing a tick.
+      // The external renderer uses this hash to skip the building scan.
+      if (this.externalRender) h = Math.imul(h ^ ((b.facing ?? 4) + 8 * b.tier), 16777619);
       h = Math.imul(h ^ v, 16777619) >>> 0;
     }
     return h;
@@ -1049,6 +1079,8 @@ export class ThreeIslandRenderer {
         : Math.min(MAX_RENDER_DT_SEC, Math.max(0, (timeMs - this.lastRenderTimeMs) * 0.001));
     this.lastRenderTimeMs = timeMs;
 
+    const external = this.externalRender;
+
     this.ensureTerrain(state);
     this.applyDaylight(lightHour);
     this.syncCamera(cam);
@@ -1064,47 +1096,68 @@ export class ThreeIslandRenderer {
 
     this.ensureForest(state, shouldScanTiles);
     if (this.forestLayer && this.terrainRig) colourSeasons(state.tick, this.terrainRig, this.forestLayer);
-    this.forestLayer?.cullToFrusta?.(this.camFrustum, this.shadowFrustum);
-    this.syncBuildHelpers(state, overlay, layoutHash);
+    if (!external) {
+      this.forestLayer?.cullToFrusta?.(this.camFrustum, this.shadowFrustum);
+      this.syncBuildHelpers(state, overlay, layoutHash);
+    }
 
     this.ensureGroundDetails(state, shouldScanTiles);
-    this.natureLayer?.cullToFrusta?.(this.camFrustum, this.shadowFrustum);
+    if (!external) {
+      this.natureLayer?.cullToFrusta?.(this.camFrustum, this.shadowFrustum);
+    }
 
     this.ensureRoads(state, layoutChanged);
-    this.originalRoads?.cullToFrusta?.(this.camFrustum, this.shadowFrustum);
-    for (const { network } of this.roadNetworks.values()) {
-      if (network !== this.originalRoads) network.cullToFrusta?.(this.camFrustum, this.shadowFrustum);
+    if (!external) {
+      this.originalRoads?.cullToFrusta?.(this.camFrustum, this.shadowFrustum);
+      for (const { network } of this.roadNetworks.values()) {
+        if (network !== this.originalRoads) network.cullToFrusta?.(this.camFrustum, this.shadowFrustum);
+      }
+
+      if (this.terrainRig) {
+        cullTerrainToFrustum(this.terrainRig, this.camFrustum);
+      }
     }
 
-    if (this.terrainRig) {
-      cullTerrainToFrustum(this.terrainRig, this.camFrustum);
+    let rain: number;
+    if (external) {
+      const clock = (timeSec * 1000) / TICK_MS;
+      rain = weather(state.seed, islandDay(clock), islandTime(clock).hour).rain;
+    } else {
+      this.lanterns.begin(this.daylight.nightFactor);
+      rain = this.life.begin(state, timeSec, cam, this.camera, this.walkingHeight, layoutChanged, this.lanterns);
     }
-
-    this.lanterns.begin(this.daylight.nightFactor);
-    const rain = this.life.begin(state, timeSec, cam, this.camera, this.walkingHeight, layoutChanged, this.lanterns);
     this.sun.intensity = this.daylight.keyIntensity * (1 - 0.42 * rain);
     this.renderer.toneMappingExposure = this.daylight.exposure * (1 - 0.09 * rain);
-    // Leave room for small pinch reversals before restoring the fine detail.
-    const overview = !worldReset && this.townOverview ? cam.distance > 44 : cam.distance >= 48;
-    if (overview !== this.townOverview) {
-      this.townOverview = overview;
-      this.invalidateShadows();
+    let walkerShadows = false;
+    let refresh = false;
+    let prev = this.shadowView;
+    if (external) {
+      if (worldReset || layoutChanged || tickChanged || overlay.selectedBuildingId !== null) {
+        this.syncBuildings(state, timeSec, islandHour, cam, false);
+      }
+    } else {
+      // Leave room for small pinch reversals before restoring the fine detail.
+      const overview = !worldReset && this.townOverview ? cam.distance > 44 : cam.distance >= 48;
+      if (overview !== this.townOverview) {
+        this.townOverview = overview;
+        this.invalidateShadows();
+      }
+      // Pace animated shadows in display time at every game speed. On pause,
+      // catch up to the final pose once, then reuse it through small camera moves.
+      prev = this.shadowView;
+      walkerShadows = cam.distance < WALKER_SHADOW_DISTANCE;
+      const interval = cam.distance < 14 ? 32 : walkerShadows ? 48 : 64;
+      const due = paused ? timeMs !== this.shadowIslandMs : frameMs < this.shadowFrameMs || frameMs - this.shadowFrameMs >= interval;
+      refresh = layoutChanged || !prev || due || this.lastSunHour !== this.shadowSunHour ||
+        (prev.distance < WALKER_SHADOW_DISTANCE) !== walkerShadows ||
+        Math.abs(prev.targetX - cam.targetX) + Math.abs(prev.targetZ - cam.targetZ) > 0.5 ||
+        Math.abs(prev.distance - cam.distance) > 0.5 || Math.abs(prev.yaw - cam.yaw) * cam.distance > 0.9 ||
+        Math.abs(prev.pitchOffset - cam.pitchOffset) * cam.distance > 0.6;
+      this.changedPoses.clear();
+      this.syncBuildings(state, timeSec, islandHour, cam, refresh);
+      this.life.finish();
+      this.festival.update(state, timeSec, worldReset);
     }
-    // Pace animated shadows in display time at every game speed. On pause,
-    // catch up to the final pose once, then reuse it through small camera moves.
-    const prev = this.shadowView;
-    const walkerShadows = cam.distance < WALKER_SHADOW_DISTANCE;
-    const interval = cam.distance < 14 ? 32 : walkerShadows ? 48 : 64;
-    const due = paused ? timeMs !== this.shadowIslandMs : frameMs < this.shadowFrameMs || frameMs - this.shadowFrameMs >= interval;
-    const refresh = layoutChanged || !prev || due || this.lastSunHour !== this.shadowSunHour ||
-      (prev.distance < WALKER_SHADOW_DISTANCE) !== walkerShadows ||
-      Math.abs(prev.targetX - cam.targetX) + Math.abs(prev.targetZ - cam.targetZ) > 0.5 ||
-      Math.abs(prev.distance - cam.distance) > 0.5 || Math.abs(prev.yaw - cam.yaw) * cam.distance > 0.9 ||
-      Math.abs(prev.pitchOffset - cam.pitchOffset) * cam.distance > 0.6;
-    this.changedPoses.clear();
-    this.syncBuildings(state, timeSec, islandHour, cam, refresh);
-    this.life.finish();
-    this.festival.update(state, timeSec, worldReset);
     let mask = 0;
     for (let i = 0; i < AMBITIONS.length; i++) {
       if (state.story?.honors[AMBITIONS[i]!] !== undefined) mask |= 1 << i;
@@ -1124,81 +1177,133 @@ export class ThreeIslandRenderer {
       }
     }
     this.honors.update(state, timeSec, this.marks, worldReset);
-    this.crowd.group.visible = cam.distance < 94;
-    this.crowd.update(state, timeSec, this.walkingHeight, islandHour, this.walkerInView, walkerShadows,
-      this.street, this.camera.position);
-    this.fleetShips.update(state,timeSec,worldReset);
-    const stage = state.expedition?.stage ?? 0;
-    if (worldReset || stage !== this.hallStage) {
-      this.removeExhibition();
-      if (stage) {
-        const k = state.buildings.find(b => b.type === "kontor")!;
-        this.exhibition = buildExhibition(this.mats,stage,Math.floor((state.seed-CAMPAIGN_BASE)/10));
-        this.exhibition.group.position.set(k.x+10, WATER_LEVEL, k.y+16);
-        this.scene.add(this.exhibition.group);
-        this.hallStage = stage;
+    const crowdVisible = cam.distance < 94;
+    if (external) {
+      const st = this.street;
+      const focusId = st?.focus?.walkerId ?? -1;
+      const crowdSame =
+        !worldReset &&
+        this.crowdCacheState === state &&
+        this.crowdCacheTick === state.tick &&
+        this.crowdCacheTimeSec === timeSec &&
+        this.crowdCacheHour === islandHour &&
+        this.crowdCacheLayout === layoutHash &&
+        this.crowdCacheHasStreet === Boolean(st) &&
+        (!st || (
+          this.crowdCacheWalkers === st.walkers &&
+          this.crowdCacheFraction === st.fraction &&
+          this.crowdCacheSlot === (st.slot ?? -1) &&
+          this.crowdCacheRoutines === (st.routines ?? null) &&
+          this.crowdCacheCarts === st.carts &&
+          this.crowdCacheFocusId === focusId
+        ));
+      if (!crowdSame) {
+        this.crowd.group.visible = false;
+        this.crowd.update(state, timeSec, this.walkingHeight, islandHour, this.walkerInView, false,
+          st, this.camera.position);
+        this.crowdCacheState = state;
+        this.crowdCacheTick = state.tick;
+        this.crowdCacheTimeSec = timeSec;
+        this.crowdCacheHour = islandHour;
+        this.crowdCacheLayout = layoutHash;
+        this.crowdCacheHasStreet = Boolean(st);
+        this.crowdCacheWalkers = st?.walkers ?? null;
+        this.crowdCacheFraction = st ? st.fraction : Number.NaN;
+        this.crowdCacheSlot = st?.slot ?? -1;
+        this.crowdCacheRoutines = st?.routines ?? null;
+        this.crowdCacheCarts = st?.carts;
+        this.crowdCacheFocusId = focusId;
       }
+      this.crowd.group.visible = crowdVisible;
+    } else {
+      this.crowd.group.visible = crowdVisible;
+      this.crowd.update(state, timeSec, this.walkingHeight, islandHour, this.walkerInView, walkerShadows,
+        this.street, this.camera.position);
     }
-    this.exhibition?.animate(timeSec);
-    this.syncKontorBeacon(state, timeSec);
+    if (!external) {
+      this.fleetShips.update(state,timeSec,worldReset);
+      const stage = state.expedition?.stage ?? 0;
+      if (worldReset || stage !== this.hallStage) {
+        this.removeExhibition();
+        if (stage) {
+          const k = state.buildings.find(b => b.type === "kontor")!;
+          this.exhibition = buildExhibition(this.mats,stage,Math.floor((state.seed-CAMPAIGN_BASE)/10));
+          this.exhibition.group.position.set(k.x+10, WATER_LEVEL, k.y+16);
+          this.scene.add(this.exhibition.group);
+          this.hallStage = stage;
+        }
+      }
+      this.exhibition?.animate(timeSec);
+    }
+    if (!external || worldReset || layoutChanged || tickChanged) {
+      this.syncKontorBeacon(state, timeSec);
+    } else if (this.terrainRig) {
+      this.terrainRig.harbourLight.z = this.daylight.nightFactor;
+    }
     this.syncCarriers(state, timeSec, dtSec, worldReset);
-    this.followRing.visible = false;
-    const follow = overlay.following;
-    if (this.street?.focus) {
-      const {x,z} = this.street.focus;
-      // On coastal slopes the opposite curb can stand above the middle
-      // of the road. Clear the highest point under the ring's four tips.
-      let ground = this.sampleOverlayY(x,z,.104);
-      for (let k=0; k<8; k++) {
-        const a = k*Math.PI/4;
-        ground = Math.max(ground, this.sampleOverlayY(x+.55*Math.cos(a),z+.55*Math.sin(a),.104));
-      }
-      this.followRing.position.set(x,ground,z);
-      this.followRing.scale.setScalar(1.76 + .055*Math.sin(timeSec*3));
-      this.followRing.visible = true;
-    } else if (follow) {
-      const walker = follow.mode === "walk" ? this.pedestrians.find(p => p.slot === follow.id) : undefined;
-      const cart = follow.mode === "cart" ? this.carrierPosition(follow.id) : undefined;
-      if ((walker?.active && walker.activity !== "indoors") || cart) {
-        const x = walker?.x ?? cart!.displayX;
-        const z = walker?.z ?? cart!.displayZ;
-        this.followRing.position.set(x, this.sampleOverlayY(x,z,0.083), z);
-        this.followRing.scale.setScalar(cart ? 1.65 : 1);
+    if (!external) {
+      this.followRing.visible = false;
+      const follow = overlay.following;
+      if (this.street?.focus) {
+        const {x,z} = this.street.focus;
+        // On coastal slopes the opposite curb can stand above the middle
+        // of the road. Clear the highest point under the ring's four tips.
+        let ground = this.sampleOverlayY(x,z,.104);
+        for (let k=0; k<8; k++) {
+          const a = k*Math.PI/4;
+          ground = Math.max(ground, this.sampleOverlayY(x+.55*Math.cos(a),z+.55*Math.sin(a),.104));
+        }
+        this.followRing.position.set(x,ground,z);
+        this.followRing.scale.setScalar(1.76 + .055*Math.sin(timeSec*3));
         this.followRing.visible = true;
+      } else if (follow) {
+        const walker = follow.mode === "walk" ? this.pedestrians.find(p => p.slot === follow.id) : undefined;
+        const cart = follow.mode === "cart" ? this.carrierPosition(follow.id) : undefined;
+        if ((walker?.active && walker.activity !== "indoors") || cart) {
+          const x = walker?.x ?? cart!.displayX;
+          const z = walker?.z ?? cart!.displayZ;
+          this.followRing.position.set(x, this.sampleOverlayY(x,z,0.083), z);
+          this.followRing.scale.setScalar(cart ? 1.65 : 1);
+          this.followRing.visible = true;
+        }
       }
+      this.sightline.aim(this.camera,this.street?.focus ? this.followRing.position : undefined);
     }
-    this.sightline.aim(this.camera,this.street?.focus ? this.followRing.position : undefined);
     this.syncTraderAndBirds(state, timeSec, dtSec, worldReset);
     this.syncLandmarks(state, timeSec, worldReset);
-    this.bay.update(state, timeSec, lightHour, this.traderShip.group.visible ? this.traderShip.group : null, worldReset);
+    if (!external) {
+      this.bay.update(state, timeSec, lightHour, this.traderShip.group.visible ? this.traderShip.group : null, worldReset);
+    }
     this.syncOverlay(state, overlay, layoutHash);
 
-    if (this.terrainRig) {
-      const water = this.terrainRig.waterMesh.material as THREE.MeshStandardMaterial;
-      water.bumpScale = 0.052 * (1 - THREE.MathUtils.smoothstep(cam.distance, 36, 115));
-      animateWater(this.terrainRig, timeSec, this.daylight.foamOpacityScale);
-    }
-
-    if (this.forestLayer) {
-      this.forestLayer.canopyGroup.position.x = Math.sin(timeSec * 1.15) * 0.022;
-      this.forestLayer.canopyGroup.position.z = Math.cos(timeSec * 0.9) * 0.014;
-    }
-
-    if (this.natureLayer) {
-      const swayX = Math.sin(timeSec * 1.75) * 0.012;
-      for (let i = 0; i < this.natureLayer.swayMeshes.length; i++) {
-        this.natureLayer.swayMeshes[i]!.position.x = swayX;
+    if (!external) {
+      if (this.terrainRig) {
+        const water = this.terrainRig.waterMesh.material as THREE.MeshStandardMaterial;
+        water.bumpScale = 0.052 * (1 - THREE.MathUtils.smoothstep(cam.distance, 36, 115));
+        animateWater(this.terrainRig, timeSec, this.daylight.foamOpacityScale);
       }
-    }
 
-    this.facingMarker?.align(this.camera, this.viewportHeight);
-    // A block flush may have invalidated the map during syncBuildings.
-    this.renderer.shadowMap.needsUpdate = refresh || !this.shadowView;
-    if (this.renderer.shadowMap.needsUpdate) {
-      this.shadowFrameMs = frameMs;
-      this.shadowIslandMs = timeMs;
-      this.shadowSunHour = this.lastSunHour;
-      this.shadowView = Object.assign(prev ?? {}, cam);
+      if (this.forestLayer) {
+        this.forestLayer.canopyGroup.position.x = Math.sin(timeSec * 1.15) * 0.022;
+        this.forestLayer.canopyGroup.position.z = Math.cos(timeSec * 0.9) * 0.014;
+      }
+
+      if (this.natureLayer) {
+        const swayX = Math.sin(timeSec * 1.75) * 0.012;
+        for (let i = 0; i < this.natureLayer.swayMeshes.length; i++) {
+          this.natureLayer.swayMeshes[i]!.position.x = swayX;
+        }
+      }
+
+      this.facingMarker?.align(this.camera, this.viewportHeight);
+      // A block flush may have invalidated the map during syncBuildings.
+      this.renderer.shadowMap.needsUpdate = refresh || !this.shadowView;
+      if (this.renderer.shadowMap.needsUpdate) {
+        this.shadowFrameMs = frameMs;
+        this.shadowIslandMs = timeMs;
+        this.shadowSunHour = this.lastSunHour;
+        this.shadowView = Object.assign(prev ?? {}, cam);
+      }
     }
     this.renderer.render(this.scene, this.camera);
   }
@@ -1260,6 +1365,7 @@ export class ThreeIslandRenderer {
     this.delivery.material.dispose();
     disposeObject3D(this.festival.mesh, this.sharedMaterials);
     this.carrierEntries.clear();
+    this.crowdCacheState = null;
     this.lastRenderTimeMs = null;
     this.clearAndDisposeGroup(this.buildGridGroup);
     this.clearAndDisposeGroup(this.siteGroup);
@@ -1333,14 +1439,16 @@ export class ThreeIslandRenderer {
 
     if (this.terrainRig) {
       applyWaterDaylight(this.terrainRig, d);
-      const skyChanged =
-        this.lastSkyTerrainRig !== this.terrainRig ||
-        Number.isNaN(this.lastSkyAppliedHour) ||
-        Math.abs(d.hour - this.lastSkyAppliedHour) >= 1 / 60;
-      if (skyChanged) {
-        applySkyDomeLighting(this.terrainRig, d);
-        this.lastSkyAppliedHour = d.hour;
-        this.lastSkyTerrainRig = this.terrainRig;
+      if (!this.externalRender) {
+        const skyChanged =
+          this.lastSkyTerrainRig !== this.terrainRig ||
+          Number.isNaN(this.lastSkyAppliedHour) ||
+          Math.abs(d.hour - this.lastSkyAppliedHour) >= 1 / 60;
+        if (skyChanged) {
+          applySkyDomeLighting(this.terrainRig, d);
+          this.lastSkyAppliedHour = d.hour;
+          this.lastSkyTerrainRig = this.terrainRig;
+        }
       }
     }
   }
@@ -1459,6 +1567,7 @@ export class ThreeIslandRenderer {
     }
 
     this.carrierEntries.clear();
+    this.crowdCacheState = null;
     this.lastRenderTimeMs = null;
 
     this.traderMotion.initialized = false;
@@ -1612,8 +1721,11 @@ export class ThreeIslandRenderer {
   private readonly changedPoses = new Set<THREE.Group>();
 
   private syncBuildings(state: GameState, timeSec: number, islandHour: number, cam: Camera3D, refresh: boolean): void {
-    this.flock.begin();
-    this.smokePool.begin();
+    const external = this.externalRender;
+    if (!external) {
+      this.flock.begin();
+      this.smokePool.begin();
+    }
     const frame = this.frameId;
     const buildings = state.buildings;
     let nonRoadCount = 0;
@@ -1661,6 +1773,7 @@ export class ThreeIslandRenderer {
           if (skirtDepth > 0) addGroundSkirt(site.group, fp, skirtDepth, this.mats.stoneMasonry);
           site.group.position.set(cx, groundY, cz);
           site.group.userData.buildingId = b.id;
+          site.group.updateMatrixWorld(true);
           this.buildingGroup.add(site.group);
           entry = {
             type: b.type,
@@ -1737,7 +1850,9 @@ export class ThreeIslandRenderer {
 
       if (entry.isSite && entry.setProgress) {
         entry.setProgress(b.buildProgress);
+        if (external) entry.model.group.updateMatrixWorld(true);
       }
+      if (external) continue;
 
       // Frustum cull off-camera / off-shadow buildings to avoid traversing & animating hidden subtrees
       this.cullSphere.center.set(entry.cx, entry.groundY + 1.4, entry.cz);
@@ -1812,6 +1927,11 @@ export class ThreeIslandRenderer {
           this.buildingEntries.delete(id);
         }
       }
+    }
+
+    if (external) {
+      this.blocks.flush();
+      return;
     }
 
     this.villagerBatch.rebuildIfDirty();
@@ -1899,6 +2019,7 @@ export class ThreeIslandRenderer {
       const nightRig = collectBeaconNightRig(model.group, beaconLight);
 
       this.buildingGroup.add(wrapper);
+      wrapper.updateMatrixWorld(true);
       this.kontorBeacon = { key: desiredKey, wrapper, model, nightRig };
     }
 
@@ -1906,7 +2027,7 @@ export class ThreeIslandRenderer {
       const tower = this.kontorBeacon?.model.group.position;
       this.terrainRig.harbourLight.set(tower?.x ?? -1000, tower?.z ?? -1000, this.daylight.nightFactor);
     }
-    if (this.kontorBeacon) {
+    if (this.kontorBeacon && !this.externalRender) {
       this.kontorBeacon.model.animate(timeSec);
       this.kontorBeacon.wrapper.updateMatrixWorld(true);
       const glow = this.daylight.beaconGlow;
@@ -1943,7 +2064,8 @@ export class ThreeIslandRenderer {
       moving = restored;
     }
 
-    this.fleet.begin(moving.length);
+    const external = this.externalRender;
+    if (!external) this.fleet.begin(moving.length);
     for (const c of moving) {
       if (c.arrived && street.cartFraction >= 1) continue;
       const dx = c.nx-c.x, dz = c.nz-c.z;
@@ -1965,6 +2087,7 @@ export class ThreeIslandRenderer {
       entry.displayX = x;
       entry.displayZ = z;
       if (dx || dz) entry.displayYaw = c.horizontal ? Math.sign(dx)*Math.PI/2 : dz>0 ? 0 : Math.PI;
+      if (external) continue;
       const y = this.sampleOverlayY(x,z,.058);
       this.cullSphere.center.set(x,y+.24,z);
       this.cullSphere.radius = .76;
@@ -1974,7 +2097,7 @@ export class ThreeIslandRenderer {
       this.fleet.add(x+Math.sin(yaw)*.075,y,z+Math.cos(yaw)*.075,yaw,
         c.cargo ?? null,entry.moveElapsed,.78,!c.stationary);
     }
-    this.fleet.end();
+    if (!external) this.fleet.end();
     for (const [id,entry] of this.carrierEntries) {
       if (entry.seenFrame!==this.frameId) this.carrierEntries.delete(id);
     }
@@ -1985,11 +2108,12 @@ export class ThreeIslandRenderer {
       this.syncStreetCarriers(state,this.street);
       return;
     }
+    const external = this.externalRender;
     const frame = this.frameId;
     // timeMs / dtSec already advance in island simulation time, so one tick is always TICK_MS.
     const segDuration = TICK_MS * 0.001;
 
-    this.fleet.begin(state.carts.length);
+    if (!external) this.fleet.begin(state.carts.length);
     for (let i = 0; i < state.carts.length; i++) {
       const cart = state.carts[i]!;
       let entry = this.carrierEntries.get(cart.id);
@@ -2054,6 +2178,8 @@ export class ThreeIslandRenderer {
         entry.moveElapsed = segDuration;
       }
 
+      if (external) continue;
+
       // Cull off-camera/off-shadow carts from GPU instance uploads while preserving exact motion state
       const cartY = this.sampleOverlayY(entry.displayX, entry.displayZ, 0.05);
       this.cullSphere.center.set(entry.displayX, cartY + 0.45, entry.displayZ);
@@ -2072,7 +2198,7 @@ export class ThreeIslandRenderer {
         timeSec + cart.id,
       );
     }
-    this.fleet.end();
+    if (!external) this.fleet.end();
     for (const [id, entry] of this.carrierEntries) {
       if (entry.seenFrame !== frame) this.carrierEntries.delete(id);
     }
@@ -2080,8 +2206,12 @@ export class ThreeIslandRenderer {
 
   private syncTraderAndBirds(state: GameState, timeSec: number, dtSec: number, worldReset: boolean): void {
     const visible = state.trader.phase !== "away";
-    const kontor = state.buildings.find((b) => b.type === "kontor");
     this.traderShip.group.visible = visible;
+    if (!visible && this.externalRender) {
+      this.traderMotion.wasVisible = false;
+      return;
+    }
+    const kontor = state.buildings.find((b) => b.type === "kontor");
 
     if (visible) {
       const segDuration = TICK_MS * 0.001;
@@ -2138,6 +2268,7 @@ export class ThreeIslandRenderer {
         (kontor?.x ?? 0) + 1, (kontor?.y ?? 0) + 1, PIER_GROUND_Y);
     }
     this.traderMotion.wasVisible = visible;
+    if (this.externalRender) return;
 
     // Anchor wheeling seagulls near the actual Kontor harbor bay
     if (kontor) {
