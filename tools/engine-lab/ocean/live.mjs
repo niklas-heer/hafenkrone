@@ -233,5 +233,16 @@ export async function install(host) {
     draw(scene, camera);
     stats.draws++;
   };
+  const dispose = gpu.dispose.bind(gpu);
+  gpu.dispose = () => {
+    scene.remove(airMesh);
+    airMesh.geometry.dispose();
+    airMesh.material.dispose();
+    target.dispose();
+    u.uPattern.value.dispose();
+    u.uWaves.value.dispose();
+    shore?.map.dispose();
+    dispose();
+  };
   host.invalidateScene();
 }
