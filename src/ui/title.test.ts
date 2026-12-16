@@ -11,6 +11,7 @@ function buttonMatches(html: string): Array<{ attrs: string; id: string; text: s
   const pattern = /<button\b([^>]*)>([\s\S]*?)<\/button>/g;
   for (const match of html.matchAll(pattern)) {
     const attrs = match[1] ?? "";
+    if (attrs.includes('data-modal="releases"')) continue;
     const id = attrs.match(/data-id="([^"]+)"/)?.[1] ?? "";
     const text = (match[2] ?? "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
     buttons.push({ attrs, id, text });
@@ -82,9 +83,9 @@ describe("title screen", () => {
     expect(buttons.find((b) => b.id === "account")?.text).toBe("Gast");
     expect(buttons.find((b) => b.id === "audio")?.text).toBe("Musik &amp; Ton");
 
-    // No stray data-action attributes beyond the title buttons.
+    expect(html).toContain('data-modal="releases"');
     const actions = [...html.matchAll(/data-action="([^"]+)"/g)].map((m) => m[1]);
-    expect(actions).toEqual(["title", "title", "title", "title", "title", "title"]);
+    expect(actions).toEqual(["title", "title", "title", "title", "title", "title", "open-modal"]);
   });
 
   it("promotes Einführung to primary on a fresh start, labels continue as Freies Spiel, and omits the island plaque", () => {

@@ -1,3 +1,4 @@
+import { newsLink } from "./releases.ts";
 import { recordingLink } from "./recording.ts";
 /**
  * Title / start screen overlay rendered inside `[data-region="modal"]`.
@@ -227,6 +228,7 @@ export function renderTitle(
   userName: string | null,
   tutorial: boolean,
   recording = false,
+  unread = 0,
 ): string {
   const continueLabel = tutorial
     ? TITLE.resumeTutorial
@@ -292,6 +294,7 @@ export function renderTitle(
         </div>
         ${recording ? recordingLink() : ""}
       </div>
+      ${newsLink(unread)}
     </div>
   </div>`;
 }

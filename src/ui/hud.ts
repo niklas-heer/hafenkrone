@@ -35,6 +35,7 @@ import { computeEconomySummary, getBuildingAt } from "../engine/simulation.ts";
 import type { GameState, GoodType, GridPos, TaxLevel } from "../engine/types.ts";
 import { NudgeGuide, TRADE_STEP, type GoalView } from "./advice.ts";
 import { renderInspector } from "./inspector.ts";
+import { ReleaseHistory } from "./releases.ts";
 import { renderTitle } from "./title.ts";
 import { renderLibrary, renderNudge, renderSaveActions, renderTutorial, type LibraryView } from "./start.ts";
 import { START } from "../i18n/start.ts";
@@ -226,6 +227,8 @@ export class HudController {
   private confirmNewIsland = false;
   private confirmDemolishId: number | null = null;
   private lastModal: ModalKind = null;
+  private readonly history = new ReleaseHistory();
+  private unreadReleases = 0;
   private lastSelectedId: number | null = null;
 
   constructor(root: HTMLElement, cb: HudCallbacks, newGame = true, private readonly trial = false) {
@@ -283,7 +286,7 @@ export class HudController {
       }
       if (ev.key !== "Tab" || !this.lastModal) return;
       const buttons = root.querySelectorAll<HTMLButtonElement>(
-        ".modal button:enabled, .modal input:enabled, .modal select:enabled, .modal a[href]",
+        ".modal button:enabled, .modal input:enabled, .modal select:enabled, .modal a[href], .modal-news summary",
       );
       const first = buttons[0];
       const last = buttons[buttons.length - 1];
@@ -407,7 +410,10 @@ export class HudController {
 
     const saved = view.visited.map(missionIndex).find(id => id !== null) ?? null;
     const dialogChanged = view.activeModal !== this.lastModal;
+    const returningFromNews = dialogChanged && this.lastModal === "releases";
     if (dialogChanged) {
+      if (view.activeModal === "releases") this.unreadReleases = this.history.open();
+      if (view.activeModal === "title" || view.activeModal === "menu") this.unreadReleases = this.history.unread();
       this.confirmation = null;
       for (const [region, el] of this.regions) {
         if (region !== "modal") el.inert = view.activeModal !== null;
@@ -446,6 +452,7 @@ export class HudController {
     }
     const ui: ModalUiState = {
       trial: this.trial,
+      unreadReleases: this.unreadReleases,
       person:this.person, walking:view.walking,
       dream: this.dream,
       council:this.council,point:view.point,streets:this.streets,
@@ -532,7 +539,7 @@ export class HudController {
     let modal = "";
     const redrawChart = dialogChanged || this.streets !== this.paintedStreets;
     if (view.activeModal==="chart" && !redrawChart) modal=this.lastHtml.get("modal") ?? "";
-    else if (view.activeModal === "title") modal = renderTitle(state, state.tick === 0 && state.buildings.length <= 5 && view.visited.length === 1, view.account.user?.name ?? null, view.tutorial, true);
+    else if (view.activeModal === "title") modal = renderTitle(state, state.tick === 0 && state.buildings.length <= 5 && view.visited.length === 1, view.account.user?.name ?? null, view.tutorial, true, this.unreadReleases);
     else if (view.activeModal === "saves" || view.activeModal === "newgame") {
       const fresh = view.activeModal === "newgame";
       modal = shell(view.library.prompt ? "save-confirm" : view.activeModal, fresh ? "island" : "save",
@@ -555,8 +562,9 @@ export class HudController {
     if (view.activeModal === "audio") syncMixer(this.root, view.mix);
     if (dialogChanged && view.activeModal) {
       const modalRegion = this.regions.get("modal");
-      const target =
-        view.activeModal === "harbor" && this.dream
+      const target = returningFromNews
+        ? modalRegion?.querySelector<HTMLElement>(".news-link")
+        : view.activeModal === "harbor" && this.dream
           ? modalRegion?.querySelector<HTMLElement>('[data-action="dream"][data-id="back"]')
           : null;
       (target ?? modalRegion?.querySelector<HTMLElement>(".modal [data-action]"))?.focus({ preventScroll: true });
@@ -830,7 +838,7 @@ export class HudController {
         else if (m === "harbor") this.bookTab = "goals";
         this.pickedDream = m === "harbor" && isAmbition(d.dream) ? d.dream : undefined;
         this.cb.onOpenModal(
-          m === "neighbors" || m === "celebration" || m === "council" || m === "chart" || m === "campaign" || m === "shipping" || m === "audio" || m === "calendar" || m === "frontier" || m === "discoveries" || m === "economy" || m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account"
+          m === "releases" || m === "neighbors" || m === "celebration" || m === "council" || m === "chart" || m === "campaign" || m === "shipping" || m === "audio" || m === "calendar" || m === "frontier" || m === "discoveries" || m === "economy" || m === "trader" || m === "menu" || m === "harbor" || m === "atlas" || m === "account"
             ? m
             : null,
         );

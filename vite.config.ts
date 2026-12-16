@@ -93,6 +93,7 @@ export default defineConfig({
           ? "play/main-[hash].js" : "assets/[name]-[hash].js",
         // Cache the score, geometry and WebGL modules separately from game updates.
         manualChunks(id) {
+          if (id.endsWith("/src/i18n/releases.ts")) return "release-notes";
           if (id.includes("/src/audio/")) return "coastal-audio";
           if (id.includes("/render/art/") || id.endsWith("/loaders/OBJLoader.js")) return "harbor";
           if (/\/src\/render\/three(Industries|IndustryGeo|Discoveries)\.ts$/.test(id)) return "civic-models";

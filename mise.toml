@@ -85,7 +85,7 @@ run = "node tools/scenario.mjs"
 description = "Check types, scenarios, advisor, goods, tutorial, balance replay and playtest exports"
 run = [
   "pnpm exec tsc --noEmit",
-  "pnpm exec vitest run src/dev src/mobility src/engine/mobility.test.ts src/ui/household.test.ts src/ui/advice.test.ts src/ui/start.test.ts src/engine/flows.test.ts src/recording worker/packet.test.ts src/ui/sessionReport.test.ts",
+  "pnpm exec vitest run src/dev src/mobility src/engine/mobility.test.ts src/ui/household.test.ts src/ui/title.test.ts src/ui/releases.test.ts src/ui/advice.test.ts src/ui/start.test.ts src/engine/flows.test.ts src/recording worker/packet.test.ts src/ui/sessionReport.test.ts",
   "node --test tools/lab.test.mjs tools/recordings.test.mjs"
 ]
 
@@ -116,6 +116,10 @@ run = "node tools/island-dreams.mjs"
 [tasks.campaign]
 description = "Simulate the campaign, optionally by shard with --snapshots"
 run = "node tools/campaign.mjs"
+
+[tasks.release-prepare]
+description = "Validate the German release notes and sync the package version locally"
+run = "node tools/versions.mjs --write"
 
 [tasks.release-check]
 description = "Check local production build, migration, worker transition and offline play"

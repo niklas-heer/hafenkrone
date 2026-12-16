@@ -1,11 +1,46 @@
 import { preview } from "vite";
 import { launch, frames } from "./browser-kit.mjs";
 import { parseArgs } from "node:util";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import { scenarioFile } from "../src/dev/scenarios.ts";
 import { ARCHIVE_VERSION } from "../src/account/rules.ts";
+import { releases } from "../src/i18n/releases.ts";
 import { launchImages } from "../src/pwa/ipad.ts";
+
+async function checkNotes(page) {
+  const size = page.viewportSize();
+  const link = page.locator(".title-screen .news-link");
+  const modal = page.locator(".modal-news");
+  const current = releases[0].version;
+  mkdirSync(".lab/releases", { recursive: true });
+  for (const [width, height] of [[1180, 820], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await link.waitFor();
+    assert.equal(await link.locator(".news-version").textContent(), "v" + current);
+    assert.equal(await link.locator(".news-badge").count(), width === 1180 ? 1 : 0);
+    await page.locator(".title-screen").evaluate(el => Promise.all(
+      el.getAnimations({subtree: true}).filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished),
+    ));
+    await page.screenshot({path: `.lab/releases/title-${width}.png`});
+    await link.click();
+    await modal.waitFor();
+    assert.equal(await modal.locator(".news-issue").count(), releases.length);
+    assert.ok(await modal.locator(".news-issue").first().locator("li").first().isVisible());
+    await modal.locator("img").evaluateAll(images => Promise.all(images.map(image => image.decode())));
+    await page.screenshot({path: `.lab/releases/notes-${width}.png`});
+    await modal.locator(".news-help summary").click();
+    assert.ok(await modal.locator(".news-help ol").isVisible());
+    await modal.locator(".news-issue").last().locator("summary").click();
+    assert.ok(await modal.locator(".news-issue").last().locator("li").first().isVisible());
+    assert.ok(await modal.evaluate(el => el.querySelector(".modal-body").scrollWidth <= el.querySelector(".modal-body").clientWidth &&
+      [...el.querySelectorAll("summary")].every(s => s.getBoundingClientRect().height >= 44)));
+    await page.keyboard.press("Escape");
+    await link.waitFor();
+    assert.ok(await link.evaluate(el => document.activeElement === el));
+  }
+  await page.setViewportSize(size);
+}
 
 async function checkLaunch(browser, target) {
   const p = await browser.newPage({ viewport: { width: 1180, height: 820 }, hasTouch: true });
@@ -238,7 +273,13 @@ try {
     }
     await context.setOffline(true);
     await p.reload({ waitUntil: "domcontentloaded" });
-    if (!url) await p.locator("#launch").waitFor({ state: "detached" });
+    if (!url) {
+      await p.locator("#launch").waitFor({ state: "detached" });
+      await checkNotes(p);
+      await p.reload({ waitUntil: "domcontentloaded" });
+      await p.locator(title).waitFor();
+      assert.equal(await p.locator(".news-link .news-badge").count(), 0);
+    }
     await p.locator(title).click();
     await p.locator('[data-action="speed"][data-speed="1"]').click();
     await frames(p, 6);
@@ -252,6 +293,11 @@ try {
           .then((s) => Number(s) > 0),
       );
     if (!url) {
+      await p.locator('[data-modal="menu"]').click();
+      await p.locator(".news-link").click();
+      await p.locator(".modal-news .icon-btn").click();
+      await p.locator("#modal-title-menu").waitFor();
+      await p.keyboard.press("Escape");
       // The offline upgrade must still be able to plan routes for a legacy
       // save and display its new, interactive household itinerary.
       await p.locator('[aria-keyshortcuts="m"][data-modal="chart"]').click();

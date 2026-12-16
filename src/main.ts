@@ -22,6 +22,7 @@ import { StreetRuntime } from "./mobility/runtime.ts";
 import { StreetVisit } from "./mobility/visit.ts";
 import "./styles/streets.css";
 import "./styles/household.css";
+import "./styles/releases.css";
 import { TownVisit, streetMeeting } from "./render/townVisit.ts";
 import { councilQuay } from "./render/councilQuay.ts";
 import { VIEW } from "./i18n/islandView.ts";
@@ -777,6 +778,7 @@ function closeScreen() {
     return;
   }
   if (activeModal === "title") return leaveTitle();
+  if (activeModal === "releases" && !atTitle) return openModal("menu");
   openModal(atTitle ? "title" : null);
 }
 

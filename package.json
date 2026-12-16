@@ -1,13 +1,13 @@
 {
   "name": "hafenkrone",
-  "version": "0.1.0",
+  "version": "0.2.0-next.1",
   "private": false,
   "type": "module",
   "description": "Hafenkrone — ein friedliches, isometrisches Insel-Aufbauspiel für Browser und iPad.",
   "license": "MIT",
   "scripts": {
     "dev": "vite --host",
-    "build": "vite build",
+    "build": "node tools/versions.mjs && vite build",
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

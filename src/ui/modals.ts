@@ -1,3 +1,5 @@
+import { NEWS } from "../i18n/releases.ts";
+import { newsLink, newsBody } from "./releases.ts";
 import { recordingLink } from "./recording.ts";
 /** Modal dialogs: trade, Hafenbuch, warehouse planner, menu and the lighthouse celebration. */
 import { TOWN } from "../i18n/town.ts";
@@ -35,13 +37,14 @@ import type { FrontierSettings } from "../engine/frontiers.ts";
 import { FRONTIER_DE } from "../i18n/frontier.ts";
 
 import { START } from "../i18n/start.ts";
-export type ModalKind = "neighbors" | "title" | "newgame" | "saves" | "chart" | "council" | "shipping" | "campaign" | "audio" | "calendar" | "frontier" | "discoveries" | "trader" | "menu" | "harbor" | "economy" | "celebration" | "atlas" | "account" | null;
+export type ModalKind = "releases" | "neighbors" | "title" | "newgame" | "saves" | "chart" | "council" | "shipping" | "campaign" | "audio" | "calendar" | "frontier" | "discoveries" | "trader" | "menu" | "harbor" | "economy" | "celebration" | "atlas" | "account" | null;
 export type BookTab = "goals" | "treasury" | "chronicle";
 
 import { PLAY } from "../i18n/playtest.ts";
 
 export interface ModalUiState {
   trial?: boolean;
+  unreadReleases?: number;
   council?: CouncilSelection;
   point?: ViewPoint;
   streets?: boolean;
@@ -293,6 +296,7 @@ function renderMenu(ui: ModalUiState): string {
     .map(([k, v]) => `<li><strong>${escapeHtml(k)}</strong><span>${escapeHtml(v)}</span></li>`)
     .join("");
   const body = `
+    ${newsLink(ui.unreadReleases ?? 0)}
     <section class="light-choice" aria-label="${CAL.daylightTitle}">
       <strong>${CAL.daylightTitle}</strong>
       <div>${[true,false].map(fixed => `<button class="btn ${ui.daylightOnly===fixed ? "btn-teal" : "btn-ghost"}" data-action="set-daylight" data-id="${fixed}" aria-pressed="${ui.daylightOnly===fixed}">${ui.daylightOnly===fixed ? icon("check") : ""}${fixed ? CAL.steady : CAL.changing}</button>`).join("")}</div>
@@ -365,6 +369,8 @@ export function renderModal(state: GameState, econ: Economy, modal: Exclude<Moda
       return renderTrader(state, ui.tradeAmount, ui.tradeRules);
     case "harbor":
       return renderBook(state, econ, ui.bookTab, ui.dream);
+    case "releases":
+      return shell("releases", "book", NEWS.title, newsBody(ui.unreadReleases ?? 0), "", "modal-news");
     case "menu":
       return renderMenu(ui);
     case "audio":

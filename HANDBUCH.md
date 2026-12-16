@@ -214,6 +214,8 @@ Wenn dein Browser die Spieldaten gespeichert hat, kannst du bis zu sieben Tage n
 
 ### Updates
 
+Unter **Was ist neu?** im Startmenü und im Spielmenü steht die Version, die du gerade spielst. **Neu** zeigt dir, dass sich seit deinem letzten Blick in die Liste etwas geändert hat. Auch wenn du mehrere Updates verpasst hast, findest du die neuen Einträge aufgeklappt. Tippe auf eine frühere Version, um nachzulesen, was damals dazukam. Das geht auch offline.
+
 Hafenkrone sucht beim Öffnen, bei der Rückkehr ins Spiel und nach einer neuen Internetverbindung nach Updates. Du kannst während des Downloads weiterbauen. Über **Menü → Startmenü** kommst du zurück zum Startbildschirm. Dort speichert Hafenkrone deine Inseln und lädt die neue Version automatisch. Lass dafür nur ein Hafenkrone-Fenster auf diesem Gerät offen.
 
 Falls du noch eine ältere Version hast, öffne das Spiel einmal online. Schließe danach alle Hafenkrone-Fenster und öffne das Spiel erneut. Lass die App auf dem Gerät installiert. Ältere Spielversionen können einen aktualisierten Cloud-Spielstand nicht überschreiben.

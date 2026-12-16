@@ -132,6 +132,17 @@ Open `report.html` in the printed directory. Each result includes the seed, play
 
 The five specialist profiles are `study`, `garden`, `trade`, `craft` and `island`. They follow the Hafenbuch to the festival and then pursue different objectives. The campaign command takes a zero-based shard and shard count. Omit both to play all 100 maps. The dreams run exports the final island. Both commands check progress across archive reloads.
 
+## Prepare a release
+
+Players open **Was ist neu?** from the title screen or the game menu. The badge marks changes since they last opened the notes in that browser. The notes ship with the game, so someone offline sees the features they can actually use.
+
+1. Add an entry at the top of [the German release notes](src/i18n/releases.ts). Use a version such as `0.2.0-next.2` for a preview or `0.2.0` for the final release. Give it a calendar date, a title and an illustration from `public/sprites/`. Describe what changed and where to find it. Mention changes to timing, costs or saves. Keep earlier entries, including previews that players received.
+2. Run `mise run release-prepare`. It validates the entries and copies the first version to `package.json`. Check the diff. The command stays local. The production build also checks that the versions match.
+3. Run `mise run verify`. Inspect the title and notes captures in `.lab/releases/`. The offline test opens earlier notes, checks the update instructions and reloads to confirm that the badge cleared. Commit the notes and package version with the changes they describe.
+4. When publishing the checked revision, `mise run deploy` applies remote database migrations and deploys the Worker and game. Then run `mise run deployment-check https://hafenkrone.heer.family/`. On an admitted device, return to the start menu and confirm the installed version under **Was ist neu?**.
+
+The [update policy](decisions/2026-12-15_172551317_activate-updates-at-the-start-menu-after-saving-the-island.md) still applies. Keep the player-facing version separate from the archive format, playtest build identifier and service worker cache hash.
+
 ## Measure rendering and check a release
 
 - The optional [engine experiments](tools/engine-lab/README.md) compare Three.js, Rust/wgpu and Bevy, simulate 10,000 commuters and test GPU visibility. Run `mise run engine-lab` separately from regular benchmarks.
