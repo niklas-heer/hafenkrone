@@ -13,6 +13,7 @@ struct Weather {
 @group(1) @binding(2) var pattern: texture_2d<f32>;
 @group(1) @binding(3) var coast_map: texture_2d<f32>;
 @group(1) @binding(4) var mirror_map: texture_2d<f32>;
+@group(1) @binding(5) var wave_sampler: sampler;
 
 fn reflected_clip(p: vec3f) -> vec4f {
     return to_clip(live.vp, p * vec3f(1,-1,1));
@@ -53,8 +54,8 @@ fn reflected_figure(g: FigureGeom) -> FigureOut {
 fn sky_at(d: vec3f) -> vec3f {
     let h = max(0., d.y);
     let uv = d.xz * (.085 / (h + .16));
-    let broad = textureSampleLevel(pattern, tex_sampler, uv + weather.wind.zw, 0.).r;
-    let fine = textureSampleLevel(pattern, tex_sampler, uv * 2.7 - 2. * weather.wind.zw, 0.).r;
+    let broad = textureSampleLevel(pattern, wave_sampler, uv + weather.wind.zw, 0.).r;
+    let fine = textureSampleLevel(pattern, wave_sampler, uv * 2.7 - 2. * weather.wind.zw, 0.).r;
     let density = smoothstep(weather.tide.w, weather.tide.w + .34, broad * .74 + fine * .26)
         * smoothstep(.015,.2,h) * mix(.82,.5,live.key_color.w);
     let low = mix(live.sky_horizon.rgb,live.sky_haze.rgb,smoothstep(0.,.16,h));
@@ -92,17 +93,20 @@ fn lantern(offset: vec2f, sight: vec2f, ripple: f32, reach: f32) -> f32 {
     let depth = max(0., -coast.r);
     let off = coast.g;
     let night = live.key_color.w;
-    let gust = textureSample(pattern, tex_sampler, p*.031 + weather.wind.zw*2.).r;
-    let a = textureSample(swell, tex_sampler, mat2x2f(.82,.57,-.57,.82)*p*.046 + weather.currents.xy).xyz - .5;
-    let b = textureSample(swell, tex_sampler, mat2x2f(.96,-.28,.28,.96)*p*.117 + weather.currents.zw).xyz - .5;
-    let c = textureSample(swell, tex_sampler, mat2x2f(.36,.93,-.93,.36)*p*.34 + weather.wind.xy).xyz - .5;
+    let gust = textureSample(pattern, wave_sampler, p*.031 + weather.wind.zw*2.).r;
+    let a = textureSample(swell, wave_sampler, mat2x2f(.82,.57,-.57,.82)*p*.046 + weather.currents.xy).xyz - .5;
+    let b = textureSample(swell, wave_sampler, mat2x2f(.96,-.28,.28,.96)*p*.117 + weather.currents.zw).xyz - .5;
+    let c = textureSample(swell, wave_sampler, mat2x2f(.36,.93,-.93,.36)*p*.34 + weather.wind.xy).xyz - .5;
     let lee = mix(.42,1.,smoothstep(.1,3.5,off))*mix(.56,1.3,gust);
     let slope = (a.xy*.18 + b.xy*.32 + c.xy*.38) * lee / (1. + dist*.006);
     let n = normalize(vec3f(-slope.x,1.,-slope.y));
     let r = reflect(-view,n);
     let ray = vec3f(r.x,abs(r.y),r.z);
     let fresnel = .03 + .85 * pow(1.-clamp(dot(n,view),0.,1.),4.);
-    let shadow = sample_shadow(i.world_pos, n);
+    var shadow = 1.0;
+    if off < 18.0 {
+        shadow = sample_shadow(i.world_pos, n);
+    }
     let sun = .5 * live.sun_dir.w * mix(.22,1.,shadow);
     let ambient = live.hemi_sky.rgb * live.hemi_sky.w * .45;
     let key = live.key_color.rgb * sun;
@@ -112,8 +116,8 @@ fn lantern(offset: vec2f, sight: vec2f, ripple: f32, reach: f32) -> f32 {
                    .35*smoothstep(.25,.9,depth) + .65*smoothstep(1.,8.5,off+a.z*1.6));
     body *= mix(.8,1.16,gust);
     body += vec3f(.008,.058,.056) * smoothstep(0.,.34,a.z*.5+b.z*.8+c.z*.35) * lee;
-    let lace = textureSample(pattern, tex_sampler, (p+slope*1.7)*.19 + weather.currents.xy).g*.62
-             + textureSample(pattern, tex_sampler, p*.47 - weather.currents.zw).g*.5;
+    let lace = textureSample(pattern, wave_sampler, (p+slope*1.7)*.19 + weather.currents.xy).g*.62
+             + textureSample(pattern, wave_sampler, p*.47 - weather.currents.zw).g*.5;
     let shallow = (1.-smoothstep(.08,.62,depth))*smoothstep(0.,.14,off);
     let col = body * (ambient + key * (.42 + .5*dot(n,live.sun_dir.xyz)))
             + vec3f(.5,.78,.62) * key * lace * shallow * .12;

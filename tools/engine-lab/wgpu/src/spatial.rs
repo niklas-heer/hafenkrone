@@ -135,7 +135,7 @@ impl Viewer {
     ) -> Result<Vec<u32>, JsValue> {
         // A 24-tile road cell can span the whole screen at street level.
         // Use tighter bounds for both WebGL passes, including shadow casters.
-        let compact = self.backend_name == "webgl" && role == ROLE_OPAQUE;
+        let compact = self.backend_name == "webgl" && (role == ROLE_OPAQUE || role == ROLE_ROAD);
         let cells = triangles(data, indices, if compact { 8. } else { 24. })?;
         if cells.is_empty() {
             return Ok(Vec::new());
@@ -181,6 +181,9 @@ impl Viewer {
             counts.push(count / 3);
             first += count;
         }
+        if role == ROLE_OPAQUE {
+            self.static_shadow_dirty = true;
+        }
         Ok(counts)
     }
 
@@ -225,6 +228,9 @@ impl Viewer {
                 },
             );
             first += count;
+        }
+        if is_static_shadow_instanced(base) {
+            self.static_shadow_dirty = true;
         }
         Ok(cells.len() as u32)
     }

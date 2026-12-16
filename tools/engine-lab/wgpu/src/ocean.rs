@@ -166,6 +166,17 @@ impl Viewer {
             view_dimension: TextureViewDimension::D2,
             multisampled: false,
         };
+        let wave_sampler = device.create_sampler(&SamplerDescriptor {
+            label: Some("wave_sampler"),
+            address_mode_u: AddressMode::Repeat,
+            address_mode_v: AddressMode::Repeat,
+            address_mode_w: AddressMode::ClampToEdge,
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Linear,
+            anisotropy_clamp: 1,
+            ..Default::default()
+        });
         let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("ocean layout"),
             entries: &[
@@ -181,6 +192,7 @@ impl Viewer {
                 entry(2, texture),
                 entry(3, texture),
                 entry(4, texture),
+                entry(5, BindingType::Sampler(SamplerBindingType::Filtering)),
             ],
         });
         let group = device.create_bind_group(&BindGroupDescriptor {
@@ -206,6 +218,10 @@ impl Viewer {
                 BindGroupEntry {
                     binding: 4,
                     resource: BindingResource::TextureView(&reflection),
+                },
+                BindGroupEntry {
+                    binding: 5,
+                    resource: BindingResource::Sampler(&wave_sampler),
                 },
             ],
         });
@@ -388,13 +404,24 @@ impl Ocean {
         });
         pass.set_bind_group(0, &viewer.live_group, &[]);
         pass.set_pipeline(&self.masonry);
+        let mut last_vb0 = 0usize;
+        let mut last_vb1 = 0usize;
+        let mut last_ib = 0usize;
         for chunk in viewer
             .world_chunks
             .values()
             .filter(|c| c.role == ROLE_OPAQUE && self.frustum.intersects_aabb(c.bounds))
         {
-            pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-            pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+            let vb = (&*chunk.vertices as *const Buffer) as usize;
+            let ib = (&*chunk.indices as *const Buffer) as usize;
+            if vb != last_vb0 {
+                pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+                last_vb0 = vb;
+            }
+            if ib != last_ib {
+                pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                last_ib = ib;
+            }
             pass.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
         }
         // A quay can reflect a crane or a yard worker outside the ordinary camera.
@@ -408,9 +435,21 @@ impl Ocean {
                 continue;
             }
             let (instances, start) = viewer.instances(chunk);
-            pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-            pass.set_vertex_buffer(1, instances.slice(..));
-            pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+            let vb0 = (&*chunk.vertices as *const Buffer) as usize;
+            let vb1 = (instances as *const Buffer) as usize;
+            let ib = (&*chunk.indices as *const Buffer) as usize;
+            if vb0 != last_vb0 {
+                pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+                last_vb0 = vb0;
+            }
+            if vb1 != last_vb1 {
+                pass.set_vertex_buffer(1, instances.slice(..));
+                last_vb1 = vb1;
+            }
+            if ib != last_ib {
+                pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                last_ib = ib;
+            }
             pass.draw_indexed(0..chunk.index_count, 0, start..start + chunk.instance_count);
         }
         for (pipeline, vertices, instances, indices, count, size) in [

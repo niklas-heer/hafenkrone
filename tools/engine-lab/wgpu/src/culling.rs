@@ -7,7 +7,7 @@
 //! on `r3 +/- r0`, `r3 +/- r1`, `r3 +/- r2` matches the exact hardware clip
 //! volume for both perspective (`vp`) and orthographic (`light_vp`) passes.
 
-use super::{ROLE_FOAM, ROLE_OPAQUE, ROLE_TERRAIN, ROLE_WATER};
+use super::{ROLE_FOAM, ROLE_OPAQUE, ROLE_ROAD, ROLE_TERRAIN, ROLE_WATER};
 
 const STATIC_EPSILON: f32 = 0.02;
 const WATER_WAVE_PAD: f32 = 2.0;
@@ -91,7 +91,7 @@ impl Aabb {
 
 pub fn world_role_padding(role: u32) -> [f32; 3] {
     match role {
-        ROLE_OPAQUE | ROLE_TERRAIN => [STATIC_EPSILON; 3],
+        ROLE_OPAQUE | ROLE_ROAD | ROLE_TERRAIN => [STATIC_EPSILON; 3],
         ROLE_WATER => [WATER_WAVE_PAD; 3],
         ROLE_FOAM => [FOAM_WAVE_PAD; 3],
         _ => [UNKNOWN_ROLE_PAD; 3],

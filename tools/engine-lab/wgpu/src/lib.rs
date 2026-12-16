@@ -37,6 +37,33 @@ const ROLE_OPAQUE: u32 = 0;
 const ROLE_TERRAIN: u32 = 1;
 const ROLE_WATER: u32 = 2;
 const ROLE_FOAM: u32 = 3;
+const ROLE_ROAD: u32 = 4;
+
+const NATURE_NO_SHADOW_START: u32 = 0x2800_0000;
+const NATURE_NO_SHADOW_END: u32 = 0x3000_0000;
+
+fn casts_shadow_instanced(key: u32) -> bool {
+    !(NATURE_NO_SHADOW_START..NATURE_NO_SHADOW_END).contains(&key)
+}
+
+pub(crate) fn is_static_shadow_instanced(key: u32) -> bool {
+    casts_shadow_instanced(key) && key != 900 && key < 0x4000_0000
+}
+
+fn shadow_vp_reusable(cached: &[f32; 16], next: &[f32]) -> bool {
+    if next.len() < 16 {
+        return false;
+    }
+    for i in 0..12 {
+        if (cached[i] - next[i]).abs() > 1e-4 {
+            return false;
+        }
+    }
+    (cached[12] - next[12]).abs() <= 0.08
+        && (cached[13] - next[13]).abs() <= 0.08
+        && (cached[14] - next[14]).abs() <= 0.08
+        && (cached[15] - next[15]).abs() <= 1e-4
+}
 
 struct WorldChunk {
     first: u32,
@@ -88,7 +115,14 @@ pub struct Viewer {
     tex_array: Owned<Texture>,
     tex_view: TextureView,
     tex_sampler: Sampler,
+    shadow_tex: Owned<Texture>,
     shadow_view: Owned<TextureView>,
+    static_shadow_tex: Option<Owned<Texture>>,
+    static_shadow_view: Option<Owned<TextureView>>,
+    static_shadow_dirty: bool,
+    cached_shadow_vp: Option<[f32; 16]>,
+    shadow_frame_counter: u32,
+    last_shadow_seconds: f32,
     shadow_sampler: Sampler,
     wear_texture: Owned<Texture>,
     wear_view: TextureView,
@@ -510,7 +544,12 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
             .get_texture_format_features(TextureFormat::Depth24Plus)
             .flags
             .contains(TextureFormatFeatureFlags::MULTISAMPLE_X4);
-    let sample_count = if msaa_supported { LIVE_MSAA } else { 1 };
+    let hidpi = web_sys::window().is_some_and(|w| w.device_pixel_ratio() >= 1.5);
+    let sample_count = if msaa_supported && !hidpi {
+        LIVE_MSAA
+    } else {
+        1
+    };
     let backend_name = if webgl { "webgl" } else { "webgpu" };
 
     // ------------------------------------------------------------------------
@@ -641,7 +680,7 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         mag_filter: FilterMode::Linear,
         min_filter: FilterMode::Linear,
         mipmap_filter: MipmapFilterMode::Linear,
-        anisotropy_clamp: 4,
+        anisotropy_clamp: 2,
         ..Default::default()
     });
 
@@ -656,13 +695,43 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         sample_count: 1,
         dimension: TextureDimension::D2,
         format: TextureFormat::Depth32Float,
-        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        usage: TextureUsages::RENDER_ATTACHMENT
+            | TextureUsages::TEXTURE_BINDING
+            | if !webgl {
+                TextureUsages::COPY_DST
+            } else {
+                TextureUsages::empty()
+            },
         view_formats: &[],
     });
     let shadow_view = Owned::new(
         shadow_tex.create_view(&Default::default()),
         explicit_destroy,
     );
+    let shadow_tex = Owned::new(shadow_tex, explicit_destroy);
+    let (static_shadow_tex, static_shadow_view) = if !webgl {
+        let tex = device.create_texture(&TextureDescriptor {
+            label: Some("static_shadow_map"),
+            size: Extent3d {
+                width: SHADOW_SIZE,
+                height: SHADOW_SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Depth32Float,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&Default::default());
+        (
+            Some(Owned::new(tex, explicit_destroy)),
+            Some(Owned::new(view, explicit_destroy)),
+        )
+    } else {
+        (None, None)
+    };
     let shadow_sampler = device.create_sampler(&SamplerDescriptor {
         label: Some("shadow_sampler"),
         address_mode_u: AddressMode::ClampToEdge,
@@ -1075,7 +1144,14 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         tex_array,
         tex_view,
         tex_sampler,
+        shadow_tex,
         shadow_view,
+        static_shadow_tex,
+        static_shadow_view,
+        static_shadow_dirty: true,
+        cached_shadow_vp: None,
+        shadow_frame_counter: 0,
+        last_shadow_seconds: f32::NAN,
         shadow_sampler,
         wear_texture,
         wear_view,
@@ -1325,7 +1401,13 @@ impl Viewer {
             return Err("invalid world vertices".into());
         }
         if indices.is_empty() || data.is_empty() {
-            self.world_chunks.remove(&key);
+            if self
+                .world_chunks
+                .remove(&key)
+                .is_some_and(|old| old.role == ROLE_OPAQUE)
+            {
+                self.static_shadow_dirty = true;
+            }
             return Ok(());
         }
         let vertices = self.share(self.device.create_buffer_init(&util::BufferInitDescriptor {
@@ -1339,7 +1421,7 @@ impl Viewer {
             usage: BufferUsages::INDEX,
         }));
         let bounds = culling::world_chunk_bounds(data, WORLD_VERTEX_FLOATS, role);
-        self.world_chunks.insert(
+        let prev = self.world_chunks.insert(
             key,
             WorldChunk {
                 first: 0,
@@ -1350,11 +1432,20 @@ impl Viewer {
                 bounds,
             },
         );
+        if role == ROLE_OPAQUE || prev.is_some_and(|c| c.role == ROLE_OPAQUE) {
+            self.static_shadow_dirty = true;
+        }
         Ok(())
     }
 
     pub fn remove_world(&mut self, key: u32) {
-        self.world_chunks.remove(&key);
+        if self
+            .world_chunks
+            .remove(&key)
+            .is_some_and(|old| old.role == ROLE_OPAQUE)
+        {
+            self.static_shadow_dirty = true;
+        }
     }
 
     pub fn upload_instanced(
@@ -1371,7 +1462,9 @@ impl Viewer {
         }
         let instance_count = (instances.len() / INSTANCE_FLOATS) as u32;
         if indices.is_empty() || data.is_empty() || instance_count == 0 {
-            self.instanced_chunks.remove(&key);
+            if self.instanced_chunks.remove(&key).is_some() && is_static_shadow_instanced(key) {
+                self.static_shadow_dirty = true;
+            }
             return Ok(());
         }
         let vertices = self.share(self.device.create_buffer_init(&util::BufferInitDescriptor {
@@ -1407,6 +1500,9 @@ impl Viewer {
                 world_bounds,
             },
         );
+        if is_static_shadow_instanced(key) {
+            self.static_shadow_dirty = true;
+        }
         Ok(())
     }
 
@@ -1442,6 +1538,9 @@ impl Viewer {
         } else {
             culling::instanced_chunk_bounds(chunk.local_bounds, instances, INSTANCE_FLOATS)
         };
+        if is_static_shadow_instanced(key) {
+            self.static_shadow_dirty = true;
+        }
         Ok(())
     }
 
@@ -1455,11 +1554,16 @@ impl Viewer {
     }
 
     pub fn remove_instanced(&mut self, key: u32) {
-        self.instanced_chunks.remove(&key);
+        if self.instanced_chunks.remove(&key).is_some() && is_static_shadow_instanced(key) {
+            self.static_shadow_dirty = true;
+        }
     }
 
     pub fn set_culling(&mut self, enabled: bool) {
-        self.culling_enabled = enabled;
+        if self.culling_enabled != enabled {
+            self.culling_enabled = enabled;
+            self.static_shadow_dirty = true;
+        }
     }
 
     pub fn cull_stats(&self) -> Vec<u32> {
@@ -1528,8 +1632,22 @@ impl Viewer {
             "cart_instances",
             carts,
         );
+        let mut frame_buf = [0.0f32; LIVE_FRAME_FLOATS];
+        frame_buf.copy_from_slice(frame);
+        let seconds = frame[51];
+        let rebuild_static = !self.culling_enabled
+            || self.static_shadow_dirty
+            || self
+                .cached_shadow_vp
+                .is_none_or(|vp| !shadow_vp_reusable(&vp, &frame[32..48]));
+        let effective_light_vp: [f32; 16] = if rebuild_static {
+            frame[32..48].try_into().unwrap()
+        } else {
+            self.cached_shadow_vp.unwrap()
+        };
+        frame_buf[32..48].copy_from_slice(&effective_light_vp);
         self.queue
-            .write_buffer(&self.live_frame, 0, bytemuck::cast_slice(frame));
+            .write_buffer(&self.live_frame, 0, bytemuck::cast_slice(&frame_buf));
 
         let Some(target) = surface::acquire(
             || self.surface.get_current_texture(),
@@ -1551,7 +1669,7 @@ impl Viewer {
             culling::Frustum::unbounded()
         };
         let shadow_frustum = if self.culling_enabled {
-            culling::Frustum::from_vp(&frame[32..48])
+            culling::Frustum::from_vp(&effective_light_vp)
         } else {
             culling::Frustum::unbounded()
         };
@@ -1560,86 +1678,317 @@ impl Viewer {
             shadow_frustum.intersects_aabb(bounds) && main_frustum.receives_shadow(bounds, sun)
         };
         let mut cull_stats = culling::CullStats::default();
+        let seconds_changed = (seconds - self.last_shadow_seconds).abs() > 1e-4;
 
         // 1. Directional Shadow Map Pass (2048x2048 Depth32Float)
-        {
-            let mut sp = cmd.begin_render_pass(&RenderPassDescriptor {
-                label: Some("shadow_pass"),
-                color_attachments: &[],
-                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                    view: &self.shadow_view,
-                    depth_ops: Some(Operations {
-                        load: LoadOp::Clear(1.0),
-                        store: StoreOp::Store,
+        // On WebGPU, cache static buildings/trees in `static_shadow_tex` so orbiting and
+        // steady frames copy the cached depth map and only rasterize dynamic casters.
+        if let (true, Some(static_tex), Some(static_view)) = (
+            self.culling_enabled,
+            &self.static_shadow_tex,
+            &self.static_shadow_view,
+        ) {
+            if rebuild_static {
+                let mut sp = cmd.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("static_shadow_pass"),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                        view: static_view,
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Clear(1.0),
+                            store: StoreOp::Store,
+                        }),
+                        stencil_ops: None,
                     }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            sp.set_bind_group(0, &self.shadow_group, &[]);
-
-            sp.set_pipeline(&self.shadow_world_pipeline);
-            for chunk in self.world_chunks.values() {
-                if chunk.role != ROLE_OPAQUE {
-                    continue;
-                }
-                let visible = casts_into_view(chunk.bounds);
-                cull_stats.record_shadow_world(visible, chunk.count / 3);
-                if !visible {
-                    continue;
-                }
-                sp.set_vertex_buffer(0, chunk.vertices.slice(..));
-                sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                sp.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
-            }
-
-            if !self.instanced_chunks.is_empty() {
-                sp.set_pipeline(&self.shadow_instanced_pipeline);
-                for chunk in self.instanced_chunks.values() {
-                    if chunk.instance_count == 0 {
+                    ..Default::default()
+                });
+                sp.set_bind_group(0, &self.shadow_group, &[]);
+                sp.set_pipeline(&self.shadow_world_pipeline);
+                let mut last_vb0 = 0usize;
+                let mut last_vb1 = 0usize;
+                let mut last_ib = 0usize;
+                for chunk in self.world_chunks.values() {
+                    if chunk.role != ROLE_OPAQUE {
                         continue;
                     }
-                    let visible = casts_into_view(chunk.world_bounds);
-                    cull_stats.record_shadow_instanced(
-                        visible,
-                        chunk.index_count / 3,
-                        chunk.instance_count,
-                    );
+                    let visible = shadow_frustum.intersects_aabb(chunk.bounds);
+                    cull_stats.record_shadow_world(visible, chunk.count / 3);
                     if !visible {
                         continue;
                     }
-                    sp.set_vertex_buffer(0, chunk.vertices.slice(..));
-                    let (buffer, start) = self.instances(chunk);
-                    sp.set_vertex_buffer(1, buffer.slice(..));
-                    sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                    sp.draw_indexed(0..chunk.index_count, 0, start..start + chunk.instance_count);
+                    let vb0 = (&*chunk.vertices as *const Buffer) as usize;
+                    let ib = (&*chunk.indices as *const Buffer) as usize;
+                    if vb0 != last_vb0 {
+                        sp.set_vertex_buffer(0, chunk.vertices.slice(..));
+                        last_vb0 = vb0;
+                    }
+                    if ib != last_ib {
+                        sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                        last_ib = ib;
+                    }
+                    sp.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
                 }
+                if !self.instanced_chunks.is_empty() {
+                    sp.set_pipeline(&self.shadow_instanced_pipeline);
+                    for (&key, chunk) in &self.instanced_chunks {
+                        if chunk.instance_count == 0 || !is_static_shadow_instanced(key) {
+                            continue;
+                        }
+                        let visible = shadow_frustum.intersects_aabb(chunk.world_bounds);
+                        cull_stats.record_shadow_instanced(
+                            visible,
+                            chunk.index_count / 3,
+                            chunk.instance_count,
+                        );
+                        if !visible {
+                            continue;
+                        }
+                        let (buffer, start) = self.instances(chunk);
+                        let vb0 = (&*chunk.vertices as *const Buffer) as usize;
+                        let vb1 = (buffer as *const Buffer) as usize;
+                        let ib = (&*chunk.indices as *const Buffer) as usize;
+                        if vb0 != last_vb0 {
+                            sp.set_vertex_buffer(0, chunk.vertices.slice(..));
+                            last_vb0 = vb0;
+                        }
+                        if vb1 != last_vb1 {
+                            sp.set_vertex_buffer(1, buffer.slice(..));
+                            last_vb1 = vb1;
+                        }
+                        if ib != last_ib {
+                            sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                            last_ib = ib;
+                        }
+                        sp.draw_indexed(
+                            0..chunk.index_count,
+                            0,
+                            start..start + chunk.instance_count,
+                        );
+                    }
+                }
+                self.static_shadow_dirty = false;
+                self.cached_shadow_vp = Some(effective_light_vp);
             }
 
-            if actor_count > 0 {
-                sp.set_pipeline(&self.shadow_actor_pipeline);
-                sp.set_vertex_buffer(0, self.instances.slice(..));
-                sp.draw(0..72, 0..actor_count);
+            let draw_dynamic_shadow =
+                rebuild_static || (seconds_changed && self.shadow_frame_counter >= 3);
+            if draw_dynamic_shadow {
+                cmd.copy_texture_to_texture(
+                    TexelCopyTextureInfo {
+                        texture: static_tex,
+                        mip_level: 0,
+                        origin: Origin3d::ZERO,
+                        aspect: TextureAspect::All,
+                    },
+                    TexelCopyTextureInfo {
+                        texture: &self.shadow_tex,
+                        mip_level: 0,
+                        origin: Origin3d::ZERO,
+                        aspect: TextureAspect::All,
+                    },
+                    self.shadow_tex.size(),
+                );
+                let mut sp = cmd.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("shadow_pass"),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                        view: &self.shadow_view,
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Load,
+                            store: StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                sp.set_bind_group(0, &self.shadow_group, &[]);
+                let mut last_vb0 = 0usize;
+                let mut last_vb1 = 0usize;
+                let mut last_ib = 0usize;
+                if !self.instanced_chunks.is_empty() {
+                    sp.set_pipeline(&self.shadow_instanced_pipeline);
+                    for (&key, chunk) in &self.instanced_chunks {
+                        if chunk.instance_count == 0
+                            || is_static_shadow_instanced(key)
+                            || !casts_shadow_instanced(key)
+                        {
+                            continue;
+                        }
+                        let visible = casts_into_view(chunk.world_bounds);
+                        cull_stats.record_shadow_instanced(
+                            visible,
+                            chunk.index_count / 3,
+                            chunk.instance_count,
+                        );
+                        if !visible {
+                            continue;
+                        }
+                        let (buffer, start) = self.instances(chunk);
+                        let vb0 = (&*chunk.vertices as *const Buffer) as usize;
+                        let vb1 = (buffer as *const Buffer) as usize;
+                        let ib = (&*chunk.indices as *const Buffer) as usize;
+                        if vb0 != last_vb0 {
+                            sp.set_vertex_buffer(0, chunk.vertices.slice(..));
+                            last_vb0 = vb0;
+                        }
+                        if vb1 != last_vb1 {
+                            sp.set_vertex_buffer(1, buffer.slice(..));
+                            last_vb1 = vb1;
+                        }
+                        if ib != last_ib {
+                            sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                            last_ib = ib;
+                        }
+                        sp.draw_indexed(
+                            0..chunk.index_count,
+                            0,
+                            start..start + chunk.instance_count,
+                        );
+                    }
+                }
+                if actor_count > 0 {
+                    sp.set_pipeline(&self.shadow_actor_pipeline);
+                    sp.set_vertex_buffer(0, self.instances.slice(..));
+                    sp.draw(0..72, 0..actor_count);
+                }
+                if walker_count > 0 {
+                    sp.set_pipeline(&self.shadow_walker_pipeline);
+                    sp.set_vertex_buffer(0, self.walker_vertices.slice(..));
+                    sp.set_vertex_buffer(1, self.walker_instances.slice(..));
+                    sp.set_index_buffer(self.walker_indices.slice(..), IndexFormat::Uint32);
+                    sp.draw_indexed(0..self.walker_index_count, 0, 0..walker_count);
+                }
+                if cart_count > 0 {
+                    sp.set_pipeline(&self.shadow_cart_pipeline);
+                    sp.set_vertex_buffer(0, self.cart_vertices.slice(..));
+                    sp.set_vertex_buffer(1, self.cart_instances.slice(..));
+                    sp.set_index_buffer(self.cart_indices.slice(..), IndexFormat::Uint32);
+                    sp.draw_indexed(0..self.cart_index_count, 0, 0..cart_count);
+                }
+                if let Some(fx) = &self.effects {
+                    fx.draw_shadows(&mut sp);
+                }
+                self.shadow_frame_counter = 0;
+                self.last_shadow_seconds = seconds;
+            } else {
+                self.shadow_frame_counter = self.shadow_frame_counter.saturating_add(1);
             }
+        } else {
+            let run_shadow = !self.culling_enabled
+                || rebuild_static
+                || (seconds_changed && self.shadow_frame_counter >= 3);
+            if run_shadow {
+                let mut sp = cmd.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("shadow_pass"),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                        view: &self.shadow_view,
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Clear(1.0),
+                            store: StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                sp.set_bind_group(0, &self.shadow_group, &[]);
 
-            if walker_count > 0 {
-                sp.set_pipeline(&self.shadow_walker_pipeline);
-                sp.set_vertex_buffer(0, self.walker_vertices.slice(..));
-                sp.set_vertex_buffer(1, self.walker_instances.slice(..));
-                sp.set_index_buffer(self.walker_indices.slice(..), IndexFormat::Uint32);
-                sp.draw_indexed(0..self.walker_index_count, 0, 0..walker_count);
-            }
+                sp.set_pipeline(&self.shadow_world_pipeline);
+                let mut last_vb0 = 0usize;
+                let mut last_vb1 = 0usize;
+                let mut last_ib = 0usize;
+                for chunk in self.world_chunks.values() {
+                    if chunk.role != ROLE_OPAQUE {
+                        continue;
+                    }
+                    let visible = casts_into_view(chunk.bounds);
+                    cull_stats.record_shadow_world(visible, chunk.count / 3);
+                    if !visible {
+                        continue;
+                    }
+                    let vb0 = (&*chunk.vertices as *const Buffer) as usize;
+                    let ib = (&*chunk.indices as *const Buffer) as usize;
+                    if vb0 != last_vb0 {
+                        sp.set_vertex_buffer(0, chunk.vertices.slice(..));
+                        last_vb0 = vb0;
+                    }
+                    if ib != last_ib {
+                        sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                        last_ib = ib;
+                    }
+                    sp.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
+                }
 
-            if cart_count > 0 {
-                sp.set_pipeline(&self.shadow_cart_pipeline);
-                sp.set_vertex_buffer(0, self.cart_vertices.slice(..));
-                sp.set_vertex_buffer(1, self.cart_instances.slice(..));
-                sp.set_index_buffer(self.cart_indices.slice(..), IndexFormat::Uint32);
-                sp.draw_indexed(0..self.cart_index_count, 0, 0..cart_count);
-            }
+                if !self.instanced_chunks.is_empty() {
+                    sp.set_pipeline(&self.shadow_instanced_pipeline);
+                    for (&key, chunk) in &self.instanced_chunks {
+                        if chunk.instance_count == 0 || !casts_shadow_instanced(key) {
+                            continue;
+                        }
+                        let visible = casts_into_view(chunk.world_bounds);
+                        cull_stats.record_shadow_instanced(
+                            visible,
+                            chunk.index_count / 3,
+                            chunk.instance_count,
+                        );
+                        if !visible {
+                            continue;
+                        }
+                        let (buffer, start) = self.instances(chunk);
+                        let vb0 = (&*chunk.vertices as *const Buffer) as usize;
+                        let vb1 = (buffer as *const Buffer) as usize;
+                        let ib = (&*chunk.indices as *const Buffer) as usize;
+                        if vb0 != last_vb0 {
+                            sp.set_vertex_buffer(0, chunk.vertices.slice(..));
+                            last_vb0 = vb0;
+                        }
+                        if vb1 != last_vb1 {
+                            sp.set_vertex_buffer(1, buffer.slice(..));
+                            last_vb1 = vb1;
+                        }
+                        if ib != last_ib {
+                            sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                            last_ib = ib;
+                        }
+                        sp.draw_indexed(
+                            0..chunk.index_count,
+                            0,
+                            start..start + chunk.instance_count,
+                        );
+                    }
+                }
 
-            if let Some(fx) = &self.effects {
-                fx.draw_shadows(&mut sp);
+                if actor_count > 0 {
+                    sp.set_pipeline(&self.shadow_actor_pipeline);
+                    sp.set_vertex_buffer(0, self.instances.slice(..));
+                    sp.draw(0..72, 0..actor_count);
+                }
+
+                if walker_count > 0 {
+                    sp.set_pipeline(&self.shadow_walker_pipeline);
+                    sp.set_vertex_buffer(0, self.walker_vertices.slice(..));
+                    sp.set_vertex_buffer(1, self.walker_instances.slice(..));
+                    sp.set_index_buffer(self.walker_indices.slice(..), IndexFormat::Uint32);
+                    sp.draw_indexed(0..self.walker_index_count, 0, 0..walker_count);
+                }
+
+                if cart_count > 0 {
+                    sp.set_pipeline(&self.shadow_cart_pipeline);
+                    sp.set_vertex_buffer(0, self.cart_vertices.slice(..));
+                    sp.set_vertex_buffer(1, self.cart_instances.slice(..));
+                    sp.set_index_buffer(self.cart_indices.slice(..), IndexFormat::Uint32);
+                    sp.draw_indexed(0..self.cart_index_count, 0, 0..cart_count);
+                }
+
+                if let Some(fx) = &self.effects {
+                    fx.draw_shadows(&mut sp);
+                }
+                self.static_shadow_dirty = false;
+                self.cached_shadow_vp = Some(effective_light_vp);
+                self.shadow_frame_counter = 0;
+                self.last_shadow_seconds = seconds;
+            } else {
+                self.shadow_frame_counter = self.shadow_frame_counter.saturating_add(1);
             }
         }
 
@@ -1680,6 +2029,9 @@ impl Viewer {
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.live_group, &[]);
+            let mut last_vb0 = 0usize;
+            let mut last_vb1 = 0usize;
+            let mut last_ib = 0usize;
 
             // Terrain
             pass.set_pipeline(&self.terrain_pipeline);
@@ -1692,8 +2044,16 @@ impl Viewer {
                 if !visible {
                     continue;
                 }
-                pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-                pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                let vb0 = (&*chunk.vertices as *const Buffer) as usize;
+                let ib = (&*chunk.indices as *const Buffer) as usize;
+                if vb0 != last_vb0 {
+                    pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+                    last_vb0 = vb0;
+                }
+                if ib != last_ib {
+                    pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                    last_ib = ib;
+                }
                 pass.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
             }
 
@@ -1705,7 +2065,7 @@ impl Viewer {
                 &self.world_pipeline
             });
             for chunk in self.world_chunks.values() {
-                if chunk.role != ROLE_OPAQUE {
+                if chunk.role != ROLE_OPAQUE && chunk.role != ROLE_ROAD {
                     continue;
                 }
                 let visible = main_frustum.intersects_aabb(chunk.bounds);
@@ -1713,8 +2073,16 @@ impl Viewer {
                 if !visible {
                     continue;
                 }
-                pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-                pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                let vb0 = (&*chunk.vertices as *const Buffer) as usize;
+                let ib = (&*chunk.indices as *const Buffer) as usize;
+                if vb0 != last_vb0 {
+                    pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+                    last_vb0 = vb0;
+                }
+                if ib != last_ib {
+                    pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                    last_ib = ib;
+                }
                 pass.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
             }
 
@@ -1738,10 +2106,22 @@ impl Viewer {
                     if !visible {
                         continue;
                     }
-                    pass.set_vertex_buffer(0, chunk.vertices.slice(..));
                     let (buffer, start) = self.instances(chunk);
-                    pass.set_vertex_buffer(1, buffer.slice(..));
-                    pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                    let vb0 = (&*chunk.vertices as *const Buffer) as usize;
+                    let vb1 = (buffer as *const Buffer) as usize;
+                    let ib = (&*chunk.indices as *const Buffer) as usize;
+                    if vb0 != last_vb0 {
+                        pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+                        last_vb0 = vb0;
+                    }
+                    if vb1 != last_vb1 {
+                        pass.set_vertex_buffer(1, buffer.slice(..));
+                        last_vb1 = vb1;
+                    }
+                    if ib != last_ib {
+                        pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                        last_ib = ib;
+                    }
                     pass.draw_indexed(0..chunk.index_count, 0, start..start + chunk.instance_count);
                 }
             }
@@ -1937,5 +2317,32 @@ mod tests {
         // Linear 0.5 encodes to ~188 in sRGB (not naive 128).
         assert!((186..=190).contains(&dst[0]), "got {}", dst[0]);
         assert_eq!(dst[3], 200);
+    }
+
+    #[test]
+    fn shadow_cache_key_classification_and_reuse_thresholds() {
+        assert!(is_static_shadow_instanced(0x1000_0000));
+        assert!(is_static_shadow_instanced(0x2000_0000));
+        assert!(!casts_shadow_instanced(NATURE_NO_SHADOW_START));
+        assert!(!is_static_shadow_instanced(NATURE_NO_SHADOW_START));
+        assert!(casts_shadow_instanced(900));
+        assert!(!is_static_shadow_instanced(900));
+        assert!(casts_shadow_instanced(0x4000_0000));
+        assert!(!is_static_shadow_instanced(0x4000_0000));
+
+        let mut base = [0.0f32; 16];
+        base[0] = 0.02;
+        base[5] = 0.02;
+        base[10] = -0.01;
+        base[15] = 1.0;
+        let mut shifted = base;
+        shifted[12] += 0.05;
+        shifted[13] -= 0.05;
+        assert!(shadow_vp_reusable(&base, &shifted));
+        shifted[12] += 0.05;
+        assert!(!shadow_vp_reusable(&base, &shifted));
+        let mut rotated = base;
+        rotated[0] += 0.001;
+        assert!(!shadow_vp_reusable(&base, &rotated));
     }
 }

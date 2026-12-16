@@ -307,8 +307,8 @@ export async function install(host, options = {}) {
       recordTiming(stats.timing, stats.draws, hostMs, t1 - t0, t2 - t1, t3 - t2);
     };
     r.setPresenter({dispose: detach,
-      // Finer culling keeps dense blocks off the WebKit WebGL queue during a turn.
-      townBlockSize: webgl ? 6 : 12,
+      // Tighter 6x6 blocks cull dense cities cleanly on both WebGPU and WebGL.
+      townBlockSize: 6,
       pickBuilding: picking ? (...args) => picking.screenToBuildingId(r, ...args) : undefined,
       screenToGrid: picking && typeof viewer.pick_plane === "function"
         ? (...args) => picking.screenToGrid(r, ...args)

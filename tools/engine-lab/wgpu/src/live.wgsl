@@ -70,8 +70,12 @@ fn value_noise(p: vec2f) -> f32 {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-// 9-tap Poisson-disk PCF directional shadow lookup. Always executes in uniform control flow.
+// 4-tap rotated Vogel-disk PCF with hardware 2x2 bilinear comparison sampling (16 depth taps).
+// Always uses textureSampleCompareLevel so callers can skip back-lit / night pixels safely.
 fn sample_shadow(world_pos: vec3f, normal: vec3f) -> f32 {
+    if live.sun_dir.w <= 0.001 {
+        return 1.0;
+    }
     let sun_l = normalize(live.sun_dir.xyz);
     let ndl = max(dot(normal, sun_l), 0.0);
     let slope_bias = live.fog_color.w * (0.45 + 0.85 * (1.0 - ndl));
@@ -81,33 +85,23 @@ fn sample_shadow(world_pos: vec3f, normal: vec3f) -> f32 {
     let ndc = clip.xyz * inv_w;
     let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     let depth = 0.5 * (ndc.z + 1.0) - live.sky_horizon.w;
+    let edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
+    if edge >= 0.50 || depth <= 0.0 || depth >= 1.0 {
+        return 1.0;
+    }
 
     let texel = live.water_emissive.w;
-    let radius = 1.45 * texel;
-    let offsets = array<vec2f, 9>(
-        vec2f(0.0, 0.0),
-        vec2f(-0.707, -0.707),
-        vec2f(0.707, -0.707),
-        vec2f(-0.707, 0.707),
-        vec2f(0.707, 0.707),
-        vec2f(1.0, 0.0),
-        vec2f(-1.0, 0.0),
-        vec2f(0.0, 1.0),
-        vec2f(0.0, -1.0),
-    );
-    var sum = 0.0;
+    let radius = 1.35 * texel;
     let clamped_d = clamp(depth, 0.0, 1.0);
-    for (var i = 0u; i < 9u; i = i + 1u) {
-        let s_uv = clamp(uv + offsets[i] * radius, vec2f(0.0005), vec2f(0.9995));
-        sum += textureSampleCompareLevel(shadow_map, shadow_sampler, s_uv, clamped_d);
-    }
-    let pcf = sum * (1.0 / 9.0);
+    let s0 = textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(0.85, 0.35) * radius, vec2f(0.0005), vec2f(0.9995)), clamped_d);
+    let s1 = textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(-0.35, 0.85) * radius, vec2f(0.0005), vec2f(0.9995)), clamped_d);
+    let s2 = textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(-0.85, -0.35) * radius, vec2f(0.0005), vec2f(0.9995)), clamped_d);
+    let s3 = textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(0.35, -0.85) * radius, vec2f(0.0005), vec2f(0.9995)), clamped_d);
+    let pcf = (s0 + s1 + s2 + s3) * 0.25;
 
     // Smoothly fade shadows out at the outer edge of the orthographic shadow box.
-    let edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
     let fade = 1.0 - smoothstep(0.44, 0.50, edge);
-    let in_depth = select(0.0, 1.0, depth > 0.0 && depth < 1.0);
-    return mix(1.0, pcf, fade * in_depth);
+    return mix(1.0, pcf, fade);
 }
 
 fn safe_normalize(v: vec3f) -> vec3f {
@@ -365,9 +359,9 @@ fn shade_world(i: WorldOut, front: bool) -> vec4f {
     if !front {
         geo_n = -geo_n;
     }
-    let shadow = sample_shadow(i.world_pos, geo_n);
     var n = geo_n;
-    if bump_scale > 0.0 && tex_layer != 0u {
+    let cam_delta = live.camera_pos.xyz - i.world_pos;
+    if bump_scale > 0.0 && tex_layer != 0u && dot(cam_delta, cam_delta) < 1024.0 {
         n = perturb_bump_normal(
             geo_n,
             d_pos_dx,
@@ -379,6 +373,10 @@ fn shade_world(i: WorldOut, front: bool) -> vec4f {
             texel.a,
             bump_scale,
         );
+    }
+    var shadow = 0.0;
+    if is_foliage > 0.5 || dot(n, live.sun_dir.xyz) > 0.0 {
+        shadow = sample_shadow(i.world_pos, geo_n);
     }
     var lit = shade_surface(albedo, n, i.world_pos, roughness, metallic, shadow, is_foliage);
 
@@ -429,8 +427,6 @@ struct TerrainOut {
     let wash_a = value_noise(wp * 0.085);
     let macro_a = value_noise(wp * 0.14);
     let macro_b = value_noise(wp_rot * 0.36 + vec2f(5.3, 2.7));
-    let micro = value_noise(wp * 1.65 + vec2f(macro_a * 0.8, -macro_b * 0.8));
-    let turf = value_noise(vec2f(wp.x * 3.9 + macro_a * 1.3, wp.y * 5.2 - macro_b * 1.3));
 
     // Dual-scale rotated painterly terrain map + ground wear + yard paving
     let sample_a = textureSample(tex_array, tex_sampler, wp / 10.5, tex_layer).rgb;
@@ -440,7 +436,16 @@ struct TerrainOut {
 
     let wear_uv = clamp((i.world_pos.xz + 0.5) / max(live.island_info.xy, vec2f(1.0)), vec2f(0.0), vec2f(1.0));
     let wear = textureSample(ground_wear, wear_sampler, wear_uv).r;
-    let yard = textureSample(tex_array, tex_sampler, i.world_pos.xz * 0.9, paving_layer).rgb;
+    let yard_uv = i.world_pos.xz * 0.9;
+    let d_yard_dx = dpdx(yard_uv);
+    let d_yard_dy = dpdy(yard_uv);
+
+    var micro = 0.5;
+    var turf = 0.5;
+    if detail_fade > 0.005 || wear > 0.02 {
+        micro = value_noise(wp * 1.65 + vec2f(macro_a * 0.8, -macro_b * 0.8));
+        turf = value_noise(vec2f(wp.x * 3.9 + macro_a * 1.3, wp.y * 5.2 - macro_b * 1.3));
+    }
 
     let wet = clamp(i.mask.x, 0.0, 1.0);
     let sand = clamp(i.mask.y, 0.0, 1.0);
@@ -462,15 +467,19 @@ struct TerrainOut {
     detail *= mix(vec3f(1.0), meadow_tint, meadow);
 
     // Beach sand ripples
-    let ripple = sin((wp.x * 2.25 + wp.y * 1.35 + macro_a * 2.6) * 3.14159);
-    let sand_detail = (ripple * 0.036 + (micro - 0.5) * 0.095 + (turf - 0.5) * 0.06) * detail_fade;
-    detail *= 1.0 + sand_detail * sand;
+    if sand > 0.005 && detail_fade > 0.005 {
+        let ripple = sin((wp.x * 2.25 + wp.y * 1.35 + macro_a * 2.6) * 3.14159);
+        let sand_detail = (ripple * 0.036 + (micro - 0.5) * 0.095 + (turf - 0.5) * 0.06) * detail_fade;
+        detail *= 1.0 + sand_detail * sand;
+    }
 
     // Coastal bluff rock strata
-    let strata = sin(i.world_pos.y * 29.0 + macro_b * 3.8 + macro_a * 2.2);
-    let crag = value_noise(wp_rot * 2.6);
-    let rock_relief = (strata * 0.13 + (crag - 0.5) * 0.18) * detail_fade;
-    detail *= 1.0 + rock_relief * rock;
+    if rock > 0.005 && detail_fade > 0.005 {
+        let strata = sin(i.world_pos.y * 29.0 + macro_b * 3.8 + macro_a * 2.2);
+        let crag = value_noise(wp_rot * 2.6);
+        let rock_relief = (strata * 0.13 + (crag - 0.5) * 0.18) * detail_fade;
+        detail *= 1.0 + rock_relief * rock;
+    }
 
     // Wet tide-line & worn earth around buildings
     detail *= mix(1.0, 0.83, wet * 0.7);
@@ -478,8 +487,13 @@ struct TerrainOut {
     detail *= mix(vec3f(1.0), vec3f(1.12, 0.65, 0.88), dirt * meadow);
 
     var albedo = i.color * detail;
-    let paved = smoothstep(0.25, 0.47, wear + (turf - 0.5) * 0.17) * (1.0 - wet);
-    albedo = mix(albedo, yard * (0.57 + micro * 0.29), paved);
+    if wear > 0.14 && wet < 0.995 {
+        let paved = smoothstep(0.25, 0.47, wear + (turf - 0.5) * 0.17) * (1.0 - wet);
+        if paved > 0.001 {
+            let yard = textureSampleGrad(tex_array, tex_sampler, yard_uv, paving_layer, d_yard_dx, d_yard_dy).rgb;
+            albedo = mix(albedo, yard * (0.57 + micro * 0.29), paved);
+        }
+    }
     albedo *= 1.0 - 0.36 * smoothstep(0.51, 0.92, wear);
 
     var roughness = 0.93;
@@ -488,7 +502,10 @@ struct TerrainOut {
     roughness = mix(roughness, 0.35, wet * 0.82);
 
     let n = normalize(i.normal);
-    let shadow = sample_shadow(i.world_pos, n);
+    var shadow = 0.0;
+    if dot(n, live.sun_dir.xyz) > 0.0 {
+        shadow = sample_shadow(i.world_pos, n);
+    }
     let lit = shade_surface(albedo, n, i.world_pos, roughness, 0.0, shadow, 0.0);
     let fogged = apply_fog(lit, i.world_pos);
     return vec4f(aces_srgb(fogged), 1.0);
@@ -803,7 +820,10 @@ struct ActorOut {
 
 @fragment fn fs_actor(i: ActorOut) -> @location(0) vec4f {
     let n = normalize(i.normal);
-    let shadow = sample_shadow(i.world_pos, n);
+    var shadow = 0.0;
+    if i.unlit < 0.5 && dot(n, live.sun_dir.xyz) > 0.0 {
+        shadow = sample_shadow(i.world_pos, n);
+    }
     let lit = shade_surface(i.color, n, i.world_pos, 0.82, 0.0, shadow, 0.0);
     let base = mix(lit, i.color * 1.15, i.unlit);
     let fogged = apply_fog(base, i.world_pos);
@@ -1188,7 +1208,10 @@ struct FigureOut {
 
 @fragment fn fs_figure(i: FigureOut) -> @location(0) vec4f {
     let n = safe_normalize(i.normal);
-    let shadow = sample_shadow(i.world_pos, n);
+    var shadow = 0.0;
+    if dot(n, live.sun_dir.xyz) > 0.0 {
+        shadow = sample_shadow(i.world_pos, n);
+    }
     var lit = shade_surface(i.color, n, i.world_pos, 0.86, 0.0, shadow, 0.0);
     if i.emissive > 0.5 {
         let glow = max(live.window_emissive.w, 0.45);

@@ -9,6 +9,7 @@ const ROLE_OPAQUE = 0;
 const ROLE_TERRAIN = 1;
 const ROLE_WATER = 2;
 const ROLE_FOAM = 3;
+const ROLE_ROAD = 4;
 
 const WORLD_CELL_SIZE = 24;
 const WORLD_SPLIT_MIN_TRIS = 256;
@@ -20,6 +21,7 @@ const ROAD_KEY_BASE = 0x20000000;
 const UNBATCHED_KEY_BASE = 0x30000000;
 const FOREST_INST_KEY_BASE = 0x10000000;
 const NATURE_INST_KEY_BASE = 0x20000000;
+const NATURE_NO_SHADOW_KEY_BASE = 0x28000000;
 
 const KIND_STANDARD = 0;
 const KIND_TERRAIN = 1;
@@ -713,8 +715,8 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
       });
     }
 
-    // 2. Road networks (with real cobblestone/dirt textures)
-    syncWorldSplit(ROAD_KEY_BASE, r.roadTopologyVersion, ROLE_OPAQUE, () => {
+    // 2. Road networks (with real cobblestone/dirt textures; flat on terrain, never cast shadows)
+    syncWorldSplit(ROAD_KEY_BASE, r.roadTopologyVersion, ROLE_ROAD, () => {
       const parts = [], all = { intersectsBox: () => true };
       const networks = new Set([...r.roadNetworks.values()].map(item => item.network));
       for (const net of networks) {
@@ -727,10 +729,10 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
       return richGeometry(parts, textureLayer);
     });
 
-    // 3. District stone footways (textured with cobblestone)
+    // 3. District stone footways (textured with cobblestone; flat on terrain)
     if (district) {
       const cobbleLayer = textureLayer(r.mats?.cobble?.map);
-      syncWorld(0xffffffff, r.roadTopologyVersion, ROLE_OPAQUE, () => sidewalksRich(state, r, cobbleLayer));
+      syncWorld(0xffffffff, r.roadTopologyVersion, ROLE_ROAD, () => sidewalksRich(state, r, cobbleLayer));
     }
 
     // 4. Incremental town blocks (unchanged blocks stay on the GPU)
@@ -743,15 +745,16 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
     }
 
     // 5. Unbatched building meshes (construction sites, small buildings, piers, landmarks)
-    if (motion && (motionTick !== state.tick || motionState !== state ||
-        terrainRef !== t || layout !== r.lastBuildingLayoutHash)) {
+    if (motion && (motionState !== state || terrainRef !== t || layout !== r.lastBuildingLayoutHash || r.hasConstructionSites)) {
       motion.sync(r, state);
       motionTick = state.tick;
       motionState = state;
     }
     let curSiteSig = `${r.lastBuildingLayoutHash}:${r.honorMask}:${r.buildingGroup?.children?.length ?? 0}`;
-    for (const entry of r.buildingEntries.values()) {
-      if (entry.isSite) curSiteSig += `:${entry.x},${entry.y}`;
+    if (r.hasConstructionSites) {
+      for (const entry of r.buildingEntries.values()) {
+        if (entry.isSite) curSiteSig += `:${entry.x},${entry.y}`;
+      }
     }
     syncWorldSplit(UNBATCHED_KEY_BASE, curSiteSig, ROLE_OPAQUE, () => {
       const parts = [];
@@ -812,7 +815,8 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
     if (natureChanged) {
       const all = { intersectsBox: () => true };
       const nextNature = new Set();
-      let key = NATURE_INST_KEY_BASE;
+      let shadowKey = NATURE_INST_KEY_BASE;
+      let plainKey = NATURE_NO_SHADOW_KEY_BASE;
 
       if (r.natureLayer?.group) {
         r.natureLayer.cullToFrusta?.(all, all);
@@ -823,7 +827,11 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
           const kind = sway > 0 ? KIND_FOLIAGE : KIND_STANDARD;
           const { verts, indices } = richGeometry([[obj, obj.geometry.index?.array ?? null, { kind }]], textureLayer);
           if (!indices.length) return;
-          key = uploadTrees(key, nextNature, verts, indices, packInstances(obj, sway));
+          if (obj.castShadow) {
+            shadowKey = uploadTrees(shadowKey, nextNature, verts, indices, packInstances(obj, sway));
+          } else {
+            plainKey = uploadTrees(plainKey, nextNature, verts, indices, packInstances(obj, sway));
+          }
         });
       }
 

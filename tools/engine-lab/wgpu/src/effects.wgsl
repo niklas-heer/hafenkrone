@@ -89,7 +89,9 @@ fn effect_normal(a: vec4f, b: vec4f, c: vec4f, normal: vec3f) -> vec3f {
     let normal = safe_normalize(i.normal);
     if i.style.y > .5 {
         let n = select(-normal,normal,front);
-        rgb = aces_srgb(apply_fog(shade_surface(rgb,n,i.world,.82,0.,sample_shadow(i.world,n),0.), i.world));
+        var shadow = 0.;
+        if dot(n, live.sun_dir.xyz) > 0. { shadow = sample_shadow(i.world, n); }
+        rgb = aces_srgb(apply_fog(shade_surface(rgb,n,i.world,.82,0.,shadow,0.), i.world));
     } else {
         rgb = pow(max(rgb,vec3f(0.)),vec3f(1./2.2));
     }
