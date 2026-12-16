@@ -234,6 +234,10 @@ Erst **Einladung einlösen** verbraucht den Code. Öffne den Link deshalb in dem
 
 Niklas sieht, wann du eine Einladung einlöst und ob du damit ein Konto erstellst. Dann sieht er auch den Kapitänsnamen. 90 Tage nach Ablauf, Widerruf oder Registrierung löscht das Spiel den Einladungseintrag. Ein Spieltest bleibt freiwillig. Auch ohne gültigen Gastzugang kannst du deine Gastaufzeichnungen am Eingang löschen.
 
+### Was das Spiel täglich zählt
+
+Hafenkrone zählt Seitenaufrufe, neu gestartete und fortgesetzte Spiele, das Platzieren von Gebäuden und das Öffnen der Kurzanleitung. Jede Aktion zählt höchstens einmal pro Seitenaufruf. In diesen Summen stehen keine Namen, Kennungen oder Spielstände. Die Zählung ist unabhängig von freiwilligen Tagesberichten und Spieltests. Offline oder mit aktiviertem „Do Not Track“ oder „Global Privacy Control“ zählt das Spiel nichts.
+
 ### Niklas eine Rückmeldung geben
 
 Öffne dein **Kapitänskonto → Tagesberichte & Rückmeldung**. Dort kannst du Niklas schreiben, was dir gefällt oder wo du festhängst. Deine Nachricht bleibt bei deinem Konto, bis du sie ersetzt oder löschst.
@@ -263,7 +267,7 @@ mise run dev
 
 `mise run dev` startet das Gastspiel. Für Konten und Passkeys startet `mise run accounts` die gebaute Version mit einem lokalen Worker und einer lokalen D1-Datenbank. Öffne dafür `http://localhost:8787`.
 
-`mise run check` prüft die TypeScript-Typen, führt die Tests aus und erstellt die Produktionsversion in `dist/`. Mit einer angemeldeten Wrangler-CLI führt `mise run deploy` die Prüfungen aus, wendet die D1-Migrationen an und veröffentlicht den Worker samt Spiel auf der oben verlinkten Domain.
+`mise run check` prüft die TypeScript-Typen, führt die Tests aus und erstellt die Produktionsversion in `dist/`. Melde dich vor der Veröffentlichung bei Wrangler an und setze [`COUNTER_SERVICE`](DEVELOPMENT.md#daily-website-totals). `mise run deploy` prüft das Spiel, wendet die D1-Migrationen an und veröffentlicht den Worker samt Spiel. Bei aktuellem Datenbankschema überspringt `mise run deploy-site` die Migrationen.
 
 Mit `mise run lab` öffnest du eine getrennte Testwelt für [Spielstände, Browsertests und Messungen](DEVELOPMENT.md). Mit `mise run first-hour` spielst du die ersten 20 Minuten im Kapland nach. `mise run first-hour -- --full` vergleicht 13 Spielweisen auf neun Karten. `mise run dreams` prüft alle fünf Stadtehren auf einer Insel. [Ergebnisse und Grenzen der Spieltests](FIRST-HOUR.md) · [Ein Abend auf der Insel](SPIELTEST.md)
 

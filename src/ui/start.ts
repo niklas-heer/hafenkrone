@@ -15,6 +15,10 @@ import { actionAttrs, buildingVisual, escapeHtml, formatAdvice } from "./format.
 import { nextAim } from "./story.ts";
 import { icon, type IconName } from "./icons.ts";
 
+export function isFreshGame(state: GameState, towns: number): boolean {
+  return state.tick === 0 && state.buildings.length <= 5 && towns === 1;
+}
+
 export type SavePrompt =
   | { action: "remove"; entry: SaveEntry }
   | { action: "load" | "restartCopy"; entry: SaveEntry }

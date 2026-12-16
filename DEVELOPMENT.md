@@ -167,7 +167,31 @@ Players open **Was ist neu?** from the title screen or the game menu. The badge 
 2. Run `mise run release-prepare`. It validates the entries and copies the first version to `package.json`. Check the diff. The command stays local. The production build also checks that the versions match.
 3. Run `mise run verify`. Inspect the title and notes captures in `.lab/releases/`. The offline test opens earlier notes, checks the update instructions and reloads to confirm that the badge cleared. Commit the notes and package version with the changes they describe.
 4. For the [iPad preview](https://hafenkrone-next.heer.family/), run `mise run deploy-next` from the checked `next` revision. It uses a separate Worker, database, accounts and saves. Run `mise run deployment-check https://hafenkrone-next.heer.family/`.
-5. For production, `mise run deploy` applies remote database migrations and deploys the Worker and game. Then run `mise run deployment-check https://hafenkrone.heer.family/`. On an admitted device, return to the start menu and confirm the installed version under **Was ist neu?**.
+5. For production, set [`COUNTER_SERVICE`](#daily-website-totals) and run `mise run deploy` to apply database migrations and deploy the Worker and game. If the schema is current, `mise run deploy-site` skips migrations. Then run `mise run deployment-check https://hafenkrone.heer.family/`. On an admitted device, return to the start menu and confirm the installed version under **Was ist neu?**.
+
+## Daily website totals
+
+Only [the production game](https://hafenkrone.heer.family/) sends these counts. Each page load can count each action once. Returning to the menu during play does not count as loading a saved game.
+
+| Action | When it counts |
+| --- | --- |
+| `view` | The page becomes visible, including the invitation screen. |
+| `start` | The player begins a fresh game or confirms a restart. |
+| `resume` | The player continues a returning town or loads or imports a save. |
+| `build` | The player successfully places a building. Moving a house and laying roads do not count. |
+| `guide` | The player opens the Quick guide in the game menu. |
+
+The browser sends an empty POST to `/_events/<action>` without cookies or a referrer. The Worker passes only the action name to a private service that keeps daily totals. These counts are separate from voluntary playtests and account reports. They contain no player IDs or island data. Offline play, test towns, previews, automated browsers, Do Not Track and Global Privacy Control skip counting. Nothing queues for later.
+
+Run `mise exec -- node tools/counters-browser.mjs` after building to exercise the local files with the counter unavailable. It intercepts all requests. To check the production configuration without publishing, run these commands from the repository root.
+
+```sh
+mise run build
+COUNTER_SERVICE=sample-counts mise exec -- node tools/counters.mjs
+mise exec -- pnpm exec wrangler deploy --dry-run --config .cloudflare/production.json
+```
+
+For a real deployment, set `COUNTER_SERVICE` to the Worker that exposes `HafenkroneMetrics` before running either production task. Both regenerate the ignored configuration so the service binding survives updates. A plain Wrangler deploy uses the configuration without that binding. Keep `deploy-next` on its separate preview configuration. To roll back a website-only change, restore the previous production Worker version.
 
 The [update policy](decisions/2026-12-15_172551317_activate-updates-at-the-start-menu-after-saving-the-island.md) still applies. Keep the player-facing version separate from the archive format, playtest build identifier and service worker cache hash.
 

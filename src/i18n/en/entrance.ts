@@ -4,6 +4,7 @@ export const ENTRANCE = {
   loading: "The harbour is waking up …",
   island: "Loading your island …",
   tagline: "Build your own harbour town.",
+  totals: "We count visits, starts, resumed games, builds and quick guide opens once per page load. Daily totals contain no names or saved games.",
   title: "Welcome to the harbour",
   intro: "For now, you need an invitation to play Hafenkrone.",
   readyTitle: "Your invitation is here",

@@ -1,6 +1,7 @@
 import { languagePicker, switchLanguage } from "./language.ts";
 import "../styles/entrance.css";
 import { ENTRANCE as T } from "../i18n/entrance.ts";
+import { productionGame } from "../metrics.ts";
 
 import { R } from "../i18n/recording.ts";
 import { read, removeGrant, storageKey } from "../recording/grant.ts";
@@ -85,7 +86,9 @@ export function showEntrance(root: HTMLElement, options: EntranceOptions): void 
         <div class="entry-name"><h1>${T.game}</h1><p>${T.tagline}</p></div>
         ${languagePicker()}
       </header>
-      <div class="entry-card">${SEAL}${options.offline ? OFFLINE : invitation(parseInvite(options.code) !== null, !!options.open)}</div>
+      <div class="entry-card">${SEAL}${options.offline ? OFFLINE : invitation(parseInvite(options.code) !== null, !!options.open)}
+        ${productionGame() ? `<p class="entry-hint">${T.totals}</p>` : ""}
+      </div>
     </div>
   </main>`;
 
