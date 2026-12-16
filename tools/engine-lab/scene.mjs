@@ -1,5 +1,18 @@
 // Dev-only adapter. Read the CPU copies, including districts outside today's frustum.
 // Repack on edits so retired districts don't reappear in the alternative renderer.
+
+const ROLE_OPAQUE = 0;
+const ROLE_TERRAIN = 1;
+const ROLE_WATER = 2;
+const ROLE_FOAM = 3;
+
+const KIND_STANDARD = 0;
+const KIND_TERRAIN = 1;
+const KIND_WATER = 2;
+const KIND_FOLIAGE = 3;
+const KIND_FOAM = 4;
+const KIND_RIPPLE = 5;
+
 export function pack(r, state) {
   const t = r.terrainRig;
   const all = { intersectsBox: () => true };
@@ -19,7 +32,7 @@ export function pack(r, state) {
   const baseCount = parts.reduce((sum, [, indices]) => sum + indices.length, 0);
   r.mergedTown.group.children.forEach(add);
 
-  return {...geometry(parts, t), ...objects(r, state), baseCount, waterStart, waterEnd};
+  return {...geometry(parts, t), ...objects(r, state, true), baseCount, waterStart, waterEnd};
 }
 
 const swatches = new WeakMap();
@@ -64,20 +77,22 @@ function geometry(parts, t) {
   return {verts, indices};
 }
 
-function objects(r, state) {
-
+function objects(r, state, includeFallbackTrees = true) {
   const props = [], fixtures = [];
-  for (const tile of state.tiles) {
-    if (tile.terrain !== "forest" || tile.buildingId !== null) continue;
-    props.push(tile.x, r.walkingHeight(tile.x, tile.y), tile.y, 2);
+  if (includeFallbackTrees) {
+    for (const tile of state.tiles) {
+      if (tile.terrain !== "forest" || tile.buildingId !== null) continue;
+      props.push(tile.x, r.walkingHeight(tile.x, tile.y), tile.y, 2);
+    }
+    fixtures.push(...props);
   }
-  fixtures.push(...props);
   for (const entry of r.buildingEntries.values()) {
     const {cx, groundY, cz, model, type, isSite} = entry;
     props.push(cx, groundY, cz, 3);
-    if (isSite) fixtures.push(cx, groundY+.04, cz, 3);
+    if (isSite && includeFallbackTrees) fixtures.push(cx, groundY+.04, cz, 3);
     if (type !== "windmill" || isSite) continue;
     const rotor = model.group.getObjectByName("windmill-rotor");
+    if (!rotor) continue;
     rotor.updateWorldMatrix(true, false);
     const m = rotor.matrixWorld.elements;
     fixtures.push(m[12], m[13], m[14], 20 + Math.atan2(m[8], m[10]));
@@ -86,85 +101,537 @@ function objects(r, state) {
   return {props: new Float32Array(props), fixtures};
 }
 
+function clamp01(v) {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function packMaterial(layer, roughness, emissive, kind, metallic) {
+  const r8 = Math.round(clamp01(roughness) * 255) & 0xff;
+  const e8 = Math.round(clamp01(emissive / 2.55) * 255) & 0xff;
+  const flags = metallic ? 1 : 0;
+  return ((layer & 0xff) | (r8 << 8) | (e8 << 16) | ((kind & 0xf) << 24) | ((flags & 0xf) << 28)) >>> 0;
+}
+
+function richGeometry(parts, textureLayer) {
+  let vertCount = 0;
+  let indexCount = 0;
+  for (const part of parts) {
+    const m = part[0];
+    const idx = part[1];
+    const p = m.geometry?.attributes?.position;
+    if (!p || !p.count) continue;
+    vertCount += p.count;
+    indexCount += idx ? idx.length : p.count;
+  }
+  const buf = new ArrayBuffer(vertCount * 48);
+  const f32 = new Float32Array(buf);
+  const u32 = new Uint32Array(buf);
+  const indices = new Uint32Array(indexCount);
+  let base = 0;
+  let at = 0;
+
+  for (const part of parts) {
+    const [m, idx, opts = {}] = part;
+    const g = m.geometry;
+    const attrs = g?.attributes;
+    const p = attrs?.position;
+    if (!p || !p.count) continue;
+    const n = attrs.normal;
+    const uv = attrs.uv;
+    const c = attrs.color;
+    const mask = attrs.aTerrainMask;
+    const wavePhase = attrs.aWavePhase;
+    const coastExp = attrs.aCoastExposure;
+
+    const mat = m.material;
+    const kind = opts.kind ?? KIND_STANDARD;
+    const paint = mat?.color ? mat.color.clone() : { r: 1, g: 1, b: 1, clone() { return this; } };
+    if (m.userData?.tint !== undefined && paint.setHex) {
+      paint.multiply(paint.clone().setHex(m.userData.tint));
+    }
+    const tex = mat?.map ?? null;
+    const layer = opts.layer !== undefined ? opts.layer : textureLayer(tex);
+    const repX = tex?.repeat?.x ?? 1;
+    const repY = tex?.repeat?.y ?? 1;
+    const offX = tex?.offset?.x ?? 0;
+    const offY = tex?.offset?.y ?? 0;
+    const flipY = tex ? tex.flipY !== false : false;
+
+    const roughness = mat?.roughness ?? 0.86;
+    const metalness = mat?.metalness ?? 0;
+    const hasEmissive = Boolean(
+      mat?.emissive &&
+      (mat.emissiveIntensity ?? 0) > 0.01 &&
+      (mat.emissive.r + mat.emissive.g + mat.emissive.b) > 0.05
+    );
+    const packed = packMaterial(layer, roughness, hasEmissive ? 1.0 : 0.0, kind, metalness > 0.25);
+
+    const wm = opts.worldMatrix ? opts.worldMatrix.elements : null;
+    // Upper 3x3 for transforming normals (handles uniform/non-uniform scale safely via normalize in shader)
+    const m00 = wm ? wm[0] : 1, m01 = wm ? wm[4] : 0, m02 = wm ? wm[8] : 0, m03 = wm ? wm[12] : 0;
+    const m10 = wm ? wm[1] : 0, m11 = wm ? wm[5] : 1, m12 = wm ? wm[9] : 0, m13 = wm ? wm[13] : 0;
+    const m20 = wm ? wm[2] : 0, m21 = wm ? wm[6] : 0, m22 = wm ? wm[10] : 1, m23 = wm ? wm[14] : 0;
+
+    const pArr = !p.isInterleavedBufferAttribute ? p.array : null;
+    const nArr = n && !n.isInterleavedBufferAttribute ? n.array : null;
+    const uvArr = uv && !uv.isInterleavedBufferAttribute ? uv.array : null;
+    const cArr = c && !c.isInterleavedBufferAttribute ? c.array : null;
+    const pr = paint.r, pg = paint.g, pb = paint.b;
+
+    if (pArr && !wm && kind !== KIND_TERRAIN && kind !== KIND_FOAM && kind !== KIND_RIPPLE) {
+      const count = p.count;
+      for (let j = 0; j < count; j++) {
+        const d = (base + j) * 12;
+        const j3 = j * 3;
+        f32[d] = pArr[j3];
+        f32[d + 1] = pArr[j3 + 1];
+        f32[d + 2] = pArr[j3 + 2];
+        if (nArr) {
+          f32[d + 3] = nArr[j3];
+          f32[d + 4] = nArr[j3 + 1];
+          f32[d + 5] = nArr[j3 + 2];
+        } else {
+          f32[d + 3] = 0; f32[d + 4] = 1; f32[d + 5] = 0;
+        }
+        if (uvArr) {
+          const j2 = j * 2;
+          f32[d + 6] = uvArr[j2] * repX + offX;
+          const vRaw = uvArr[j2 + 1] * repY + offY;
+          f32[d + 7] = flipY ? 1.0 - vRaw : vRaw;
+        } else {
+          f32[d + 6] = 0; f32[d + 7] = 0;
+        }
+        if (cArr) {
+          f32[d + 8] = cArr[j3] * pr;
+          f32[d + 9] = cArr[j3 + 1] * pg;
+          f32[d + 10] = cArr[j3 + 2] * pb;
+        } else {
+          f32[d + 8] = pr;
+          f32[d + 9] = pg;
+          f32[d + 10] = pb;
+        }
+        u32[d + 11] = packed;
+      }
+    } else {
+      for (let j = 0; j < p.count; j++) {
+        const d = (base + j) * 12;
+        const px = p.getX(j), py = p.getY(j), pz = p.getZ(j);
+        if (wm) {
+          f32[d] = m00 * px + m01 * py + m02 * pz + m03;
+          f32[d + 1] = m10 * px + m11 * py + m12 * pz + m13;
+          f32[d + 2] = m20 * px + m21 * py + m22 * pz + m23;
+        } else {
+          f32[d] = px;
+          f32[d + 1] = py;
+          f32[d + 2] = pz;
+        }
+
+        if (kind === KIND_FOAM || kind === KIND_RIPPLE) {
+          f32[d + 3] = wavePhase ? wavePhase.getX(j) : 0;
+          f32[d + 4] = coastExp ? coastExp.getX(j) : 0.5;
+          f32[d + 5] = opts.baseOpacity ?? 0.55;
+        } else {
+          const nx = n ? n.getX(j) : 0;
+          const ny = n ? n.getY(j) : 1;
+          const nz = n ? n.getZ(j) : 0;
+          if (wm) {
+            const tx = m00 * nx + m01 * ny + m02 * nz;
+            const ty = m10 * nx + m11 * ny + m12 * nz;
+            const tz = m20 * nx + m21 * ny + m22 * nz;
+            const inv = 1 / (Math.hypot(tx, ty, tz) || 1);
+            f32[d + 3] = tx * inv;
+            f32[d + 4] = ty * inv;
+            f32[d + 5] = tz * inv;
+          } else {
+            f32[d + 3] = nx;
+            f32[d + 4] = ny;
+            f32[d + 5] = nz;
+          }
+        }
+
+        if (kind === KIND_TERRAIN) {
+          const w8 = Math.round(clamp01(mask ? mask.getX(j) : 0) * 255) & 0xff;
+          const s8 = Math.round(clamp01(mask ? mask.getY(j) : 0) * 255) & 0xff;
+          const r8 = Math.round(clamp01(mask ? mask.getZ(j) : 0) * 255) & 0xff;
+          const f8 = Math.round(clamp01(mask ? mask.getW(j) : 0) * 255) & 0xff;
+          u32[d + 6] = (w8 | (s8 << 8) | (r8 << 16) | (f8 << 24)) >>> 0;
+          f32[d + 7] = py;
+        } else if (kind === KIND_FOAM || kind === KIND_RIPPLE) {
+          f32[d + 6] = uv ? uv.getX(j) * repX + offX : 0;
+          f32[d + 7] = uv ? uv.getY(j) : 0;
+        } else {
+          const u = uv ? uv.getX(j) * repX + offX : 0;
+          const vRaw = uv ? uv.getY(j) * repY + offY : 0;
+          f32[d + 6] = u;
+          f32[d + 7] = flipY ? 1.0 - vRaw : vRaw;
+        }
+
+        f32[d + 8] = (c ? c.getX(j) : 1) * pr;
+        f32[d + 9] = (c ? c.getY(j) : 1) * pg;
+        f32[d + 10] = (c ? c.getZ(j) : 1) * pb;
+        u32[d + 11] = packed;
+      }
+    }
+
+    if (idx) {
+      for (let k = 0; k < idx.length; k++) indices[at++] = base + idx[k];
+    } else {
+      for (let k = 0; k < p.count; k++) indices[at++] = base + k;
+    }
+    base += p.count;
+  }
+
+  return { verts: f32, indices };
+}
+
 // Two stone footways beside the wheel tracks. Leave the mouths of side
 // streets open for turning carts and crossings. Reuse the road chunk lifetime.
-function sidewalks(state,r) {
-  const roads = new Set(state.buildings.filter(b=>b.type==="road" && b.buildProgress>=100)
-    .map(b=>b.y*256+b.x));
-  const vertices = [], indices = [];
+function sidewalksRich(state, r, cobbleLayer) {
+  const roads = new Set(state.buildings.filter(b => b.type === "road" && b.buildProgress >= 100)
+    .map(b => b.y * 256 + b.x));
+  const verts = [], indices = [];
+  const packed = packMaterial(cobbleLayer, 0.92, 0.0, KIND_STANDARD, false);
+  const scratch = new Float32Array(1);
+  const scratchU32 = new Uint32Array(scratch.buffer);
+  scratchU32[0] = packed;
+  const packedFloat = scratch[0];
+
   for (const tile of roads) {
-    const x=tile%256, z=Math.floor(tile/256);
-    for (const [dx,dz] of [[0,1],[0,-1],[1,0],[-1,0]]) {
-      if (roads.has(tile+dx+256*dz)) continue;
-      const base = vertices.length/6;
-      for (const offset of [.305,.465]) {
-        for (const end of [-.49,.49]) {
-          const px=x+dx*offset+dz*end, pz=z+dz*offset-dx*end;
-          const shade=offset<.4 ? .8 : 1;
-          vertices.push(px,r.walkingHeight(px,pz)+.015,pz,.52*shade,.39*shade,.255*shade);
+    const x = tile % 256, z = Math.floor(tile / 256);
+    for (const [dx, dz] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+      if (roads.has(tile + dx + 256 * dz)) continue;
+      const base = verts.length / 12;
+      for (const offset of [.305, .465]) {
+        for (const end of [-.49, .49]) {
+          const px = x + dx * offset + dz * end, pz = z + dz * offset - dx * end;
+          const shade = offset < .4 ? .82 : 1;
+          verts.push(
+            px, r.walkingHeight(px, pz) + .018, pz,
+            0, 1, 0,
+            px * 0.9, pz * 0.9,
+            0.78 * shade, 0.72 * shade, 0.62 * shade,
+            packedFloat,
+          );
         }
       }
-      indices.push(base,base+2,base+1,base+1,base+2,base+3);
+      indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
     }
   }
-  return {verts:new Float32Array(vertices),indices:new Uint32Array(indices)};
+  return { verts: new Float32Array(verts), indices: new Uint32Array(indices) };
+}
+
+function packInstances(mesh, swayAmp) {
+  const count = mesh.count ?? 0;
+  const out = new Float32Array(count * 20);
+  const mats = mesh.instanceMatrix?.array;
+  const cols = mesh.instanceColor?.array;
+  if (!mats || count === 0) return out;
+  for (let i = 0; i < count; i++) {
+    const src = i * 16;
+    const dst = i * 20;
+    for (let k = 0; k < 16; k++) out[dst + k] = mats[src + k];
+    if (cols) {
+      out[dst + 16] = cols[i * 3];
+      out[dst + 17] = cols[i * 3 + 1];
+      out[dst + 18] = cols[i * 3 + 2];
+    } else {
+      out[dst + 16] = 1;
+      out[dst + 17] = 1;
+      out[dst + 18] = 1;
+    }
+    out[dst + 19] = swayAmp;
+  }
+  return out;
+}
+
+function collectUnbatchedParts(root, parts, skipRotor = true) {
+  if (!root || !root.visible) return;
+  root.updateMatrixWorld(true);
+  const walk = obj => {
+    if (!obj.visible) return;
+    if (skipRotor && obj.name === "windmill-rotor") return;
+    if (
+      obj.isMesh &&
+      !obj.isInstancedMesh &&
+      !obj.isSkinnedMesh &&
+      (obj.layers.mask & 1) !== 0 &&
+      obj.material &&
+      !Array.isArray(obj.material) &&
+      // Include the nearly opaque beacon glass. The halo and beam need a
+      // separate additive pass and must stay out of the solid geometry.
+      ((!obj.material.transparent && obj.renderOrder === 0) ||
+       (obj.material.isMeshStandardMaterial && obj.material.transparent &&
+        obj.material.opacity > .9 && obj.material.emissiveIntensity > .5)) &&
+      !obj.userData?.ignorePick &&
+      !obj.userData?.transient
+    ) {
+      const g = obj.geometry;
+      const idx = g?.index ? g.index.array : null;
+      parts.push([obj, idx, { worldMatrix: obj.matrixWorld }]);
+    }
+    for (const child of obj.children) walk(child);
+  };
+  walk(root);
 }
 
 // A TownBlocks flush replaces the children of each changed 12x12 district.
 // Keep other buffers alive, even when a construction site becomes a house.
 export function stream(viewer) {
-  let chunks = new Map(), layout, forest, fixtures;
-  const stats = { draws:0, uploads:0, triangles:0 };
+  let chunks = new Map();
+  let instancedKeys = new Set();
+  let layout, forestHash, occupancyHash, terrainRef, siteSig, fixtures;
+  let shipRoot, sailPosition, mooring, sailVersion, tied;
+  const traderInst = new Float32Array(20);
+  traderInst[16] = traderInst[17] = traderInst[18] = 1;
+  traderInst[19] = 0;
+
+  // Texture atlas allocator (layer 0 = built-in solid white in Rust)
+  const texLayers = new WeakMap();
+  let nextLayer = 1;
+  const texCanvas = document.createElement("canvas");
+  texCanvas.width = texCanvas.height = 256;
+  const texCtx = texCanvas.getContext("2d", { willReadFrequently: true });
+  texCtx.imageSmoothingQuality = "high";
+
+  const stats = { draws: 0, uploads: 0, triangles: 0, textures: 0 };
+
+  function textureLayer(tex) {
+    const img = tex?.image;
+    if (!img) return 0;
+    const cached = texLayers.get(img);
+    if (cached !== undefined) return cached;
+    if (nextLayer >= 64) return 0;
+    const drawable =
+      img instanceof HTMLCanvasElement ||
+      img instanceof HTMLImageElement ||
+      (typeof ImageBitmap !== "undefined" && img instanceof ImageBitmap) ||
+      (typeof OffscreenCanvas !== "undefined" && img instanceof OffscreenCanvas);
+    if (!drawable) return 0;
+    texCtx.clearRect(0, 0, 256, 256);
+    texCtx.drawImage(img, 0, 0, 256, 256);
+    const pixels = texCtx.getImageData(0, 0, 256, 256).data;
+    const layer = nextLayer++;
+    viewer.upload_texture(layer, new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength));
+    texLayers.set(img, layer);
+    stats.textures++;
+    return layer;
+  }
+
   function update(r, state, frame, district) {
     const start = performance.now();
     const before = stats.uploads;
     const t = r.terrainRig;
     const next = new Map();
-    function sync(key, version, build) {
+
+    function syncWorld(key, version, role, build) {
       let chunk = chunks.get(key);
       if (!chunk || chunk.version !== version) {
-        const {verts, indices} = build();
-        if (indices.length) viewer.upload(key, verts, indices);
-        else viewer.remove(key);
-        chunk = {version, triangles:indices.length/3};
+        const { verts, indices } = build();
+        if (indices.length) viewer.upload_world(key, verts, indices, role);
+        else viewer.remove_world(key);
+        chunk = { version, triangles: indices.length / 3 };
         stats.uploads++;
       }
-      next.set(key,chunk);
+      next.set(key, chunk);
     }
-    sync(0, t, () => geometry([[t.terrainMesh, t.terrainChunks.fullIndices],
-      [t.waterMesh, t.waterMesh.geometry.index.array]],t));
-    frame[18] = t.terrainMesh.geometry.attributes.position.count;
-    frame[19] = frame[18] + t.waterMesh.geometry.attributes.position.count;
-    sync(1, r.roadTopologyVersion, () => {
-      const parts = [], all = {intersectsBox: () => true};
+
+    // 1. Terrain, Water & Coastal Surf/Foam (synced on terrain rebuild)
+    if (t) {
+      syncWorld(0, t, ROLE_TERRAIN, () => {
+        const full = t.terrainChunks?.fullIndices ?? t.terrainMesh.geometry.index.array;
+        return richGeometry([[t.terrainMesh, full, { kind: KIND_TERRAIN }]], textureLayer);
+      });
+      syncWorld(3, t, ROLE_WATER, () =>
+        richGeometry([[t.waterMesh, t.waterMesh.geometry.index.array, { kind: KIND_WATER }]], textureLayer)
+      );
+      syncWorld(4, t, ROLE_FOAM, () => {
+        const foamParts = [];
+        if (t.foamMesh?.geometry?.index) {
+          foamParts.push([
+            t.foamMesh,
+            t.foamMesh.geometry.index.array,
+            { kind: KIND_FOAM, layer: textureLayer(t.foamTexture), baseOpacity: 0.66 },
+          ]);
+        }
+        if (t.rippleMesh?.geometry?.index) {
+          foamParts.push([
+            t.rippleMesh,
+            t.rippleMesh.geometry.index.array,
+            { kind: KIND_RIPPLE, layer: textureLayer(t.rippleTexture), baseOpacity: 0.44 },
+          ]);
+        }
+        return richGeometry(foamParts, textureLayer);
+      });
+    }
+
+    // 2. Road networks (with real cobblestone/dirt textures)
+    syncWorld(1, r.roadTopologyVersion, ROLE_OPAQUE, () => {
+      const parts = [], all = { intersectsBox: () => true };
       const networks = new Set([...r.roadNetworks.values()].map(item => item.network));
       for (const net of networks) {
-        net.cullToFrusta(all,all);
+        net.cullToFrusta?.(all, all);
         for (const m of net.group.children) {
           const g = m.geometry;
-          parts.push([m, g.index.array.subarray(0,g.drawRange.count)]);
+          parts.push([m, g.index.array.subarray(0, g.drawRange.count)]);
         }
       }
-      return geometry(parts,t);
+      return richGeometry(parts, textureLayer);
     });
-    if (district) sync(0xffffffff,r.roadTopologyVersion,()=>sidewalks(state,r));
-    for (const {mesh} of r.blocks.entries()) {
-      if (mesh.children.length) sync(mesh.id+2, mesh.children[0],
-        () => geometry(mesh.children.map(m => [m,m.geometry.index.array]),t));
+
+    // 3. District stone footways (textured with cobblestone)
+    if (district) {
+      const cobbleLayer = textureLayer(r.mats?.cobble?.map);
+      syncWorld(0xffffffff, r.roadTopologyVersion, ROLE_OPAQUE, () => sidewalksRich(state, r, cobbleLayer));
     }
-    for (const key of chunks.keys()) if (!next.has(key)) viewer.remove(key);
-    const changed = before !== stats.uploads || chunks.size !== next.size;
+
+    // 4. Incremental 12x12 town building districts (unchanged districts cached on GPU)
+    for (const { mesh } of r.blocks.entries()) {
+      if (mesh.children.length) {
+        syncWorld(mesh.id + 10, mesh.children[0], ROLE_OPAQUE, () =>
+          richGeometry(mesh.children.map(m => [m, m.geometry.index.array]), textureLayer)
+        );
+      }
+    }
+
+    // 5. Unbatched building meshes (construction sites, small buildings, piers, landmarks)
+    let curSiteSig = `${r.lastBuildingLayoutHash}:${r.buildingGroup?.children?.length ?? 0}`;
+    for (const entry of r.buildingEntries.values()) {
+      if (entry.isSite) curSiteSig += `:${entry.x},${entry.y}`;
+    }
+    syncWorld(2, curSiteSig, ROLE_OPAQUE, () => {
+      const parts = [];
+      collectUnbatchedParts(r.buildingGroup, parts, true);
+      collectUnbatchedParts(r.honors?.group, parts, false);
+      return richGeometry(parts, textureLayer);
+    });
+
+    for (const key of chunks.keys()) {
+      if (!next.has(key)) viewer.remove_world(key);
+    }
+
+    // 6. Ground wear (courtyard paving & worn earth around buildings)
+    if (t?.groundWear?.image?.data && (terrainRef !== t || layout !== r.lastBuildingLayoutHash || siteSig !== curSiteSig)) {
+      const gw = t.groundWear.image;
+      viewer.upload_ground_wear(gw.width, gw.height, gw.data);
+    }
+
+    // 7. Real sculpted GPU-instanced forest trees & natural ground details
+    const forestChanged = terrainRef !== t || forestHash !== r.forestHash;
+    const natureChanged = terrainRef !== t || occupancyHash !== r.occupancyHash;
+    if (forestChanged || natureChanged) {
+      const all = { intersectsBox: () => true };
+      const nextInst = new Set();
+      let instKey = 1;
+
+      if (r.forestLayer) {
+        r.forestLayer.cullToFrusta?.(all, all);
+        const seen = new Set();
+        const addForestGroup = (grp, isCanopy) => {
+          if (!grp) return;
+          grp.traverse(obj => {
+            if (!obj.isInstancedMesh || seen.has(obj)) return;
+            seen.add(obj);
+            const k = instKey++;
+            nextInst.add(k);
+            if (forestChanged) {
+              const kind = isCanopy || obj.name.includes("foliage") ? KIND_FOLIAGE : KIND_STANDARD;
+              const sway = kind === KIND_FOLIAGE ? 0.024 : 0.0;
+              const { verts, indices } = richGeometry([[obj, obj.geometry.index?.array ?? null, { kind }]], textureLayer);
+              const instData = packInstances(obj, sway);
+              viewer.upload_instanced(k, verts, indices, instData);
+              stats.uploads++;
+            }
+          });
+        };
+        addForestGroup(r.forestLayer.group, false);
+        addForestGroup(r.forestLayer.canopyGroup, true);
+      }
+
+      if (r.natureLayer?.group) {
+        r.natureLayer.cullToFrusta?.(all, all);
+        const swaySet = new Set(r.natureLayer.swayMeshes ?? []);
+        r.natureLayer.group.traverse(obj => {
+          if (!obj.isInstancedMesh) return;
+          const k = 100 + instKey++;
+          nextInst.add(k);
+          if (natureChanged) {
+            const sway = swaySet.has(obj) ? 0.015 : 0.0;
+            const kind = sway > 0 ? KIND_FOLIAGE : KIND_STANDARD;
+            const { verts, indices } = richGeometry([[obj, obj.geometry.index?.array ?? null, { kind }]], textureLayer);
+            const instData = packInstances(obj, sway);
+            viewer.upload_instanced(k, verts, indices, instData);
+            stats.uploads++;
+          }
+        });
+      }
+
+      for (const oldKey of instancedKeys) {
+        if (!nextInst.has(oldKey)) viewer.remove_instanced(oldKey);
+      }
+      instancedKeys = nextInst;
+      forestHash = r.forestHash;
+      occupancyHash = r.occupancyHash;
+    }
+
+    // Keep the hull in local space. The same model changes shape when the
+    // crew gathers the sails and attaches the gangplank at the quay.
+    if (r.traderShip?.group) {
+      const shipGroup = r.traderShip.group;
+      if (shipGroup.visible && shipRoot !== shipGroup) {
+        sailPosition = shipGroup.getObjectByName("trader-main")?.geometry.attributes.position;
+        mooring = shipGroup.getObjectByName("trader-mooring");
+      }
+      if (!shipGroup.visible) {
+        if (shipRoot) viewer.remove_instanced(900);
+        shipRoot = undefined;
+      } else if (shipRoot !== shipGroup || sailVersion !== sailPosition?.version || tied !== mooring?.visible) {
+        shipGroup.updateMatrixWorld(true);
+        const inv = shipGroup.matrixWorld.clone().invert();
+        const parts = [];
+        shipGroup.traverseVisible(obj => {
+          if (
+            obj.isMesh &&
+            !obj.isInstancedMesh &&
+            obj.material &&
+            !Array.isArray(obj.material) &&
+            !obj.material.transparent
+          ) {
+            const localMat = inv.clone().multiply(obj.matrixWorld);
+            parts.push([obj, obj.geometry?.index?.array ?? null, { worldMatrix: localMat }]);
+          }
+        });
+        const { verts, indices } = richGeometry(parts, textureLayer);
+        if (indices.length) {
+          traderInst.set(shipGroup.matrixWorld.elements, 0);
+          viewer.upload_instanced(900, verts, indices, traderInst);
+          shipRoot = shipGroup;
+          sailVersion = sailPosition?.version;
+          tied = mooring?.visible;
+          stats.uploads++;
+        }
+      } else {
+        shipGroup.updateMatrixWorld(true);
+        traderInst.set(shipGroup.matrixWorld.elements, 0);
+        viewer.update_instances(900, traderInst);
+      }
+    }
+
+    const changed = before !== stats.uploads || chunks.size !== next.size || terrainRef !== t;
     chunks = next;
-    if (changed || layout !== r.lastBuildingLayoutHash || forest !== r.forestHash) {
-      fixtures = objects(r, state).fixtures;
+    terrainRef = t;
+    siteSig = curSiteSig;
+
+    if (changed || layout !== r.lastBuildingLayoutHash || !fixtures) {
+      fixtures = objects(r, state, !r.forestLayer).fixtures;
       layout = r.lastBuildingLayoutHash;
-      forest = r.forestHash;
-      stats.uploadMs = performance.now()-start;
-      stats.triangles = [...chunks.values()].reduce((sum,c) => sum+c.triangles,0);
+      stats.uploadMs = performance.now() - start;
+      stats.triangles = [...chunks.values()].reduce((sum, c) => sum + c.triangles, 0);
     }
+
     return fixtures;
   }
-  return {update,stats};
+
+  return { update, stats, textureLayer };
 }
 
 export function project(camera) {

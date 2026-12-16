@@ -2,24 +2,343 @@ use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
 use wgpu::{util::DeviceExt, *};
 
+const TEX_SIZE: u32 = 256;
+const TEX_LAYERS: u32 = 64;
+const TEX_MIPS: u32 = 9; // 256 -> 128 -> 64 -> 32 -> 16 -> 8 -> 4 -> 2 -> 1
+#[cfg(target_arch = "wasm32")]
+const SHADOW_SIZE: u32 = 2048;
+const LIVE_MSAA: u32 = 4;
+const LIVE_FRAME_FLOATS: usize = 116;
+const WORLD_VERTEX_FLOATS: usize = 12;
+const INSTANCE_FLOATS: usize = 20;
+
+const ROLE_OPAQUE: u32 = 0;
+const ROLE_TERRAIN: u32 = 1;
+const ROLE_WATER: u32 = 2;
+const ROLE_FOAM: u32 = 3;
+
+struct WorldChunk {
+    vertices: Buffer,
+    indices: Buffer,
+    count: u32,
+    role: u32,
+}
+
+struct InstancedChunk {
+    vertices: Buffer,
+    indices: Buffer,
+    index_count: u32,
+    instances: Buffer,
+    instance_count: u32,
+}
+
 #[wasm_bindgen]
 pub struct Viewer {
     surface: Surface<'static>,
     device: Device,
     queue: Queue,
+    config: SurfaceConfiguration,
+
+    // Legacy replay path (6-float verts, 20-float frame)
     pipeline: RenderPipeline,
     actors: RenderPipeline,
     instances: Buffer,
-    config: SurfaceConfiguration,
     depth: TextureView,
     camera: Buffer,
     group: BindGroup,
     chunks: BTreeMap<u32, (Buffer, Buffer, u32)>,
+
+    // Live textured + shadowed + animated-water path
+    live_frame: Buffer,
+    live_layout: BindGroupLayout,
+    live_group: BindGroup,
+    shadow_group: BindGroup,
+    tex_array: Texture,
+    tex_view: TextureView,
+    tex_sampler: Sampler,
+    shadow_view: TextureView,
+    shadow_sampler: Sampler,
+    wear_texture: Texture,
+    wear_view: TextureView,
+    wear_sampler: Sampler,
+    wear_size: (u32, u32),
+    msaa_color: TextureView,
+    msaa_depth: TextureView,
+
+    sky_pipeline: RenderPipeline,
+    terrain_pipeline: RenderPipeline,
+    world_pipeline: RenderPipeline,
+    instanced_pipeline: RenderPipeline,
+    water_pipeline: RenderPipeline,
+    foam_pipeline: RenderPipeline,
+    live_actor_pipeline: RenderPipeline,
+    shadow_world_pipeline: RenderPipeline,
+    shadow_instanced_pipeline: RenderPipeline,
+    shadow_actor_pipeline: RenderPipeline,
+
+    world_chunks: BTreeMap<u32, WorldChunk>,
+    instanced_chunks: BTreeMap<u32, InstancedChunk>,
 }
 
+fn srgb_to_linear_u8(v: u8) -> f32 {
+    let s = f32::from(v) / 255.0;
+    if s <= 0.04045 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb_u8(l: f32) -> u8 {
+    let c = l.clamp(0.0, 1.0);
+    let s = if c <= 0.0031308 {
+        12.92 * c
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (s * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+}
+
+struct SrgbLuts {
+    to_linear: [f32; 256],
+    to_srgb: [u8; 4096],
+}
+
+impl SrgbLuts {
+    fn new() -> Self {
+        let mut to_linear = [0.0f32; 256];
+        for (i, slot) in to_linear.iter_mut().enumerate() {
+            *slot = srgb_to_linear_u8(i as u8);
+        }
+        let mut to_srgb = [0u8; 4096];
+        for (i, slot) in to_srgb.iter_mut().enumerate() {
+            *slot = linear_to_srgb_u8(i as f32 / 4095.0);
+        }
+        Self { to_linear, to_srgb }
+    }
+}
+
+/// 2x2 sRGB-aware mip downsample for RGBA8 sRGB textures (preserves brightness & alpha).
+fn downsample_mip_srgb(src: &[u8], src_size: u32, luts: &SrgbLuts) -> Vec<u8> {
+    let dst_size = (src_size / 2).max(1);
+    let mut dst = vec![0u8; (dst_size * dst_size * 4) as usize];
+    let stride = (src_size * 4) as usize;
+    for y in 0..dst_size {
+        let sy = (y * 2) as usize;
+        for x in 0..dst_size {
+            let sx = (x * 2) as usize;
+            let o00 = sy * stride + sx * 4;
+            let o10 = o00 + 4;
+            let o01 = (sy + 1) * stride + sx * 4;
+            let o11 = o01 + 4;
+            let out = ((y * dst_size + x) * 4) as usize;
+            for ch in 0..3 {
+                let lin = 0.25
+                    * (luts.to_linear[src[o00 + ch] as usize]
+                        + luts.to_linear[src[o10 + ch] as usize]
+                        + luts.to_linear[src[o01 + ch] as usize]
+                        + luts.to_linear[src[o11 + ch] as usize]);
+                let idx = ((lin * 4095.0 + 0.5) as usize).min(4095);
+                dst[out + ch] = luts.to_srgb[idx];
+            }
+            let a = (u16::from(src[o00 + 3])
+                + u16::from(src[o10 + 3])
+                + u16::from(src[o01 + 3])
+                + u16::from(src[o11 + 3])
+                + 2)
+                / 4;
+            dst[out + 3] = a as u8;
+        }
+    }
+    dst
+}
+
+fn upload_texture_mips(queue: &Queue, texture: &Texture, layer: u32, rgba: &[u8]) {
+    let luts = SrgbLuts::new();
+    let mut level_data = rgba.to_vec();
+    let mut size = TEX_SIZE;
+    for mip in 0..TEX_MIPS {
+        queue.write_texture(
+            TexelCopyTextureInfo {
+                texture,
+                mip_level: mip,
+                origin: Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: layer,
+                },
+                aspect: TextureAspect::All,
+            },
+            &level_data,
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size * 4),
+                rows_per_image: Some(size),
+            },
+            Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
+            },
+        );
+        if size > 1 {
+            level_data = downsample_mip_srgb(&level_data, size, &luts);
+            size /= 2;
+        }
+    }
+}
+
+fn make_depth(device: &Device, width: u32, height: u32, sample_count: u32) -> TextureView {
+    device
+        .create_texture(&TextureDescriptor {
+            label: Some("depth"),
+            size: Extent3d {
+                width: width.max(1),
+                height: height.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Depth24Plus,
+            usage: TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
+}
+
+fn make_msaa_color(device: &Device, width: u32, height: u32, format: TextureFormat) -> TextureView {
+    device
+        .create_texture(&TextureDescriptor {
+            label: Some("msaa_color"),
+            size: Extent3d {
+                width: width.max(1),
+                height: height.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: LIVE_MSAA,
+            dimension: TextureDimension::D2,
+            format,
+            usage: TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
+}
+
+fn make_wear_texture(device: &Device, width: u32, height: u32) -> (Texture, TextureView) {
+    let tex = device.create_texture(&TextureDescriptor {
+        label: Some("ground_wear"),
+        size: Extent3d {
+            width: width.max(1),
+            height: height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::R8Unorm,
+        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let view = tex.create_view(&Default::default());
+    (tex, view)
+}
+
+fn make_live_bind_group(
+    device: &Device,
+    layout: &BindGroupLayout,
+    live_frame: &Buffer,
+    tex_view: &TextureView,
+    tex_sampler: &Sampler,
+    shadow_view: &TextureView,
+    shadow_sampler: &Sampler,
+    wear_view: &TextureView,
+    wear_sampler: &Sampler,
+) -> BindGroup {
+    device.create_bind_group(&BindGroupDescriptor {
+        label: Some("live_bind_group"),
+        layout,
+        entries: &[
+            BindGroupEntry {
+                binding: 0,
+                resource: live_frame.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: BindingResource::TextureView(tex_view),
+            },
+            BindGroupEntry {
+                binding: 2,
+                resource: BindingResource::Sampler(tex_sampler),
+            },
+            BindGroupEntry {
+                binding: 3,
+                resource: BindingResource::TextureView(shadow_view),
+            },
+            BindGroupEntry {
+                binding: 4,
+                resource: BindingResource::Sampler(shadow_sampler),
+            },
+            BindGroupEntry {
+                binding: 5,
+                resource: BindingResource::TextureView(wear_view),
+            },
+            BindGroupEntry {
+                binding: 6,
+                resource: BindingResource::Sampler(wear_sampler),
+            },
+        ],
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn world_vertex_layout() -> VertexBufferLayout<'static> {
+    VertexBufferLayout {
+        array_stride: (WORLD_VERTEX_FLOATS * 4) as u64,
+        step_mode: VertexStepMode::Vertex,
+        attributes: const {
+            &vertex_attr_array![
+                0 => Float32x3,
+                1 => Float32x3,
+                2 => Float32x2,
+                3 => Float32x3,
+                4 => Uint32
+            ]
+        },
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn instance_vertex_layout() -> VertexBufferLayout<'static> {
+    VertexBufferLayout {
+        array_stride: (INSTANCE_FLOATS * 4) as u64,
+        step_mode: VertexStepMode::Instance,
+        attributes: const {
+            &vertex_attr_array![
+                5 => Float32x4,
+                6 => Float32x4,
+                7 => Float32x4,
+                8 => Float32x4,
+                9 => Float32x4
+            ]
+        },
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn actor_instance_layout() -> VertexBufferLayout<'static> {
+    VertexBufferLayout {
+        array_stride: 16,
+        step_mode: VertexStepMode::Instance,
+        attributes: const { &vertex_attr_array![0 => Float32x4] },
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsValue> {
-    let (width, height) = (canvas.width(), canvas.height());
+    let (width, height) = (canvas.width().max(1), canvas.height().max(1));
     let instance = Instance::default();
     let surface = instance
         .create_surface(SurfaceTarget::Canvas(canvas))
@@ -40,9 +359,13 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
         .ok_or("no config")?;
     config.format = config.format.remove_srgb_suffix();
     surface.configure(&device, &config);
-    let shader = device.create_shader_module(include_wgsl!("color.wgsl"));
-    let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-        label: None,
+
+    // ------------------------------------------------------------------------
+    // Legacy replay pipelines (unchanged contract for replay.mjs)
+    // ------------------------------------------------------------------------
+    let legacy_shader = device.create_shader_module(include_wgsl!("color.wgsl"));
+    let legacy_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+        label: Some("legacy_bgl"),
         entries: &[BindGroupLayoutEntry {
             binding: 0,
             visibility: ShaderStages::VERTEX_FRAGMENT,
@@ -54,23 +377,23 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
             count: None,
         }],
     });
-    let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-        label: None,
-        bind_group_layouts: &[Some(&layout)],
+    let legacy_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+        label: Some("legacy_pl"),
+        bind_group_layouts: &[Some(&legacy_layout)],
         immediate_size: 0,
     });
-    let make_pipeline = |entry: &str, buffer| {
+    let make_legacy_pipeline = |entry: &str, buffer| {
         device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: None,
-            layout: Some(&pipeline_layout),
+            label: Some(entry),
+            layout: Some(&legacy_pl),
             vertex: VertexState {
-                module: &shader,
+                module: &legacy_shader,
                 entry_point: Some(entry),
                 compilation_options: Default::default(),
                 buffers: &[Some(buffer)],
             },
             fragment: Some(FragmentState {
-                module: &shader,
+                module: &legacy_shader,
                 entry_point: Some("fs"),
                 compilation_options: Default::default(),
                 targets: &[Some(config.format.into())],
@@ -91,81 +414,447 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
             cache: None,
         })
     };
-    let pipeline = make_pipeline(
+    let pipeline = make_legacy_pipeline(
         "vs",
         VertexBufferLayout {
             array_stride: 24,
             step_mode: VertexStepMode::Vertex,
-            attributes: const { &vertex_attr_array![0=>Float32x3,1=>Float32x3] },
+            attributes: const { &vertex_attr_array![0 => Float32x3, 1 => Float32x3] },
         },
     );
-    let actors = make_pipeline(
-        "actor",
-        VertexBufferLayout {
-            array_stride: 16,
-            step_mode: VertexStepMode::Instance,
-            attributes: const { &vertex_attr_array![0=>Float32x4] },
-        },
-    );
-    let depth = make_depth(&device, width, height);
-    let make = |contents: &[u8], usage| {
+    let actors = make_legacy_pipeline("actor", actor_instance_layout());
+    let depth = make_depth(&device, width, height, 1);
+    let make_buf = |contents: &[u8], usage| {
         device.create_buffer_init(&util::BufferInitDescriptor {
             label: None,
             contents,
             usage,
         })
     };
-    let instances = make(&[0; 16], BufferUsages::VERTEX | BufferUsages::COPY_DST);
-    let camera = make(&[0; 80], BufferUsages::UNIFORM | BufferUsages::COPY_DST);
+    let instances = make_buf(&[0; 16], BufferUsages::VERTEX | BufferUsages::COPY_DST);
+    let camera = make_buf(&[0; 80], BufferUsages::UNIFORM | BufferUsages::COPY_DST);
     let group = device.create_bind_group(&BindGroupDescriptor {
-        label: None,
-        layout: &layout,
+        label: Some("legacy_bg"),
+        layout: &legacy_layout,
         entries: &[BindGroupEntry {
             binding: 0,
             resource: camera.as_entire_binding(),
         }],
     });
+
+    // ------------------------------------------------------------------------
+    // Live textured, shadowed, animated-water renderer resources & pipelines
+    // ------------------------------------------------------------------------
+    let live_shader = device.create_shader_module(include_wgsl!("live.wgsl"));
+    let live_frame = make_buf(
+        &vec![0u8; LIVE_FRAME_FLOATS * 4],
+        BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+    );
+
+    let tex_array = device.create_texture(&TextureDescriptor {
+        label: Some("artwork_atlas"),
+        size: Extent3d {
+            width: TEX_SIZE,
+            height: TEX_SIZE,
+            depth_or_array_layers: TEX_LAYERS,
+        },
+        mip_level_count: TEX_MIPS,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8UnormSrgb,
+        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    // Layer 0 is solid opaque white for untextured / vertex-colored materials.
+    let white = vec![255u8; (TEX_SIZE * TEX_SIZE * 4) as usize];
+    upload_texture_mips(&queue, &tex_array, 0, &white);
+
+    let tex_view = tex_array.create_view(&TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    let tex_sampler = device.create_sampler(&SamplerDescriptor {
+        label: Some("artwork_sampler"),
+        address_mode_u: AddressMode::Repeat,
+        address_mode_v: AddressMode::Repeat,
+        address_mode_w: AddressMode::ClampToEdge,
+        mag_filter: FilterMode::Linear,
+        min_filter: FilterMode::Linear,
+        mipmap_filter: MipmapFilterMode::Linear,
+        anisotropy_clamp: 4,
+        ..Default::default()
+    });
+
+    let shadow_tex = device.create_texture(&TextureDescriptor {
+        label: Some("shadow_map"),
+        size: Extent3d {
+            width: SHADOW_SIZE,
+            height: SHADOW_SIZE,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Depth32Float,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let shadow_view = shadow_tex.create_view(&Default::default());
+    let shadow_sampler = device.create_sampler(&SamplerDescriptor {
+        label: Some("shadow_sampler"),
+        address_mode_u: AddressMode::ClampToEdge,
+        address_mode_v: AddressMode::ClampToEdge,
+        mag_filter: FilterMode::Linear,
+        min_filter: FilterMode::Linear,
+        compare: Some(CompareFunction::LessEqual),
+        ..Default::default()
+    });
+
+    let (wear_texture, wear_view) = make_wear_texture(&device, 1, 1);
+    queue.write_texture(
+        TexelCopyTextureInfo {
+            texture: &wear_texture,
+            mip_level: 0,
+            origin: Origin3d::ZERO,
+            aspect: TextureAspect::All,
+        },
+        &[0u8],
+        TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(1),
+            rows_per_image: Some(1),
+        },
+        Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+    );
+    let wear_sampler = device.create_sampler(&SamplerDescriptor {
+        label: Some("wear_sampler"),
+        address_mode_u: AddressMode::ClampToEdge,
+        address_mode_v: AddressMode::ClampToEdge,
+        mag_filter: FilterMode::Linear,
+        min_filter: FilterMode::Linear,
+        ..Default::default()
+    });
+
+    let shadow_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+        label: Some("shadow_bgl"),
+        entries: &[BindGroupLayoutEntry {
+            binding: 0,
+            visibility: ShaderStages::VERTEX,
+            ty: BindingType::Buffer {
+                ty: BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    });
+    let shadow_group = device.create_bind_group(&BindGroupDescriptor {
+        label: Some("shadow_bg"),
+        layout: &shadow_bgl,
+        entries: &[BindGroupEntry {
+            binding: 0,
+            resource: live_frame.as_entire_binding(),
+        }],
+    });
+    let shadow_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+        label: Some("shadow_pl"),
+        bind_group_layouts: &[Some(&shadow_bgl)],
+        immediate_size: 0,
+    });
+
+    let live_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+        label: Some("live_bgl"),
+        entries: &[
+            BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::VERTEX_FRAGMENT,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: 1,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: 2,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: 3,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Depth,
+                    view_dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: 4,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Sampler(SamplerBindingType::Comparison),
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: 5,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: 6,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                count: None,
+            },
+        ],
+    });
+    let live_group = make_live_bind_group(
+        &device,
+        &live_layout,
+        &live_frame,
+        &tex_view,
+        &tex_sampler,
+        &shadow_view,
+        &shadow_sampler,
+        &wear_view,
+        &wear_sampler,
+    );
+    let live_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+        label: Some("live_pl"),
+        bind_group_layouts: &[Some(&live_layout)],
+        immediate_size: 0,
+    });
+
+    let msaa = MultisampleState {
+        count: LIVE_MSAA,
+        mask: !0,
+        alpha_to_coverage_enabled: false,
+    };
+
+    let make_live_pipeline = |label: &str,
+                              vs: &str,
+                              fs: &str,
+                              buffers: &[Option<VertexBufferLayout<'_>>],
+                              cull_mode: Option<Face>,
+                              depth_write: bool,
+                              blend: Option<BlendState>| {
+        device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&live_pl),
+            vertex: VertexState {
+                module: &live_shader,
+                entry_point: Some(vs),
+                compilation_options: Default::default(),
+                buffers,
+            },
+            fragment: Some(FragmentState {
+                module: &live_shader,
+                entry_point: Some(fs),
+                compilation_options: Default::default(),
+                targets: &[Some(ColorTargetState {
+                    format: config.format,
+                    blend,
+                    write_mask: ColorWrites::ALL,
+                })],
+            }),
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth24Plus,
+                depth_write_enabled: Some(depth_write),
+                depth_compare: Some(CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            primitive: PrimitiveState {
+                cull_mode,
+                ..Default::default()
+            },
+            multisample: msaa,
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+
+    let make_shadow_pipeline = |label: &str, vs: &str, buffers: &[Option<VertexBufferLayout<'_>>]| {
+        device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&shadow_pl),
+            vertex: VertexState {
+                module: &live_shader,
+                entry_point: Some(vs),
+                compilation_options: Default::default(),
+                buffers,
+            },
+            fragment: None,
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: DepthBiasState {
+                    constant: 2,
+                    slope_scale: 2.0,
+                    clamp: 0.0,
+                },
+            }),
+            primitive: PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+
+    let sky_pipeline = make_live_pipeline("sky", "vs_sky", "fs_sky", &[], None, false, None);
+    let terrain_pipeline = make_live_pipeline(
+        "terrain",
+        "vs_terrain",
+        "fs_terrain",
+        &[Some(world_vertex_layout())],
+        Some(Face::Back),
+        true,
+        None,
+    );
+    let world_pipeline = make_live_pipeline(
+        "world",
+        "vs_world",
+        "fs_world",
+        &[Some(world_vertex_layout())],
+        None,
+        true,
+        None,
+    );
+    let instanced_pipeline = make_live_pipeline(
+        "instanced",
+        "vs_instanced",
+        "fs_world",
+        &[Some(world_vertex_layout()), Some(instance_vertex_layout())],
+        None,
+        true,
+        None,
+    );
+    let water_pipeline = make_live_pipeline(
+        "water",
+        "vs_water",
+        "fs_water",
+        &[Some(world_vertex_layout())],
+        Some(Face::Back),
+        true,
+        Some(BlendState::ALPHA_BLENDING),
+    );
+    let foam_pipeline = make_live_pipeline(
+        "foam",
+        "vs_foam",
+        "fs_foam",
+        &[Some(world_vertex_layout())],
+        None,
+        false,
+        Some(BlendState::ALPHA_BLENDING),
+    );
+    let live_actor_pipeline = make_live_pipeline(
+        "live_actor",
+        "vs_actor",
+        "fs_actor",
+        &[Some(actor_instance_layout())],
+        Some(Face::Back),
+        true,
+        None,
+    );
+
+    let shadow_world_pipeline = make_shadow_pipeline(
+        "shadow_world",
+        "vs_shadow_world",
+        &[Some(world_vertex_layout())],
+    );
+    let shadow_instanced_pipeline = make_shadow_pipeline(
+        "shadow_instanced",
+        "vs_shadow_instanced",
+        &[Some(world_vertex_layout()), Some(instance_vertex_layout())],
+    );
+    let shadow_actor_pipeline = make_shadow_pipeline(
+        "shadow_actor",
+        "vs_shadow_actor",
+        &[Some(actor_instance_layout())],
+    );
+
+    let msaa_color = make_msaa_color(&device, width, height, config.format);
+    let msaa_depth = make_depth(&device, width, height, LIVE_MSAA);
+
     Ok(Viewer {
         surface,
         device,
         queue,
+        config,
         pipeline,
         actors,
-        config,
+        instances,
         depth,
         camera,
         group,
-        instances,
         chunks: BTreeMap::new(),
+        live_frame,
+        live_layout,
+        live_group,
+        shadow_group,
+        tex_array,
+        tex_view,
+        tex_sampler,
+        shadow_view,
+        shadow_sampler,
+        wear_texture,
+        wear_view,
+        wear_sampler,
+        wear_size: (1, 1),
+        msaa_color,
+        msaa_depth,
+        sky_pipeline,
+        terrain_pipeline,
+        world_pipeline,
+        instanced_pipeline,
+        water_pipeline,
+        foam_pipeline,
+        live_actor_pipeline,
+        shadow_world_pipeline,
+        shadow_instanced_pipeline,
+        shadow_actor_pipeline,
+        world_chunks: BTreeMap::new(),
+        instanced_chunks: BTreeMap::new(),
     })
-}
-
-fn make_depth(device: &Device, width: u32, height: u32) -> TextureView {
-    device
-        .create_texture(&TextureDescriptor {
-            label: None,
-            size: Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: TextureDimension::D2,
-            format: TextureFormat::Depth24Plus,
-            usage: TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        })
-        .create_view(&Default::default())
 }
 
 #[wasm_bindgen]
 impl Viewer {
     pub fn resize(&mut self, width: u32, height: u32) {
+        let width = width.max(1);
+        let height = height.max(1);
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
-        self.depth = make_depth(&self.device, width, height);
+        self.depth = make_depth(&self.device, width, height, 1);
+        self.msaa_color = make_msaa_color(&self.device, width, height, self.config.format);
+        self.msaa_depth = make_depth(&self.device, width, height, LIVE_MSAA);
     }
 
     pub fn remove(&mut self, key: u32) {
@@ -186,6 +875,368 @@ impl Viewer {
             .insert(key, (vertices, indices, triangles.len() as u32));
     }
 
+    pub fn upload_texture(&mut self, layer: u32, rgba: &[u8]) -> Result<(), JsValue> {
+        if layer >= TEX_LAYERS || rgba.len() != (TEX_SIZE * TEX_SIZE * 4) as usize {
+            return Err("invalid texture upload".into());
+        }
+        upload_texture_mips(&self.queue, &self.tex_array, layer, rgba);
+        Ok(())
+    }
+
+    pub fn upload_ground_wear(
+        &mut self,
+        width: u32,
+        height: u32,
+        data: &[u8],
+    ) -> Result<(), JsValue> {
+        if width == 0 || height == 0 || data.len() != (width * height) as usize {
+            return Err("invalid ground wear".into());
+        }
+        if self.wear_size != (width, height) {
+            let (tex, view) = make_wear_texture(&self.device, width, height);
+            self.wear_texture = tex;
+            self.wear_view = view;
+            self.wear_size = (width, height);
+            self.live_group = make_live_bind_group(
+                &self.device,
+                &self.live_layout,
+                &self.live_frame,
+                &self.tex_view,
+                &self.tex_sampler,
+                &self.shadow_view,
+                &self.shadow_sampler,
+                &self.wear_view,
+                &self.wear_sampler,
+            );
+        }
+        self.queue.write_texture(
+            TexelCopyTextureInfo {
+                texture: &self.wear_texture,
+                mip_level: 0,
+                origin: Origin3d::ZERO,
+                aspect: TextureAspect::All,
+            },
+            data,
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width),
+                rows_per_image: Some(height),
+            },
+            Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn upload_world(
+        &mut self,
+        key: u32,
+        data: &[f32],
+        indices: &[u32],
+        role: u32,
+    ) -> Result<(), JsValue> {
+        if !data.len().is_multiple_of(WORLD_VERTEX_FLOATS) {
+            return Err("invalid world vertices".into());
+        }
+        if indices.is_empty() || data.is_empty() {
+            self.world_chunks.remove(&key);
+            return Ok(());
+        }
+        let vertices = self
+            .device
+            .create_buffer_init(&util::BufferInitDescriptor {
+                label: Some("world_vb"),
+                contents: bytemuck::cast_slice(data),
+                usage: BufferUsages::VERTEX,
+            });
+        let index_buf = self
+            .device
+            .create_buffer_init(&util::BufferInitDescriptor {
+                label: Some("world_ib"),
+                contents: bytemuck::cast_slice(indices),
+                usage: BufferUsages::INDEX,
+            });
+        self.world_chunks.insert(
+            key,
+            WorldChunk {
+                vertices,
+                indices: index_buf,
+                count: indices.len() as u32,
+                role,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn remove_world(&mut self, key: u32) {
+        self.world_chunks.remove(&key);
+    }
+
+    pub fn upload_instanced(
+        &mut self,
+        key: u32,
+        data: &[f32],
+        indices: &[u32],
+        instances: &[f32],
+    ) -> Result<(), JsValue> {
+        if !data.len().is_multiple_of(WORLD_VERTEX_FLOATS)
+            || !instances.len().is_multiple_of(INSTANCE_FLOATS)
+        {
+            return Err("invalid instanced mesh".into());
+        }
+        let instance_count = (instances.len() / INSTANCE_FLOATS) as u32;
+        if indices.is_empty() || data.is_empty() || instance_count == 0 {
+            self.instanced_chunks.remove(&key);
+            return Ok(());
+        }
+        let vertices = self
+            .device
+            .create_buffer_init(&util::BufferInitDescriptor {
+                label: Some("inst_vb"),
+                contents: bytemuck::cast_slice(data),
+                usage: BufferUsages::VERTEX,
+            });
+        let index_buf = self
+            .device
+            .create_buffer_init(&util::BufferInitDescriptor {
+                label: Some("inst_ib"),
+                contents: bytemuck::cast_slice(indices),
+                usage: BufferUsages::INDEX,
+            });
+        let instance_buf = self
+            .device
+            .create_buffer_init(&util::BufferInitDescriptor {
+                label: Some("inst_mat"),
+                contents: bytemuck::cast_slice(instances),
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            });
+        self.instanced_chunks.insert(
+            key,
+            InstancedChunk {
+                vertices,
+                indices: index_buf,
+                index_count: indices.len() as u32,
+                instances: instance_buf,
+                instance_count,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn update_instances(&mut self, key: u32, instances: &[f32]) -> Result<(), JsValue> {
+        if !instances.len().is_multiple_of(INSTANCE_FLOATS) {
+            return Err("invalid instance update".into());
+        }
+        let Some(chunk) = self.instanced_chunks.get_mut(&key) else {
+            return Ok(());
+        };
+        let count = (instances.len() / INSTANCE_FLOATS) as u32;
+        let bytes = bytemuck::cast_slice(instances);
+        if bytes.len() as u64 > chunk.instances.size() {
+            chunk.instances = self
+                .device
+                .create_buffer_init(&util::BufferInitDescriptor {
+                    label: Some("inst_mat"),
+                    contents: bytes,
+                    usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                });
+        } else if !bytes.is_empty() {
+            self.queue.write_buffer(&chunk.instances, 0, bytes);
+        }
+        chunk.instance_count = count;
+        Ok(())
+    }
+
+    pub fn remove_instanced(&mut self, key: u32) {
+        self.instanced_chunks.remove(&key);
+    }
+
+    /// Full live rendering pass: directional shadow map, 4x MSAA textured world,
+    /// painterly terrain, instanced woodland/nature, animated ocean & coastal foam,
+    /// sky dome, and lit/shadowed dynamic actors.
+    pub fn draw_live(&mut self, frame: &[f32], agents: &[f32]) -> Result<(), JsValue> {
+        if frame.len() != LIVE_FRAME_FLOATS || !agents.len().is_multiple_of(4) {
+            return Err("invalid live frame".into());
+        }
+        let bytes = bytemuck::cast_slice(agents);
+        if bytes.len() as u64 > self.instances.size() {
+            self.instances = self.device.create_buffer(&BufferDescriptor {
+                label: Some("actor_instances"),
+                size: bytes.len().next_power_of_two() as u64,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        if !bytes.is_empty() {
+            self.queue.write_buffer(&self.instances, 0, bytes);
+        }
+        self.queue
+            .write_buffer(&self.live_frame, 0, bytemuck::cast_slice(frame));
+
+        let target = match self.surface.get_current_texture() {
+            CurrentSurfaceTexture::Success(t) | CurrentSurfaceTexture::Suboptimal(t) => t,
+            _ => return Err("surface unavailable".into()),
+        };
+        let swapchain_view = target.texture.create_view(&Default::default());
+        let mut cmd = self.device.create_command_encoder(&Default::default());
+        let actor_count = (agents.len() / 4) as u32;
+
+        // 1. Directional Shadow Map Pass (2048x2048 Depth32Float)
+        {
+            let mut sp = cmd.begin_render_pass(&RenderPassDescriptor {
+                label: Some("shadow_pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                    view: &self.shadow_view,
+                    depth_ops: Some(Operations {
+                        load: LoadOp::Clear(1.0),
+                        store: StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            sp.set_bind_group(0, &self.shadow_group, &[]);
+
+            sp.set_pipeline(&self.shadow_world_pipeline);
+            for chunk in self.world_chunks.values() {
+                if chunk.role != ROLE_OPAQUE {
+                    continue;
+                }
+                sp.set_vertex_buffer(0, chunk.vertices.slice(..));
+                sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                sp.draw_indexed(0..chunk.count, 0, 0..1);
+            }
+
+            if !self.instanced_chunks.is_empty() {
+                sp.set_pipeline(&self.shadow_instanced_pipeline);
+                for chunk in self.instanced_chunks.values() {
+                    if chunk.instance_count == 0 {
+                        continue;
+                    }
+                    sp.set_vertex_buffer(0, chunk.vertices.slice(..));
+                    sp.set_vertex_buffer(1, chunk.instances.slice(..));
+                    sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                    sp.draw_indexed(0..chunk.index_count, 0, 0..chunk.instance_count);
+                }
+            }
+
+            if actor_count > 0 {
+                sp.set_pipeline(&self.shadow_actor_pipeline);
+                sp.set_vertex_buffer(0, self.instances.slice(..));
+                sp.draw(0..72, 0..actor_count);
+            }
+        }
+
+        // 2. Main 4x MSAA Color Pass
+        {
+            let mut pass = cmd.begin_render_pass(&RenderPassDescriptor {
+                label: Some("main_pass"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &self.msaa_color,
+                    depth_slice: None,
+                    resolve_target: Some(&swapchain_view),
+                    ops: Operations {
+                        load: LoadOp::Clear(Color {
+                            r: f64::from(frame[76]),
+                            g: f64::from(frame[77]),
+                            b: f64::from(frame[78]),
+                            a: 1.0,
+                        }),
+                        store: StoreOp::Discard,
+                    },
+                })],
+                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                    view: &self.msaa_depth,
+                    depth_ops: Some(Operations {
+                        load: LoadOp::Clear(1.0),
+                        store: StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, &self.live_group, &[]);
+
+            // Terrain
+            pass.set_pipeline(&self.terrain_pipeline);
+            for chunk in self.world_chunks.values() {
+                if chunk.role != ROLE_TERRAIN {
+                    continue;
+                }
+                pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+                pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                pass.draw_indexed(0..chunk.count, 0, 0..1);
+            }
+
+            // Opaque buildings, roads, piers, sites
+            pass.set_pipeline(&self.world_pipeline);
+            for chunk in self.world_chunks.values() {
+                if chunk.role != ROLE_OPAQUE {
+                    continue;
+                }
+                pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+                pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                pass.draw_indexed(0..chunk.count, 0, 0..1);
+            }
+
+            // Instanced forest trees, nature details, trader ship
+            if !self.instanced_chunks.is_empty() {
+                pass.set_pipeline(&self.instanced_pipeline);
+                for chunk in self.instanced_chunks.values() {
+                    if chunk.instance_count == 0 {
+                        continue;
+                    }
+                    pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+                    pass.set_vertex_buffer(1, chunk.instances.slice(..));
+                    pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                    pass.draw_indexed(0..chunk.index_count, 0, 0..chunk.instance_count);
+                }
+            }
+
+            // Dynamic actors (pedestrians, commuters, freight carts, windmill sails, placement pads)
+            if actor_count > 0 {
+                pass.set_pipeline(&self.live_actor_pipeline);
+                pass.set_vertex_buffer(0, self.instances.slice(..));
+                pass.draw(0..72, 0..actor_count);
+            }
+
+            // Sky dome (fills only uncovered background pixels at depth == 1.0)
+            pass.set_pipeline(&self.sky_pipeline);
+            pass.draw(0..3, 0..1);
+
+            // Animated coastal ocean (alpha-blended, depth-tested against terrain)
+            pass.set_pipeline(&self.water_pipeline);
+            for chunk in self.world_chunks.values() {
+                if chunk.role != ROLE_WATER {
+                    continue;
+                }
+                pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+                pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                pass.draw_indexed(0..chunk.count, 0, 0..1);
+            }
+
+            // Coastal surf foam & ripple ribbons (alpha-blended, depth write off)
+            pass.set_pipeline(&self.foam_pipeline);
+            for chunk in self.world_chunks.values() {
+                if chunk.role != ROLE_FOAM {
+                    continue;
+                }
+                pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+                pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                pass.draw_indexed(0..chunk.count, 0, 0..1);
+            }
+        }
+
+        self.queue.submit([cmd.finish()]);
+        self.queue.present(target);
+        Ok(())
+    }
+
+    /// Legacy replay path preserved intact for tools/engine-lab/replay.mjs.
     pub fn draw(&mut self, view: &[f32], agents: &[f32]) -> Result<(), JsValue> {
         if view.len() != 20 || !agents.len().is_multiple_of(4) {
             return Err("invalid frame".into());
@@ -247,5 +1298,40 @@ impl Viewer {
         self.queue.submit([cmd.finish()]);
         self.queue.present(target);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn srgb_roundtrip_is_exact() {
+        for v in 0u8..=255 {
+            let lin = srgb_to_linear_u8(v);
+            assert_eq!(linear_to_srgb_u8(lin), v);
+        }
+    }
+
+    #[test]
+    fn mip_downsample_preserves_solid_color_and_energy() {
+        // 4x4 checkerboard of black (0) and white (255): linear average is 0.5 -> sRGB ~188
+        let mut src = vec![0u8; 4 * 4 * 4];
+        for y in 0..4 {
+            for x in 0..4 {
+                let o = (y * 4 + x) * 4;
+                let v = if (x + y) % 2 == 0 { 255 } else { 0 };
+                src[o] = v;
+                src[o + 1] = v;
+                src[o + 2] = v;
+                src[o + 3] = 200;
+            }
+        }
+        let luts = SrgbLuts::new();
+        let dst = downsample_mip_srgb(&src, 4, &luts);
+        assert_eq!(dst.len(), 2 * 2 * 4);
+        // Linear 0.5 encodes to ~188 in sRGB (not naive 128).
+        assert!((186..=190).contains(&dst[0]), "got {}", dst[0]);
+        assert_eq!(dst[3], 200);
     }
 }

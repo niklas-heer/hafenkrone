@@ -1,0 +1,736 @@
+struct LiveFrame {
+    vp: mat4x4f,
+    inv_vp: mat4x4f,
+    light_vp: mat4x4f,
+    camera_pos: vec4f,      // xyz = camera world pos, w = seconds
+    sun_dir: vec4f,         // xyz = dir toward sun (unit), w = key_intensity
+    key_color: vec4f,       // rgb = linear key color, w = night_factor
+    hemi_sky: vec4f,        // rgb = linear hemi sky, w = hemi_intensity
+    hemi_ground: vec4f,     // rgb = linear hemi ground, w = exposure
+    fill_dir: vec4f,        // xyz = dir toward fill light (unit), w = fill_intensity
+    fill_color: vec4f,      // rgb = linear fill color, w = fog_density
+    fog_color: vec4f,       // rgb = linear fog color, w = shadow_normal_bias
+    sky_horizon: vec4f,     // rgb = linear sky horizon, w = shadow_bias
+    sky_haze: vec4f,        // rgb = linear sky haze, w = foam_opacity_scale
+    sky_zenith: vec4f,      // rgb = linear sky zenith, w = sky_glow_strength
+    sky_glow: vec4f,        // rgb = linear sky glow color, w = water_emissive_intensity
+    water_tint: vec4f,      // rgb = linear water tint, w = paving_layer
+    window_emissive: vec4f, // rgb = linear window emissive, w = window_emissive_intensity
+    island_info: vec4f,     // x = map_w, y = map_h, z = seed_off_x, w = seed_off_z
+    foam_color: vec4f,      // rgb = linear foam color, w = water_layer
+    water_emissive: vec4f,  // rgb = linear water emissive, w = shadow_texel_size
+};
+
+@group(0) @binding(0) var<uniform> live: LiveFrame;
+@group(0) @binding(1) var tex_array: texture_2d_array<f32>;
+@group(0) @binding(2) var tex_sampler: sampler;
+@group(0) @binding(3) var shadow_map: texture_depth_2d;
+@group(0) @binding(4) var shadow_sampler: sampler_comparison;
+@group(0) @binding(5) var ground_wear: texture_2d<f32>;
+@group(0) @binding(6) var wear_sampler: sampler;
+
+fn to_clip(vp: mat4x4f, pos: vec3f) -> vec4f {
+    let p = vp * vec4f(pos, 1.0);
+    return vec4f(p.xy, 0.5 * (p.z + p.w), p.w);
+}
+
+fn aces_srgb(linear_rgb: vec3f) -> vec3f {
+    let x = max(linear_rgb * live.hemi_ground.w, vec3f(0.0));
+    let mapped = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3f(0.0), vec3f(1.0));
+    return select(
+        1.055 * pow(mapped, vec3f(1.0 / 2.4)) - 0.055,
+        12.92 * mapped,
+        mapped <= vec3f(0.0031308),
+    );
+}
+
+fn apply_fog(color: vec3f, world_pos: vec3f) -> vec3f {
+    let dist = length(world_pos - live.camera_pos.xyz);
+    let d = dist * live.fill_color.w;
+    let fog_t = 1.0 - exp(-d * d);
+    return mix(color, live.fog_color.rgb, clamp(fog_t, 0.0, 1.0));
+}
+
+fn hash21(p_in: vec2f) -> f32 {
+    var p = fract(p_in * vec2f(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+fn value_noise(p: vec2f) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash21(i);
+    let b = hash21(i + vec2f(1.0, 0.0));
+    let c = hash21(i + vec2f(0.0, 1.0));
+    let d = hash21(i + vec2f(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// 9-tap Poisson-disk PCF directional shadow lookup. Always executes in uniform control flow.
+fn sample_shadow(world_pos: vec3f, normal: vec3f) -> f32 {
+    let sun_l = normalize(live.sun_dir.xyz);
+    let ndl = max(dot(normal, sun_l), 0.0);
+    let slope_bias = live.fog_color.w * (0.45 + 0.85 * (1.0 - ndl));
+    let biased = world_pos + normal * slope_bias + sun_l * (live.fog_color.w * 0.2);
+    let clip = live.light_vp * vec4f(biased, 1.0);
+    let inv_w = 1.0 / max(abs(clip.w), 1e-5);
+    let ndc = clip.xyz * inv_w;
+    let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    let depth = 0.5 * (ndc.z + 1.0) - live.sky_horizon.w;
+
+    let texel = live.water_emissive.w;
+    let radius = 1.45 * texel;
+    let offsets = array<vec2f, 9>(
+        vec2f(0.0, 0.0),
+        vec2f(-0.707, -0.707),
+        vec2f(0.707, -0.707),
+        vec2f(-0.707, 0.707),
+        vec2f(0.707, 0.707),
+        vec2f(1.0, 0.0),
+        vec2f(-1.0, 0.0),
+        vec2f(0.0, 1.0),
+        vec2f(0.0, -1.0),
+    );
+    var sum = 0.0;
+    let clamped_d = clamp(depth, 0.0, 1.0);
+    for (var i = 0u; i < 9u; i = i + 1u) {
+        let s_uv = clamp(uv + offsets[i] * radius, vec2f(0.0005), vec2f(0.9995));
+        sum += textureSampleCompare(shadow_map, shadow_sampler, s_uv, clamped_d);
+    }
+    let pcf = sum * (1.0 / 9.0);
+
+    // Smoothly fade shadows out at the outer edge of the orthographic shadow box.
+    let edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
+    let fade = 1.0 - smoothstep(0.44, 0.50, edge);
+    let in_depth = select(0.0, 1.0, depth > 0.0 && depth < 1.0);
+    return mix(1.0, pcf, fade * in_depth);
+}
+
+fn safe_normalize(v: vec3f) -> vec3f {
+    let len = length(v);
+    return select(vec3f(0.0, 1.0, 0.0), v / len, len > 1e-4);
+}
+
+fn shade_surface(
+    albedo: vec3f,
+    normal: vec3f,
+    world_pos: vec3f,
+    roughness: f32,
+    metallic: f32,
+    shadow: f32,
+    wrap_foliage: f32,
+) -> vec3f {
+    let n = safe_normalize(normal);
+    let sun_l = normalize(live.sun_dir.xyz);
+    let fill_l = normalize(live.fill_dir.xyz);
+    let v = normalize(live.camera_pos.xyz - world_pos);
+
+    let ndl_raw = dot(n, sun_l);
+    let ndl = select(
+        max(ndl_raw, 0.0),
+        max((ndl_raw + 0.28) / 1.28, 0.0),
+        wrap_foliage > 0.5,
+    );
+    let fill_ndl = max(dot(n, fill_l), 0.0);
+
+    // Hemisphere sky/ground ambient (matches Three.js HemisphereLight)
+    let hemi_t = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+    let ambient = mix(live.hemi_ground.rgb, live.hemi_sky.rgb, hemi_t) * live.hemi_sky.w * 0.33;
+
+    // Diffuse response (balanced sun-vs-shadow contrast matching Three.js)
+    let diff_color = albedo * (1.0 - 0.78 * metallic);
+    let key_diff = live.key_color.rgb * (live.sun_dir.w * 0.44 * ndl * shadow);
+    let fill_diff = live.fill_color.rgb * (live.fill_dir.w * 0.22 * fill_ndl);
+
+    // Blinn-Phong / microfacet-inspired specular
+    let h = normalize(sun_l + v);
+    let ndh = max(dot(n, h), 0.0);
+    let r = clamp(roughness, 0.08, 1.0);
+    let spec_pow = mix(140.0, 6.0, r * r);
+    let spec_norm = (spec_pow + 8.0) / 28.0;
+    let f0 = mix(vec3f(0.04), albedo, metallic);
+    let spec_term = pow(ndh, spec_pow) * spec_norm * (1.0 - r * 0.88) * 0.09;
+    let spec = f0 * live.key_color.rgb * (live.sun_dir.w * spec_term * max(ndl_raw, 0.0) * shadow);
+
+    // Subtle rim/ambient sky bounce for metallic surfaces
+    let fresnel = pow(1.0 - max(dot(n, v), 0.0), 4.0);
+    let env_spec = f0 * mix(live.hemi_ground.rgb, live.hemi_sky.rgb, hemi_t) * ((1.0 - r) * (0.14 + 0.25 * fresnel));
+
+    return diff_color * (ambient + key_diff + fill_diff) + spec + env_spec;
+}
+
+// ============================================================================
+// SKY DOME PASS
+// ============================================================================
+struct SkyOut {
+    @builtin(position) position: vec4f,
+    @location(0) ndc: vec2f,
+};
+
+@vertex fn vs_sky(@builtin(vertex_index) idx: u32) -> SkyOut {
+    let pos = array<vec2f, 3>(
+        vec2f(-1.0, -1.0),
+        vec2f(3.0, -1.0),
+        vec2f(-1.0, 3.0),
+    );
+    let p = pos[idx];
+    return SkyOut(vec4f(p, 1.0, 1.0), p);
+}
+
+@fragment fn fs_sky(i: SkyOut) -> @location(0) vec4f {
+    let near_p = live.inv_vp * vec4f(i.ndc, -1.0, 1.0);
+    let far_p = live.inv_vp * vec4f(i.ndc, 1.0, 1.0);
+    let dir = normalize(far_p.xyz / far_p.w - near_p.xyz / near_p.w);
+    let elev = clamp(dir.y, 0.0, 1.0);
+
+    let low = mix(live.sky_horizon.rgb, live.sky_haze.rgb, smoothstep(0.0, 0.18, elev));
+    var sky = mix(low, live.sky_zenith.rgb, smoothstep(0.14, 0.72, elev));
+
+    let sun_l = normalize(live.sun_dir.xyz);
+    let sun_dot = max(dot(dir, sun_l), 0.0);
+    let glow = pow(sun_dot, 8.0) * live.sky_zenith.w * 0.45 + pow(sun_dot, 64.0) * live.sky_zenith.w * 0.35;
+    sky += live.sky_glow.rgb * glow;
+
+    return vec4f(aces_srgb(sky), 1.0);
+}
+
+// ============================================================================
+// OPAQUE WORLD & TERRAIN & INSTANCED PASSES
+// ============================================================================
+struct WorldIn {
+    @location(0) pos: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) uv: vec2f,
+    @location(3) color: vec3f,
+    @location(4) packed: u32,
+};
+
+struct InstanceIn {
+    @location(5) col0: vec4f,
+    @location(6) col1: vec4f,
+    @location(7) col2: vec4f,
+    @location(8) col3: vec4f,
+    @location(9) tint: vec4f, // rgb = linear instanceColor, w = wind sway amp
+};
+
+struct WorldOut {
+    @builtin(position) position: vec4f,
+    @location(0) world_pos: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) uv: vec2f,
+    @location(3) color: vec3f,
+    @location(4) @interpolate(flat) packed: u32,
+};
+
+@vertex fn vs_world(v: WorldIn) -> WorldOut {
+    var out: WorldOut;
+    out.position = to_clip(live.vp, v.pos);
+    out.world_pos = v.pos;
+    out.normal = v.normal;
+    out.uv = v.uv;
+    out.color = v.color;
+    out.packed = v.packed;
+    return out;
+}
+
+@vertex fn vs_instanced(v: WorldIn, inst: InstanceIn) -> WorldOut {
+    let model = mat4x4f(inst.col0, inst.col1, inst.col2, inst.col3);
+    var wp = (model * vec4f(v.pos, 1.0)).xyz;
+    let sway = inst.tint.w;
+    if sway > 0.0 {
+        let t = live.camera_pos.w;
+        let phase = wp.x * 0.45 + wp.z * 0.38;
+        let lift = max(v.pos.y, 0.0);
+        wp.x += sin(t * 1.15 + phase) * sway * lift;
+        wp.z += cos(t * 0.9 + phase * 1.1) * sway * 0.65 * lift;
+    }
+    let rot = mat3x3f(inst.col0.xyz, inst.col1.xyz, inst.col2.xyz);
+    let wn = normalize(rot * v.normal);
+
+    var out: WorldOut;
+    out.position = to_clip(live.vp, wp);
+    out.world_pos = wp;
+    out.normal = wn;
+    out.uv = v.uv;
+    out.color = v.color * inst.tint.rgb;
+    out.packed = v.packed;
+    return out;
+}
+
+@fragment fn fs_world(i: WorldOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    let tex_layer = i.packed & 0xffu;
+    let roughness = f32((i.packed >> 8u) & 0xffu) * (1.0 / 255.0);
+    let emissive_mask = f32((i.packed >> 16u) & 0xffu) * 0.01;
+    let kind = (i.packed >> 24u) & 0x0fu;
+    let flags = (i.packed >> 28u) & 0x0fu;
+    let metallic = select(0.0, 0.45, (flags & 1u) != 0u);
+    let is_foliage = select(0.0, 1.0, kind == 3u);
+
+    let texel = textureSample(tex_array, tex_sampler, i.uv, i32(tex_layer));
+    let albedo = texel.rgb * i.color;
+
+    var n = safe_normalize(i.normal);
+    if !front {
+        n = -n;
+    }
+    let shadow = sample_shadow(i.world_pos, n);
+    var lit = shade_surface(albedo, n, i.world_pos, roughness, metallic, shadow, is_foliage);
+
+    // Warm glowing windows respond directly to Hafenkrone daylight curve.
+    if emissive_mask > 0.005 {
+        let glow_strength = emissive_mask * live.window_emissive.w;
+        lit += texel.rgb * live.window_emissive.rgb * glow_strength * 0.85;
+    }
+
+    let fogged = apply_fog(lit, i.world_pos);
+    return vec4f(aces_srgb(fogged), 1.0);
+}
+
+// ============================================================================
+// PAINTERLY TERRAIN PASS (recreates threeTerrainShaders.ts)
+// ============================================================================
+struct TerrainOut {
+    @builtin(position) position: vec4f,
+    @location(0) world_pos: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) mask: vec4f,   // wet, sand, rock, forest
+    @location(3) color: vec3f,
+    @location(4) @interpolate(flat) packed: u32,
+};
+
+@vertex fn vs_terrain(v: WorldIn) -> TerrainOut {
+    var out: TerrainOut;
+    out.position = to_clip(live.vp, v.pos);
+    out.world_pos = v.pos;
+    out.normal = v.normal;
+    out.mask = unpack4x8unorm(bitcast<u32>(v.uv.x));
+    out.color = v.color;
+    out.packed = v.packed;
+    return out;
+}
+
+@fragment fn fs_terrain(i: TerrainOut) -> @location(0) vec4f {
+    let tex_layer = i32(i.packed & 0xffu);
+    let paving_layer = i32(live.water_tint.w);
+    let wp = i.world_pos.xz + live.island_info.zw;
+    let rot = mat2x2f(0.7986355, 0.6018150, -0.6018150, 0.7986355);
+    let wp_rot = rot * wp;
+
+    let view_dist = length(live.camera_pos.xyz - i.world_pos);
+    let detail_fade = 1.0 - smoothstep(44.0, 128.0, view_dist);
+    let macro_fade = 1.0 - smoothstep(88.0, 210.0, view_dist);
+
+    let wash_a = value_noise(wp * 0.085);
+    let macro_a = value_noise(wp * 0.14);
+    let macro_b = value_noise(wp_rot * 0.36 + vec2f(5.3, 2.7));
+    let micro = value_noise(wp * 1.65 + vec2f(macro_a * 0.8, -macro_b * 0.8));
+    let turf = value_noise(vec2f(wp.x * 3.9 + macro_a * 1.3, wp.y * 5.2 - macro_b * 1.3));
+
+    // Dual-scale rotated painterly terrain map + ground wear + yard paving
+    let sample_a = textureSample(tex_array, tex_sampler, wp / 10.5, tex_layer).rgb;
+    let sample_b = textureSample(tex_array, tex_sampler, wp_rot / 23.5 + vec2f(0.37, 0.71), tex_layer).rgb;
+    var detail = mix(sample_a, sample_b, smoothstep(0.22, 0.78, wash_a));
+    detail = mix(detail, vec3f(0.79), smoothstep(56.0, 145.0, view_dist) * 0.42);
+
+    let wear_uv = clamp((i.world_pos.xz + 0.5) / max(live.island_info.xy, vec2f(1.0)), vec2f(0.0), vec2f(1.0));
+    let wear = textureSample(ground_wear, wear_sampler, wear_uv).r;
+    let yard = textureSample(tex_array, tex_sampler, i.world_pos.xz * 0.9, paving_layer).rgb;
+
+    let wet = clamp(i.mask.x, 0.0, 1.0);
+    let sand = clamp(i.mask.y, 0.0, 1.0);
+    let rock = clamp(i.mask.z, 0.0, 1.0);
+    let forest = clamp(i.mask.w, 0.0, 1.0);
+    let meadow = clamp(1.0 - sand - rock * 0.9, 0.0, 1.0);
+
+    // Meadow & woodland brushwork
+    let meadow_grain = ((macro_a * 0.52 + macro_b * 0.48) - 0.5) * 0.32 * macro_fade
+        + (micro - 0.5) * 0.17 * detail_fade
+        + (turf - 0.5) * 0.14 * detail_fade;
+    let forest_grain = ((micro - 0.5) * 0.11 + (turf - 0.5) * 0.07) * detail_fade * forest;
+    let warm_shift = (macro_b - 0.5) * 0.24 * meadow * macro_fade;
+    let meadow_tint = vec3f(
+        1.0 + meadow_grain + warm_shift - forest_grain * 0.4,
+        0.89 + meadow_grain + warm_shift * 0.32 - forest_grain * 0.22,
+        1.2 + meadow_grain - warm_shift * 0.6 - forest_grain * 0.35,
+    );
+    detail *= mix(vec3f(1.0), meadow_tint, meadow);
+
+    // Beach sand ripples
+    let ripple = sin((wp.x * 2.25 + wp.y * 1.35 + macro_a * 2.6) * 3.14159);
+    let sand_detail = (ripple * 0.036 + (micro - 0.5) * 0.095 + (turf - 0.5) * 0.06) * detail_fade;
+    detail *= 1.0 + sand_detail * sand;
+
+    // Coastal bluff rock strata
+    let strata = sin(i.world_pos.y * 29.0 + macro_b * 3.8 + macro_a * 2.2);
+    let crag = value_noise(wp_rot * 2.6);
+    let rock_relief = (strata * 0.13 + (crag - 0.5) * 0.18) * detail_fade;
+    detail *= 1.0 + rock_relief * rock;
+
+    // Wet tide-line & worn earth around buildings
+    detail *= mix(1.0, 0.83, wet * 0.7);
+    let dirt = smoothstep(0.06, 0.55, wear + (turf - 0.5) * 0.17);
+    detail *= mix(vec3f(1.0), vec3f(1.12, 0.65, 0.88), dirt * meadow);
+
+    var albedo = i.color * detail;
+    let paved = smoothstep(0.25, 0.47, wear + (turf - 0.5) * 0.17) * (1.0 - wet);
+    albedo = mix(albedo, yard * (0.57 + micro * 0.29), paved);
+    albedo *= 1.0 - 0.36 * smoothstep(0.51, 0.92, wear);
+
+    var roughness = 0.93;
+    roughness = mix(roughness, 0.80, rock * 0.65);
+    roughness = mix(roughness, 0.88, sand * 0.35);
+    roughness = mix(roughness, 0.35, wet * 0.82);
+
+    let n = normalize(i.normal);
+    let shadow = sample_shadow(i.world_pos, n);
+    let lit = shade_surface(albedo, n, i.world_pos, roughness, 0.0, shadow, 0.0);
+    let fogged = apply_fog(lit, i.world_pos);
+    return vec4f(aces_srgb(fogged), 1.0);
+}
+
+// ============================================================================
+// ANIMATED WATER PASS (3-wave vertex displacement + counter-drifting ripples + Fresnel)
+// ============================================================================
+struct WaterOut {
+    @builtin(position) position: vec4f,
+    @location(0) world_pos: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) uv: vec2f,
+    @location(3) color: vec3f,
+    @location(4) @interpolate(flat) packed: u32,
+};
+
+@vertex fn vs_water(v: WorldIn) -> WaterOut {
+    let t = live.camera_pos.w;
+    let center = live.island_info.xy * 0.5;
+    let dist = length(v.pos.xz - center);
+    let outer_damp = 1.0 - smoothstep(85.0, 175.0, dist);
+
+    // Exact 3-wave Hafenkrone swell from threeWaves.ts
+    let a = v.pos.x * 0.44 + t * 1.35;
+    let b = v.pos.z * 0.36 + t * 1.05;
+    let c = (v.pos.x + v.pos.z) * 0.28 - t * 0.85;
+    let wave_y = (sin(a) * 0.032 + cos(b) * 0.024 + sin(c) * 0.014) * outer_damp;
+
+    let dhdx = (cos(a) * 0.032 * 0.44 + cos(c) * 0.014 * 0.28) * outer_damp * 0.7;
+    let dhdz = (-sin(b) * 0.024 * 0.36 + cos(c) * 0.014 * 0.28) * outer_damp * 0.7;
+    let wave_n = normalize(vec3f(-dhdx, 1.0, -dhdz));
+
+    let wp = vec3f(v.pos.x, v.pos.y + wave_y, v.pos.z);
+
+    var out: WaterOut;
+    out.position = to_clip(live.vp, wp);
+    out.world_pos = wp;
+    out.normal = wave_n;
+    out.uv = v.uv;
+    out.color = v.color;
+    out.packed = v.packed;
+    return out;
+}
+
+@fragment fn fs_water(i: WaterOut) -> @location(0) vec4f {
+    let t = live.camera_pos.w;
+    let water_layer = i32(i.packed & 0xffu);
+    let view_dist = length(live.camera_pos.xyz - i.world_pos);
+    let close_fade = 1.0 - smoothstep(36.0, 118.0, view_dist);
+
+    // Counter-drifting rotated painterly water map (matches threeTerrainShaders.ts)
+    let rot = mat2x2f(0.8191520, 0.5735764, -0.5735764, 0.8191520);
+    let uv_a = i.uv + vec2f(t * 0.014, t * 0.009);
+    let uv_b = rot * (i.uv * 0.63) + vec2f(-t * 0.011, t * 0.014);
+    let tex_a = textureSample(tex_array, tex_sampler, uv_a, water_layer).rgb;
+    let tex_b = textureSample(tex_array, tex_sampler, uv_b, water_layer).rgb;
+    let sampled = mix(tex_a, tex_b, 0.38);
+
+    let base_col = i.color * live.water_tint.rgb;
+    let calm_water = base_col * vec3f(0.69, 0.81, 0.89);
+    let albedo = mix(calm_water, base_col * sampled, close_fade);
+
+    // Organic ripple normal derived from counter-drifting water texture contrast + value noise
+    let p = i.world_pos.xz;
+    let n1 = value_noise(p * 0.85 + vec2f(t * 0.42, t * 0.24)) - 0.5;
+    let n2 = value_noise((rot * p) * 1.45 + vec2f(-t * 0.31, t * 0.37)) - 0.5;
+    let crest_dx = (tex_a.g - tex_b.g) * 0.35 + n1 * 0.28 + n2 * 0.18;
+    let crest_dz = (tex_a.b - tex_b.r) * 0.35 + n2 * 0.28 - n1 * 0.18;
+    let ripple_amp = 0.22 * close_fade + 0.03;
+    let n = normalize(i.normal + vec3f(crest_dx * ripple_amp, 0.0, crest_dz * ripple_amp));
+
+    let sun_l = normalize(live.sun_dir.xyz);
+    let fill_l = normalize(live.fill_dir.xyz);
+    let v = normalize(live.camera_pos.xyz - i.world_pos);
+    let shadow_raw = sample_shadow(i.world_pos, vec3f(0.0, 1.0, 0.0));
+    // Keep rippled sky visible inside cast shadows on water
+    let shadow = mix(1.0, shadow_raw, 0.36);
+
+    let ndl = max(dot(n, sun_l), 0.0);
+    let fill_ndl = max(dot(n, fill_l), 0.0);
+    let hemi_t = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+    let ambient = mix(live.hemi_ground.rgb, live.hemi_sky.rgb, hemi_t) * live.hemi_sky.w * 0.44;
+    let key_diff = live.key_color.rgb * (live.sun_dir.w * 0.36 * ndl * shadow);
+    let fill_diff = live.fill_color.rgb * (live.fill_dir.w * 0.20 * fill_ndl);
+
+    // Subtle Fresnel sky tint & soft-compressed sunlit ripple highlights (matches threeTerrainShaders.ts)
+    let ndv = max(dot(n, v), 0.0);
+    let fresnel = 0.02 + 0.98 * pow(1.0 - ndv, 4.5);
+    let sky_refl = mix(live.sky_zenith.rgb, live.sky_horizon.rgb, pow(1.0 - ndv, 1.8));
+
+    let h = normalize(sun_l + v);
+    let ndh = max(dot(n, h), 0.0);
+    let raw_spec = (pow(ndh, 160.0) * 1.4 + pow(ndh, 42.0) * 0.18) * live.sun_dir.w * shadow;
+    let compressed_spec = raw_spec * 0.22 / (1.0 + 2.0 * raw_spec);
+    let spec = live.key_color.rgb * (compressed_spec * (0.25 + 0.75 * close_fade));
+
+    var lit = albedo * (ambient + key_diff + fill_diff);
+    lit = mix(lit, sky_refl, clamp(fresnel * 0.16, 0.0, 0.22));
+    lit += spec;
+    lit += live.water_emissive.rgb * live.sky_glow.w;
+
+    let fogged = apply_fog(lit, i.world_pos);
+    return vec4f(aces_srgb(fogged), 0.96);
+}
+
+// ============================================================================
+// COASTAL FOAM & RIPPLE RIBBON PASS
+// ============================================================================
+struct FoamOut {
+    @builtin(position) position: vec4f,
+    @location(0) world_pos: vec3f,
+    @location(1) uv: vec2f,
+    @location(2) params: vec3f, // x = wave_phase, y = coast_exposure, z = base_opacity
+    @location(3) @interpolate(flat) packed: u32,
+};
+
+@vertex fn vs_foam(v: WorldIn) -> FoamOut {
+    let t = live.camera_pos.w;
+    let kind = (v.packed >> 24u) & 0x0fu;
+    let is_ripple = kind == 5u;
+    let lap = sin(t * 1.55 - select(0.0, 1.45, is_ripple));
+    let lift = lap * select(0.012, 0.009, is_ripple);
+    let wp = vec3f(v.pos.x, v.pos.y + lift, v.pos.z);
+
+    var out: FoamOut;
+    out.position = to_clip(live.vp, wp);
+    out.world_pos = wp;
+    out.uv = v.uv;
+    out.params = v.normal; // packed (wavePhase, coastExposure, baseOpacity)
+    out.packed = v.packed;
+    return out;
+}
+
+@fragment fn fs_foam(i: FoamOut) -> @location(0) vec4f {
+    let t = live.camera_pos.w;
+    let tex_layer = i32(i.packed & 0xffu);
+    let kind = (i.packed >> 24u) & 0x0fu;
+    let is_ripple = kind == 5u;
+
+    let wave_speed = select(1.55, 1.38, is_ripple);
+    let swash_amp = select(0.11, 0.085, is_ripple);
+    let wave_phase = i.params.x;
+    let exposure = i.params.y;
+    let base_opacity = i.params.z;
+
+    let local_lap = sin(t * wave_speed + wave_phase);
+    let slow_swell = 0.5 + 0.5 * sin(t * (wave_speed * 0.41) + wave_phase * 0.62 + 1.35);
+    let swash_shift = local_lap * swash_amp * (0.62 + exposure * 0.56);
+
+    let uv1 = vec2f(i.uv.x + t * select(0.022, -0.016, is_ripple), clamp(i.uv.y - swash_shift, 0.0, 1.0));
+    let uv2 = vec2f(i.uv.x * 0.59 + 0.37 - t * 0.011, clamp(i.uv.y - swash_shift * 0.65, 0.0, 1.0));
+    let tex1 = textureSample(tex_array, tex_sampler, uv1, tex_layer);
+    let tex2 = textureSample(tex_array, tex_sampler, uv2, tex_layer);
+
+    let edge_fade = smoothstep(0.0, 0.20, i.uv.y) * smoothstep(1.0, 0.72, i.uv.y);
+    let patch_n = value_noise(i.world_pos.xz * 0.24 + vec2f(slow_swell * 0.25, -slow_swell * 0.18));
+    let cove_calm = mix(0.28, 1.0, smoothstep(0.14, 0.78, patch_n + exposure * 0.44));
+    let pulse = (0.72 + (local_lap * 0.5 + 0.5) * 0.28) * (0.86 + slow_swell * 0.14);
+    let view_dist = length(live.camera_pos.xyz - i.world_pos);
+    let dist_soft = 1.0 - smoothstep(65.0, 165.0, view_dist) * 0.38;
+
+    let rgb = mix(tex1.rgb, tex2.rgb, 0.34) * live.foam_color.rgb;
+    let alpha = mix(tex1.a, max(tex1.a * 0.85, tex2.a * 0.92), 0.42)
+        * edge_fade * cove_calm * pulse * dist_soft * base_opacity * 0.62 * live.sky_haze.w;
+
+    let fogged = apply_fog(rgb, i.world_pos);
+    return vec4f(aces_srgb(fogged), clamp(alpha, 0.0, 0.92));
+}
+
+// ============================================================================
+// ACTORS & PLACEMENT OVERLAYS (with real lighting + directional shadows)
+// ============================================================================
+struct ActorGeom {
+    world_pos: vec3f,
+    normal: vec3f,
+    color: vec3f,
+    unlit: f32,
+    cast_shadow: f32,
+};
+
+fn build_actor_vertex(item: vec4f, i: u32) -> ActorGeom {
+    let corners = array<u32, 36>(
+        0,2,1, 1,2,3,
+        4,5,6, 6,5,7,
+        0,4,2, 2,4,6,
+        1,3,5, 5,3,7,
+        2,6,3, 3,6,7,
+        0,1,4, 4,1,5,
+    );
+    let face_normals = array<vec3f, 6>(
+        vec3f(0.0, 0.0, -1.0),
+        vec3f(0.0, 0.0, 1.0),
+        vec3f(-1.0, 0.0, 0.0),
+        vec3f(1.0, 0.0, 0.0),
+        vec3f(0.0, 1.0, 0.0),
+        vec3f(0.0, -1.0, 0.0),
+    );
+    let c = corners[i % 36u];
+    let face = (i % 36u) / 6u;
+    let unit = vec3f(f32(c & 1u), f32((c >> 1u) & 1u), f32((c >> 2u) & 1u)) - 0.5;
+    var n = face_normals[face];
+    let second = i >= 36u;
+    let t = live.camera_pos.w;
+
+    let cart = item.w == 1.0;
+    var size = select(vec3f(0.22, 0.55, 0.22), vec3f(0.55, 0.45, 0.8), cart);
+    var paint = select(vec3f(0.9, 0.22, 0.07), vec3f(0.27, 0.12, 0.04), cart);
+    var center = item.xyz;
+
+    if item.w >= 10.0 {
+        // Windmill sails
+        let angle = -t * 0.92 + select(0.0, 1.570796, second);
+        let yaw = item.w - 20.0;
+        let v = unit * vec3f(0.18, 2.54, 0.075);
+        let ca = cos(angle);
+        let sa = sin(angle);
+        let cy = cos(yaw);
+        let sy = sin(yaw);
+        let x = ca * v.x - sa * v.y;
+        let y = sa * v.x + ca * v.y;
+        let blade = vec3f(cy * x + sy * v.z, y, -sy * x + cy * v.z);
+        let nx = ca * n.x - sa * n.y;
+        let ny = sa * n.x + ca * n.y;
+        let bn = normalize(vec3f(cy * nx + sy * n.z, ny, -sy * nx + cy * n.z));
+        return ActorGeom(center + blade, bn, vec3f(0.94, 0.82, 0.58), 0.0, 1.0);
+    } else if item.w == 2.0 {
+        // Fallback conifer (only when instanced woodland is absent)
+        let variation = fract(sin(dot(item.xz, vec2f(3.1, 7.7))) * 426.3);
+        size = vec3f(0.16, 0.57, 0.16);
+        paint = vec3f(0.24, 0.13, 0.06);
+        if !second {
+            let width = select(0.86, 0.06, unit.y > 0.0);
+            let height = (unit.y + 0.5) * (1.13 + 0.63 * variation);
+            let wind = 0.026 * height * sin(t + center.z);
+            let green = mix(vec3f(0.05, 0.20, 0.11), vec3f(0.24, 0.46, 0.09), variation);
+            let fn_tree = normalize(vec3f(n.x, max(n.y, 0.45), n.z));
+            return ActorGeom(center + vec3f(unit.x * width + wind, height + 0.37, unit.z * width), fn_tree, green, 0.0, 1.0);
+        }
+    } else if item.w >= 6.0 {
+        // District freight wagon: timber bed, canvas top, wheels & straps
+        let side = select(-1.0, 1.0, second);
+        var offset = vec3f(0.0);
+        if item.w < 8.0 {
+            size = select(vec3f(0.42, 0.21, 0.8), vec3f(0.38, 0.17, 0.68), second);
+            offset.y = select(0.105, 0.315, second);
+            paint = select(vec3f(0.29, 0.11, 0.035), vec3f(0.90, 0.67, 0.34), second);
+        } else if fract(item.w) == 0.5 {
+            size = vec3f(0.39, 0.18, 0.04);
+            offset = vec3f(0.0, 0.315, 0.22 * side);
+            paint = vec3f(0.36, 0.17, 0.065);
+        } else {
+            size = vec3f(0.065, 0.25, 0.25);
+            offset = vec3f(0.241 * side, 0.0, select(-0.23, 0.23, fract(item.w) > 0.0));
+            paint = vec3f(0.078, 0.04, 0.018);
+        }
+        let v = offset + (unit + vec3f(0.0, 0.5, 0.0)) * size;
+        let horizontal = floor(item.w) == 6.0 || floor(item.w) == 8.0;
+        let wp = center + select(v, vec3f(v.z, v.y, -v.x), horizontal);
+        let wn = select(n, vec3f(n.z, n.y, -n.x), horizontal);
+        return ActorGeom(wp, wn, paint, 0.0, 1.0);
+    } else if item.w >= 5.0 {
+        // Commuter / district walker with coat & head
+        let id = u32(fract(item.w) * 256.0);
+        let coats = array<vec3f, 6>(
+            vec3f(0.04, 0.22, 0.28), vec3f(0.61, 0.16, 0.10),
+            vec3f(0.18, 0.36, 0.20), vec3f(0.88, 0.55, 0.16),
+            vec3f(0.24, 0.16, 0.34), vec3f(0.12, 0.30, 0.56),
+        );
+        let height = 0.27 + 0.017 * f32(id % 7u);
+        let hair = mix(vec3f(0.09, 0.04, 0.02), vec3f(0.65, 0.39, 0.11), f32(id % 5u) * 0.25);
+        size = select(vec3f(0.14, height, 0.13), vec3f(0.112), second);
+        paint = select(coats[id % 6u], mix(vec3f(0.71, 0.39, 0.21), hair, unit.y + 0.5), second);
+        if second {
+            center.y += height;
+        }
+    } else if item.w >= 3.0 {
+        // Placement preview pad (green valid / red invalid)
+        size = vec3f(0.92, 0.04, 0.92);
+        paint = select(vec3f(0.16, 0.85, 0.32), vec3f(0.95, 0.16, 0.12), item.w == 4.0);
+        if second {
+            size = vec3f(0.0);
+        }
+        return ActorGeom(center + (unit + vec3f(0.0, 0.5, 0.0)) * size, n, paint, 1.0, 0.0);
+    } else if second {
+        // Head for standard pedestrian / canvas lid for standard carrier
+        if cart {
+            size = vec3f(0.46, 0.20, 0.68);
+            paint = vec3f(0.92, 0.78, 0.52);
+            center.y += 0.42;
+        } else {
+            size = vec3f(0.16, 0.16, 0.16);
+            paint = vec3f(0.76, 0.48, 0.30);
+            center.y += 0.54;
+        }
+    }
+    return ActorGeom(center + (unit + vec3f(0.0, 0.5, 0.0)) * size, n, paint, 0.0, 1.0);
+}
+
+struct ActorOut {
+    @builtin(position) position: vec4f,
+    @location(0) world_pos: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) color: vec3f,
+    @location(3) unlit: f32,
+};
+
+@vertex fn vs_actor(@location(0) item: vec4f, @builtin(vertex_index) i: u32) -> ActorOut {
+    let g = build_actor_vertex(item, i);
+    return ActorOut(to_clip(live.vp, g.world_pos), g.world_pos, g.normal, g.color, g.unlit);
+}
+
+@fragment fn fs_actor(i: ActorOut) -> @location(0) vec4f {
+    let n = normalize(i.normal);
+    let shadow = sample_shadow(i.world_pos, n);
+    let lit = shade_surface(i.color, n, i.world_pos, 0.82, 0.0, shadow, 0.0);
+    let base = mix(lit, i.color * 1.15, i.unlit);
+    let fogged = apply_fog(base, i.world_pos);
+    return vec4f(aces_srgb(fogged), 1.0);
+}
+
+// ============================================================================
+// SHADOW MAP PASSES (Depth32Float, uniform bind group only)
+// ============================================================================
+@vertex fn vs_shadow_world(v: WorldIn) -> @builtin(position) vec4f {
+    return to_clip(live.light_vp, v.pos);
+}
+
+@vertex fn vs_shadow_instanced(v: WorldIn, inst: InstanceIn) -> @builtin(position) vec4f {
+    let model = mat4x4f(inst.col0, inst.col1, inst.col2, inst.col3);
+    var wp = (model * vec4f(v.pos, 1.0)).xyz;
+    let sway = inst.tint.w;
+    if sway > 0.0 {
+        let t = live.camera_pos.w;
+        let phase = wp.x * 0.45 + wp.z * 0.38;
+        let lift = max(v.pos.y, 0.0);
+        wp.x += sin(t * 1.15 + phase) * sway * lift;
+        wp.z += cos(t * 0.9 + phase * 1.1) * sway * 0.65 * lift;
+    }
+    return to_clip(live.light_vp, wp);
+}
+
+@vertex fn vs_shadow_actor(@location(0) item: vec4f, @builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    let g = build_actor_vertex(item, i);
+    if g.cast_shadow < 0.5 {
+        return vec4f(2.0, 2.0, 2.0, 1.0);
+    }
+    return to_clip(live.light_vp, g.world_pos);
+}
