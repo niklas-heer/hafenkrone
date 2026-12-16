@@ -181,6 +181,10 @@ run = "node tools/build-mobility.mjs"
 description = "Build the optional Rust experiments and compare city replays in Chrome"
 run = "node tools/engine-lab/run.mjs"
 
+[tasks.render-lab]
+description = "Compare live island renderers on the same camera path in Chrome"
+run = "node tools/engine-lab/islands.mjs"
+
 [tasks.clean-engine-lab]
 description = "Remove experimental Cargo builds, retaining viewer packages and evidence"
 run = "rm -rf .lab/engine-lab/bevy-target .lab/engine-lab/crowd-target .lab/engine-lab/wgpu-target"

@@ -21,12 +21,39 @@ After a full run, repeat selected cases against the same extracted data.
 
 ```sh
 mise run engine-lab -- three wgpu bevy
-mise run engine-lab -- cpu gpu cpu-wide gpu-wide
-mise run engine-lab -- live-three live-wgpu live-crowd
+mise run engine-lab -- cpu indexed gpu cpu-wide indexed-wide gpu-wide
+mise run engine-lab -- live-three live-three-gpu live-grove live-ocean live-wgpu live-crowd
 mise run clean-engine-lab
 ```
 
 The cleanup command removes the Cargo builds. It leaves the generated Wasm packages and results available. Run the full command again after a source or fixture change.
+
+## Compare the live renderers
+
+Run `mise run render-lab` on an idle machine with the Chrome and Rust setup above. This builds the two Wasm libraries it needs and skips Bevy. Open `index.html` in the new folder under `.lab/render-lab/`. Pick a scene and drag across the island to compare the captures. Keep the PNG files and JSON results beside the report.
+
+For a quick comparison on WebGL alone, run the first command below. The other checks exercise each experiment separately. The last one needs the Wasm packages from the full comparison.
+
+```sh
+mise run render-lab -- --modes=three,ocean,grove --scenes=merchant,district --frames=60
+mise exec -- node tools/engine-lab/grove/check.mjs
+mise exec -- node tools/engine-lab/ocean/check.mjs
+mise exec -- node tools/engine-lab/three-gpu/check.mjs
+mise exec -- node tools/engine-lab/wgpu/verify-visual.mjs
+```
+
+After `mise run lab`, open one of the following views. Remove the `engine` parameter to return to the ordinary game.
+
+| Experiment | What to look for |
+| --- | --- |
+| [Three.js WebGPU](http://127.0.0.1:5187/?scenario=merchant&engine=three-gpu&panel=0) | The same island scene with node materials for the terrain, surf, smoke, moving parts and residents. The live view can fall back to WebGL. The comparison rejects fallback runs. |
+| [Rust and wgpu](http://127.0.0.1:5187/?scenario=merchant&engine=wgpu&panel=0) | A separate renderer draws the scene that Three.js builds. Run the Wasm build first. This view uses the older traffic simulation. |
+| [Crowds and trees](http://127.0.0.1:5187/?scenario=district&engine=grove&panel=0) | A vertex shader animates limbs on distant walkers and sways the trees and their shadows. Follow a resident to see the original close-up rig. |
+| [Sea and atmosphere](http://127.0.0.1:5187/?scenario=merchant&engine=ocean&panel=0) | Watch the quay and lanterns reflected in the water. Add `&mirror=0` to isolate the cost of the reflection pass. |
+
+The [comparison](islands.mjs) freezes the clock, checks the daylight image, warms up for 30 frames and moves the camera for 180 frames at 1180 × 820. It verifies the seed, building count, tick and camera pose, checks every redraw, then taps the zoom control. The harbour has extra sunset and night captures. The district starts at tick 390 with over 10,000 residents. The Rust district has a separate economy and timetable, so it only runs in the dedicated test below.
+
+The CPU column measures the main loop, including submission. The p95 column measures intervals between browser callbacks. A result near 16.7 ms on a 60 Hz display tells us little about spare GPU capacity. Check the images too. The daylight test catches blank or very dark frames and misses smaller differences in lighting, materials and animation.
 
 ## Follow a resident
 
@@ -67,7 +94,7 @@ The [route check](crowd/check.mjs) compares native Rust and Wasm on the starting
 - [Replay](replay.mjs) uses seed 1492 and the same 180 camera poses, 1,000 commuters and 30 staged carts after 60 warmup frames. The camera orbits from overview to close range and back. Three.js, wgpu and Bevy share 900,168 static triangles and simple boxes for travelers. The export averages textures and bakes shading into vertex colors. The wgpu shader also animates water and adds contact shadows. Bevy measures update intervals. The other viewers measure browser callback intervals. Neither tells us when the GPU finished.
 - [Bevy](bevy/src/lib.rs) gives each traveler a separate entity. After the replay, a click places a windmill using mesh picking. The sails turn and another click removes the windmill. These edits are temporary. Bevy keeps a CPU copy of the scene for picking.
 - [Visibility](gpu/index.mjs) compares JavaScript and WebGPU compute with the same indirect draws and two detail levels. Both use simplified trees, buildings and travelers. The GPU already holds all 180 frames. The wide case repeats the static objects on a 7 × 7 grid. Most lie outside the view. The runner compares final visible IDs with a CPU reference. [Focused checks](gpu/check.mjs) cover edges, near and far detail, motion and empty views.
-- [Live play](play.mjs) runs the actual game while moving the camera. It taps a house site, checks that placement needs confirmation, finishes construction and restores the snapshot. It then selects the new house by touch. The [wgpu adapter](live.mjs) keeps the Three.js scene builders and ray casting. It replaces the final WebGL draw and reuses unchanged [district buffers](scene.mjs). It approximates trees, night lighting, machinery, people and placement previews. It omits several animated layers, full shadow maps and most overlays. GPU context recovery remains untested.
+- [Live play](play.mjs) runs the actual game while moving the camera. It taps a house site, checks that placement needs confirmation, finishes construction and restores the snapshot. It then selects the new house by touch. The [wgpu adapter](live.mjs) keeps the Three.js scene builders and ray casting. It replaces the final WebGL draw and reuses unchanged [district buffers](scene.mjs). It draws textured buildings, instanced woodland, animated water and a directional shadow map. It simplifies people, carts, machinery and placement previews. It omits bump maps, smoke, the lighthouse beam, wakes and several overlays. GPU context recovery remains untested.
 
 ## Measurements on 15 December 2026
 

@@ -183,6 +183,7 @@ The [quay check](tools/model-scene.mjs) pans past the Kontor at four oblique ang
 
 ## Measure rendering and check a release
 
+- Run `mise run render-lab` to compare the 1.0 renderer with the [four live experiments](tools/engine-lab/README.md#compare-the-live-renderers). Open the resulting `index.html` in a browser and drag across the island to compare the same view. The experiments only load in the developer lab.
 - The optional [engine experiments](tools/engine-lab/README.md) compare Three.js, Rust/wgpu and Bevy, simulate 10,000 commuters and test GPU visibility. Run `mise run engine-lab` separately from regular benchmarks.
 - `mise run bench` samples settlement, town and city in normal play, camera rotation, close view, overview, night lighting and stationary pause. For one case group use `mise run bench -- --scenes=city --layout=landscape --frames=180`. Run alone on an idle machine. Compare the same hardware, resolution and browser.
 - Add `--slowdown=4` to simulate a slower CPU during each view. Chrome still uses your GPU. The benchmark records the slowdown in `settings.json`. Use the 95th percentile frame interval (`p95Ms`) to spot stalls that average FPS can hide.
