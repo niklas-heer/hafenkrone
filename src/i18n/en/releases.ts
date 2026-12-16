@@ -4,6 +4,16 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.1.0-rust.7",
+    date: "2026-12-16",
+    title: "Back to the island",
+    art: "kontor",
+    changes: [
+      ["island", "Keep your place", "When you return from another app, the game gives the island view time to come back. Turning your tablet also frees memory used by the previous view."],
+      ["people", "Garden previews", "Try a garden on different plots. The flowers above nearby houses keep their colours even after many previews."],
+    ],
+  },
+  {
     version: "1.1.0-rust.6",
     date: "2026-12-16",
     title: "Keep an eye on the frame rate",
@@ -31,7 +41,7 @@ export const releases = [
     changes: [
       ["island", "The island has a new engine", "Hafenkrone now builds its own scenery. Take a close look at the harbour clock, the mill sails and the roof tiles as you turn the camera."],
       ["anchor", "The same harbour on older devices", "If your browser needs WebGL, Rust draws the same ships, waves and reflections you see with WebGPU. The offline download includes both versions."],
-      ["compass", "Compare the views", "Open a test island and restart it with WebGL. You can compare the same view without changing your saved towns."],
+      ["compass", "Compare the views", "In the Rust preview, open a test island and restart it with WebGL. You can compare the same view without changing your saved towns."],
     ],
   },
   {
@@ -55,7 +65,7 @@ export const releases = [
       ["ship", "A changing sea", "Look down from the quay to see waves break along the beach. At dusk, the ship and the lights from the waterfront ripple across the bay."],
       ["people", "A walk through town", "Zoom out over a busy street. You can still see people swing their arms as they walk, and gusts of wind pass through the treetops."],
       ["anchor", "A smoother harbour", "The game now sends the movements of people and carts to the graphics chip together. If WebGPU stops, WebGL picks up where you left off."],
-      ["book", "Test the market rush", "Open Test island to compare a 72-second trip through town with both renderers. The test leaves your saved islands alone."],
+      ["book", "Test the market rush", "In the Rust preview, choose Test island to compare both renderers on a 72-second trip through town. The test leaves your saved islands alone."],
     ],
   },
   {
@@ -66,7 +76,7 @@ export const releases = [
     changes: [
       ["anchor", "Evening at the quay", "Look for reflections of carts, people and sails on the water. The menu shows whether your device is drawing the island with Rust and WebGPU or WebGL."],
       ["music", "When the ship’s bell rings", "The browser prepares sounds in the background to keep animations moving when you resume play or a ship arrives."],
-      ["book", "Separate saves", "This preview has its own accounts and saves. The sample islands start afresh each time you open them."],
+      ["book", "Separate saves", "The Rust preview used separate accounts and saves. Each sample island started afresh."],
     ],
   },
   {

@@ -11,6 +11,16 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.1.0-rust.7",
+    date: "2026-12-16",
+    title: "Zurück auf der Insel",
+    art: "kontor",
+    changes: [
+      ["island", "Nach einer Pause", "Wenn du aus einer anderen App zurückkehrst, wartet das Spiel, bis die Insel wieder zu sehen ist. Beim Drehen des Tablets gibt es den Speicher der vorherigen Ansicht frei."],
+      ["people", "Gärten planen", "Probiere verschiedene Plätze für einen Garten aus. Die Blumen über den Häusern in der Nähe behalten auch nach vielen Versuchen ihre Farben."],
+    ],
+  },
+  {
     version: "1.1.0-rust.6",
     date: "2026-12-16",
     title: "Die Bildrate im Blick",
@@ -38,7 +48,7 @@ export const releases = [
     changes: [
       ["island", "Ein neuer Motor für die Insel", "Hafenkrone baut die Inselkulisse jetzt selbst auf. Dreh die Kamera und schau dir die Uhr am Kontor, die Mühlenflügel und die Dachziegel aus der Nähe an."],
       ["anchor", "Derselbe Hafen auf älteren Geräten", "Braucht dein Browser WebGL, zeichnet Rust dieselben Schiffe, Wellen und Spiegelungen wie mit WebGPU. Fürs Offline-Spiel lädt dein Gerät beide Varianten herunter."],
-      ["compass", "Ansichten vergleichen", "Öffne eine Testinsel und starte sie mit WebGL neu. So kannst du dieselbe Ansicht vergleichen. Deine gespeicherten Städte bleiben unberührt."],
+      ["compass", "Ansichten vergleichen", "Öffne in der Rust-Vorschau eine Testinsel und starte sie mit WebGL neu. So kannst du dieselbe Ansicht vergleichen. Deine gespeicherten Städte bleiben unberührt."],
     ],
   },
   {
@@ -62,7 +72,7 @@ export const releases = [
       ["ship", "Wellen am Kai", "Schau vom Kai zum Strand, wo sich die Wellen brechen. In der Dämmerung spiegeln sich das Schiff und die Lichter der Häuser in der Bucht."],
       ["people", "Ein Gang durch die Stadt", "Zoome über einer belebten Straße heraus. Selbst aus der Ferne siehst du die Arme der Fußgänger beim Gehen schwingen. Windböen ziehen durch die Baumkronen."],
       ["anchor", "Mehr Bewegung am Hafen", "Die Bewegungen von Menschen und Karren gehen jetzt gemeinsam an den Grafikchip. Fällt WebGPU aus, übernimmt WebGL an derselben Stelle."],
-      ["book", "Marktandrang testen", "Öffne die Testinsel und vergleiche beide Grafikmodi auf einer 72 Sekunden langen Fahrt durch die Stadt. Deine Spielstände bleiben unverändert."],
+      ["book", "Marktandrang testen", "Öffne in der Rust-Vorschau die Testinsel und vergleiche beide Grafikmodi auf einer 72 Sekunden langen Fahrt durch die Stadt. Deine Spielstände bleiben unverändert."],
     ],
   },
   {
@@ -73,7 +83,7 @@ export const releases = [
     changes: [
       ["anchor", "Abend am Kai", "Beobachte am Wasser die Spiegelungen von Karren, Menschen und Segeln. Im Menü siehst du, ob dein Gerät mit Rust und WebGPU oder mit WebGL zeichnet."],
       ["music", "Wenn die Schiffsglocke läutet", "Der Browser bereitet die Klänge im Hintergrund vor. So laufen die Animationen beim Fortsetzen und Anlegen ruhiger."],
-      ["book", "Eigene Spielstände", "Diese Vorschau hat eigene Konten und Spielstände. Die Testinseln zum Ausprobieren starten bei jedem Aufruf von vorn."],
+      ["book", "Eigene Spielstände", "Die Rust-Vorschau hatte eigene Konten und Spielstände. Die Testinseln starteten bei jedem Aufruf von vorn."],
     ],
   },
   {
