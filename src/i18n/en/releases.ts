@@ -4,6 +4,17 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.0.0-next.2",
+    date: "2026-12-16",
+    title: "Faces in the crowd",
+    art: "house_3",
+    changes: [
+      ["people", "A closer walk", "Open the Island Map and choose “Explore the Island Routes”. You can now see your neighbours’ faces up close. Look for feathered berets and pleated aprons."],
+      ["house", "Harbour craftsmanship", "Look for painted shutters, window boxes and carved wooden fans on the houses. The Trading Post has new decorations too."],
+      ["anchor", "Steady on the quay", "Crates have recessed lids and wooden braces. The lids no longer flicker as you turn the camera, and shadows stay steadier as you move through town."],
+    ],
+  },
+  {
     version: "1.0.0-next.1",
     date: "2026-12-16",
     title: "One harbour, two languages",

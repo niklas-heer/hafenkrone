@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { scenarioFile } from "../src/dev/scenarios.ts";
 import { ARCHIVE_VERSION } from "../src/account/rules.ts";
 import { releases } from "../src/i18n/releases.ts";
+import { releases as englishReleases } from "../src/i18n/en/releases.ts";
 import { launchImages } from "../src/pwa/ipad.ts";
 
 async function checkLanguages(page) {
@@ -23,7 +24,7 @@ async function checkLanguages(page) {
   assert.ok((await picker.boundingBox()).height >= 44);
   await page.screenshot({path: ".lab/releases/english.png"});
   await page.locator(".news-link").click();
-  assert.match(await page.locator(".modal-news").innerText(), /One harbour, two languages/i);
+  assert.equal(await page.locator(".modal-news .news-heading strong").first().textContent(), englishReleases[0].title);
   await page.locator(".modal-news .icon-btn").click();
   await page.locator('[data-action="title"][data-id="audio"]').click();
   const sample = page.waitForResponse(r => r.url().endsWith("/voice/en/welcome-0.mp3"));

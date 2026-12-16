@@ -11,6 +11,17 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.0.0-next.2",
+    date: "2026-12-16",
+    title: "Von Angesicht zu Angesicht",
+    art: "house_3",
+    changes: [
+      ["people", "Mitten im Getümmel", "Öffne die Inselkarte und wähle „Inselwege entdecken“. Du kommst jetzt näher an die Leute heran. Schau auf die Gesichter, Federn am Barett und gefältelten Schürzen."],
+      ["house", "Handwerk am Hafen", "An den Häusern findest du bemalte Fensterläden, Blumenkästen und geschnitzte Fächer. Auch am Kontor gibt es neue Verzierungen."],
+      ["anchor", "Ruhiger Blick auf den Kai", "Die Kisten haben versenkte Deckel und Streben aus Holz. Beim Drehen der Kamera flimmern die Deckel nicht mehr. Auch die Schatten bleiben beim Gang durch die Stadt ruhiger."],
+    ],
+  },
+  {
     version: "1.0.0-next.1",
     date: "2026-12-16",
     title: "Ein Hafen, zwei Sprachen",
