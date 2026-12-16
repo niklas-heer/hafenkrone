@@ -244,7 +244,7 @@ export class HudController {
     this.root = root;
     this.cb = cb;
     root.innerHTML = REGION_LAYOUT;
-    this.performanceOverlay = new PerformanceOverlay(root, trial);
+    this.performanceOverlay = new PerformanceOverlay(root, trial, () => this.repaint());
     for (const el of root.querySelectorAll<HTMLElement>("[data-region]")) {
       this.regions.set(el.dataset.region as RegionKey, el);
     }
@@ -456,7 +456,6 @@ export class HudController {
       }
       if (this.lastModal === "frontier") this.confirmNewIsland = false;
       if (view.activeModal === "trader") {
-        this.tradeAmount = TRADE_STEP;
         this.tradeRules = false;
       }
       this.confirmMission = false;
@@ -514,7 +513,7 @@ export class HudController {
           : renderCompass(state.seed, view.progress, view.account, discoveryPoints(state)),
     );
     this.paintClock(state.tick);
-    this.patch("top", renderTopBar(state, econ, view.mix, view.waiting));
+    this.patch("top", renderTopBar(state, econ, view.mix, view.waiting, this.performanceOverlay.mode));
     const showToast =
       !view.activeModal ||
       view.toast?.tone === "error" ||
@@ -823,7 +822,9 @@ export class HudController {
       }
       case "performance":
         this.performanceOverlay.select(d.id);
-        this.repaint();
+        return;
+      case "cycle-performance":
+        this.performanceOverlay.cycle();
         return;
       case "set-daylight":
       case "toggle-daylight":

@@ -221,7 +221,7 @@ try {
           });
         }), "overlay leaves controls readable");
         await page.screenshot({path:captures+"/meter-"+name+".png"});
-        for (const mode of ["off", "fps", "details", "off"]) {
+        for (const mode of ["off", "fps", "bar", "details", "off"]) {
           await page.keyboard.press("F8");
           assert.equal(await meter.evaluateAll(nodes => nodes[0]?.dataset.mode ?? "off"), mode);
         }

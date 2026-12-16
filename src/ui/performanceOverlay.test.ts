@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { computeEconomySummary, createInitialState } from "../engine/simulation.ts";
 import { renderModal } from "./modals.ts";
+import { renderTopBar } from "./panels.ts";
 import { FrameWindow, performanceModes } from "./performanceOverlay.ts";
 
 it("counts real drawing intervals, with the same strict threshold as the rush test", () => {
@@ -28,12 +29,17 @@ it("keeps a bounded graph and a responsive half-second FPS reading", () => {
   expect(meter.report(false)).toMatchObject({ fps: 100, history: [] });
 });
 
-it("offers the same three overlay levels on ordinary and trial islands", () => {
+it("offers all four overlay levels in the menu and a direct toggle button in the top bar", () => {
   const town = createInitialState();
-  for (const trial of [true,false]) for (const performanceMode of performanceModes) {
-    const menu = renderModal(town,computeEconomySummary(town),"menu",
-      {trial,bookTab:"goals",confirmNewIsland:false,performanceMode});
-    expect(menu.match(/data-action="performance"/g)).toHaveLength(3);
+  const econ = computeEconomySummary(town);
+  for (const trial of [true, false]) for (const performanceMode of performanceModes) {
+    const menu = renderModal(town, econ, "menu",
+      { trial, bookTab: "goals", confirmNewIsland: false, performanceMode });
+    expect(menu.match(/data-action="performance"/g)).toHaveLength(performanceModes.length);
     expect(menu).toContain(`data-action="performance" data-id="${performanceMode}" aria-pressed="true"`);
   }
+  const offBar = renderTopBar(town, econ, { music: 40, effects: 40, voice: 0 }, false, "off");
+  const activeBar = renderTopBar(town, econ, { music: 40, effects: 40, voice: 0 }, false, "bar");
+  expect(offBar).toContain('data-action="cycle-performance" aria-pressed="false"');
+  expect(activeBar).toContain('data-action="cycle-performance" aria-pressed="true"');
 });

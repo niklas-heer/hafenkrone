@@ -167,7 +167,7 @@ export function sampleControls(island: "harbour" | "town" | "rush", language: st
   const url = (name: string, classic: boolean) => {
     const query = new URLSearchParams({ lang: language, island: name });
     const perf = document.querySelector<HTMLElement>(".frame-meter")?.dataset.mode;
-    if (perf === "fps" || perf === "details") query.set("perf", perf);
+    if (perf === "fps" || perf === "bar" || perf === "details") query.set("perf", perf);
     if (classic) query.set("engine", "webgl");
     return "?" + escapeHtml(query.toString());
   };

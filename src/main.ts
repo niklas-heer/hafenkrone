@@ -1540,13 +1540,37 @@ function handleMapTap(clientX: number, clientY: number): void {
     if (roadPlan?.connection) return;
     const grid = gridAt(p);
     const building = pickBuilding(p);
-    const point = building && building.type !== "road" ? { x: building.x, y: building.y } : grid;
+    let point = building && building.type !== "road" ? { x: building.x, y: building.y } : grid;
+    const nearby = (origin: GridPos): GridPos[] => [
+      { x: origin.x + 1, y: origin.y },
+      { x: origin.x - 1, y: origin.y },
+      { x: origin.x, y: origin.y + 1 },
+      { x: origin.x, y: origin.y - 1 },
+    ];
     if (!roadPlan && !roadAccess(state, point).length) {
-      recorder?.event("reject", "road", grid);
-      showToast(PLAN.badStart, "error");
-      return;
+      // Touch taps near water or tight corners often miss a valid start tile by one square.
+      const snapped = nearby(grid).find((cand) => roadAccess(state, cand).length > 0);
+      if (snapped) {
+        point = snapped;
+      } else {
+        recorder?.event("reject", "road", grid);
+        showToast(PLAN.badStart, "error");
+        return;
+      }
     }
-    roadPlan = roadPlan ? planRoad(state, roadPlan.from, point, roadKind) : planRoad(state, point, null, roadKind);
+    let nextPlan = roadPlan ? planRoad(state, roadPlan.from, point, roadKind) : planRoad(state, point, null, roadKind);
+    if (roadPlan && nextPlan.to && !nextPlan.path.length) {
+      // Gently snap a blocked touch endpoint to an adjacent reachable tile when unambiguous.
+      for (const cand of nearby(grid)) {
+        const alt = planRoad(state, roadPlan.from, cand, roadKind);
+        if (alt.path.length > 0) {
+          point = cand;
+          nextPlan = alt;
+          break;
+        }
+      }
+    }
+    roadPlan = nextPlan;
     previewPos = point;
     recorder?.event("preview", "road", point);
     if (roadPlan.to && !roadPlan.path.length) recorder?.event("reject", "blocked", point);
@@ -2141,7 +2165,7 @@ const drawnCamera = { ...camera };
 
 function loop(nowMs: number): void {
   const overlay = hud.performanceOverlay;
-  const started = overlay.mode === "details" ? performance.now() : 0;
+  const started = overlay.mode === "bar" || overlay.mode === "details" ? performance.now() : 0;
   let drawn = false;
   const dt = Math.min(100, Math.max(0, nowMs - lastFrameMs));
   lastFrameMs = nowMs;
@@ -2235,7 +2259,7 @@ function loop(nowMs: number): void {
   refreshHud();
   hud.syncTraderPulse(islandMs);
   probe?.frame(nowMs);
-  if (overlay.mode !== "off") overlay.frame(nowMs, drawn, !!stopped, started);
+  if (overlay.mode !== "off") overlay.frame(nowMs, drawn, !!stopped, started, renderer.getTelemetry());
   requestAnimationFrame(loop);
 }
 

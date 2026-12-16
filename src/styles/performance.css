@@ -3,56 +3,198 @@
   padding-inline: 8px;
 }
 
+.ctl-perf.is-active {
+  color: #82f5c6;
+  border-color: rgb(130 245 198 / 48%);
+  background: rgb(12 48 44 / 82%);
+}
+
+/* SteamOS / Steam Deck inspired translucent smoked-glass performance HUD */
 .frame-meter {
+  --meter-accent: #7cf5c4;
+  --meter-fill: rgb(124 245 196 / 16%);
   align-self: start;
   justify-self: center;
   grid-area: 2 / 1 / 3 / -1;
   z-index: 4;
-  display: grid;
+  display: inline-grid;
   align-items: center;
   pointer-events: none;
-  padding: 6px 11px;
-  color: var(--teal-100);
-  background: rgb(5 26 32 / 92%);
-  border: 1px solid rgb(232 199 125 / 56%);
-  border-radius: 10px;
-  box-shadow: 0 3px 12px #061a2030;
+  padding: 5px 10px;
+  color: rgb(236 244 246 / 92%);
+  background: rgb(8 14 18 / 54%);
+  backdrop-filter: blur(10px) saturate(1.2);
+  -webkit-backdrop-filter: blur(10px) saturate(1.2);
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 9px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 24%);
   white-space: pre;
-  font: 600 11px/1.2 var(--font-ui);
+  font: 600 11px/1.25 ui-monospace, SFMono-Regular, Menlo, var(--font-ui);
   font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 55%);
+}
+.frame-meter[data-tone="warn"] {
+  --meter-accent: #ffd073;
+  --meter-fill: rgb(255 208 115 / 16%);
+}
+.frame-meter[data-tone="low"] {
+  --meter-accent: #ff8b6b;
+  --meter-fill: rgb(255 139 107 / 18%);
+}
+.frame-meter[data-tone="idle"] {
+  --meter-accent: #9bb4bc;
+  --meter-fill: rgb(155 180 188 / 12%);
+}
+
+.meter-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--meter-accent);
+  box-shadow: 0 0 7px var(--meter-accent);
 }
 .frame-meter strong {
-  color: #87f4ce;
-  font-size: 15px;
-  letter-spacing: .02em;
+  color: var(--meter-accent);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
-.frame-meter[data-mode="details"] {
-  width: min(386px, 100%);
-  grid-template-columns: auto 1fr auto;
-  gap: 5px 10px;
-}
-.meter-device { color: var(--brass-100); }
-.meter-times { grid-area: 2 / 1 / 3 / 3; }
-.meter-pauses { grid-area: 2 / 3; justify-self: end; color: #ffcb91; }
-.frame-meter svg {
-  grid-area: 1 / 3;
-  width: 100%;
-  min-width: 90px;
-  height: 28px;
-  background: #051619;
-  border-radius: 3px;
-  stroke: #77ecc8;
-  stroke-width: 1.65;
-}
-.meter-guide { stroke: #52716e; stroke-width: 1; }
-.meter-slow { stroke: #ff9064; stroke-width: 3; }
 
-#hud-root:is(.visiting,.observing) > .frame-meter {
+/* Level 1: Minimal FPS pill */
+.frame-meter[data-mode="fps"] {
+  grid-auto-flow: column;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 999px;
+}
+
+/* Level 2: SteamOS translucent horizontal strip */
+.frame-meter[data-mode="bar"] {
+  grid-auto-flow: column;
+  gap: 10px;
+  padding: 4px 12px;
+  max-width: min(680px, calc(100% - 16px));
+  background: rgb(8 14 18 / 50%);
+}
+.frame-meter[data-mode="bar"] strong {
+  font-size: 13px;
+}
+.frame-meter[data-mode="bar"] .meter-spark {
+  width: 76px;
+  height: 18px;
+}
+.frame-meter[data-mode="bar"] .meter-bar-ms,
+.frame-meter[data-mode="bar"] .meter-scene {
+  color: rgb(225 236 240 / 88%);
+}
+
+/* Level 3: SteamOS expanded smoked-glass telemetry card */
+.frame-meter[data-mode="details"] {
+  display: grid;
+  width: max-content;
+  min-width: min(368px, 100%);
+  max-width: min(440px, calc(100% - 16px));
+  gap: 6px;
+  padding: 8px 12px;
+  background: rgb(8 14 18 / 60%);
+}
+.meter-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.meter-head .meter-dot {
+  align-self: center;
+}
+.meter-low {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 9%);
+  color: rgb(225 238 242 / 86%);
+  font-size: 10px;
+}
+.meter-device {
+  margin-left: auto;
+  color: rgb(240 212 148 / 92%);
+  font-size: 10.5px;
+}
+
+.meter-graph {
+  position: relative;
+  display: grid;
+}
+.frame-meter svg {
+  width: 100%;
+  height: 40px;
+  background: rgb(4 9 12 / 48%);
+  border: 1px solid rgb(255 255 255 / 8%);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.meter-guide {
+  stroke: rgb(255 255 255 / 14%);
+  stroke-width: 0.8;
+  stroke-dasharray: 3 3;
+  fill: none;
+}
+.meter-area {
+  fill: var(--meter-fill);
+  stroke: none;
+}
+.meter-line {
+  fill: none;
+  stroke: var(--meter-accent);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.meter-slow {
+  stroke: #ff7e5f;
+  stroke-width: 2.5;
+  fill: none;
+}
+.meter-scale {
+  position: absolute;
+  top: 2px;
+  right: 5px;
+  bottom: 2px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-size: 8.5px;
+  font-style: normal;
+  color: rgb(220 232 236 / 45%);
+}
+.meter-scale i {
+  font-style: normal;
+}
+
+.meter-grid {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 3px 10px;
+  font-size: 10.5px;
+  color: rgb(226 238 242 / 88%);
+}
+.meter-pauses,
+.meter-extra {
+  justify-self: end;
+  color: rgb(210 226 232 / 78%);
+}
+.meter-pauses.has-pauses {
+  color: #ffb085;
+}
+.meter-scene {
+  color: rgb(188 224 232 / 86%);
+}
+
+#hud-root:is(.visiting, .observing) > .frame-meter {
   display: grid;
   grid-row: 1;
 }
 @media (min-width: 1000px) {
   .frame-meter { justify-self: end; margin-right: 190px; }
+  .frame-meter[data-mode="bar"] { justify-self: center; margin-right: 0; }
   /* The test owns the clock. Keep its stop button off the resource totals. */
   body:has(.rush-timer) .bar-controls { visibility: hidden; }
   body .rush-timer { left: auto; right: max(12px, var(--safe-right)); transform: none; }
@@ -64,10 +206,14 @@
   .frame-meter { grid-row: 1; }
   body .rush-timer { top: auto; bottom: calc(12px + var(--safe-bottom)); }
   #hud-root:has(.frame-meter) .hud-top { margin-top: 40px; }
-  #hud-root:has(.frame-meter[data-mode="details"]) .hud-top { margin-top: 66px; }
+  #hud-root:has(.frame-meter[data-mode="details"]) .hud-top { margin-top: 120px; }
+  .frame-meter[data-mode="bar"] .meter-device { display: none; }
+}
+@media (max-width: 560px) {
+  .frame-meter[data-mode="bar"] .meter-scene { display: none; }
 }
 @media (max-width: 420px) {
-  .frame-meter { font-size: 10px; padding-inline: 6px; }
+  .frame-meter { font-size: 10px; padding-inline: 7px; }
   .frame-meter[data-mode="details"] { gap: 4px; }
-  .frame-meter svg { min-width: 60px; }
+  .frame-meter[data-mode="bar"] .meter-spark { width: 52px; }
 }

@@ -88,6 +88,7 @@ const PATHS = {
   crown: '<path d="M3.5 8.2l4.2 4.4L12 5l4.3 7.6 4.2-4.4-1.9 10.3H5.4z"/><path d="M5.4 21h13.2"/><circle cx="12" cy="15" r="1.1" fill="currentColor" stroke="none"/>',
   arrowRight: '<path d="M4.5 12h14M13.5 7l5 5-5 5"/>',
   music: '<path d="M9 17.8V5.6l10.5-2.1v11.9"/><path d="M9 9.4l10.5-2.1"/><circle cx="6.5" cy="17.8" r="2.5"/><circle cx="17" cy="15.4" r="2.5"/>',
+  gauge: '<path d="M4.5 16.5a8 8 0 1 1 15 0"/><path d="M12 14l4.2-4.2"/><circle cx="12" cy="14.5" r="1.4" fill="currentColor" stroke="none"/>',
   musicOff:
     '<path d="M9 17.8V5.6l10.5-2.1v11.9"/><path d="M9 9.4l10.5-2.1"/><circle cx="6.5" cy="17.8" r="2.5"/><circle cx="17" cy="15.4" r="2.5"/><path d="M3.5 3.5l17 17"/>',
   voice:

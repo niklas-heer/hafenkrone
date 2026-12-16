@@ -65,11 +65,14 @@ const NOTICE_LIST_MAX = 1;
 /** Notices younger than this slide in; older ones re-render without animating. */
 const NOTICE_FRESH_TICKS = 6;
 
+import type { PerformanceMode } from "./performanceOverlay.ts";
+
 export function renderTopBar(
   state: GameState,
   econ: Economy,
   mix: Pick<AudioMix, "music" | "effects" | "voice">,
   waiting = false,
+  performanceMode: PerformanceMode = "off",
 ): string {
   const post=hasPost(state);
   const audioLabel = escapeHtml(`${AUDIO.title} · ${AUDIO.status(!!mix.music, !!mix.effects, !!mix.voice)}`);
@@ -123,6 +126,9 @@ export function renderTopBar(
       ${renderHarborBookButton(state)}
       <button class="ctl ctl-icon" data-action="open-modal" data-modal="audio" aria-haspopup="dialog" title="${audioLabel}" aria-label="${audioLabel}">
         ${icon(mix.music ? "music" : mix.effects ? "soundOn" : mix.voice ? "voice" : "musicOff")}
+      </button>
+      <button class="ctl ctl-icon ctl-perf ${performanceMode !== "off" ? "is-active" : ""}" data-action="cycle-performance" aria-pressed="${performanceMode !== "off"}" title="${escapeHtml(`${DE.menu.performance} · ${DE.menu.modes[performanceMode]}`)}" aria-label="${escapeHtml(`${DE.menu.performance} · ${DE.menu.modes[performanceMode]}`)}">
+        ${icon("gauge")}
       </button>
       <button class="ctl ctl-icon" data-action="open-modal" data-modal="menu" title="${DE.hud.menu}" aria-label="${DE.hud.menu}">
         ${icon("menu")}
