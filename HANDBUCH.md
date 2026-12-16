@@ -139,6 +139,14 @@ Die drei erzählen dir in elf Kapiteln, was sich seit deinem letzten Besuch geta
 
 Öffne die **Inselkarte** mit **M** oder tippe unter dem Hafenbuch auf **Inselkarte**. Tippe auf eine Stelle der Karte oder wähle eine Meldung, um zum betroffenen Gebäude zu springen. Startest du eine Tour aus der Pause, läuft die Insel mit einfachem Tempo weiter. Du kannst jederzeit wieder anhalten. Mit **Schweinswale beobachten** folgst du den drei Tieren in der Bucht. Begleite jemanden zum Markt oder fahr auf einem Karren mit. **Hier bleiben** lässt die Kamera an Ort und Stelle. **Zurück** bringt dich zum Ausgangspunkt.
 
+## Inselwege
+
+Wähle auf der **Inselkarte** den Eintrag **Inselwege entdecken**. Unter dem Bild siehst du, wann die Person losgeht und wann sie wieder zu Hause ankommt. Tippe auf eine Station, um dir das Gebäude anzusehen. Tippe noch einmal darauf, um der Person weiter zu folgen. Mit **Mitfahren** steigst du auf einen Karren um.
+
+Über **Einkauf heute → Mitgehen** in einem bewohnten Haus begleitest du jemanden aus diesem Haushalt. Sobald jemand Brot oder Fisch kauft, verschwindet die Ware aus dem Lager. Erst zu Hause zählt sie als Mahlzeit im Vorrat. Beim Essen verbrauchen die Bewohner diese Vorräte zuerst. Fehlt noch ein Markt, können sie am Kontor einkaufen.
+
+Die erste Werkstatt arbeitet schon, bevor jemand auf der Insel wohnt. Sind alle zugeteilten Arbeitskräfte vor Ort, stellt der Betrieb zehn Prozent mehr her. Auf der Straße gehen die Leute am Rand. Die Mitte bleibt für die Karren frei. Ein Karren wartet an einer belegten Kreuzung oder nimmt einen Umweg. Die Ware bleibt bis zur Ankunft auf dem Wagen.
+
 ## Auf zu neuen Inseln
 
 Im **Seeatlas** kannst du von Anfang an zwischen der Heimatküste und der Silberbucht wechseln. Jede Stadt bleibt erhalten und wartet auf dich. Für den ersten Holzeinschlag, den ersten Fischfang und fünfzehn weitere Erfolge bekommst du Ehrenzeichen. Mit jedem wächst dein Ruhm. So steigst du im Rang auf und schaltest drei weitere Inseln frei.

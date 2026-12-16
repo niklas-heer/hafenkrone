@@ -502,9 +502,10 @@ function appendDirtWheelRuts(
   roadSides: readonly [boolean, boolean, boolean, boolean],
   seed: number,
   height: (x: number, z: number, lift: number) => number,
+  footways: boolean,
 ): void {
-  const gauge = 0.135; // half-spacing between left and right cart wheels
-  const rutHalfW = 0.046;
+  const gauge = footways ? .22*.78 : .135; // half-spacing between wheels
+  const rutHalfW = footways ? .032 : .046;
   const lift = 0.048;
 
   const connected: number[] = [];
@@ -582,6 +583,11 @@ function appendDirtWheelRuts(
 
   if (connected.length === 1) {
     addStub(connected[0]!);
+    return;
+  }
+  if (footways && connected.length >= 3) {
+    // At crossings the tracks taper towards the inlaid central stone.
+    for (const edge of connected) addStub(edge);
     return;
   }
 
@@ -733,6 +739,78 @@ function appendStoneCurbs(
   }
 }
 
+/** Wide limestone flags on occupied streets. Keep the centre of a junction
+ * level for the wheels, with flat stepping stones at each crossing. */
+function appendFootways(
+  acc: GeomAccumulator,
+  x: number, z: number,
+  roads: readonly (RoadKind | null)[],
+  kind: RoadKind, seed: number,
+  height: (x: number,z: number,lift: number) => number,
+) {
+  const joins = roads.filter(Boolean).length;
+  const granite = kind === "stone";
+  for (let side=0; side<4; side++) {
+    const crossing = roads[side] !== null;
+    const corner = crossing && roads[(side+1)%4] !== null;
+    if (crossing && joins < 3 && !corner) continue;
+    const {dx,dz} = CARDINAL_DIRS[side]!;
+    // At a convex corner the clockwise flag extends to meet the next one.
+    const start = crossing ? -.278 : roads[(side+3)%4] ? -.50 : -.275;
+    const end = crossing ? .278 : roads[(side+1)%4] ? .50 : .46;
+    const n = crossing ? (joins < 3 ? 0 : 3) : 4;
+    for (let k=0; k<n+Number(corner); k++) {
+      const step = crossing && k<n;
+      const profile = step ? [.316,.325,.425,.433] : [.272,.286,.448,.46];
+      const base = acc.vertices.length/3;
+      const noise = hash2D(x*23 + k,z*37 + side,seed);
+      const lift = step ? .061 : .072 + noise*.004;
+      const light = (.9 + noise*.18) * (step ? .88 : 1);
+      for (let j=0; j<2; j++) {
+        const t = (k===n ? .278+j*.182 : start+(k+j)*(end-start)/n) + (j ? -.004 : .004);
+        for (let b=0; b<4; b++) {
+          const off = profile[b]!;
+          const y = b===0 ? lift-.024 : b===3 ? .012 : lift;
+          const shade = light * (b===0 ? .50 : b===1 ? 1.15 : b===2 ? .99 : .48);
+          const px = x + dx*off - dz*t, pz = z + dz*off + dx*t;
+          acc.vertices.push(px, height(px,pz,y), pz);
+          acc.colors.push(shade*(granite ? .83 : 1.02), shade*(granite ? .91 : .82), shade*(granite ? 1 : .63));
+          acc.uvs.push(px*.45,pz*.45);
+        }
+      }
+      for (let i=base; i<base+3; i++) acc.indices.push(i,i+4,i+5, i,i+5,i+1);
+    }
+  }
+  if (joins < 3) return;
+  // Slate and brass compass inlay. Each of the four points catches the light
+  // on one edge. The stone and the inlay share the curb draw and its culling.
+  const center=acc.vertices.length/3;
+  acc.vertices.push(x,height(x,z,.061),z);
+  acc.colors.push(.27,.35,.4);
+  acc.uvs.push(x,z);
+  for (let i=0; i<16; i++) {
+    const theta=i*Math.PI/8;
+    const px=x+Math.sin(theta)*.17, pz=z+Math.cos(theta)*.17;
+    acc.vertices.push(px,height(px,pz,.062),pz);
+    acc.colors.push(.97,.84,.64);
+    acc.uvs.push(px,pz);
+    acc.indices.push(center,center+1+i,center+1+(i+1)%16);
+  }
+  for (let i=0; i<8; i++) {
+    const base=acc.vertices.length/3;
+    for (let j=0; j<3; j++) {
+      const theta = (i+j)*Math.PI/4;
+      const radius = j===2 ? 0 : (i+j)%2 ? .042 : .135;
+      const px=x+Math.sin(theta)*radius, pz=z+Math.cos(theta)*radius;
+      acc.vertices.push(px,height(px,pz,j===2 ? .077 : .065),pz);
+      if (i%2) acc.colors.push(.15,.26,.34);
+      else acc.colors.push(1.38,.83,.33);
+      acc.uvs.push(px,pz);
+    }
+    acc.indices.push(base,base+1,base+2);
+  }
+}
+
 function roadDistrict(r: Building) {
   return Math.floor(r.y / 16) * 1024 + Math.floor(r.x / 16);
 }
@@ -778,6 +856,7 @@ export function buildRoadNetwork(
   height: (x: number, z: number, lift: number) => number,
   mats: RoadMaterialSet,
   roadKindByCell: ReadonlyMap<number, RoadKind> = new Map(roads.map(r => [r.y * state.mapWidth + r.x, normalizeRoadKind(r)])),
+  footways = false,
 ): RoadNetworkMeshes {
   const group = new THREE.Group();
   group.name = "road-network";
@@ -846,6 +925,7 @@ export function buildRoadNetwork(
         getNeighborRoadKind(x - 1, y),
       ];
 
+      if (footways) appendFootways(stoneCurbs, x, y, neighborRoadKinds, kind, state.seed, height);
       if (kind === "stone") {
         stoneCount++;
         appendTileSurface(stoneBed, x, y, sides, "stone", state.seed, height);
@@ -855,7 +935,7 @@ export function buildRoadNetwork(
           isJoined(x - 1, y + 1), // SW (between S and W)
           isJoined(x - 1, y - 1), // NW (between W and N)
         ];
-        appendStoneCurbs(stoneCurbs, x, y, sides, diagJoined, neighborRoadKinds, state.seed, height);
+        if (!footways) appendStoneCurbs(stoneCurbs, x, y, sides, diagJoined, neighborRoadKinds, state.seed, height);
       } else {
         dirtCount++;
         appendTileSurface(dirtBed, x, y, sides, "dirt", state.seed, height);
@@ -867,7 +947,7 @@ export function buildRoadNetwork(
           neighborRoadKinds[3] !== null,
         ];
         const hasRoadNeighbor = roadOnlySides[0] || roadOnlySides[1] || roadOnlySides[2] || roadOnlySides[3];
-        appendDirtWheelRuts(dirtRuts, x, y, hasRoadNeighbor ? roadOnlySides : sides, state.seed, height);
+        appendDirtWheelRuts(dirtRuts, x, y, hasRoadNeighbor ? roadOnlySides : sides, state.seed, height, footways);
       }
     }
 

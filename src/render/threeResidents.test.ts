@@ -170,6 +170,34 @@ function extractPositions(pool: THREE.InstancedMesh): Array<{ x: number; y: numb
 }
 
 describe("threeResidents — instanced Hanseatic population", () => {
+  it("draws every scheduled walker, including overflow and distant silhouettes, without duplicate rigs", () => {
+    const mats = createPaintedMaterialBank();
+    const crowd = createResidents(mats);
+    const state = makeTestTown();
+    const walkers = new Float32Array(400*5);
+    for (let i=0; i<400; i++) {
+      const x = 5+i%20, z = 5+Math.floor(i/20);
+      walkers.set([i,x,z,x+.25,z],i*5);
+    }
+    const frame = {walkers, fraction:.5, cartFraction:0, carts:[]};
+    const camera = new THREE.Vector3(14,8,14);
+    crowd.update(state,5,()=>0,11,undefined,true,frame,camera);
+    const heads = getPool(crowd.group,"residents-heads");
+    const distant = getPool(crowd.group,"street-walkers");
+    expect(heads.count).toBe(MAX_RESIDENTS);
+    expect(heads.count+distant.count/3).toBe(400);
+    camera.y = 42;
+    crowd.update(state,6,()=>0,11,undefined,true,frame,camera);
+    expect(heads.count).toBe(0);
+    expect(distant.count).toBe(400*3);
+    crowd.update(state,7,()=>0,11,(x)=>x<10,true,frame,camera);
+    expect(distant.count).toBe(100*3);
+    crowd.update(state,8,()=>0,11);
+    expect(distant.visible).toBe(false);
+    crowd.dispose();
+    disposePaintedMaterialBank(mats);
+  });
+
   it("builds valid bounded instanced geometry with diverse silhouettes and disposes cleanly without harming shared materials", () => {
     const mats = createPaintedMaterialBank();
     const bankSet = collectBankMaterials(mats);

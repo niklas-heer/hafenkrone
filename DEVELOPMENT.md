@@ -25,7 +25,7 @@ Run `mise run scenario` for the list. A seed override applies when you load a sc
 | `winter`, `night` | Seasonal evening and dark streets |
 | `campaign`, `honors` | Commission underway and all five honors |
 | `crisis`, `city` | Injected shortage and a synthetic 160×160 rendering load with staged carts |
-| `district` | 10,000 residents in 418 houses. Use the [district experiment](tools/engine-lab/README.md#follow-a-resident) to see them walk to work and shop. |
+| `district` | 10,000 residents in 418 houses. Open [the market rush](http://127.0.0.1:5187/?scenario=district&showcase=routes&panel=0) to follow a shopper. |
 
 ```sh
 mise run scenario town --out=.lab/town.json
@@ -34,6 +34,18 @@ mise run scenario -- --verify
 ```
 
 By default exports get unique filenames under `.lab/scenarios/`. An explicit path must be unused. The archive contains the full voyage and a small `lab` field for the view and recent lab commands. Keep snapshots private. A snapshot restores game state, camera and selection. Open dialogs, active gestures, animation poses and the rolling flow graph start afresh. The [scenario definitions](src/dev/scenarios.ts) share their player with [island dreams](src/dev/dreamTurn.ts). Synthetic cities use the [renderer stress fixture](src/dev/city.ts). Keep them out of balance comparisons.
+
+## Follow one delivery
+
+Run `mise run lab` and open [the market rush](http://127.0.0.1:5187/?scenario=district&showcase=routes&panel=0). The game pauses at tick 390. Press play to follow the shopper. Tap a stop to inspect it, then tap it again to resume following. **Mitfahren** switches to freight. In a regular game, open **Inselkarte → Inselwege entdecken** or pick **Einkauf heute → Mitgehen** at an occupied home.
+
+Run `mise run streets` to build an offline walkthrough at `.lab/streets/Hafenkrone.html`. The slider shows the same save and camera twice. The lab switch `?traffic=classic` restores the old traffic view and economy. The [wgpu experiment](tools/engine-lab/README.md#follow-a-resident) has its own rules. Leave both switches off when measuring the game. Use `mise run bench -- --scenes=rush --layout=landscape --frames=180` to measure the moving camera during the afternoon rush. The report includes the street counts at the start of the sample.
+
+The [day replay](tools/streets-day.mjs) checks the tutorial, town, port and district. It reloads each island at tick 390 and checks cart movements against other carts and walkers. The district also accounts for food every minute, including goods on the road. Run `mise run streets-soak` for 1,000 days on a small island with a reload every ten days. Use `mise run streets-soak -- 10` for a shorter check.
+
+The [Rust planner](tools/engine-lab/crowd/src/streets.rs) assigns daily walks. The [worker](src/mobility/planner.worker.ts) returns positions and schedules. [TypeScript](src/engine/mobility.ts) charges stock, settles baskets and advances carts on the island clock. Saves store the household purchases and cart waits. The game regenerates the schedule when loading a save.
+
+The normal build uses the checked-in WebAssembly module. To change it, install Rust 1.97.1 with the `wasm32-unknown-unknown` target and wasm-bindgen-cli 0.2.128. Run `mise run mobility` after editing Rust. Run `mise run mobility -- --check` to compare a clean build with the checked-in files. Use `mise run release-check` to exercise the worker offline with the production content security policy.
 
 ## Check the interface
 

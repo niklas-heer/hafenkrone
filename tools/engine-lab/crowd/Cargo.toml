@@ -5,6 +5,10 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+# Leave the synthetic City replay out of the shipped Wasm module.
+game = []
+
 [lib]
 crate-type = ["rlib", "cdylib"]
 

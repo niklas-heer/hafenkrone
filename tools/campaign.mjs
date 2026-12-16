@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { StreetRuntime } from "../src/mobility/runtime.ts";
 // Run from the repository root with Node 24. Without arguments, cover all maps.
 // Separate processes may split the run with optional zero-based shard and count.
 const load = (p) => import("../src/" + p + ".ts");
@@ -27,6 +28,7 @@ let simulatedHours = 0,
   reloads = 0,
   maps = 0;
 for (let i = shard; i < DESTINATIONS; i += count) {
+  const streets = new StreetRuntime(() => {});
   let s = createInitialState(CAMPAIGN_BASE + i);
   if (council) assert(decide(s, "garden", i % 2));
   const bakers = i === 20;
@@ -50,6 +52,11 @@ for (let i = shard; i < DESTINATIONS; i += count) {
         }
         if (shipowners && s.gold > 8000 && currentStage(s)) {
           for (const [good] of currentStage(s).cargo) tradeWithMerchant(s, "buy", good, 12);
+          if (currentStage(s).goals.some(([goal]) => goal === "feasts")) {
+            for (const good of ["bread", "cider"]) {
+              if (s.goods[good] < 12) tradeWithMerchant(s, "buy", good, 8);
+            }
+          }
           contribute(s, 0);
         }
         for (const g of ["tools", "wood"]) if (s.goods[g] < 14 && s.gold > 480) tradeWithMerchant(s, "buy", g, 5);
@@ -116,6 +123,12 @@ for (let i = shard; i < DESTINATIONS; i += count) {
             }
             if (needBread) contribute(s,0);
           }
+          // A growing port can spend the entire opening on food advice.
+          // Prepare festival supplies even when no early hint asked for cider.
+          if (shipowners && currentStage(s).goals.some(([goal]) => goal === "feasts")) {
+            build("orchard", 3);
+            build("cider_press", 3);
+          }
           if (shipowners && currentStage(s).goals.some(([goal]) => goal === "citizens")) {
             build("chapel",3);
             build("sheep_farm",5);
@@ -143,7 +156,9 @@ for (let i = shard; i < DESTINATIONS; i += count) {
           decide(s, thread, (i + c) % 2);
       }
     }
-    stepSimulation(s);
+    const services = streets.services(s);
+    assert(services, "missing street plan on mission " + i);
+    stepSimulation(s, services);
     if (s.tick % 4800 === 0) {
       assert(Object.values(s.goods).every((x) => Number.isFinite(x) && x >= 0));
       assert(Number.isFinite(s.gold) && s.gold >= 0);
@@ -154,6 +169,7 @@ for (let i = shard; i < DESTINATIONS; i += count) {
       assert.deepEqual(other.neighborhood, s.neighborhood);
       assert.deepEqual(other.story, s.story);
       assert.deepEqual(other.shipping, s.shipping);
+      assert.deepEqual(other.mobility, s.mobility);
       s = other;
       reloads++;
     }

@@ -9,6 +9,8 @@ import { LanternPools } from "./threeLanterns.ts";
 import { colourSeasons } from "./threeSeasons.ts";
 import { LivingBay } from "./threeBay.ts";
 import { createResidents, type ResidentCrowd } from "./threeResidents.ts";
+import { StreetSightline, travellerRing } from "./threeStreetLife.ts";
+import type { Motion, StreetFrame } from "../mobility/types.ts";
 import { buildExhibition } from "./threeExhibition.ts";
 import { MerchantFleet } from "./threeMerchantFleet.ts";
 import { CAMPAIGN_BASE } from "../engine/destinations.ts";
@@ -406,12 +408,13 @@ export class ThreeIslandRenderer {
 
   private carrierEntries = new Map<number, CarrierEntry>();
   private readonly bay: LivingBay;
-  private readonly followRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.237, 0.263, 40),
-    new THREE.MeshBasicMaterial({color:0xffe399, transparent:true, opacity:.94, depthWrite:false})
-  );
+  private readonly followRing = travellerRing();
+  private readonly sightline = new StreetSightline();
   private readonly landmarks = new Map<Thread, { model: AnimatedModel; stage: number; neighbor: boolean }>();
   private readonly crowd: ResidentCrowd;
+  private street: StreetFrame | null = null;
+  private hasFootways = false;
+  public setStreetFrame(frame: StreetFrame | null) { this.street = frame; }
   public podPosition(timeSec: number) { return this.bay.podPosition(timeSec); }
   public get pedestrians() { return this.crowd.agents; }
   public carrierPosition(id: number) { return this.carrierEntries.get(id); }
@@ -1016,7 +1019,8 @@ export class ThreeIslandRenderer {
     }
     this.honors.update(state, timeSec, this.marks, worldReset);
     this.crowd.group.visible = cam.distance < 94;
-    this.crowd.update(state, timeSec, this.walkingHeight, islandHour, this.walkerInView, walkerShadows);
+    this.crowd.update(state, timeSec, this.walkingHeight, islandHour, this.walkerInView, walkerShadows,
+      this.street, this.camera.position);
     this.fleetShips.update(state,timeSec,worldReset);
     const stage = state.expedition?.stage ?? 0;
     if (worldReset || stage !== this.hallStage) {
@@ -1034,8 +1038,20 @@ export class ThreeIslandRenderer {
     this.syncCarriers(state, timeSec, dtSec, worldReset);
     this.followRing.visible = false;
     const follow = overlay.following;
-    if (follow) {
-      const walker = follow.mode === "walk" ? this.pedestrians[follow.id] : undefined;
+    if (this.street?.focus) {
+      const {x,z} = this.street.focus;
+      // On coastal slopes the opposite curb can stand above the middle
+      // of the road. Clear the highest point under the ring's four tips.
+      let ground = this.sampleOverlayY(x,z,.104);
+      for (let k=0; k<8; k++) {
+        const a = k*Math.PI/4;
+        ground = Math.max(ground, this.sampleOverlayY(x+.55*Math.cos(a),z+.55*Math.sin(a),.104));
+      }
+      this.followRing.position.set(x,ground,z);
+      this.followRing.scale.setScalar(1.76 + .055*Math.sin(timeSec*3));
+      this.followRing.visible = true;
+    } else if (follow) {
+      const walker = follow.mode === "walk" ? this.pedestrians.find(p => p.slot === follow.id) : undefined;
       const cart = follow.mode === "cart" ? this.carrierPosition(follow.id) : undefined;
       if ((walker?.active && walker.activity !== "indoors") || cart) {
         const x = walker?.x ?? cart!.displayX;
@@ -1045,6 +1061,7 @@ export class ThreeIslandRenderer {
         this.followRing.visible = true;
       }
     }
+    this.sightline.aim(this.camera,this.street?.focus ? this.followRing.position : undefined);
     this.syncTraderAndBirds(state, timeSec, dtSec, worldReset);
     this.syncLandmarks(state, timeSec, worldReset);
     this.bay.update(state, timeSec, lightHour, this.traderShip.group.visible ? this.traderShip.group : null, worldReset);
@@ -1408,6 +1425,11 @@ export class ThreeIslandRenderer {
   }
 
   private ensureRoads(state: GameState, layoutChanged: boolean): void {
+    if (this.hasFootways !== !!this.street) {
+      this.hasFootways = !!this.street;
+      this.roadNetworks.clear();
+      layoutChanged = true;
+    }
     if (!layoutChanged) return;
     const { districts, roads } = roadDistricts(state);
     // Load the island as one street mesh per material. On edits, retire
@@ -1433,7 +1455,7 @@ export class ThreeIslandRenderer {
       this.originalRoads = undefined;
       if (!roads.size) return;
       const all = state.buildings.filter(b => b.type === "road");
-      const network = buildRoadNetwork(state, all, this.sampleOverlayY.bind(this), this.roadMats, roads);
+      const network = buildRoadNetwork(state, all, this.sampleOverlayY.bind(this), this.roadMats, roads, this.hasFootways);
       this.originalRoads = network;
       this.roadGroup.add(network.group);
       for (const [key, { signature }] of districts) this.roadNetworks.set(key, { signature, network });
@@ -1442,7 +1464,7 @@ export class ThreeIslandRenderer {
     }
     for (const [key, { signature, members }] of districts) {
       if (this.roadNetworks.has(key)) continue;
-      const network = buildRoadNetwork(state, members, this.sampleOverlayY.bind(this), this.roadMats, roads);
+      const network = buildRoadNetwork(state, members, this.sampleOverlayY.bind(this), this.roadMats, roads, this.hasFootways);
       this.roadNetworks.set(key, { signature, network });
       this.roadGroup.add(network.group);
       this.roadTopologyVersion++;
@@ -1689,6 +1711,8 @@ export class ThreeIslandRenderer {
       const roots: THREE.Group[] = [];
       for (const { members } of this.blocks.entries()) roots.push(...members);
       this.machinery.rebuild(roots);
+      this.sightline.install(this.mergedTown.group);
+      this.sightline.install(this.machinery);
     }
     this.machinery.pose(this.changedPoses);
     this.machinery.hideBatchedSources();
@@ -1774,7 +1798,64 @@ export class ThreeIslandRenderer {
     }
   }
 
+  private syncStreetCarriers(state: GameState, street: StreetFrame): void {
+    // On a paused reload there is no previous tick to interpolate. Only
+    // carts that have left the depot occupy space on the street.
+    let moving = street.carts;
+    if (!moving) {
+      const restored: Motion[] = [];
+      for (const c of state.carts) {
+        if (!c.pathIndex && !c.stepProgress) continue;
+        const next = c.path[c.pathIndex+1];
+        if (!next) continue;
+        restored.push({id:c.id, x:c.x, z:c.y, nx:next.x, nz:next.y, arrived:false,
+          stationary:true, horizontal:next.y===c.y, cargo:c.amount>0 ? c.good : null});
+      }
+      moving = restored;
+    }
+
+    this.fleet.begin(moving.length);
+    for (const c of moving) {
+      if (c.arrived && street.cartFraction >= 1) continue;
+      const dx = c.nx-c.x, dz = c.nz-c.z;
+      const f = c.stationary ? 0 : street.cartFraction;
+      const x = c.x + f*dx, z = c.z + f*dz;
+      let entry = this.carrierEntries.get(c.id);
+      if (!entry) {
+        entry = {
+          simX:c.nx, simZ:c.nz, fromX:c.x, fromZ:c.z, toX:c.nx, toZ:c.nz,
+          displayX:x, displayZ:z, displayYaw:c.horizontal ? Math.PI/2 : 0,
+          targetYaw:0, moveElapsed:c.id, seenFrame:this.frameId,
+        };
+        this.carrierEntries.set(c.id,entry);
+      }
+      entry.seenFrame = this.frameId;
+      // The cart rig rolls around a .15 radius wheel at 7.2 radians per
+      // second. Derive the pose from distance to freeze it at crossings.
+      if (!c.stationary) entry.moveElapsed += Math.hypot(x-entry.displayX,z-entry.displayZ) / (.15*.78*7.2);
+      entry.displayX = x;
+      entry.displayZ = z;
+      if (dx || dz) entry.displayYaw = c.horizontal ? Math.sign(dx)*Math.PI/2 : dz>0 ? 0 : Math.PI;
+      const y = this.sampleOverlayY(x,z,.058);
+      this.cullSphere.center.set(x,y+.24,z);
+      this.cullSphere.radius = .76;
+      if (!this.camFrustum.intersectsSphere(this.cullSphere) && !this.castsIntoView(this.cullSphere)) continue;
+      // Centre the reservation on the handcart and its pusher together.
+      const yaw = entry.displayYaw;
+      this.fleet.add(x+Math.sin(yaw)*.075,y,z+Math.cos(yaw)*.075,yaw,
+        c.cargo ?? null,entry.moveElapsed,.78,!c.stationary);
+    }
+    this.fleet.end();
+    for (const [id,entry] of this.carrierEntries) {
+      if (entry.seenFrame!==this.frameId) this.carrierEntries.delete(id);
+    }
+  }
+
   private syncCarriers(state: GameState, timeSec: number, dtSec: number, worldReset: boolean): void {
+    if (this.street) {
+      this.syncStreetCarriers(state,this.street);
+      return;
+    }
     const frame = this.frameId;
     // timeMs / dtSec already advance in island simulation time, so one tick is always TICK_MS.
     const segDuration = TICK_MS * 0.001;

@@ -7,6 +7,7 @@ import { ALL_GOODS, BUILDING_DEFS } from "./buildings.ts";
 import { normalizeDiscoveries } from "./discoveries.ts";
 import { normalizeTradeRules } from "./trade.ts";
 import { MAX_NOTICES } from "./common.ts";
+import { TICKS_PER_DAY } from "./calendar.ts";
 import type {
   AdvisorNotice,
   Building,
@@ -16,6 +17,7 @@ import type {
   GoodType,
   GridPos,
   HarborOrder,
+  MobilityState,
   Tile,
 } from "./types.ts";
 
@@ -202,7 +204,11 @@ export function sanitizeGameState(parsed: unknown): GameState | null {
   parsed.gold = num(parsed.gold, 0, 0, 1e9);
   parsed.seed = isNum(parsed.seed) ? parsed.seed | 0 : 1492;
   parsed.rngState = isNum(parsed.rngState) ? parsed.rngState | 0 : parsed.seed;
-  parsed.tick = isInt(parsed.tick) && parsed.tick >= 0 ? parsed.tick : 0;
+  const tick = isInt(parsed.tick) && parsed.tick >= 0 ? parsed.tick : 0;
+  parsed.tick = tick;
+  const mobility = readMobility(parsed.mobility, tick, cartIds, buildings);
+  if (mobility) parsed.mobility = mobility;
+  else delete parsed.mobility;
   parsed.speed = [0, 1, 2, 3].includes(parsed.speed as number) ? parsed.speed : 1;
   parsed.taxLevel = TAX_LEVELS.has(parsed.taxLevel as string) ? parsed.taxLevel : "normal";
   parsed.droughtTicksRemaining = isInt(parsed.droughtTicksRemaining)
@@ -289,6 +295,52 @@ export function sanitizeGameState(parsed: unknown): GameState | null {
   if (!isMode(state.mode)) delete state.mode;
   readStory(state);
   return state;
+}
+
+/** No worker output, cached paths or arbitrary text crosses the archive boundary. */
+function readMobility(
+  value: unknown,
+  tick: number,
+  carts: Set<number>,
+  buildings: Building[],
+): MobilityState | undefined {
+  if (!isObj(value) || !isInt(value.tick) || value.tick < 0 || value.tick > tick) return;
+  const result: MobilityState = {
+    tick: value.tick,
+    detours: isInt(value.detours) && value.detours >= 0 ? value.detours : 0,
+    pauses: [],
+    pantry: [],
+    sales: [],
+  };
+  const homes = new Set(buildings.filter((b) => b.type === "house").map((b) => b.id));
+  const seen = new Set<number>();
+  for (const row of Array.isArray(value.pauses) ? value.pauses : []) {
+    if (!Array.isArray(row)) continue;
+    const [id, stops] = row;
+    if (!carts.has(id) || seen.has(id) || !Array.isArray(stops) || stops.length > 6 ||
+        !stops.every((t) => isInt(t) && t > tick)) continue;
+    seen.add(id);
+    result.pauses.push([id, stops]);
+  }
+  seen.clear();
+  for (const row of Array.isArray(value.pantry) ? value.pantry : []) {
+    if (!Array.isArray(row)) continue;
+    const [home, meals] = row;
+    if (!homes.has(home) || seen.has(home) || !isInt(meals) || meals < 1 || meals > 65535) continue;
+    seen.add(home);
+    result.pantry.push([home, meals]);
+  }
+  seen.clear();
+  for (const row of Array.isArray(value.sales) ? value.sales : []) {
+    if (!Array.isArray(row)) continue;
+    const [person, item, due] = row;
+    if (!Number.isSafeInteger(person) || person % 32 >= 24 || !homes.has(Math.floor(person / 32)) ||
+        seen.has(person) || (item !== 0 && item !== 1 && item !== 2) ||
+        !isInt(due) || due < 0 || due >= 2 * TICKS_PER_DAY) continue;
+    seen.add(person);
+    result.sales.push([person, item, due]);
+  }
+  return result;
 }
 
 function sanitizeOrder(value: unknown): HarborOrder | null {

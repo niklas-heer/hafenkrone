@@ -207,12 +207,14 @@ export class CarrierFleet {
     }
   }
 
-  add(x: number, y: number, z: number, yaw: number, good: GoodType | null, phase: number) {
+  add(x: number, y: number, z: number, yaw: number, good: GoodType | null, phase: number,
+      scale = 1, moving = true) {
     const { rig } = this;
     rig.group.position.set(x, y, z);
+    rig.group.scale.setScalar(scale);
     rig.group.rotation.y = yaw;
     rig.setCargo(good);
-    rig.animate(phase, true);
+    rig.animate(phase, moving);
     rig.group.updateMatrixWorld(true);
 
     const slots = this.slots;

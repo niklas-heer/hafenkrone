@@ -11,6 +11,7 @@ import {
 import type { GameState } from "../engine/types.ts";
 import { kontorBeaconOffset } from "./coastLayout.ts";
 import { buildBeacon3D } from "./threeModels.ts";
+import { StreetSightline } from "./threeStreetLife.ts";
 import { buildGroundDetails, buildInstancedForest } from "./threeNature.ts";
 import {
   animateWater,
@@ -92,6 +93,32 @@ function projectWorldToScreen(
     y: ((1 - projected.y) / 2) * viewportH,
   };
 }
+
+it("clears only the camera sightline without recompiling the town when a tour opens or closes", () => {
+  const layer = new THREE.Group();
+  const material = new THREE.MeshStandardMaterial();
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(), material);
+  layer.add(wall);
+  const view = new StreetSightline();
+  view.install(layer);
+  const version = material.version;
+  const shader = {fragmentShader:THREE.ShaderLib.standard.fragmentShader,uniforms:{}} as THREE.WebGLProgramParametersWithUniforms;
+  material.onBeforeCompile(shader,{} as THREE.WebGLRenderer);
+  expect(shader.fragmentShader).toContain("grain < cut");
+  const focus = shader.uniforms.streetFocus!.value as THREE.Vector3;
+  expect(focus.z).toBe(0);
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(1,2,9);
+  camera.updateMatrixWorld();
+  view.aim(camera,new THREE.Vector3(1,2,3));
+  expect(focus.z).toBeCloseTo(6);
+  view.install(layer);
+  view.aim(camera);
+  expect(focus.z).toBe(0);
+  expect(material.version).toBe(version);
+  wall.geometry.dispose();
+  material.dispose();
+});
 
 describe("Three.js terrain, seamless ocean, foam, and sparkles", () => {
   it("builds a seamless circular horizon ocean with shore foam, sparkles, and clean disposal", () => {
@@ -460,6 +487,56 @@ describe("ThreeIslandRenderer picking, overlays, harborStage beacon, smoothing, 
     expect(fisheryHints).toBeDefined();
     expect(fisheryHints!.count).toBeGreaterThan(0);
 
+    renderer.dispose();
+  });
+
+  it("poses the scheduled traffic together, keeps stopped carts still and restores a loaded cart on pause", () => {
+    const renderer = new ThreeIslandRenderer(dummyCanvas);
+    const state = createInitialState(1492);
+    const quay = getKontor(state)!;
+    const {x,y:z} = state.buildings.find(b => b.type === "road")!;
+    const cam = makeTestCamera(x,z,7);
+    const overlay = { selectedTool: null, previewPos: null, selectedBuildingId: null };
+    const frame = {
+      walkers:new Float32Array([0,x-.125,z+.375,x+.125,z+.375]),
+      routines:new Uint32Array([quay.id,quay.id,quay.id+1,0,10,20,30,40,50,60]),
+      purchased:()=>true,
+      slot:52, fraction:.5, cartFraction:.25, focus:{x,z},
+    };
+    const cart = {id:9,x:x-.5,z,nx:x+.5,nz:z,horizontal:true,arrived:false};
+    renderer.setStreetFrame({...frame,carts:[cart]});
+    renderer.render(state,cam,overlay,0);
+    const actor = renderer.pedestrians.find(p => p.active && p.activity === "walking")!;
+    expect(actor.x).toBe(x);
+    expect(actor.z).toBe(z+.375);
+    expect(actor.prop).toBe("basket");
+    const clothes = actor.appearance;
+    const scene = (renderer as unknown as {scene:THREE.Scene}).scene;
+    expect(scene.getObjectByName("traveller-ring")!.visible).toBe(true);
+    expect(scene.getObjectByName("stone-street-curbs")).toBeTruthy();
+    expect(renderer.carrierPosition(cart.id)!.displayX).toBe(x-.25);
+    expect(renderer.carrierPosition(cart.id)!.displayYaw).toBeCloseTo(Math.PI/2);
+    renderer.setStreetFrame({...frame,carts:[{...cart,nx:cart.x,stationary:true}]});
+    renderer.render(state,cam,overlay,100);
+    const paused = {...renderer.carrierPosition(cart.id)!};
+    renderer.render(state,cam,overlay,180);
+    expect(renderer.carrierPosition(cart.id)!.moveElapsed).toBe(paused.moveElapsed);
+    expect(renderer.carrierPosition(cart.id)!.displayX).toBe(cart.x);
+    renderer.setStreetFrame({...frame,carts:[],purchased:()=>false,routines:frame.routines.slice()});
+    renderer.render(state,cam,overlay,200);
+    expect(renderer.carrierPosition(cart.id)).toBeUndefined();
+    expect(actor.prop).toBe("none");
+    expect(actor.appearance).toEqual(clothes);
+    state.carts.push({id:9,role:"supply",homeBuildingId:quay.id,targetBuildingId:quay.id,
+      good:"wood",amount:2,state:"to_target",path:[{x,y:z},{x:x+1,y:z}],pathIndex:0,
+      stepProgress:.25,x:x+.25,y:z});
+    renderer.setStreetFrame(frame);
+    renderer.render(state,cam,overlay,200);
+    expect(renderer.carrierPosition(cart.id)!.displayX).toBe(x+.25);
+    renderer.setStreetFrame(null);
+    renderer.render(state,cam,overlay,200);
+    expect(scene.getObjectByName("stone-street-curbs")).toBeUndefined();
+    expect(scene.getObjectByName("traveller-ring")!.visible).toBe(false);
     renderer.dispose();
   });
 

@@ -22,6 +22,7 @@ const townFields = new Set(
     buildings: true,
     nextCartId: true,
     carts: true,
+    mobility: true,
     goods: true,
     gold: true,
     taxLevel: true,

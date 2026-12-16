@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { activeTown, decodeArchive, encodeArchive, startArchive } from "../src/account/archive.ts";
+import { scenarioFile, restore } from "../src/dev/scenarios.ts";
+import { stepSimulation } from "../src/engine/simulation.ts";
+import { TICKS_PER_DAY } from "../src/engine/calendar.ts";
+import { StreetRuntime } from "../src/mobility/runtime.ts";
+import { verifyMotion } from "./engine-lab/crowd/verify-economy.mjs";
+import { clock } from "../src/engine/traffic.ts";
+
+function day(scenario) {
+  let s = activeTown(restore(scenarioFile(scenario)).archive);
+  const streets = new StreetRuntime(()=>{});
+  const initial = s.goods.bread + s.goods.fish;
+  const deliveries = s.stats.deliveriesCompleted;
+  let waiting = 0, stopped = 0, moves = 0, detours = 0, peak = 0, peakQueue = 0;
+  let meals = 0, evening;
+  for (let minute=0; minute<TICKS_PER_DAY; minute++) {
+    if (minute===390) {
+      // Include a reload during the rush, with travelers on the road.
+      const copy = activeTown(decodeArchive(encodeArchive(startArchive(s))));
+      assert.deepEqual(copy.mobility,s.mobility);
+      assert.deepEqual(copy.carts,s.carts);
+      s=copy;
+    }
+    const e=streets.services(s);
+    assert.ok(e);
+    const plan=streets.day;
+    if ((s.tick+1)%32===0) {
+      const people=s.buildings.reduce((n,b)=>n+b.residents,0);
+      meals+=Math.max(1,Math.round(people/22));
+    }
+    stepSimulation(s,e);
+    verifyMotion({state:s,traffic:e.traffic,day:plan});
+    const {moving,waiting:queue}=e.traffic;
+    const steps = moving.filter(c=>!c.stationary).length;
+    moves+=steps;
+    waiting+=queue;
+    detours+=e.traffic.detours;
+    peakQueue=Math.max(queue,peakQueue);
+    peak=Math.max(peak,plan.frames[clock(s.tick)].length/5);
+    if (!steps && queue) stopped++;
+    const purchases=e.sold[1]+e.sold[2];
+    assert.ok(purchases>=e.delivered && Object.values(s.goods).every(v=>v>=0));
+    if (clock(s.tick)===2878) evening={scheduled:plan.size,unserved:plan.unserved,purchases,delivered:e.delivered};
+    if (scenario==="district") {
+      // In this fixture, only bakeries add food. Count food still in transit.
+      let food = s.goods.fish+s.goods.bread+purchases-e.delivered;
+      for (const n of e.pantry.values()) food+=n;
+      for (const b of s.buildings) if (b.type==="bakery") food+=b.outputBuffer;
+      for (const c of s.carts) if (c.good==="bread" || c.good==="fish") food+=c.amount;
+      assert.equal(food,initial+(s.stats.breadProduced??0)-meals,"food balance at "+s.tick);
+    }
+  }
+  assert.ok(moves>0);
+  if (scenario==="district") {
+    assert.ok(evening.purchases>=10000 && evening.delivered===evening.purchases);
+    assert.ok(detours && waiting);
+  }
+  return {scenario,seed:s.seed,deliveredLoads:s.stats.deliveriesCompleted-deliveries,moves,
+    waiting,peakQueue,stopped,detours,peak,evening};
+}
+
+const runs=[];
+for (const name of ["tutorial","town","port","district"]) {
+  const result=day(name);
+  console.log(result);
+  runs.push(result);
+}
+mkdirSync(".lab/streets",{recursive:true});
+writeFileSync(".lab/streets/day.json",JSON.stringify(runs,null,2));

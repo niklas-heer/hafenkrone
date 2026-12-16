@@ -681,7 +681,7 @@ export class HudController {
           this.cb.onCouncil(this.council.thread,this.council.choice);
         return;
       case "visit":
-        if(d.id === "orbit" || d.id === "cart" || d.id === "walk" || d.id === "bay" || d.id === "life")this.cb.onVisit(d.id, d.home ? Number(d.home) : undefined);
+        if(d.id === "routes" || d.id === "orbit" || d.id === "cart" || d.id === "walk" || d.id === "bay" || d.id === "life")this.cb.onVisit(d.id, d.home ? Number(d.home) : undefined);
         return;
       case "observe":
         this.cb.onObserve();

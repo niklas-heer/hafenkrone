@@ -2,6 +2,7 @@
 // Run with mise exec -- node tools/island-dreams.mjs.
 import assert from "node:assert/strict";
 import { createInitialState, stepSimulation } from "../src/engine/simulation.ts";
+import { StreetRuntime } from "../src/mobility/runtime.ts";
 import { objectives } from "../src/engine/ambitions.ts";
 import { AMBITIONS, FIRSTS } from "../src/engine/story.ts";
 import { dreamTurn } from "../src/dev/dreamTurn.ts";
@@ -12,6 +13,7 @@ import { runFolder, json } from "./runs.mjs";
 import { DEFAULT_SEED } from "../src/dev/scenarios.ts";
 const dir = runFolder("dreams");
 let s = createInitialState(Number(process.argv[2] ?? DEFAULT_SEED));
+const streets = new StreetRuntime(() => {});
 while (s.tick < 150 * 240 && !AMBITIONS.every((k) => s.story?.honors[k] !== undefined)) {
   if (s.tick % 60 === 0) {
     const before = Object.keys(s.story?.honors ?? {}).length;
@@ -23,7 +25,9 @@ while (s.tick < 150 * 240 && !AMBITIONS.every((k) => s.story?.honors[k] !== unde
       assert.deepEqual(s.story, previous);
     }
   }
-  stepSimulation(s);
+  const services = streets.services(s);
+  assert(services, "missing street plan");
+  stepSimulation(s, services);
 }
 writeFileSync(dir + "/island.json", encodeArchive(startArchive(s)), { flag: "wx" });
 json(dir + "/results.json", { seed: s.seed, tick: s.tick, firsts: s.story.firsts, honors: s.story.honors });

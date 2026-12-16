@@ -1,6 +1,8 @@
 import { uploadActive } from "./instanceUpdates.ts";
 import * as THREE from "three";
 import type { GameState } from "../engine/types.ts";
+import type { StreetFrame } from "../mobility/types.ts";
+import { DistantWalkers, StreetLife } from "./threeStreetLife.ts";
 import { LAND_ELEVATION } from "./threeTerrain.ts";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
 import {
@@ -44,6 +46,8 @@ export interface ResidentCrowd {
     hour: number,
     inView?: (x: number, y: number, z: number) => boolean,
     detailedShadows?: boolean,
+    street?: StreetFrame | null,
+    camera?: THREE.Vector3,
   ): void;
   /** Disposes all resident-owned geometries, materials, and instanced buffers (leaves `mats` intact). */
   dispose(): void;
@@ -81,8 +85,8 @@ function makeInstancedPool(
 /**
  * Creates a bounded, iPad-friendly instanced population of animated Hanseatic townspeople.
  *
- * Total scene draw calls are bounded at <= 21 InstancedMeshes regardless of town population
- * (and fewer when specific hats/props/torsos are unused), with zero per-frame heap allocations.
+ * The detailed rigs share 21 instanced meshes. The schedule can add one
+ * more draw for distant figures and any people beyond the rig budget.
  */
 export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
   const group = new THREE.Group();
@@ -91,6 +95,9 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
   const geos = createResidentGeometries();
   const matBank = createResidentMaterials(mats);
   const sim = new ResidentSimulation();
+  const streetLife = new StreetLife();
+  const distant = new DistantWalkers(group);
+  let agents = sim.agents;
 
   // Instanced pools: fixed bounded capacities suitable for iPad Safari
   const legs = makeInstancedPool("residents-legs", geos.leg, matBank.cloth, MAX_RESIDENTS * 2, true, false, true);
@@ -241,7 +248,7 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
 
   return {
     group,
-    get agents() { return sim.agents; },
+    get agents() { return agents; },
 
     update(
       state: GameState,
@@ -250,10 +257,13 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
       hour: number,
       inView?: (x: number, y: number, z: number) => boolean,
       detailedShadows = true,
+      street?: StreetFrame | null,
+      camera?: THREE.Vector3,
     ): void {
       if (disposed) return;
 
       sim.update(state, timeSec, hour);
+      agents = street ? streetLife.update(state,street,timeSec,hour,sim.agents) : sim.agents;
       if (!group.visible) return;
       // The ground contact discs remain visible at overview scale.
       for (const pool of casters) pool.castShadow = detailedShadows;
@@ -262,17 +272,24 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
         allPools[i]!.count = 0;
       }
 
-      const agents = sim.agents;
+      distant.begin();
       for (let i = 0; i < agents.length; i++) {
         const a = agents[i]!;
         if (!a.active || a.activity === "indoors") continue;
 
-        const sampledY = sampleHeight(a.x, a.z);
+        const scheduled = i >= MAX_RESIDENTS;
+        const sampledY = sampleHeight(a.x, a.z) + (scheduled ? .028 : 0);
         const groundY = Number.isFinite(sampledY) ? sampledY : LAND_ELEVATION + 0.05;
         // Movement and conversations continue beyond the camera. Only
         // assemble a pose when it or its shadow can enter the picture.
         if (inView && !inView(a.x, groundY, a.z)) continue;
+        if (scheduled && (heads.count >= MAX_RESIDENTS ||
+            (camera && (camera.x-a.x)**2 + (camera.z-a.z)**2 + (camera.y-groundY)**2 > 22**2))) {
+          distant.add(a,groundY);
+          continue;
+        }
         const app = a.appearance;
+        const width = app.buildScale * (scheduled ? .58 : 1);
 
         computeResidentPose(a, pose, state.trader);
 
@@ -280,12 +297,12 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
         tmpPos.set(a.x, groundY, a.z);
         tmpEuler.set(0, a.yaw, 0, "YXZ");
         tmpQuat.setFromEuler(tmpEuler);
-        tmpScale.set(app.buildScale, 1, app.buildScale);
+        tmpScale.set(width, 1, width);
         shadowMat.compose(tmpPos, tmpQuat, tmpScale);
         pushInstance(shadows, shadowMat);
 
         // Root character transform (feet planted at y = 0 in local space)
-        tmpScale.set(app.buildScale, app.heightScale, app.buildScale);
+        tmpScale.set(width, app.heightScale * (scheduled ? .64 : 1), width);
         rootMat.compose(tmpPos, tmpQuat, tmpScale);
 
         const hipY = RESIDENT_RIG.hipY + pose.bobY;
@@ -354,6 +371,7 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
         }
       }
 
+      distant.end();
       for (let i = 0; i < allPools.length; i++) {
         const pool = allPools[i]!;
         pool.visible = pool.count > 0;
@@ -369,6 +387,7 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
     dispose(): void {
       if (disposed) return;
       disposed = true;
+      distant.dispose();
       for (let i = 0; i < allPools.length; i++) {
         allPools[i]!.dispose();
       }

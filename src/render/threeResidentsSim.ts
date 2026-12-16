@@ -1086,7 +1086,7 @@ export class ResidentSimulation {
 
   constructor() {
     for (let i = 0; i < MAX_RESIDENTS; i++) {
-      this.agents.push(this.createBlankAgent(i));
+      this.agents.push(ResidentSimulation.createBlankAgent(i));
       this.steer.push(this.createBlankSteerState());
     }
   }
@@ -1135,7 +1135,7 @@ export class ResidentSimulation {
     return n;
   }
 
-  private createBlankAgent(slot: number): ResidentAgent {
+  static createBlankAgent(slot: number): ResidentAgent {
     const seed = hashInt(slot + 1, 73, 1492);
     return {
       slot,

@@ -20,7 +20,7 @@ function overlaps(x,z,dx,dz,width,depth) {
   return lo<=hi;
 }
 
-function verifyMotion(e) {
+export function verifyMotion(e) {
   const {moving} = e.traffic;
   const start = clock(e.state.tick-1);
   for (let i=0; i<moving.length; i++) {

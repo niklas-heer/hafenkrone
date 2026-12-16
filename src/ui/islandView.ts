@@ -11,8 +11,13 @@ import { icon } from "./icons.ts";
 import { buildingCenterOf, productionStatus, statusTone } from "./advice.ts";
 import { productionStatusText } from "./format.ts";
 
-export type Visit = "walk" | "cart" | "orbit" | "bay" | "life";
+import { STREETS } from "../i18n/streets.ts";
+import type { StreetView } from "../mobility/visit.ts";
+import { streetCaption } from "./streetCaption.ts";
+
+export type Visit = "routes" | "walk" | "cart" | "orbit" | "bay" | "life";
 export interface VisitView {
+  streets?: StreetView;
   title: string;
   person?: number;
   aside?: string;
@@ -83,6 +88,7 @@ export function renderIslandView(state: GameState, point: ViewPoint, streets = f
    streets
      ? streetGuide(state)
      : `<section class="island-tours"><h3>${VIEW.watch}</h3>${state.speed === 0 ? `<small class="visit-resume">${VIEW.restart}</small>` : ""}
+ ${tour("routes", STREETS.tour, true, "", "people")}
  ${tour("orbit", VIEW.tour, true, "", "eye")}
  ${tour("life", LIFE.outing, true, "", "clock")}
  ${tour("bay", VIEW.whales, true, "", "fish")}
@@ -311,6 +317,7 @@ export function paintChart(
 }
 
 export function renderVisit(v: VisitView) {
+  if (v.streets) return streetCaption(v.streets,v.title,v.paused);
   const btn = (id: string, label: string, art: Parameters<typeof icon>[0]) =>
     `<button data-action="visit-control" data-id="${id}" aria-label="${label}" title="${label}">${icon(art)}<span>${label}</span></button>`;
   const talk = v.chat;

@@ -1,6 +1,6 @@
 # Hafenkrone engine experiments
 
-Use this lab to test how many residents can travel across the island and how much work the browser can hand to the GPU. The production game still uses Three.js and the existing TypeScript simulation. The lab uses isolated guest saves.
+Use this lab to test how many residents can travel across the island and how much work the browser can hand to the GPU. The game now uses the Rust walking planner with Three.js and the TypeScript economy. See [Follow one delivery](../../DEVELOPMENT.md#follow-one-delivery) for the version players use. The experiments below keep their own renderers and traffic rules. The lab uses isolated guest saves.
 
 ## Run the experiments
 
@@ -39,7 +39,7 @@ mise run lab
 
 Open [the district](http://127.0.0.1:5187/?scenario=district&engine=wgpu&panel=0) and press **1×**. Expand **Wege im Viertel**, enter a person number and tap **Anzeigen** to center the camera. The panel lists the home, workplace, market and arrival times. The panel also shows food at home, waiting carts and today’s detours. Tap **Karren finden** to jump to a moving cart. Tap again to see another.
 
-To see freight first, run `__hk.step(200)` in the console on a fresh district. Advance another 190 ticks for the shopping rush. Each step command pauses the island. Press **1×** to resume. The district uses individual shoppers only with `engine=wgpu`. Other scenarios and the production game keep the ordinary economy.
+To see freight first, run `__hk.step(200)` in the console on a fresh district. Advance another 190 ticks for the shopping rush. Each step command pauses the island. Press **1×** to resume. The `engine=wgpu` switch selects the experimental district economy. The following measurements describe that experiment.
 
 ### How work and shopping affect the island
 
@@ -115,3 +115,13 @@ The district rules stopped production on the first tick in three [standard scena
 The tutorial woodcutter worked before anyone moved in under the ordinary rules. With district staffing the woodcutter stopped. In `town`, 18 producers worked under ordinary rules and none worked with district staffing. In `port`, the counts were 33 and zero.
 
 Both towns had four road tiles and one market. The [district planner](crowd/src/district.rs) found no complete trip for any of the 164 residents in `town` or 216 in `port`. It needs connected streets between home, work and a market. The [regular pathfinder](../../src/engine/pathfinding.ts) also allows open ground. Repeat this check after changes to access, staffing or the starting layouts.
+
+## What changed when we brought the routes into the game
+
+The [game planner](crowd/src/streets.rs) also accepts open land. A resident can shop at the Kontor before the first market opens. The first workshop can run without employees. Commuters raise output while they work. These changes let people walk to work in the existing town and port without adding roads to the fixtures.
+
+In the [day replay](../../tools/streets-day.mjs) on district seed 1492, 1,132 people walked at the busiest moment. The replay checked 99,367 cart movements and found no collisions. Drivers took 988 detours. All 10,014 purchases reached home by midnight. The island started with 10,000 residents and grew during the day.
+
+With the camera following a shopper, Chrome 159 on an Apple M4 drew 180 frames at an average of 59.3 fps. The 95th percentile frame interval was 16.7 ms. The sample began at tick 392 with 10,014 scheduled residents. The browser drew 1180 × 820 pixels with shadows and antialiasing. Other jobs were running on the Mac. This short run tells us how that scene played on one desktop. We still need a sustained test on iPad Safari. Repeat with `mise run bench -- --scenes=rush --layout=landscape --frames=180`.
+
+The opening took longer on Kapland. In a 15-minute beginner replay on seed 1240001492, the lighthouse lit after 4 minutes, up from 2 minutes 30 seconds at `bf37251`. The first festival moved from minute 6 to minute 9. Repeat with `mise run balance -- --base=bf37251 --minutes=15`. These times describe one scripted opening. They measure game progress, not rendering speed.

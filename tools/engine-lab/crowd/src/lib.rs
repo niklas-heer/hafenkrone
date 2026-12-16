@@ -1,9 +1,10 @@
 //! The original road-only replay and a separate building-based population.
 mod district;
+mod streets;
 pub use district::{District, RATE, SLOTS};
 use std::collections::{BTreeMap, VecDeque};
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "game")))]
 use wasm_bindgen::prelude::*;
 
 pub const POPULATION: usize = 10_000;
@@ -114,7 +115,7 @@ impl Resident {
     }
 }
 
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+#[cfg_attr(all(target_arch = "wasm32", not(feature = "game")), wasm_bindgen)]
 pub struct City {
     roads: Roads,
     people: Vec<Resident>,
@@ -122,9 +123,12 @@ pub struct City {
     arrivals: u32,
 }
 
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+#[cfg_attr(all(target_arch = "wasm32", not(feature = "game")), wasm_bindgen)]
 impl City {
-    #[cfg_attr(target_arch = "wasm32", wasm_bindgen(constructor))]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(feature = "game")),
+        wasm_bindgen(constructor)
+    )]
     pub fn new(input: &str) -> Result<Self, String> {
         let roads = Roads::parse(input)?;
         let homes: Vec<_> = (0..roads.points.len())

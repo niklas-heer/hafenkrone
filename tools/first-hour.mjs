@@ -97,6 +97,7 @@ async function loadGame(root) {
       "engine/roads",
       "engine/shipping",
       "engine/simulation",
+      "mobility/runtime",
       "engine/sites",
       "engine/harbor",
       "engine/ambitions",
@@ -718,6 +719,7 @@ class Spells {
 function play(game, job) {
   const { createInitialState, stepSimulation, computeEconomySummary, BUILDING_DEFS } = game;
   const profile = PROFILES[job.profile];
+  const streets = game.StreetRuntime && new game.StreetRuntime(() => {});
   const s = job.raw ? game.activeTown(game.decodeArchive(job.raw)) : createInitialState(job.seed, undefined, job.config?.mode);
   const start = s.tick;
   const end = start + job.minutes * MINUTE;
@@ -802,7 +804,7 @@ function play(game, job) {
     const before = s.buildings
       .filter((b) => BUILDING_DEFS[b.type].produces && b.buildProgress >= 100)
       .map((b) => [b, idleReason(b, BUILDING_DEFS[b.type])]);
-    stepSimulation(s);
+    stepSimulation(s, streets?.services(s));
     if (s.tick % game.TAX_CYCLE_TICKS === 0)
       operatingGold += computeEconomySummary(s).netPerCycle;
     // Time loaded goods legs only, excluding empty returns and pre-existing trips.

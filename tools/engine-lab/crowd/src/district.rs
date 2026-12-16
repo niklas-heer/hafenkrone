@@ -1,6 +1,6 @@
 //! Plan a repeating day on a snapshot of the island. People wait inside
 //! buildings until the lanes are clear, including the turns at intersections.
-use super::{DAY, Random, Roads, SEED, UNREACHABLE};
+use super::{DAY, Random, SEED, streets::Streets};
 pub const RATE: usize = 2;
 pub const SLOTS: usize = DAY * RATE;
 #[cfg(target_arch = "wasm32")]
@@ -19,8 +19,8 @@ struct Place {
     assigned: usize,
 }
 
-fn places(input: &str, count: usize) -> Result<[Vec<Place>; 3], String> {
-    let mut groups = [vec![], vec![], vec![]];
+fn places(input: &str, count: usize) -> Result<[Vec<Place>; 4], String> {
+    let mut groups = [vec![], vec![], vec![], vec![]];
     let mut ids = std::collections::BTreeSet::new();
     for line in input.lines() {
         let data = line
@@ -33,7 +33,7 @@ fn places(input: &str, count: usize) -> Result<[Vec<Place>; 3], String> {
         };
         if !ids.insert(id)
             || id == 0
-            || kind > 2
+            || kind > 3
             || residents > 24
             || exits.iter().any(|d| *d as usize >= count * 4)
         {
@@ -59,16 +59,17 @@ fn places(input: &str, count: usize) -> Result<[Vec<Place>; 3], String> {
 // Walk the perimeter of each 4x4 road tile. The two middle rows and
 // columns form the cart lane. Walkers only traverse it at the ends of
 // the block, where turns and door access require a crossing.
-const CORNERS: [u16; 4] = [12, 15, 3, 0];
-const DELTA: [i16; 4] = [1, -4, -1, 4];
+const CORNERS: [u32; 4] = [12, 15, 3, 0];
+const DELTA: [i32; 4] = [1, -4, -1, 4];
 
-fn path(roads: &Roads, from: Door, to: Door) -> Vec<u16> {
+fn path(roads: &mut Streets, from: Door, to: Door) -> Vec<u32> {
+    roads.route(from.tile, to.tile);
     let mut steps = Vec::new();
     let mut tile = from.tile;
     let mut corner = from.heading;
     loop {
-        steps.push(tile * 16 + CORNERS[corner]);
-        let next = roads.next[to.tile as usize][tile as usize];
+        steps.push(u32::from(tile) * 16 + CORNERS[corner]);
+        let next = roads.next[tile as usize];
         let heading = if tile == to.tile {
             (to.heading + 2) % 4
         } else {
@@ -82,7 +83,7 @@ fn path(roads: &Roads, from: Door, to: Door) -> Vec<u16> {
             }
         };
         while corner != (heading + 1) % 4 {
-            let start = tile * 16 + CORNERS[corner];
+            let start = u32::from(tile) * 16 + CORNERS[corner];
             for i in 1..=3 {
                 steps.push(start.checked_add_signed(i * DELTA[corner]).unwrap());
             }
@@ -104,20 +105,26 @@ fn path(roads: &Roads, from: Door, to: Door) -> Vec<u16> {
 
 // Allocate a whole trip before anyone leaves the building. A half-minute
 // gap on each side keeps interpolated bodies apart when someone turns.
-struct Lanes(Vec<[u64; SLOTS.div_ceil(64)]>);
+// Ground is also walkable. Allocate reservations only for cells people
+// actually use, not the full map multiplied by all half-minutes in a day.
+struct Lanes(Vec<Option<Box<[u64; SLOTS.div_ceil(64)]>>>);
 
 impl Lanes {
-    fn book(&mut self, route: &[u16], earliest: usize, end: usize) -> Option<usize> {
+    fn book(&mut self, route: &[u32], earliest: usize, end: usize) -> Option<usize> {
         let last = end.checked_sub(route.len())?;
         let start = (earliest..=last).find(|t| {
             route.iter().enumerate().all(|(i, &cell)| {
                 let at = t + i;
-                self.0[cell as usize][at / 64] & (1 << (at % 64)) == 0
+                self.0[cell as usize]
+                    .as_ref()
+                    .is_none_or(|bits| bits[at / 64] & (1 << (at % 64)) == 0)
             })
         })?;
         for (i, &cell) in route.iter().enumerate() {
+            let bits =
+                self.0[cell as usize].get_or_insert_with(|| Box::new([0; SLOTS.div_ceil(64)]));
             for at in start + i - 1..=start + i + 1 {
-                self.0[cell as usize][at / 64] |= 1 << (at % 64);
+                bits[at / 64] |= 1 << (at % 64);
             }
         }
         Some(start)
@@ -127,8 +134,8 @@ impl Lanes {
 #[derive(Clone, Copy)]
 struct Step {
     id: u16,
-    from: u16,
-    to: u16,
+    from: u32,
+    to: u32,
 }
 
 struct Person {
@@ -151,14 +158,19 @@ pub struct District {
     unserved: usize,
 }
 
-fn distance(roads: &Roads, a: Door, b: Door) -> usize {
+fn distance(roads: &Streets, a: Door, b: Door) -> usize {
     let (x, z) = roads.points[a.tile as usize];
     let (u, v) = roads.points[b.tile as usize];
     usize::from(x.abs_diff(u) + z.abs_diff(v))
 }
 
 // Prefer nearby employers and shops, spreading demand across their doors.
-fn choose(roads: &Roads, list: &[Place], home: Door, work: Option<Door>) -> Option<(usize, Door)> {
+fn choose(
+    roads: &Streets,
+    list: &[Place],
+    home: Door,
+    work: Option<Door>,
+) -> Option<(usize, Door)> {
     let limit = if work.is_some() { 480 } else { 96 };
     list.iter()
         .enumerate()
@@ -167,7 +179,7 @@ fn choose(roads: &Roads, list: &[Place], home: Door, work: Option<Door>) -> Opti
             let n = p.doors.len();
             (0..n)
                 .map(|j| p.doors[(p.assigned + j) % n])
-                .find(|d| roads.next[d.tile as usize][home.tile as usize] != UNREACHABLE)
+                .find(|d| roads.connected(d.tile, home.tile))
                 .map(|d| (i, d))
         })
         .min_by_key(|(i, d)| {
@@ -177,45 +189,74 @@ fn choose(roads: &Roads, list: &[Place], home: Door, work: Option<Door>) -> Opti
         })
 }
 
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 impl District {
-    #[cfg_attr(target_arch = "wasm32", wasm_bindgen(constructor))]
-    pub fn new(streets: &str, buildings: &str) -> Result<Self, String> {
-        let roads = Roads::parse(streets)?;
-        let [homes, mut jobs, mut shops] = places(buildings, roads.points.len())?;
+    fn build(streets: &str, buildings: &str, draws: Option<&[u32]>) -> Result<Self, String> {
+        let mut roads = Streets::parse(streets)?;
+        // The lab trace covers complete trips. The game also permits a
+        // standalone errand or commute and shopping at the trading post.
+        let partial = draws.is_some();
+        let [homes, mut jobs, mut shops, mut depots] = places(buildings, roads.points.len())?;
         let population: usize = homes.iter().map(|p| p.residents).sum();
         if population > u16::MAX as usize {
             return Err("too many residents".into());
         }
+        if draws.is_some_and(|d| d.len() != 2 * population) {
+            return Err("expected two seeded draws per resident".into());
+        }
         let mut people = Vec::with_capacity(population);
         let mut rng = Random(SEED);
+        let mut draw = 0;
+        let mut index = |count: usize| {
+            if let Some(values) = draws {
+                let v = ((u64::from(values[draw]) * count as u64) >> 32) as usize;
+                draw += 1;
+                v
+            } else {
+                rng.index(count)
+            }
+        };
         for home in homes {
             for i in 0..home.residents {
-                if home.doors.is_empty() {
-                    continue;
-                }
-                let Some((h, j, w, k, m)) = (0..home.doors.len()).find_map(|offset| {
+                let mut choice = None;
+                for offset in 0..home.doors.len() {
                     let h = home.doors[(i + offset) % home.doors.len()];
-                    let (j, w) = choose(&roads, &jobs, h, None)?;
-                    let (k, m) = choose(&roads, &shops, h, Some(w))?;
-                    Some((h, j, w, k, m))
-                }) else {
+                    let job = choose(&roads, &jobs, h, None);
+                    let w = job.map_or(h, |(_, door)| door);
+                    let shop = choose(&roads, &shops, h, Some(w))
+                        .map(|(k, d)| (false, k, d))
+                        .or_else(|| choose(&roads, &depots, h, Some(w)).map(|(k, d)| (true, k, d)));
+                    if job.is_some() && shop.is_some() {
+                        choice = Some((h, job, shop));
+                        break;
+                    }
+                    if partial && choice.is_none() && (job.is_some() || shop.is_some()) {
+                        choice = Some((h, job, shop));
+                    }
+                }
+                let Some((h, job, shop)) = choice else {
                     continue;
                 };
-                jobs[j].assigned += 1;
-                shops[k].assigned += 1;
-                let shift = rng.index(300 * RATE);
+                let (job, w) = job.map_or((home.id, h), |(j, door)| {
+                    jobs[j].assigned += 1;
+                    (jobs[j].id, door)
+                });
+                let (market, m) = shop.map_or((home.id, h), |(depot, k, door)| {
+                    let place = if depot { &mut depots[k] } else { &mut shops[k] };
+                    place.assigned += 1;
+                    (place.id, door)
+                });
+                let shift = index(300 * RATE);
                 people.push(Person {
                     home: home.id,
-                    job: jobs[j].id,
-                    market: shops[k].id,
+                    job,
+                    market,
                     doors: [h, w, m],
                     times: [360 * RATE + shift, 0, 760 * RATE + shift, 0, 0, 0],
                     resident: i as u32,
                 });
             }
         }
-        let mut lanes = Lanes(vec![[0; SLOTS.div_ceil(64)]; 16 * roads.points.len()]);
+        let mut lanes = Lanes(vec![None; 16 * roads.points.len()]);
         let mut frames = vec![Vec::new(); SLOTS];
         let mut waits = vec![0; people.len()];
         let mut served = vec![true; people.len()];
@@ -227,7 +268,10 @@ impl District {
                     continue;
                 }
                 let p = &mut people[i];
-                let route = path(&roads, p.doors[leg], p.doors[(leg + 1) % 3]);
+                if (leg == 0 && p.job == p.home) || (leg == 2 && p.market == p.home) {
+                    continue;
+                }
+                let route = path(&mut roads, p.doors[leg], p.doors[(leg + 1) % 3]);
                 let earliest = p.times[leg * 2];
                 let Some(start) = lanes.book(&route, earliest, [900, 1290, 1439][leg] * RATE)
                 else {
@@ -243,7 +287,16 @@ impl District {
                     p.times[2] = p.times[2].max(end + 120 * RATE);
                 }
                 if leg == 1 {
-                    p.times[4] = end + (8 + rng.index(20)) * RATE;
+                    if p.job == p.home {
+                        p.times[0] = start;
+                        p.times[1] = start;
+                    }
+                    if p.market == p.home {
+                        p.times[4] = end;
+                        p.times[5] = end;
+                    } else {
+                        p.times[4] = end + (8 + index(20)) * RATE;
+                    }
                 }
                 for (j, pair) in route.windows(2).enumerate() {
                     frames[start + j].push(Step {
@@ -293,6 +346,17 @@ impl District {
             waiting,
         })
     }
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+impl District {
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen(constructor))]
+    pub fn new(streets: &str, buildings: &str) -> Result<Self, String> {
+        Self::build(streets, buildings, None)
+    }
+
+    pub fn plan(streets: &str, buildings: &str, draws: &[u32]) -> Result<Self, String> {
+        Self::build(streets, buildings, Some(draws))
+    }
     pub fn assigned(&self) -> usize {
         self.people.len()
     }
@@ -316,9 +380,9 @@ impl District {
         for step in steps {
             out.push(f32::from(step.id));
             for cell in [step.from, step.to] {
-                let (x, z) = self.roads[usize::from(cell / 16)];
-                out.push(f32::from(x) + f32::from(cell % 4) * 0.25 - 0.375);
-                out.push(f32::from(z) + f32::from(cell % 16 / 4) * 0.25 - 0.375);
+                let (x, z) = self.roads[(cell / 16) as usize];
+                out.push(f32::from(x) + (cell % 4) as f32 * 0.25 - 0.375);
+                out.push(f32::from(z) + (cell % 16 / 4) as f32 * 0.25 - 0.375);
             }
         }
         out
@@ -351,8 +415,53 @@ mod tests {
     }
 
     #[test]
+    fn large_maps_keep_coordinates_and_route_around_water() {
+        let map = (0..256)
+            .flat_map(|x| (0..32).map(move |z| format!("{x} {z} ground\n")))
+            .collect::<String>();
+        // The last tile and a high lane cell both exceed the old fixture limits.
+        let city = District::plan(&map, "1 0 1 32767\n2 1 0 32763\n3 2 0 32759", &[0, 0]).unwrap();
+        assert_eq!(city.assigned(), 1);
+        let point = city.frame(360 * RATE);
+        assert_eq!(point[1].round(), 255.0);
+        assert_eq!(point[2].round(), 31.0);
+        // No wrapping across the island's east edge, even on a full-width map.
+        let isolated = District::plan("255 0\n0 1", "1 0 1 0\n2 1 0 4", &[0, 0]).unwrap();
+        assert_eq!(isolated.unserved(), 1);
+    }
+
+    #[test]
+    fn prefers_streets_but_can_walk_between_disconnected_roads() {
+        let mut map =
+            Streets::parse("1 1\n1 2\n2 2\n3 2\n3 1\n2 1 ground\n4 1 ground\n5 1").unwrap();
+        map.route(0, 4);
+        assert_eq!(map.next[0], 1);
+        map.route(4, 7);
+        assert_eq!(map.next[4], 6);
+        assert_eq!(map.next[6], 7);
+    }
+
+    #[test]
+    fn standalone_work_and_shopping_have_no_phantom_legs() {
+        let draws = [0; 16];
+        let walk = District::plan(STREET, "1 0 8 3\n2 1 0 7", &draws).unwrap();
+        let shop = District::plan(STREET, "1 0 8 3\n3 3 0 11", &draws).unwrap();
+        assert_eq!(walk.assigned(), 8);
+        assert_eq!(shop.assigned(), 8);
+        for p in &walk.people {
+            assert_eq!(p.market, p.home);
+            assert_eq!(p.times[3..], [p.times[3]; 3]);
+        }
+        for p in &shop.people {
+            assert_eq!(p.job, p.home);
+            assert_eq!(p.times[..3], [p.times[0]; 3]);
+        }
+        assert!(District::plan(STREET, PLACES, &[0; 15]).is_err());
+    }
+
+    #[test]
     fn crossings_and_swaps_require_a_gap_even_at_word_boundaries() {
-        let mut lanes = Lanes(vec![[0; SLOTS.div_ceil(64)]; 16]);
+        let mut lanes = Lanes(vec![None; 16]);
         assert_eq!(lanes.book(&[5, 6, 10], 63, 80), Some(63));
         assert_eq!(lanes.book(&[2, 6, 7], 63, 80), Some(65));
         assert_eq!(lanes.book(&[6, 5], 63, 80), Some(68));

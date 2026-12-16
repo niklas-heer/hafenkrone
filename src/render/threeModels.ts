@@ -3193,10 +3193,10 @@ export function buildCarrier3D(mats: PaintedMaterialBank): Carrier3D {
     },
     animate(timeSec: number, moving: boolean) {
       animateCarrierPush(pusher, timeSec, moving);
-      if (moving) {
-        wL.rotation.x = timeSec * 7.2;
-        wR.rotation.x = timeSec * 7.2;
-      }
+      // The fleet reuses this rig. A stopped cart supplies its frozen phase,
+      // otherwise it would inherit the previous cart's wheel rotation.
+      wL.rotation.x = timeSec * 7.2;
+      wR.rotation.x = timeSec * 7.2;
     },
   };
 }

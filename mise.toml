@@ -85,7 +85,7 @@ run = "node tools/scenario.mjs"
 description = "Check types, scenarios, advisor, goods, tutorial, balance replay and playtest exports"
 run = [
   "pnpm exec tsc --noEmit",
-  "pnpm exec vitest run src/dev src/ui/advice.test.ts src/ui/start.test.ts src/engine/flows.test.ts src/recording worker/packet.test.ts src/ui/sessionReport.test.ts",
+  "pnpm exec vitest run src/dev src/mobility src/engine/mobility.test.ts src/ui/household.test.ts src/ui/advice.test.ts src/ui/start.test.ts src/engine/flows.test.ts src/recording worker/packet.test.ts src/ui/sessionReport.test.ts",
   "node --test tools/lab.test.mjs tools/recordings.test.mjs"
 ]
 
@@ -136,6 +136,22 @@ run = [
  "node tools/browser.mjs",
  "node tools/release.mjs"
 ]
+
+[tasks.streets]
+description = "Replay a day, capture the street tours and build the offline showcase"
+run = [
+  "node tools/streets-day.mjs",
+  "node tools/streets.mjs",
+  "node tools/streets-report.mjs"
+]
+
+[tasks.streets-soak]
+description = "Check traffic, shopping and reloads on a long-running island"
+run = "node tools/streets-soak.mjs"
+
+[tasks.mobility]
+description = "Rebuild the Rust route planner or verify it with --check"
+run = "node tools/build-mobility.mjs"
 
 [tasks.engine-lab]
 description = "Build the optional Rust experiments and compare city replays in Chrome"

@@ -1,5 +1,6 @@
 import { scenarios, scenarioKind, scenarioFile, restore, snapshot } from "../src/dev/scenarios.ts";
 import { activeTown } from "../src/account/archive.ts";
+import { StreetRuntime } from "../src/mobility/runtime.ts";
 import { stepSimulation } from "../src/engine/simulation.ts";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -43,7 +44,8 @@ if (o.verify) {
   const s = activeTown(archive);
   const ticks = Number(o.ticks ?? 0);
   if (!Number.isSafeInteger(ticks) || ticks < 0) throw Error("Invalid tick count");
-  for (let i = 0; i < ticks; i++) stepSimulation(s);
+  const streets = new StreetRuntime(() => {});
+  for (let i = 0; i < ticks; i++) stepSimulation(s,streets.services(s));
   mkdirSync(".lab/scenarios", { recursive: true });
   const path =
     o.out ?? ".lab/scenarios/" + (id ?? "import") + "-" + s.seed + "-" + s.tick + "-" + Date.now() + ".json";

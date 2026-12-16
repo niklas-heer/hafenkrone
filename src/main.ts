@@ -18,6 +18,10 @@ import "./styles/neighbors.css";
 import { PEOPLE } from "./i18n/neighbors.ts";
 import { replyToNeighbor } from "./engine/neighbors.ts";
 import { kontorBeaconOffset } from "./render/coastLayout.ts";
+import { StreetRuntime } from "./mobility/runtime.ts";
+import { StreetVisit } from "./mobility/visit.ts";
+import "./styles/streets.css";
+import "./styles/household.css";
 import { TownVisit, streetMeeting } from "./render/townVisit.ts";
 import { councilQuay } from "./render/councilQuay.ts";
 import { VIEW } from "./i18n/islandView.ts";
@@ -214,7 +218,8 @@ const camera: Camera3D = {
   pitchOffset: 0,
 };
 const goalCam: Camera3D = { ...camera };
-let visit: TownVisit | null = null;
+const streets = new StreetRuntime(invalidateScene);
+let visit: TownVisit | StreetVisit | null = null;
 let returnCamera: Camera3D | undefined;
 
 function frameTitle() {
@@ -624,6 +629,7 @@ function handleEscape(): void {
 
 function startNewState(next: GameState, message: string): void {
   if (next !== activeTown(profile.archive)) profile.archive = selectTown(profile.archive, next);
+  visit = null;
   state = next;
   seenFirsts = new Set(Object.keys(state.story?.firsts ?? {}));
   sampleStock(state);
@@ -932,6 +938,12 @@ function startVisit(mode: ConstructorParameters<typeof TownVisit>[0], slot?:numb
   if (mode === "walk" && slot === undefined) {
     slot = streetMeeting(renderer.pedestrians)?.slot;
   }
+  if (mode === "routes") {
+    visit = new StreetVisit(goalCam, streets, home);
+    visit.update(state, goalCam, streets.frame(state,simAccumulator/TICK_MS));
+    openModal(null);
+    return;
+  }
   visit = new TownVisit(mode, state, goalCam, matchMedia("(prefers-reduced-motion: reduce)").matches,slot,home);
   visit.update(state, renderer, goalCam, (state.tick * TICK_MS + simAccumulator) / 1000);
   openModal(null);
@@ -994,13 +1006,21 @@ const hud = new HudController(hudRoot, {
   },
   onVisit(mode, home) {
     recorder?.event("follow", mode);
+    if (mode === "routes" && !activeModal && home && findBuilding(home)?.type === "house") {
+      return startVisit(mode, undefined, home);
+    }
     if (activeModal === "neighbors" && mode === "life" && home && findBuilding(home)?.type === "house") return startVisit(mode, undefined, home);
     if (activeModal === "chart" || (activeModal === "calendar" && mode === "life")) startVisit(mode);
   },
   onObserve: toggleView,
   onVisitControl(command) {
     if(!visit)return;
-    if (command.startsWith("partner-")) {
+    if (visit instanceof StreetVisit && visit.command(command)) {
+      sound.playTap();
+      invalidateScene();
+      return;
+    }
+    if (visit instanceof TownVisit && command.startsWith("partner-")) {
       if (visit.followPartner(renderer, Number(command.slice(8)))) {
         sound.playTap();
         visit.update(state, renderer, goalCam, (state.tick * TICK_MS + simAccumulator) / 1000);
@@ -1943,7 +1963,8 @@ handleResize();
 refreshHud(true);
 
 const probe = lab?.attach({
-  renderer, camera, goalCam, hud, openModal, setSpeed, invalidateScene,
+  renderer, camera, goalCam, hud, openModal, setSpeed, invalidateScene, streets,
+  explore: () => startVisit("routes"),
   state: () => state, archive: () => profile.archive, tutorial: () => tutorial,
   selected: () => selectedBuildingId,
   focus(id) {
@@ -1977,27 +1998,20 @@ function loop(nowMs: number): void {
   const dt = Math.min(100, Math.max(0, nowMs - lastFrameMs));
   lastFrameMs = nowMs;
 
-  if (visit) visit.update(state,renderer,goalCam,(state.tick*TICK_MS+simAccumulator)/1000);
-  else applyKeyboardCamera(dt / 1000);
-
-  // Smooth spring interpolation for a calm camera.
-  const lerp = 1 - Math.exp(-dt * (visit?.mode==="orbit" ? 0.0035 : 0.012));
-  camera.targetX += (goalCam.targetX - camera.targetX) * lerp;
-  camera.targetZ += (goalCam.targetZ - camera.targetZ) * lerp;
-  camera.distance += (goalCam.distance - camera.distance) * lerp;
-  camera.yaw += (goalCam.yaw - camera.yaw) * lerp;
-  camera.pitchOffset += (goalCam.pitchOffset - camera.pitchOffset) * lerp;
-
+  const useStreets = !probe?.classic && !atTitle;
+  if (useStreets) streets.prepare(state,false,sceneDirty);
   // A dialog stops the island without changing the player's chosen speed.
   const stopped = activeModal || accountBusy || (trial && document.querySelector("dialog[open]")) || document.hidden;
   if (stopped) shortWait = null;
-  const speed = stopped || probe?.hold || probe?.planning ? 0 : shortWait ? 3 : state.speed;
+  const speed = stopped || probe?.hold || probe?.planning || (useStreets && streets.planning) ? 0 : shortWait ? 3 : state.speed;
   const { steps, remainderMs, islandMs } = advanceIslandClock(state.tick, simAccumulator, dt, speed);
   simAccumulator = remainderMs;
   probe?.begin(steps);
   for (let i = 0; i < steps; i++) {
     const { year, phase: previousPhase } = islandTime(state.tick);
-    stepSimulation(state, probe?.services());
+    // A fast frame can cross two ticks. The first may finish a road or
+    // change the population, so recheck the plan before the second.
+    stepSimulation(state, useStreets ? (i ? streets.services(state) : streets.economy) : probe?.services());
     if (shortWait && waitEnded(state, shortWait)) shortWait = null;
     checkAwards();
     const now = islandTime(state.tick);
@@ -2011,6 +2025,20 @@ function loop(nowMs: number): void {
   }
 
   probe?.simulated();
+  const frame = useStreets ? streets.frame(state,simAccumulator/TICK_MS) : null;
+  if (visit instanceof StreetVisit) visit.update(state,goalCam,frame);
+  else if (visit) visit.update(state,renderer,goalCam,(state.tick*TICK_MS+simAccumulator)/1000);
+  else applyKeyboardCamera(dt / 1000);
+
+  // Smooth spring interpolation for a calm camera.
+  const lerp = 1 - Math.exp(-dt * (visit instanceof TownVisit && visit.mode==="orbit" ? 0.0035 : 0.012));
+  camera.targetX += (goalCam.targetX - camera.targetX) * lerp;
+  camera.targetZ += (goalCam.targetZ - camera.targetZ) * lerp;
+  camera.distance += (goalCam.distance - camera.distance) * lerp;
+  camera.yaw += (goalCam.yaw - camera.yaw) * lerp;
+  camera.pitchOffset += (goalCam.pitchOffset - camera.pitchOffset) * lerp;
+
+
   processNewNotices();
   celebrateFirsts(islandMs / 1000);
   if (!atTitle && activeModal !== "audio" && !accountBusy) sound.updateNarration(nowMs);
@@ -2030,6 +2058,7 @@ function loop(nowMs: number): void {
       Math.abs(camera.yaw - drawnCamera.yaw) > 1e-6 ||
       Math.abs(camera.pitchOffset - drawnCamera.pitchOffset) > 1e-6) {
     if (speed) renderer.sampleFrame(dt);
+    renderer.setStreetFrame(frame);
     renderer.render(
       state, camera,
       { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites, roadKind, movingHouseId, gardenHome, facing, following: visit?.subject },

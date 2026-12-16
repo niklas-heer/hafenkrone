@@ -420,6 +420,16 @@ export function demolishBuilding(
   state.carts = state.carts.filter(
     (c) => c.homeBuildingId !== building.id && c.targetBuildingId !== building.id,
   );
+  if (state.mobility) {
+    const ledger = state.mobility;
+    if (building.type === "house") {
+      // The departing family takes both its pantry and any shopping in transit.
+      ledger.pantry = ledger.pantry.filter(([home]) => home !== building.id);
+      ledger.sales = ledger.sales.filter(([person]) => Math.floor(person / 32) !== building.id);
+    }
+    const carts = new Set(state.carts.map((cart) => cart.id));
+    ledger.pauses = ledger.pauses.filter(([id]) => carts.has(id));
+  }
   state.buildings = state.buildings.filter((b) => b.id !== building.id);
   routes.delete(state);
 
@@ -568,6 +578,7 @@ export function prosperitySummary(state: GameState): ProsperitySummary {
 /** Optional transport and meal accounting for a town with individual shoppers. */
 export interface TownServices {
   staffing(workplace: number): number;
+  shops?(home: number): boolean;
   routeCarts(carts: Cart[], advance: (cart: Cart) => boolean): ReadonlySet<number>;
   shop(state: GameState): void;
   useMeals(needed: number): number;
@@ -587,7 +598,7 @@ export function stepSimulation(state: GameState, services?: TownServices): void 
 
   updateConstruction(state);
   updateProduction(state, services);
-  dispatchCarriers(state, !!services);
+  dispatchCarriers(state, services);
   updateCarts(state, services);
   services?.shop(state);
   updateHousesAndConsumption(state, services);
@@ -801,7 +812,7 @@ function travelTime(state: GameState, path: GridPos[]): number {
   return time;
 }
 
-function dispatchCarriers(state: GameState, individualTrips: boolean): void {
+function dispatchCarriers(state: GameState, services?: TownServices): void {
   const hubs = state.buildings.filter(
     (b) => (b.type === "kontor" || b.type === "market") && isActive(b),
   );
@@ -892,7 +903,7 @@ function dispatchCarriers(state: GameState, individualTrips: boolean): void {
     const radius = BUILDING_DEFS[hub.type].serviceRadius ?? 16;
     const fromHub = (target: Building): GridPos[] | null => {
       const path = cachedPath(state, cache, hub, target);
-      if (!path || !individualTrips) return path;
+      if (!path || !services) return path;
       const time = travelTime(state, path);
       // Freight districts share inventory. Let a closer depot with a free
       // cart serve this stop. Compare reachable paths, including both doors.
@@ -959,9 +970,10 @@ function dispatchCarriers(state: GameState, individualTrips: boolean): void {
       continue;
     }
 
-    // 5. Shoppers carry their own baskets in towns with individual trips.
+    // 5. Shoppers carry food. Homes without a shopping route still receive
+    // market carts, and cloth and cider continue to travel by cart.
     if (
-      !individualTrips && state.tick % 24 === 0 &&
+      (!services || services.shops) && state.tick % 24 === 0 &&
       (state.goods.fish > 0 ||
         state.goods.cloth > 0 ||
         state.goods.bread > 0 ||
@@ -981,7 +993,12 @@ function dispatchCarriers(state: GameState, individualTrips: boolean): void {
         const house = houses[pick.value];
         const path = house ? fromHub(house) : null;
         if (house && path) {
-          const good = houseDeliveryGood(state, house);
+          let good = houseDeliveryGood(state, house);
+          if (services?.shops?.(house.id) && (good === "fish" || good === "bread")) {
+            if (house.tier >= 2 && state.goods.cloth > 0) good = "cloth";
+            else if (state.goods.cider > 0) good = "cider";
+            else continue;
+          }
           targetedByRole.add(`deliver_house:${house.id}`);
           spawnCart(state, "deliver_house", hub, house, good, 1, path);
         }

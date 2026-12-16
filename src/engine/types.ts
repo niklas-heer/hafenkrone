@@ -155,6 +155,15 @@ export interface Cart {
   y: number;
 }
 
+/** Rebuild movement plans from the island. Persist only decisions already made. */
+export interface MobilityState {
+  tick: number;
+  detours: number;
+  pauses: [cart: number, stops: number[]][];
+  pantry: [house: number, meals: number][];
+  sales: [occupant: number, item: 0 | 1 | 2, arrival: number][];
+}
+
 export type TraderPhase = "approaching" | "docked" | "departing" | "away";
 
 /** A surplus order the visiting merchant offers once per docked visit. */
@@ -222,6 +231,7 @@ export interface GameState {
   buildings: Building[];
   nextCartId: number;
   carts: Cart[];
+  mobility?: MobilityState;
   goods: Record<GoodType, number>;
   gold: number;
   taxLevel: TaxLevel;

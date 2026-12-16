@@ -1,0 +1,29 @@
+.household {
+  margin: 8px 0;
+  padding: 5px 5px 8px 10px;
+  border: 1px solid #a87d424d;
+  border-radius: 12px;
+  background: #fff9e78f;
+}
+.household-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.household-head .section-label {
+  margin: 0;
+}
+.household-head .btn {
+  flex: none;
+}
+.household .small {
+  margin: 4px 0 0;
+}
+.household .cov-row {
+  margin-top: 5px;
+}
+.household .cov.is-moving {
+  color: var(--teal-800);
+  background: #1551571a;
+}

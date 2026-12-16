@@ -71,6 +71,8 @@ try {
         );
       }
     const sw = readFileSync("dist/sw.js", "utf8");
+    // Match the static host for both the page and the planner worker.
+    const csp = readFileSync("dist/_headers","utf8").match(/Content-Security-Policy: (.+)/)[1];
     server = await preview({
       preview: { host: "127.0.0.1", port: 0, open: false },
       plugins: [
@@ -78,6 +80,7 @@ try {
           name: "simulate-previous-release",
           configurePreviewServer(s) {
             s.middlewares.use((req, res, next) => {
+              res.setHeader("Content-Security-Policy",csp);
               // Vite preview has no Worker or D1. Exercise an open first visit.
               if (req.url === "/api/access") {
                 res.setHeader("Content-Type", "application/json");
@@ -110,6 +113,9 @@ try {
     const p = await context.newPage();
     p.setDefaultTimeout(20000);
     p.on("pageerror", (e) => errors.push(String(e)));
+    p.on("console", m => {
+      if (/Street planner unavailable|violates .*Content Security Policy/i.test(m.text())) errors.push(m.text());
+    });
     p.on("response", (r) => {
       if (r.status() >= 400) errors.push(r.status() + " " + r.url());
     });
@@ -245,6 +251,19 @@ try {
           .innerText()
           .then((s) => Number(s) > 0),
       );
+    if (!url) {
+      // The offline upgrade must still be able to plan routes for a legacy
+      // save and display its new, interactive household itinerary.
+      await p.locator('[aria-keyshortcuts="m"][data-modal="chart"]').click();
+      await p.locator('[data-action="visit"][data-id="routes"]').click();
+      await p.locator('[data-action="visit-control"][data-id="person"]').click();
+      await p.locator(".street-stops button").first().waitFor();
+      await p.locator('[data-action="visit-control"][data-id="exit"]').click();
+      assert.ok(await p.evaluate(async () => {
+        const cache = await caches.open((await caches.keys()).find(k=>k.startsWith("hafenkrone-precache-")));
+        return (await cache.keys()).some(r=>r.url.includes("/planner.worker-"));
+      }), "the planner worker is available offline");
+    }
     assert.deepEqual(errors, []);
     console.log(
       url

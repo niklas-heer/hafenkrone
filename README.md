@@ -16,6 +16,14 @@ Der Händler hat angelegt und möchte Holz kaufen. Gibst du ihm die Ladung oder 
 
 [![Die Hafenstadt Kapland mit 240 Einwohnern. Am Kai wartet der Händler, unten ist das Baumenü geöffnet.](docs/images/kapland.jpg)](docs/images/kapland.jpg)
 
+## Vom Markt bis zur Haustür
+
+Öffne die **Inselkarte** und tippe auf **Inselwege entdecken**. Begleite jemanden nach Feierabend zum Markt. Schau ins Wohnhaus, wenn der Einkauf ankommt. Unter **Einkauf heute** siehst du, wie viele Mahlzeiten noch im Vorrat liegen.
+
+[![Die Kamera folgt einem Einkauf zwischen den Marktständen. Unten siehst du den Tagesweg mit den Uhrzeiten.](docs/images/inselwege.jpg)](docs/images/inselwege.jpg)
+
+Mit **Mitfahren** wechselst du zu einem Karren. An einer vollen Kreuzung wartet der Fahrer oder sucht einen Umweg.
+
 ## Ein Spaziergang durch deine Stadt
 
 Tippe auf ein Wohnhaus und wähle **Mitgehen**, wenn jemand unterwegs ist. Vielleicht triffst du die Briefträgerin Jette Mohn. Sie hat einen Brief ohne Hausnummer.

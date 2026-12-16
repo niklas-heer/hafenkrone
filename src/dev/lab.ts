@@ -25,7 +25,11 @@ export function createProfile() {
   return new Sandbox(null, startArchive(createInitialState(DEFAULT_SEED)));
 }
 
+import type { StreetRuntime } from "../mobility/runtime.ts";
+
 interface Host {
+  streets: StreetRuntime;
+  explore(): void;
   renderer: ThreeIslandRenderer;
   camera: Camera3D;
   goalCam: Camera3D;
@@ -74,13 +78,23 @@ export function attach(h: Host) {
     drew = false,
     last = 0;
   const record = (action: string) => history.push(h.state().tick + " " + action);
+  // Preserve the original renderer and economy for controlled comparisons.
+  const classic = params.get("engine") === "wgpu" || params.get("traffic") === "classic";
   const api = {
+    classic,
+    streetStats() {
+      const {day, economy, planning} = h.streets;
+      if (classic || !day || !economy) return {planning};
+      return {planning, assigned:day.size, unserved:day.unserved, planMs:day.planMs,
+        detours:economy.detours, waiting:economy.traffic.waiting, delivered:economy.delivered,
+        purchases:economy.sold[1]+economy.sold[2], carts:economy.traffic.moving.length};
+    },
     ready: false,
     hold: false,
     get planning() {
-      return scenario === "district" && !!district && !district.prepare(false);
+      return classic ? scenario === "district" && !!district && !district.prepare(false) : h.streets.planning;
     },
-    services: () => scenario === "district" ? district?.prepare(true) : undefined,
+    services: () => !classic ? h.streets.services(h.state()) : scenario === "district" ? district?.prepare(true) : undefined,
     error: "",
     lightHour: undefined as number | undefined,
     state: h.state,
@@ -168,6 +182,7 @@ export function attach(h: Host) {
       activeTown(archive).speed = 0;
       Object.assign(h.hud, { fixedDaylight: meta.daylightOnly });
       h.load(archive, meta);
+      if (!classic) h.streets.prepare(h.state());
       district?.reset(scenario === "district" ? h.state() : undefined, meta.district);
       if (meta.camera) api.camera(meta.camera);
       else api.preset("town");
@@ -267,6 +282,20 @@ export function attach(h: Host) {
       (params.get("scenario") ?? "fresh") as Scenario,
       params.has("seed") ? Number(params.get("seed")) : undefined,
     )
-    .catch(() => {});
+    .then(async () => {
+      if (params.get("showcase") !== "routes" || classic) return;
+      const island = h.state();
+      // Keep yielding to input while advancing the isolated district to rush hour.
+      const target = scenario === "district" ? 390 : island.tick;
+      while (island.tick < target) {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        if (island !== h.state() || island.speed) return;
+        api.step(Math.min(25,target-island.tick));
+      }
+      h.explore();
+      h.setSpeed(0);
+      api.settle();
+    })
+    .catch(error => { api.error = String(error); });
   return api;
 }

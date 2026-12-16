@@ -39,30 +39,41 @@ await withLab(async (browser, url) => {
   };
   json(dir + "/settings.json", settings);
   for (const scene of values.scenes.split(",")) {
-    for (const mode of ["normal", "moving", "close", "overview", "night", "paused"]) {
-      await page.evaluate(
-        async ({ scene, mode }) => {
-          await __hk.load(scene);
-          __hk.lightHour = mode === "night" ? 22 : 11;
-          __hk.preset(mode);
-          if (mode !== "paused") __hk.speed(1);
-          __hk.camera({});
-        },
-        { scene, mode },
-      );
+    const modes = scene === "rush" ? ["follow"] : ["normal", "moving", "close", "overview", "night", "paused"];
+    for (const mode of modes) {
+      if (mode === "follow") {
+        await page.goto(url + "?scenario=district&showcase=routes&panel=0");
+        await page.locator(".street-stops button").first().waitFor({ timeout: 90000 });
+        await page.locator('[data-action="visit-control"][data-id="pause"]').click();
+        await page.waitForFunction(() => __hk.state().tick > 390);
+      } else {
+        await page.evaluate(
+          async ({ scene, mode }) => {
+            await __hk.load(scene);
+            __hk.lightHour = mode === "night" ? 22 : 11;
+            __hk.preset(mode);
+            if (mode !== "paused") __hk.speed(1);
+            __hk.camera({});
+          },
+          { scene, mode },
+        );
+        await page.waitForFunction(() => !__hk.planning);
+      }
       await cdp?.send("Emulation.setCPUThrottlingRate", { rate: slowdown });
       await frames(page, 15);
-      const { samples, heap, tick, buildings, seed } = await page.evaluate(
+      const { samples, heap, tick, buildings, seed, traffic } = await page.evaluate(
         async ({ count, mode }) => {
           __hk.samples.length = 0;
           const s = __hk.state(),
-            tick = s.tick;
+            tick = s.tick,
+            traffic = __hk.streetStats();
           for (let i = 0; i < count; i++) {
             if (mode === "moving") __hk.camera({ yaw: Math.PI / 4 + i * 0.012 });
             await new Promise(requestAnimationFrame);
           }
           return {
             samples: __hk.samples.slice(),
+            traffic,
             tick,
             heap: performance.memory?.usedJSHeapSize ?? null,
             buildings: s.buildings.length,
@@ -96,7 +107,7 @@ await withLab(async (browser, url) => {
         heap,
       };
       console.log(scene, mode, summary.fps, "fps", summary.calls, "calls", summary.triangles, "triangles");
-      json(dir + "/" + scene + "-" + mode + ".json", { summary, samples });
+      json(dir + "/" + scene + "-" + mode + ".json", { summary, traffic, samples });
     }
   }
 });
