@@ -1,6 +1,5 @@
-import { MathUtils, Vector3 } from "three";
-import { BUILDING_DEFS } from "/src/engine/buildings.ts";
-import { patternTexture, shoreField, waveTexture } from "../ocean/textures.mjs";
+import { BUILDING_DEFS } from "../../../src/engine/buildings.ts";
+import { patternPixels, wavePixels } from "../../../src/render/oceanTiles.ts";
 
 const wrap = n => n - Math.floor(n);
 
@@ -9,8 +8,8 @@ const wrap = n => n - Math.floor(n);
 export function coastalWater(viewer, r, stats) {
   const params = new Float32Array(36);
   const allowMirror = new URLSearchParams(location.search).get("mirror") !== "0";
-  const ray = new Vector3(), look = new Vector3(), facing = new Vector3(), at = new Vector3();
-  let terrain, shore, layout, walls, towerX, towerZ;
+  let px, py, pz, fx, fy, fz;
+  let terrain, layout, walls, towerX, towerZ;
   let width, height, age = Infinity, hour, aspect, zoom;
   stats.mirrors = 0;
   stats.mirrorSize = [512, 512];
@@ -19,19 +18,23 @@ export function coastalWater(viewer, r, stats) {
   function updateCoast(state) {
     const next = r.terrainRig;
     if (terrain !== next) {
-      shore?.map.dispose();
       terrain = next;
-      shore = shoreField(state, next.sampleHeight);
-      shore.frame.toArray(params, 16);
-      const image = shore.map.image;
-      if (width !== image.width || height !== image.height) {
-        width = image.width;
-        height = image.height;
-        const waves = waveTexture(128), pattern = patternTexture(128);
-        viewer.init_ocean(width, height, waves.image.data, pattern.image.data);
-        waves.dispose();
-        pattern.dispose();
+      // Preserve the original eight-tile offshore border and texel centres.
+      const w = state.mapWidth, h = state.mapHeight;
+      const scale = Math.max(2, Math.min(5, Math.floor(720 / (Math.max(w,h)+16))));
+      const cols = (w+16)*scale, rows = (h+16)*scale;
+      params.set([-8.5,-8.5,w+16,h+16],16);
+      if (width !== cols || height !== rows) {
+        width = cols;
+        height = rows;
+        viewer.init_ocean(width, height, wavePixels(), patternPixels());
       }
+      const heights = new Float32Array(cols*rows);
+      for (let j=0; j<rows; j++) for (let i=0; i<cols; i++) {
+        const x = (i+.5)/scale-8.5, z = (j+.5)/scale-8.5;
+        heights[j*cols+i] = x<0 || z<0 || x>w-1 || z>h-1 ? -.9 : next.sampleHeight(x,z);
+      }
+      viewer.set_coast(scale, heights);
       walls = undefined;
     }
     const tower = terrain.harbourLight;
@@ -46,50 +49,40 @@ export function coastalWater(viewer, r, stats) {
       const n = BUILDING_DEFS[b.type].footprint;
       const x = b.x + (n-1)/2, z = b.y + (n-1)/2;
       if (b.type === "kontor") {
-        list.push({x, z, r: 1.46});
+        list.push(x,z,1.46,0);
         params[32] = x;
         params[33] = z;
         if (towerX > -900) {
           params[34] = x+towerX;
           params[35] = z+towerZ;
-          list.push({x: params[34], z: params[35], r: .95, round: true});
+          list.push(params[34],params[35],.95,1);
         }
-      } else if (terrain.sampleHeight(x,z) <= 0) list.push({x, z, r: n/2-.06});
+      } else if (terrain.sampleHeight(x,z) <= 0) list.push(x,z,n/2-.06,0);
     }
     const key = JSON.stringify(list);
     if (key !== walls) {
-      shore.update(list);
-      viewer.upload_coast(shore.map.image.data);
+      viewer.upload_coast(new Float32Array(list));
       stats.coastUploads++;
       walls = key;
     }
   }
 
-  function nearCoast(camera) {
-    for (let j = 0; j < 7; j++) for (let i = 0; i < 9; i++) {
-      ray.set(i/4-1, j/3-1, .5).unproject(camera).sub(camera.position);
-      if (ray.y > -.001) continue;
-      ray.multiplyScalar(-camera.position.y / ray.y).add(camera.position);
-      const d = shore.distance(ray.x, ray.z);
-      if (d > 0 && d < 14) return true;
-    }
-    return false;
-  }
-
   return (state, frame, t) => {
     updateCoast(state);
     const camera = r.camera;
-    camera.getWorldDirection(look);
-    const strength = allowMirror ? 1 - MathUtils.smoothstep(camera.position.y, 31, 51) : 0;
-    const visible = strength > 0 && nearCoast(camera);
+    const {x,y,z} = camera.position;
+    const axis = camera.matrixWorld.elements;
+    const fade = Math.max(0, Math.min(1, (y-31)/20));
+    const strength = allowMirror ? 1 - fade*fade*(3-2*fade) : 0;
+    const visible = strength > 0 && viewer.near_coast(frame);
     const refresh = visible && (++age >= 2 || camera.aspect !== aspect || camera.zoom !== zoom ||
-      Math.abs(hour - r.daylight.hour) >= .05 || at.distanceToSquared(camera.position) > .64 ||
-      facing.dot(look) < .9995);
+      Math.abs(hour - r.daylight.hour) >= .05 || (px-x)**2 + (py-y)**2 + (pz-z)**2 > .64 ||
+      fx*axis[8] + fy*axis[9] + fz*axis[10] < .9995);
     if (!visible) age = Infinity;
     if (refresh) {
       for (let j = 0; j < 16; j++) params[j] = frame[j];
-      at.copy(camera.position);
-      facing.copy(look);
+      px=x; py=y; pz=z;
+      fx=axis[8]; fy=axis[9]; fz=axis[10];
       hour = r.daylight.hour;
       aspect = camera.aspect;
       zoom = camera.zoom;

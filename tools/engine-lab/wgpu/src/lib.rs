@@ -1,4 +1,5 @@
 mod characters;
+mod coast;
 mod culling;
 mod effects;
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]

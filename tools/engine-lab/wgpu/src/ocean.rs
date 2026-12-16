@@ -13,6 +13,7 @@ pub(super) struct Ocean {
     reflection: TextureView,
     depth: TextureView,
     coast: Texture,
+    field: Option<coast::Coast>,
     clock: Buffer,
     refresh: bool,
     frustum: culling::Frustum,
@@ -280,6 +281,7 @@ impl Viewer {
             reflection,
             depth,
             coast,
+            field: None,
             clock,
             refresh: false,
             frustum: culling::Frustum::unbounded(),
@@ -287,13 +289,42 @@ impl Viewer {
         Ok(())
     }
 
-    pub fn upload_coast(&self, data: &[u16]) -> Result<(), JsValue> {
-        let sea = self.ocean.as_ref().ok_or("sea not initialized")?;
-        if data.len() != (sea.coast.width() * sea.coast.height() * 2) as usize {
-            return Err("invalid coastline".into());
+    pub fn set_coast(&mut self, scale: f32, heights: &[f32]) -> Result<(), JsValue> {
+        let sea = self.ocean.as_mut().ok_or("sea not initialized")?;
+        if heights.len() != (sea.coast.width() * sea.coast.height()) as usize
+            || !(2.0..=5.0).contains(&scale)
+        {
+            return Err("invalid coast heights".into());
         }
-        upload(&self.queue, &sea.coast, 0, bytemuck::cast_slice(data));
+        sea.field = Some(coast::Coast::new(
+            sea.coast.width() as usize,
+            scale,
+            heights,
+        ));
         Ok(())
+    }
+
+    pub fn upload_coast(&mut self, walls: &[f32]) -> Result<(), JsValue> {
+        let sea = self.ocean.as_mut().ok_or("sea not initialized")?;
+        if !walls.len().is_multiple_of(4) {
+            return Err("invalid quay footprints".into());
+        }
+        let pixels = sea
+            .field
+            .as_mut()
+            .ok_or("missing coast heights")?
+            .bake(walls);
+        upload(&self.queue, &sea.coast, 0, bytemuck::cast_slice(pixels));
+        Ok(())
+    }
+
+    pub fn near_coast(&self, frame: &[f32]) -> bool {
+        frame.len() >= 51
+            && self
+                .ocean
+                .as_ref()
+                .and_then(|sea| sea.field.as_ref())
+                .is_some_and(|field| field.visible(frame))
     }
 
     pub fn ocean_frame(&mut self, params: &[f32], refresh: bool) -> Result<(), JsValue> {
