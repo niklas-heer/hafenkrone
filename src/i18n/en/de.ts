@@ -40,6 +40,21 @@ export function formatAge(seconds: number): string {
   return `${minutes} min ago`;
 }
 
+const workshopList = new Intl.ListFormat("en-GB");
+const workshopPlurals: Partial<Record<BuildingType, string>> = {
+  woodcutter: "Woodcutters",
+  fishery: "Fishing Huts",
+  sheep_farm: "Sheep Farms",
+  weaver: "Weavers",
+  grain_farm: "Grain Farms",
+  windmill: "Windmills",
+  bakery: "Bakeries",
+  iron_mine: "Iron Mines",
+  smithy: "Smithies",
+  orchard: "Orchards",
+  cider_press: "Cider Presses",
+};
+
 function quantity(n: number, one: string, many: string): string {
   return `${formatNumber(n)} ${n === 1 ? one : many}`;
 }
@@ -458,15 +473,18 @@ export const DE = {
     blocked_pickup: (good: string, name: string) => `“${name}” has ${lower(good)} that no cart can collect. Clear a route to a market or build a Marketplace closer by.`,
     processing: (good: string, name: string) => `${name} is busy making ${lower(good)}. Wait for the next delivery.`,
     blocked_supply: (name: string) => `No cart can reach “${name}”. Clear a route to a market or build a Marketplace closer by.`,
-    capacity: (residents: number, huts: number, farms: number, looms: number) => {
+    capacity: (good: string, residents: number, additions: string[]) => {
+      const needs = workshopList.format(additions);
       const people = quantity(residents, "resident", "residents");
-      if (huts) return `To feed ${people}, add ${quantity(huts, "Fishing Hut", "Fishing Huts")} on the shore.`;
-      const missing = [farms && quantity(farms, "Sheep Farm", "Sheep Farms"), looms && quantity(looms, "Weaver", "Weavers")];
-      return `To clothe ${people}, add ${missing.filter(Boolean).join(" and ")}.`;
+      if (good === "fish") return `To feed ${people}, add ${needs} on the shore.`;
+      if (good === "cloth") return `To clothe ${people}, add ${needs}.`;
+      if (good === "wood" || good === "tools") return `For building materials, add ${needs}.`;
+      return `To serve ${people}, add ${needs}.`;
     },
+    workshopCount: (type: BuildingType, name: string, n: number) => quantity(n, name, workshopPlurals[type] ?? name),
     capacityCount: (name: string, count: number, target: number) =>
       `${name} · ${count} built or planned, ${target} needed`,
-    capacity_lack: (missing: number, what: string, name: string) => `You need ${formatNumber(missing)} more ${unit(missing, what)} for one ${name}.`,
+    capacity_lack: (missing: number, what: string, name: string, _type: string) => `You need ${formatNumber(missing)} more ${unit(missing, what)} for one ${name}.`,
     wait_gold: () => "You don't have enough coins to build. Check in the treasury whether taxes cover the upkeep.",
     festival_wait: () => "Everything is ready. On the next festival day, the families will share three loaves of bread and three jugs of cider.",
     deliver_order: (p: { good: string; amount: number; gold: string }) =>
@@ -718,8 +736,17 @@ export const DE = {
     buildMaterial: "Building material",
     chainsTitle: "Production chains",
     chainsIntro: "From left to right: from raw material to finished goods.",
-    dailyDemand: (good: "cloth" | "fish", people: number, daily: number) =>
-      `Daily needs of ${quantity(people, "resident", "residents")} · ${formatNumber(daily)} ${good === "cloth" ? "bolts of cloth" : "meals"}`,
+    projectDemand: (good: string, total: number, missing: number, construction: number) => {
+      if (!total) return `Current plans need no ${lower(good)}.`;
+      const stock = missing ? `${formatNumber(missing)} short in storage` : "enough in storage";
+      return `${formatNumber(total)} ${unit(total, good)} · ${formatNumber(construction)} for suggested buildings, ${formatNumber(total - construction)} for home upgrades · ${stock}`;
+    },
+    guestDemand: (good: "bread" | "cider", people: number, daily: number, festivals: number) => people
+      ? `Daily needs of ${quantity(people, "guest", "guests")} · ${formatNumber(daily)} ${good === "bread" ? "loaves" : "jugs of cider"}${festivals ? `, including ${festivals} for Town Festivals` : ""}`
+      : "No residents served by Taverns or Guildhalls yet.",
+    dailyDemand: (good: "cloth" | "fish", people: number, daily: number) => people
+      ? `Daily needs of ${quantity(people, "resident", "residents")} · ${formatNumber(daily)} ${good === "cloth" ? "bolts of cloth" : "meals"}`
+      : good === "cloth" ? "No residents need cloth yet." : "No residents to feed yet.",
     chainNames: {
       wood: "Wood",
       fish: "Fish",

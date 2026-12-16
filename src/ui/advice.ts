@@ -6,9 +6,11 @@
 import {
   FESTIVAL_MIN_HOUSES,
   FESTIVAL_GOODS,
+  FESTIVAL_INTERVAL_TICKS,
   BUILDING_DEFS,
   CONSUMPTION_TICKS,
   householdDemand,
+  hospitalityDemand,
   TIER_CONFIGS,
   TRADER_PRICES,
   ALL_GOODS,
@@ -329,7 +331,7 @@ export function goodAdvice(state: GameState, good: GoodType, consumer?: Building
     ({ code, params: { good, type: b.type }, action: focusOf(b) });
   // One cart on the road does not close a lasting gap between farms and families.
   if (good === "fish" || good === "cloth") {
-    const gap = householdShortage(state, good);
+    const gap = productionPlan(state, good).advice;
     if (gap && (gap.code !== "capacity" || gap.params?.count)) return gap;
   }
   const delivery = deliveryToStock(state, good);
@@ -549,14 +551,15 @@ function nextBuildFor(state: GameState, step: ProsperityStep): Advice {
 /** Units that always sit in a busy workshop and its carts. They are no reserve for the families. */
 const WORKING_STOCK = 2;
 
-/** Units one supplied workshop makes per beat. Weather and empty shelves pass, so they do not count. */
+/** Output over a normal island day, without temporary weather or staffing bonuses. */
 function installedRate(s: GameState, type: BuildingType): number {
   const def = BUILDING_DEFS[type];
   const good = def.produces!;
   const craft = def.consumes
     ? (hasDiscovery(s, "craft") ? DISCOVERY_EFFECTS.craftWorkshopProduction : 1) * (s.story?.honors.craft !== undefined ? 1.07 : 1)
     : 1;
-  return (CONSUMPTION_TICKS / def.productionTicks!) * expeditionYield(s, good) * productionMultiplier(s, good) * craft;
+  const forestry = type === "woodcutter" && hasDiscovery(s, "forestry") ? DISCOVERY_EFFECTS.forestryWoodProduction : 1;
+  return (TICKS_PER_DAY / def.productionTicks!) * expeditionYield(s, good) * productionMultiplier(s, good) * craft * forestry;
 }
 
 /** No carrier reaches this workshop: its goods pile up, or it stands idle beside a stocked warehouse. */
@@ -579,74 +582,129 @@ function unitsOnIsland(s: GameState, good: GoodType): number {
   return s.goods[good] + inWorkshops + onRoad;
 }
 
-/**
- * Each loom turns one wool into one cloth. Size both stages for the same
- * households, starting with the raw material. A cart unloading or a loom
- * consuming its last input must not change which building comes first.
- */
-export function householdPlan(s: GameState, good: "fish" | "cloth") {
+export const CHAIN_GOODS = ["wood", "fish", "cloth", "tools", "bread", "cider"] as const;
+export type ChainKey = (typeof CHAIN_GOODS)[number];
+
+const ROUNDS = TICKS_PER_DAY / CONSUMPTION_TICKS;
+
+function chainDemand(s: GameState, good: ChainKey, service?: ReturnType<typeof prosperityDetail>, construction = 0) {
+  if (good === "wood" || good === "tools") {
+    // Placement is prepaid. Only upgrades already gathering progress still owe materials.
+    let amount = construction;
+    for (const b of s.buildings) {
+      if (b.type !== "house" || !isDone(b) || b.onFire || b.upgradeProgress <= 0) continue;
+      amount += TIER_CONFIGS[b.tier].upgradeCost?.[good] ?? 0;
+    }
+    return { amount, people: 0, festivals: 0, project: true };
+  }
+  if (good === "bread" || good === "cider") {
+    const { servedResidents: people, servedHouses } = service ?? prosperityDetail(s);
+    const festivals = people && servedHouses >= FESTIVAL_MIN_HOUSES
+      ? FESTIVAL_GOODS * (TICKS_PER_DAY / FESTIVAL_INTERVAL_TICKS) : 0;
+    return { amount: hospitalityDemand(people) * ROUNDS + festivals, people, festivals, project: false };
+  }
   const { totalPopulation, populationByTier } = computeEconomySummary(s);
   const people = good === "fish" ? totalPopulation : totalPopulation - populationByTier[1];
-  const demand = householdDemand(good, people);
-  if (!demand) return null;
-  const steps = productionChain(good).map(type => {
-    const list = ofType(s, type);
-    const cutOff = list.filter(b => isWorking(b) && isCutOff(s, b));
-    // Construction and fire recovery finish automatically. Count each site
-    // once, even when more buildings of that type are still needed.
-    const count = list.filter(b => !b.paused).length - cutOff.length;
-    const unit = installedRate(s, type);
-    const target = Math.ceil(demand / unit);
-    return { type, count, target, rate: count * unit, cutOff, list, output: BUILDING_DEFS[type].produces! };
-  });
-  return { people, demand, steps };
+  return { amount: householdDemand(good, people) * ROUNDS, people, festivals: 0, project: false };
 }
 
-function householdShortage(s: GameState, good: "fish" | "cloth"): Advice | null {
-  const plan = householdPlan(s, good);
-  if (!plan) return null;
-  const { people, demand, steps } = plan;
-  const gaps = steps.filter(({ count, target, rate }, i) => {
-    if (count >= target) return false;
-    // Finished goods and work in progress cover the same future demand.
-    // Spread each consumption round over the interval between withdrawals.
-    const downstream = steps.slice(i);
-    const eaten = demand * (s.tick % CONSUMPTION_TICKS) / CONSUMPTION_TICKS;
-    const supply = downstream.reduce((n, step) =>
-      n + unitsOnIsland(s, step.output) - WORKING_STOCK * step.count, -eaten);
-    const imported = s.shipping?.ships.some(ship => ship.route.auto && downstream.some(step => step.output === ship.route.back));
-    return supply <= demand * 2 || (!imported && supply <= (demand - rate) * TICKS_PER_DAY / CONSUMPTION_TICKS);
-  });
-  // Fix idle capacity anywhere in the chain before spending on new buildings.
-  for (const { type, output, cutOff, list } of gaps) {
-    const found = (code: AdviceCode, b: Building): Advice => ({ code, params: { good: output, type }, action: focusOf(b) });
-    const lost = cutOff[0];
-    if (lost) return found(lost.outputBuffer >= 3 ? "blocked_pickup" : "blocked_supply", lost);
-    const paused = list.find(b => b.paused && isDone(b) && !b.onFire);
-    if (paused) return found("unpause", paused);
+/** Every recipe currently turns one input into one output. Goods in later
+ * workshops or carts therefore also cover demand for earlier stages. */
+export function productionPlan(s: GameState, good: ChainKey, service?: ReturnType<typeof prosperityDetail>, construction = 0) {
+  const demand = chainDemand(s, good, service, construction);
+  const { amount, people, project } = demand;
+  const plan: NonNullable<Advice["plan"]> = [];
+  let repair: Advice | undefined;
+  let first: typeof plan[number] | undefined;
+  let slowest = Infinity;
+  const chain = productionChain(good);
+  let reserve = 0;
+  let imported = false;
+  // Walk back from the finished good. Smooth the withdrawal between supply rounds.
+  if (!project) {
+    reserve -= (amount - demand.festivals) / ROUNDS * (s.tick % CONSUMPTION_TICKS) / CONSUMPTION_TICKS;
+    if (demand.festivals) reserve -= FESTIVAL_GOODS * (s.tick % FESTIVAL_INTERVAL_TICKS) / FESTIVAL_INTERVAL_TICKS;
   }
-  // Keep the plan in production order, but highlight the slowest step.
-  const first = gaps.sort((a, b) => a.rate - b.rate)[0];
-  if (!first) return null;
-  return {
+  for (let i = chain.length - 1; amount > 0 && i >= 0; i--) {
+    const type = chain[i]!;
+    const output = BUILDING_DEFS[type].produces!;
+    const list = ofType(s, type);
+    let lost: Building | undefined;
+    const sites = list.filter(b => {
+      if (b.paused) return false;
+      if (!isWorking(b) || !isCutOff(s, b)) return true;
+      lost ??= b;
+      return false;
+    });
+    const count = sites.length;
+    const unit = installedRate(s, type);
+    // New woodcutters assume a full forest. Existing sites use their actual trees.
+    const rate = type === "woodcutter"
+      ? sites.reduce((n, b) => n + unit * woodcutterEfficiency(s, b.x, b.y), 0)
+      : count * unit;
+    reserve += unitsOnIsland(s, output) - (project ? 0 : WORKING_STOCK * count);
+    imported ||= !!s.shipping?.ships.some(ship => ship.route.auto && ship.route.back === output);
+    // A one-off order needs only the outstanding units. For recurring needs
+    // show the steady target even when today's reserve defers construction.
+    const needed = project ? Math.max(0, amount - reserve) : amount;
+    const target = type === "woodcutter" && rate < needed
+      ? count + Math.ceil((needed - rate) / unit)
+      : Math.ceil(needed / unit);
+    const covered = !project && reserve > 2 * amount / ROUNDS && (imported || reserve > amount - rate);
+    const add = covered ? 0 : Math.max(0, target - count);
+    const step = { type, count, target, add };
+    plan.unshift(step);
+    if (!add) continue;
+    const idle = lost ?? list.find(b => b.paused && isDone(b) && !b.onFire);
+    if (idle) {
+      const code = !lost ? "unpause" : lost.outputBuffer >= 3 ? "blocked_pickup" : "blocked_supply";
+      repair = { code, params: { good: output, type }, action: focusOf(idle) };
+    }
+    if (rate <= slowest) {
+      first = step;
+      slowest = rate;
+    }
+  }
+  const advice: Advice | undefined = repair ?? (first && {
     code: "capacity",
     params: { good, people, type: first.type, count: first.count },
-    plan: steps.map(step => ({
-      type: step.type, count: step.count, target: step.target,
-      add: gaps.includes(step) ? step.target - step.count : 0,
-    })),
+    plan,
     action: { kind: "tool", tool: first.type },
-  };
+  });
+  return { ...demand, construction, steps: plan, advice };
 }
 
-/** Food first. A fixed order keeps two shortages from taking turns on the card. */
-function householdAdvice(s: GameState): Advice | null {
-  return householdShortage(s, "fish") ?? householdShortage(s, "cloth");
+/** Price the remaining sites once. Woodcutters, mines and smithies don't
+ * create demand for themselves. Confirming a site moves its cost out of
+ * this budget at the same time that the simulation deducts it from stock. */
+export function productionPlans(s: GameState) {
+  const service = prosperityDetail(s);
+  const recurring = {
+    fish: productionPlan(s, "fish"),
+    cloth: productionPlan(s, "cloth"),
+    bread: productionPlan(s, "bread", service),
+    cider: productionPlan(s, "cider", service),
+  };
+  let wood = 0;
+  let tools = 0;
+  for (const { advice } of Object.values(recurring)) {
+    for (const { type, add } of advice?.plan ?? []) {
+      const cost = BUILDING_DEFS[type].cost;
+      wood += add * cost.wood;
+      tools += add * cost.tools;
+    }
+  }
+  return {
+    ...recurring,
+    wood: productionPlan(s, "wood", service, wood),
+    tools: productionPlan(s, "tools", service, tools),
+  };
 }
 
 /** Guidance once the lighthouse burns: the next prosperity building, then keeping bread and cider in stock. */
 export function prosperityAdvice(state: GameState): Advice {
-  const { bonus, servedHouses } = prosperityDetail(state);
+  const service = prosperityDetail(state);
+  const { bonus, servedHouses } = service;
   // Leave room for a second distribution hub before homes and gardens
   // fill the last three-by-three sites around a busy Kontor.
   if (!ofType(state,"market").length && state.buildings.filter(b => BUILDING_DEFS[b.type].produces).length >= 12
@@ -657,7 +715,7 @@ export function prosperityAdvice(state: GameState): Advice {
     return blockedChainStep(state,"woodcutter") ?? buildAdvice("woodcutter");
   // A small town finishes its first festival before it plans for more families.
   if (state.stats.festivals || computeEconomySummary(state).totalPopulation >= INCIDENT_MIN_POPULATION) {
-    const shortage = householdAdvice(state);
+    const shortage = productionPlan(state, "fish").advice ?? productionPlan(state, "cloth").advice;
     if (shortage) return shortage;
   }
   const first = !state.stats.festivals;
@@ -684,6 +742,14 @@ export function prosperityAdvice(state: GameState): Advice {
       if (state.goods[good] < FESTIVAL_GOODS) return goodAdvice(state, good);
     }
     return { code: "festival_wait" };
+  }
+  // Keep the first festival and the introduction to each workshop ahead of
+  // expansion. A fixed priority keeps competing shortages in a stable order.
+  if (!first) {
+    for (const good of ["bread", "cider", "wood", "tools"] as const) {
+      const shortage = productionPlan(state, good, service).advice;
+      if (shortage) return shortage;
+    }
   }
   if (bonus <= 0) return { code: "prosperity_goods", action: { kind: "modal", modal: "economy" } };
   return { code: "prosperity_flowing", params: { bonus }, action: { kind: "modal", modal: "economy" } };

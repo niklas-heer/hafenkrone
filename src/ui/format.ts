@@ -1,9 +1,9 @@
 import { region } from "../i18n/locale.ts";
 /** Shared view helpers: escaping, resource chips, thumbnails and advice wording. */
 import { BUILDING_DEFS, TICK_MS } from "../engine/buildings.ts";
-import type { BuildingType, CitizenTier, GoodType } from "../engine/types.ts";
+import type { GameState, BuildingType, CitizenTier, GoodType } from "../engine/types.ts";
 import { DE, formatClock, formatNumber } from "../i18n/de.ts";
-import { producerOf, type Advice, type CostLine, type GoalAction, type PreviewNote, type ProductionStatus, type ResourceKey } from "./advice.ts";
+import { canAfford, producerOf, type Advice, type CostLine, type GoalAction, type PreviewNote, type ProductionStatus, type ResourceKey } from "./advice.ts";
 import { icon, type IconName } from "./icons.ts";
 
 export function escapeHtml(text: string): string {
@@ -118,6 +118,23 @@ export function productionStatusText(status: ProductionStatus, type: BuildingTyp
   }
 }
 
+export function supplyControls(state: GameState, advice: Advice): string {
+  if (!advice.plan) return "";
+  const steps = advice.plan.filter(step => step.target > 0).map(({type, count, target, add}) => {
+    const name = DE.buildings[type].name;
+    const label = escapeHtml(DE.advice.capacityCount(name, count, target));
+    const content = `${buildingVisual(type, "supply-img")}<span>${escapeHtml(name)}</span>
+      <strong class="num">${count}/${target}</strong>`;
+    if (!add || !canAfford(state, type))
+      return `<span class="supply-step" role="img" aria-label="${label}" title="${label}">${content}</span>`;
+    const action = { kind: "tool", tool: type } as const;
+    const primary = advice.action?.kind === "tool" && advice.action.tool === type;
+    return `<button class="supply-step btn ${primary ? "btn-teal" : "btn-ghost"}" ${actionAttrs(action)} data-guided="1"
+      aria-label="${escapeHtml(actionLabel(action))}. ${label}" title="${label}">${content}</button>`;
+  });
+  return `<div class="supply-plan">${steps.join("")}</div>`;
+}
+
 export function formatAdvice(advice: Advice): string {
   const p = advice.params ?? {};
   const num = (key: string): number => Number(p[key] ?? 0);
@@ -154,10 +171,11 @@ export function formatAdvice(advice: Advice): string {
     case "blocked_supply":
       return a.blocked_supply(buildingName(p.type));
     case "capacity": {
-      const add = (type: BuildingType) => advice.plan?.find(step => step.type === type)?.add ?? 0;
-      const text = a.capacity(num("people"), add("fishery"), add("sheep_farm"), add("weaver"));
+      const additions = (advice.plan ?? []).filter(step => step.add > 0)
+        .map(({ type, add }) => a.workshopCount(type, buildingName(type), add));
+      const text = a.capacity(String(p.good), num("people"), additions);
       const lack = p.lack === "gold" ? DE.ui.gold : goodName(p.lack);
-      return p.lack ? `${text} ${a.capacity_lack(num("missing"), lack, buildingName(p.type))}` : text;
+      return p.lack ? `${text} ${a.capacity_lack(num("missing"), lack, buildingName(p.type), String(p.type))}` : text;
     }
     case "deliver_order":
       return a.deliver_order({ good: goodName(p.good), amount: num("amount"), gold: formatNumber(num("gold")) });

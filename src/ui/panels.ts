@@ -36,7 +36,7 @@ import {
 } from "../engine/simulation.ts";
 import type { BuildingType, GameState, GridPos } from "../engine/types.ts";
 import { DE, formatAge, formatClock, formatNotice, formatNumber, formatSigned } from "../i18n/de.ts";
-import { buildPreview, canAfford, centerOf, costLines, currentGoal, demolishPreview, prosperitySteps, type GoalView } from "./advice.ts";
+import { buildPreview, centerOf, costLines, currentGoal, demolishPreview, prosperitySteps, type GoalView } from "./advice.ts";
 import {
   actionAttrs,
   actionIcon,
@@ -46,6 +46,7 @@ import {
   costChips,
   escapeHtml,
   formatAdvice,
+  supplyControls,
   formatPreviewNote,
   goodIcon,
   meter,
@@ -128,23 +129,6 @@ export function renderTopBar(
       </button>
     </div>
   `;
-}
-
-function supplyControls(state: GameState, advice: GoalView["advice"]): string {
-  if (!advice.plan) return "";
-  const steps = advice.plan.map(({type, count, target, add}) => {
-    const name = DE.buildings[type].name;
-    const label = escapeHtml(DE.advice.capacityCount(name, count, target));
-    const content = `${buildingVisual(type, "supply-img")}<span>${escapeHtml(name)}</span>
-      <strong class="num">${count}/${target}</strong>`;
-    if (!add || !canAfford(state, type))
-      return `<span class="supply-step" role="img" aria-label="${label}" title="${label}">${content}</span>`;
-    const action = { kind: "tool", tool: type } as const;
-    const primary = advice.action?.kind === "tool" && advice.action.tool === type;
-    return `<button class="supply-step btn ${primary ? "btn-teal" : "btn-ghost"}" ${actionAttrs(action)} data-guided="1"
-      aria-label="${escapeHtml(actionLabel(action))}. ${label}" title="${label}">${content}</button>`;
-  });
-  return `<div class="supply-plan">${steps.join("")}</div>`;
 }
 
 export function renderGoalCard(state: GameState, collapsed: boolean | null, waitControl?: (goal: GoalView) => string): string {

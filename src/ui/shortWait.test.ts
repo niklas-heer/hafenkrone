@@ -251,6 +251,15 @@ describe("shortWait — actions, repairs and edge guards", () => {
 
     state.goods.bread = 0;
     state.goods.cider = 0;
+    // Missing suppliers are now actionable. Once all are present the town
+    // returns to free play, even if the first batch is still in production.
+    state.goods.wood = state.goods.tools = 40;
+    expect(currentGoal(state).advice).toMatchObject({code: "capacity", params: {good: "bread"}});
+    expect(beginWait(state, false)).toBeNull();
+    for (const type of ["grain_farm", "windmill", "bakery", "orchard", "cider_press"] as const) {
+      state.goods.wood = state.goods.tools = 40;
+      place(state, type, true);
+    }
     expect(currentGoal(state).advice.code).toBe("prosperity_goods");
     expect(beginWait(state, false)).toBeNull();
 

@@ -3,8 +3,7 @@
  * functions are pure and DOM-free; `renderEconomy` turns them into the modal body.
  */
 import { renderFlows } from "./flows.ts";
-import { ALL_GOODS, BUILD_MENU_ORDER, BUILDING_DEFS, CONSUMPTION_TICKS, PROSPERITY_GOODS, TIER_CONFIGS } from "../engine/buildings.ts";
-import { TICKS_PER_DAY } from "../engine/calendar.ts";
+import { ALL_GOODS, BUILD_MENU_ORDER, BUILDING_DEFS, PROSPERITY_GOODS, TIER_CONFIGS } from "../engine/buildings.ts";
 import { isGarden } from "../engine/gardens.ts";
 import { getHarborStage, HARBOR_STAGE_COUNT } from "../engine/harbor.ts";
 import { isCoveredBy, isCoveredByMarketOrKontor, prosperitySummary } from "../engine/simulation.ts";
@@ -12,9 +11,12 @@ import type { BuildingType, EconomySummary, GameState, GoodType } from "../engin
 import { DE, formatNumber, formatSigned } from "../i18n/de.ts";
 import {
   buildingCenterOf,
+  canAfford,
   consumersOf,
   costLines,
-  householdPlan,
+  CHAIN_GOODS,
+  type ChainKey,
+  productionPlans,
   producerOf,
   productionChain,
   productionStatus,
@@ -32,6 +34,7 @@ import {
   costChips,
   escapeHtml,
   formatAdvice,
+  supplyControls,
   goodIcon,
   meter,
   formatPerMinute,
@@ -43,8 +46,7 @@ import { icon } from "./icons.ts";
 // --- Analysis -------------------------------------------------------------------------
 
 /** The finished goods whose chains the planner shows, in the order a town needs them. */
-export const CHAIN_GOODS = ["wood", "fish", "cloth", "tools", "bread", "cider"] as const;
-export type ChainKey = (typeof CHAIN_GOODS)[number];
+export { CHAIN_GOODS, type ChainKey };
 
 /** Statuses that need the player: something is broken, not merely waiting a moment. */
 function isBlocked(status: ProductionStatus): boolean {
@@ -288,11 +290,11 @@ function stockSection(state: GameState, econ: EconomySummary): string {
     <ul class="eco-stock-grid">${tiles}</ul>`;
 }
 
-function stepCard(step: ChainStep): string {
+function stepCard(step: ChainStep, hasBuildControl: boolean): string {
   const name = DE.buildings[step.type].name;
   let counts: string;
   if (step.total === 0) {
-    counts = `<span class="small muted">${E.notBuilt}</span>${buildButton(step.type)}`;
+    counts = `<span class="small muted">${E.notBuilt}</span>${hasBuildControl ? "" : buildButton(step.type)}`;
   } else {
     const parts = [`<span class="eco-count is-good">${icon("check")}${E.working(step.working)}</span>`];
     if (step.blocked > 0)
@@ -315,23 +317,32 @@ function stepCard(step: ChainStep): string {
     </div>`;
 }
 
-function householdForecast(state: GameState, good: ChainKey): string {
-  if (good !== "cloth" && good !== "fish") return "";
-  const plan = householdPlan(state, good);
-  if (!plan) return "";
-  const daily = plan.demand * TICKS_PER_DAY / CONSUMPTION_TICKS;
-  const need = E.dailyDemand(good, plan.people, daily);
-  const targets = plan.steps.map(step => DE.advice.capacityCount(DE.buildings[step.type].name, step.count, step.target));
+function chainForecast(state: GameState, good: ChainKey, forecast: ReturnType<typeof productionPlans>[ChainKey]): string {
+  const { people, amount, festivals, construction, steps, advice } = forecast;
+  const need = good === "wood" || good === "tools"
+    ? E.projectDemand(DE.goods[good], amount, Math.max(0, amount - state.goods[good]), construction)
+    : good === "bread" || good === "cider"
+      ? E.guestDemand(good, people, amount, festivals)
+      : E.dailyDemand(good, people, amount);
+  const targets = steps.filter(step => step.target > 0).map(step =>
+    DE.advice.capacityCount(DE.buildings[step.type].name, step.count, step.target));
+  const action = advice?.action;
+  const controls = advice?.plan ? supplyControls(state, advice)
+    : action ? `<button class="btn btn-sm btn-teal" ${actionAttrs(action)}>${actionIcon(action)}${escapeHtml(actionLabel(action))}</button>` : "";
   return `<div class="eco-forecast small"><strong>${escapeHtml(need)}</strong>
-    ${targets.map(text => `<span>${escapeHtml(text)}</span>`).join("")}</div>`;
+    ${advice ? `<span>${escapeHtml(formatAdvice(advice))}</span>` : ""}
+    ${controls || targets.map(text => `<span>${escapeHtml(text)}</span>`).join("")}</div>`;
 }
 
 function chainSection(state: GameState): string {
+  const forecasts = productionPlans(state);
   const cards = economyChains(state)
     .map((chain) => {
       const flow: string[] = [];
+      const forecast = forecasts[chain.key];
       chain.steps.forEach((step) => {
-        flow.push(stepCard(step));
+        const guided = forecast.advice?.plan?.some(p => p.type === step.type && p.add > 0);
+        flow.push(stepCard(step, !!guided && canAfford(state, step.type)));
         flow.push(
           `<span class="eco-arrow" title="${escapeHtml(DE.goods[step.output])}">${icon("arrowRight", "eco-arrow-line")}${goodIcon(step.output)}</span>`,
         );
@@ -351,7 +362,7 @@ function chainSection(state: GameState): string {
             <span class="eco-pill is-${chain.state}">${E.chainState[chain.state]}</span>
           </header>
           <div class="eco-flow">${flow.join("")}</div>
-          ${householdForecast(state, chain.key)}
+          ${chainForecast(state, chain.key, forecast)}
         </article>`;
     })
     .join("");

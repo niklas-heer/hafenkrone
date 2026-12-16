@@ -18,7 +18,7 @@ import {
   FESTIVAL_MIN_HOUSES,
   GUILDHALL_BONUS_PER_TIER,
   PROSPERITY_GOODS,
-  PROSPERITY_RESIDENTS_PER_UNIT,
+  hospitalityDemand,
   TAX_CYCLE_TICKS,
   TAX_HAPPINESS_MODIFIER,
   TAX_MULTIPLIER,
@@ -1263,7 +1263,7 @@ function updateProsperity(state: GameState): void {
   if (detail.servedResidents <= 0) return;
 
   if (consumeNow) {
-    const needed = Math.max(1, Math.round(detail.servedResidents / PROSPERITY_RESIDENTS_PER_UNIT));
+    const needed = hospitalityDemand(detail.servedResidents);
     for (const good of PROSPERITY_GOODS) {
       // Set the first table before the tavern serves its regular guests. The
       // goods remain in the warehouse, so players can still trade them away.

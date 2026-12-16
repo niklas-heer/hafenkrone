@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { activeTown } from "../account/archive.ts";
 import { restore, scenarioFile } from "../dev/scenarios.ts";
-import { stepSimulation } from "../engine/simulation.ts";
+import { computeEconomySummary, stepSimulation } from "../engine/simulation.ts";
 import { StreetRuntime } from "./runtime.ts";
 import { planTownSync } from "./planner.ts";
 import { clock } from "../engine/traffic.ts";
@@ -54,14 +54,17 @@ describe("the street clock", () => {
     const town = activeTown(restore(scenarioFile("town")).archive);
     runtime.prepare(town);
     expect(runtime.planning).toBe(true);
-    const next = structuredClone(town);
+    const next = activeTown(restore(scenarioFile("lighthouse")).archive);
+    const residents = computeEconomySummary(next).totalPopulation;
+    expect(residents).toBeGreaterThan(0);
+    expect(residents).toBeLessThan(computeEconomySummary(town).totalPopulation);
     runtime.services(next);
     await Promise.resolve();
     expect(cancelled).toHaveBeenCalledOnce();
     expect(runtime.planning).toBe(false);
     expect(runtime.frame(town,0)).toBeNull();
     expect(runtime.frame(next,0)?.carts).toBeUndefined();
-    expect(runtime.day?.size).toBe(164);
+    expect(runtime.day?.size).toBe(residents);
     expect(town.mobility).toBeUndefined();
   });
 

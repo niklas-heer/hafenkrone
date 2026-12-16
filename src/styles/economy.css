@@ -301,10 +301,15 @@
 
 .eco-forecast {
   display: grid;
-  gap: 3px;
+  gap: 5px;
+  grid-template-columns: minmax(0, 1fr);
   margin-top: 10px;
   padding-top: 9px;
   border-top: 1px solid rgba(168, 123, 50, 0.28);
+}
+
+.eco-forecast .supply-plan {
+  margin: 3px 0 0;
 }
 
 .eco-chain {

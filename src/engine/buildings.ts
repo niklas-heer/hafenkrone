@@ -45,6 +45,11 @@ export const TAVERN_BONUS_PER_TIER = 0.05;
 export const GUILDHALL_BONUS_PER_TIER = 0.08;
 /** Covered residents eat one bread (and drink one cider) per this many residents, every consumption beat. */
 export const PROSPERITY_RESIDENTS_PER_UNIT = 80;
+
+/** Bread and cider served per round, counting overlapping venues only once. */
+export function hospitalityDemand(servedResidents: number): number {
+  return servedResidents > 0 ? Math.max(1, Math.round(servedResidents / PROSPERITY_RESIDENTS_PER_UNIT)) : 0;
+}
 /** Festival beat (ticks), the houses it needs and the bread/cider it serves. */
 export const FESTIVAL_INTERVAL_TICKS = 240;
 export const FESTIVAL_MIN_HOUSES = 4;

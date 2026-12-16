@@ -40,6 +40,21 @@ export function formatAge(seconds: number): string {
   return `vor ${minutes} min`;
 }
 
+const workshopList = new Intl.ListFormat("de-DE");
+const workshopPlurals: Partial<Record<BuildingType, string>> = {
+  woodcutter: "Holzfäller",
+  fishery: "Fischerhütten",
+  sheep_farm: "Schaffarmen",
+  weaver: "Webereien",
+  grain_farm: "Kornhöfe",
+  windmill: "Windmühlen",
+  bakery: "Bäckereien",
+  iron_mine: "Erzgruben",
+  smithy: "Schmieden",
+  orchard: "Obstgärten",
+  cider_press: "Mostereien",
+};
+
 function quantity(n: number, one: string, many: string): string {
   return `${formatNumber(n)} ${n === 1 ? one : many}`;
 }
@@ -451,15 +466,18 @@ export const DE = {
     blocked_pickup: (good: string, name: string) => `${good} liegt bei „${name}“ fest. Öffne einen Weg zum Markt oder baue einen Markt näher am Betrieb.`,
     processing: (good: string, name: string) => `${name} stellt gerade ${good} her. Warte auf die nächste Lieferung.`,
     blocked_supply: (name: string) => `Kein Karren erreicht den Betrieb „${name}“. Öffne einen Weg zum Markt oder baue einen Markt näher am Betrieb.`,
-    capacity: (residents: number, huts: number, farms: number, looms: number) => {
+    capacity: (good: string, residents: number, additions: string[]) => {
+      const needs = workshopList.format(additions);
       const people = `${formatNumber(residents)} Einwohner`;
-      if (huts) return `Für ${people} brauchst du noch ${quantity(huts, "Fischerhütte", "Fischerhütten")} am Ufer.`;
-      const missing = [farms && quantity(farms, "Schaffarm", "Schaffarmen"), looms && quantity(looms, "Weberei", "Webereien")];
-      return `Stoff für ${people}. Baue noch ${missing.filter(Boolean).join(" und ")}.`;
+      if (good === "fish") return `Für ${people} brauchst du noch ${needs} am Ufer.`;
+      if (good === "cloth") return `Stoff für ${people}. Baue noch ${needs}.`;
+      if (good === "wood" || good === "tools") return `Für das Baumaterial brauchst du noch ${needs}.`;
+      return `Für die Bewirtung von ${formatNumber(residents)} Gästen brauchst du noch ${needs}.`;
     },
+    workshopCount: (type: BuildingType, name: string, n: number) => quantity(n, name, workshopPlurals[type] ?? name),
     capacityCount: (name: string, count: number, target: number) =>
       `${name} · ${count} gebaut oder geplant, ${target} benötigt`,
-    capacity_lack: (missing: number, what: string, name: string) => `Für eine ${name} ${missing === 1 ? "fehlt" : "fehlen"} noch ${formatNumber(missing)} ${what}.`,
+    capacity_lack: (missing: number, what: string, name: string, type: string) => `Für ${["woodcutter", "grain_farm", "orchard"].includes(type) ? "einen" : "eine"} ${name} ${missing === 1 ? "fehlt" : "fehlen"} noch ${formatNumber(missing)} ${what}.`,
     wait_gold: () => "Für den Bau fehlen Taler. Prüfe in der Stadtkasse, ob die Steuern den Unterhalt decken.",
     festival_wait: () => "Alles ist bereit. Beim nächsten Festtermin teilen die Familien drei Brote und drei Krüge Most.",
     deliver_order: (p: { good: string; amount: number; gold: string }) =>
@@ -711,8 +729,17 @@ export const DE = {
     buildMaterial: "Baustoff",
     chainsTitle: "Produktionsketten",
     chainsIntro: "Von links nach rechts: vom Rohstoff zur fertigen Ware.",
-    dailyDemand: (good: "cloth" | "fish", people: number, daily: number) =>
-      `Tagesbedarf für ${formatNumber(people)} Einwohner · ${formatNumber(daily)} ${good === "cloth" ? "Ballen Stoff" : "Mahlzeiten"}`,
+    projectDemand: (good: string, total: number, missing: number, construction: number) => {
+      if (!total) return `Für die aktuellen Pläne brauchst du kein ${good}.`;
+      const stock = missing ? `${formatNumber(missing)} ${missing === 1 ? "fehlt" : "fehlen"} im Lager` : "genug im Lager";
+      return `${formatNumber(total)} ${good} · ${formatNumber(construction)} für Bauvorschläge, ${formatNumber(total - construction)} für den Hausausbau · ${stock}`;
+    },
+    guestDemand: (good: "bread" | "cider", people: number, daily: number, festivals: number) => people
+      ? `Tagesbedarf für ${formatNumber(people)} ${people === 1 ? "Gast" : "Gäste"} · ${formatNumber(daily)} ${good === "bread" ? "Brote" : "Krüge Most"}${festivals ? `, davon ${festivals} für Stadtfeste` : ""}`
+      : "Noch keine Gäste in Tavernen oder Gildehäusern.",
+    dailyDemand: (good: "cloth" | "fish", people: number, daily: number) => people
+      ? `Tagesbedarf für ${formatNumber(people)} Einwohner · ${formatNumber(daily)} ${good === "cloth" ? "Ballen Stoff" : "Mahlzeiten"}`
+      : good === "cloth" ? "Noch braucht niemand Stoff." : "Noch wohnen hier keine Familien.",
     chainNames: {
       wood: "Holz",
       fish: "Fisch",

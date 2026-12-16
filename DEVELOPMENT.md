@@ -15,7 +15,11 @@ One simulation tick takes 250 ms at 1×. One calendar day takes 1,440 ticks. A s
 
 To replay the wool and cloth shortage, run `mise exec -- pnpm exec vitest run src/ui/advice.test.ts -t "plans the whole chain"`. On the default island, 96 cloth users consume three bolts every 32 ticks, or 135 per island day. At normal yields they need three sheep farms and three weavers. The test starts with one of each and places a site every 60 ticks. The counts should change on placement, stay steady as carts arrive and clear after the fourth site.
 
-The goal card looks one day ahead and allows for stock already on the island. **Storage & economy** shows the buildings needed for steady production even if a recent purchase covers that day. Both estimates assume the current population and normal weather. Recheck the example when changing consumption, workshop rates or bonuses.
+Run `mise exec -- pnpm exec vitest run src/ui/productionPlan.test.ts` to check the other chains. In the test town, a Tavern and a Guildhall serve the same 120 residents. Count each guest once. Over one island day, regular service takes 90 loaves and 90 jugs of cider. Six festivals take another 18 of each. The replay holds the population steady and checks both totals against the simulation.
+
+The goal card looks one day ahead. It counts goods in storage, in workshops and on carts. For example, flour on its way to a Bakery reduces the need for grain and milling. **Storage & economy** also shows how many workshops can sustain daily demand after reserves run out. The estimates assume today's population and normal weather. They exclude optional purchases, exports and bread that shoppers may choose in place of fish.
+
+Wood and tools cover home upgrades in progress and the workshops suggested for fish, cloth, bread and cider. Confirm a site and its cost leaves the estimate as the game takes the materials from storage. The planner excludes the cost of building the woodcutters, mines and smithies that supply those materials. Recheck these examples when changing consumption, workshop rates, bonuses or building costs.
 
 ## Choose a starting point
 

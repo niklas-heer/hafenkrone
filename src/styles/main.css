@@ -862,6 +862,26 @@ button {
   margin-left: auto;
 }
 
+/* A grain farm, mill and bakery stay side by side even on the narrow card. */
+.supply-plan:has(> :nth-child(3)) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.supply-plan:has(> :nth-child(3)) .supply-step {
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 5px 2px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.supply-plan:has(> :nth-child(3)) strong {
+  margin-left: 0;
+}
+
 .goal-actions {
   display: flex;
   flex-wrap: wrap;
