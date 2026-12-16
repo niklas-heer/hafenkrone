@@ -2037,8 +2037,13 @@ if (nativeScene) {
   };
   const { install } = await import("../tools/engine-lab/live.mjs");
   // Keep the game and unsaved edits alive if the last available backend fails.
-  function renderFailed() {
-    if (renderFailure) return;
+  function renderRestored() {
+    renderFailure?.close();
+    renderFailure?.remove();
+    renderFailure = undefined;
+  }
+  function renderFailed(restore: () => Promise<unknown> = useWebGL) {
+    renderRestored();
     if (!trial && !atTitle) persist();
     const box = renderFailure = document.createElement("dialog");
     box.className = "playtest-panel render-retry";
@@ -2049,10 +2054,8 @@ if (nativeScene) {
     retry.onclick = async () => {
       retry.disabled = true;
       try {
-        await useWebGL();
-        renderFailure = undefined;
-        box.close();
-        box.remove();
+        await restore();
+        renderRestored();
       } catch (error) {
         console.warn("WebGL still unavailable", error);
         retry.disabled = false;
@@ -2061,7 +2064,7 @@ if (nativeScene) {
     document.body.append(box);
     box.showModal();
   }
-  const host = { renderer, state: () => state, invalidateScene, renderFailed };
+  const host = { renderer, state: () => state, invalidateScene, renderFailed, renderRestored };
   const useWebGL = async () => {
     await install(host, { streets: true, webgl: true });
     label("WebGL");

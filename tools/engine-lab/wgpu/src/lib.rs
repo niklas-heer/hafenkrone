@@ -8,6 +8,7 @@ mod ocean;
 mod picking;
 mod poses;
 mod spatial;
+mod surface;
 
 use characters::PoseStream;
 use std::collections::BTreeMap;
@@ -1409,7 +1410,7 @@ impl Viewer {
 
     /// Full live rendering pass with legacy 4-float actor array only.
     pub fn draw_live(&mut self, frame: &[f32], agents: &[f32]) -> Result<(), JsValue> {
-        self.draw_live_crowd(frame, agents, &[], &[])
+        self.draw_live_crowd(frame, agents, &[], &[]).map(|_| ())
     }
 
     /// Full live rendering pass: directional shadow map, 4x MSAA textured world,
@@ -1421,7 +1422,7 @@ impl Viewer {
         agents: &[f32],
         walkers: &[f32],
         carts: &[f32],
-    ) -> Result<(), JsValue> {
+    ) -> Result<bool, JsValue> {
         if frame.len() != LIVE_FRAME_FLOATS
             || !agents.len().is_multiple_of(4)
             || !walkers.len().is_multiple_of(FIGURE_INSTANCE_FLOATS)
@@ -1468,9 +1469,14 @@ impl Viewer {
         self.queue
             .write_buffer(&self.live_frame, 0, bytemuck::cast_slice(frame));
 
-        let target = match self.surface.get_current_texture() {
-            CurrentSurfaceTexture::Success(t) | CurrentSurfaceTexture::Suboptimal(t) => t,
-            _ => return Err("surface unavailable".into()),
+        let Some(target) = surface::acquire(
+            || self.surface.get_current_texture(),
+            || self.surface.configure(&self.device, &self.config),
+        )?
+        else {
+            // Flush pending writes even when the window stays occluded.
+            self.queue.submit([]);
+            return Ok(false);
         };
         let swapchain_view = target.texture.create_view(&Default::default());
         let mut cmd = self.device.create_command_encoder(&Default::default());
@@ -1761,7 +1767,7 @@ impl Viewer {
         self.cull_stats = cull_stats;
         self.queue.submit([cmd.finish()]);
         self.queue.present(target);
-        Ok(())
+        Ok(true)
     }
 
     /// Legacy replay path preserved intact for tools/engine-lab/replay.mjs.

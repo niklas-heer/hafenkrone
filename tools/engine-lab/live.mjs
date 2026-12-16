@@ -18,6 +18,7 @@ import {
   resolveCpuMode,
 } from "./live-pack.mjs";
 import { createBuildingPicker } from "./picking.mjs";
+import { waitForWebGL } from "./webglRecovery.mjs";
 import { stream } from "./scene.mjs";
 
 // Separate commuting clock, starting at morning rush hour. Restart the
@@ -109,7 +110,7 @@ export async function install(host, options = {}) {
     ? await import("../../.lab/engine-lab/pkg/harbor_gl.js")
     : await import("../../.lab/engine-lab/pkg/harbor_probe.js");
   await driver.default();
-  const viewer = webgl ? await driver.init_view_webgl(canvas) : await driver.init_view(canvas);
+  let viewer;
   const flags = new URLSearchParams(preview ? "" : location.search);
   const showEffects = streets && flags.get("effects") !== "0";
   const animate = streets && flags.get("motion") !== "0";
@@ -117,24 +118,16 @@ export async function install(host, options = {}) {
   let closed = false;
   let faultCheck;
   let picking;
-  const failed = error => {
+  const failed = (error, retry) => {
     console.error("Could not restore the island renderer", error);
-    host.renderFailed?.();
+    host.renderFailed?.(retry);
   };
   function loseContext(event) {
     // Drop resources while the lost context still owns them. Deleting the
     // old handles after WebGL restores the canvas raises INVALID_OPERATION.
     event.preventDefault();
     detach();
-    const restore = () => {
-      clearTimeout(timeout);
-      install(host, options).catch(failed);
-    };
-    const timeout = setTimeout(() => {
-      canvas.removeEventListener("webglcontextrestored", restore);
-      failed(Error("WebGL context unavailable"));
-    }, 10000);
-    canvas.addEventListener("webglcontextrestored", restore, { once: true });
+    waitForWebGL(canvas, () => install(host, options), failed, host.renderRestored);
   }
   function detach() {
     if (closed) return;
@@ -147,7 +140,7 @@ export async function install(host, options = {}) {
     r.setPresenter();
     if (cpuBypass) r.setExternalRender(false);
     if (!webgl) canvas.remove();
-    try { viewer.free(); } catch (error) { console.warn("Renderer cleanup failed", error); }
+    try { viewer?.free(); } catch (error) { console.warn("Renderer cleanup failed", error); }
   }
   function fallback(error) {
     if (!canFallback) return;
@@ -155,9 +148,18 @@ export async function install(host, options = {}) {
     detach();
     Promise.resolve().then(options.fallback).catch(failed);
   }
+  // Register before WebGL can create a context. Loss is cancelable even
+  // while the adapter or an optional shader module is still loading.
+  if (webgl) canvas.addEventListener("webglcontextlost", loseContext);
   try {
+    viewer = webgl ? await driver.init_view_webgl(canvas) : await driver.init_view(canvas);
+    if (closed) {
+      viewer.free();
+      return;
+    }
     return await connect();
   } catch (error) {
+    if (closed) return; // The context-loss listener already owns recovery.
     detach();
     throw error;
   }
@@ -199,12 +201,13 @@ export async function install(host, options = {}) {
     const characters = streets && flags.get("characters") !== "0"
       ? createCharacters(viewer, textureLayer, { computeResidentPose, rig: RESIDENT_RIG })
       : null;
-    const effects = showEffects
-      ? (await import("./wgpu/effects.mjs")).islandEffects(viewer, r, stats, textureLayer)
-      : null;
-    const ocean = streets && flags.get("sea") !== "classic"
-      ? (await import("./wgpu/ocean.mjs")).coastalWater(viewer, r, stats)
-      : null;
+    const [fx, sea] = await Promise.all([
+      showEffects ? import("./wgpu/effects.mjs") : null,
+      streets && flags.get("sea") !== "classic" ? import("./wgpu/ocean.mjs") : null,
+    ]);
+    if (closed) return;
+    const effects = fx?.islandEffects(viewer, r, stats, textureLayer);
+    const ocean = sea?.coastalWater(viewer, r, stats);
     picking = streets && flags.get("pick") !== "legacy" && typeof viewer.pick_building === "function"
       ? createBuildingPicker(viewer)
       : null;
@@ -289,7 +292,12 @@ export async function install(host, options = {}) {
       const walkerData = walkers.view();
       const cartData = carts.view();
       const t2 = performance.now();
-      viewer.draw_live_crowd(frame, itemData, walkerData, cartData);
+      if (viewer.draw_live_crowd(frame, itemData, walkerData, cartData) === false) {
+        // The game clears sceneDirty after draw returns. A paused island
+        // still needs another frame when the canvas becomes available.
+        queueMicrotask(host.invalidateScene);
+        return;
+      }
       const t3 = performance.now();
       stats.walkers = walkers.count + (charStats?.walkers ?? 0);
       stats.carts = carts.count + (charStats?.carts ?? 0);
@@ -298,9 +306,6 @@ export async function install(host, options = {}) {
       stats.draws++;
       recordTiming(stats.timing, stats.draws, hostMs, t1 - t0, t2 - t1, t3 - t2);
     };
-    if (webgl) {
-      canvas.addEventListener("webglcontextlost", loseContext);
-    }
     r.setPresenter({dispose: detach,
       // Finer culling keeps dense blocks off the WebKit WebGL queue during a turn.
       townBlockSize: webgl ? 6 : 12,
