@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activeTown } from "../account/archive.ts";
 import { restore, scenarioFile } from "../dev/scenarios.ts";
 import {
@@ -9,10 +9,12 @@ import {
 import { FreightNetwork } from "../engine/freight.ts";
 import { Mobility } from "../engine/mobility.ts";
 import { findBuildingPath, findTilePath, getBuildingAccessTiles } from "../engine/pathfinding.ts";
+import { buildRoad, planRoad } from "../engine/roads.ts";
 import { deserializeGameState, serializeGameState } from "../engine/save.ts";
 import {
   computeEconomySummary,
   createInitialState,
+  getBuildingAt,
   getKontor,
   placeBuilding,
   prosperityDetail,
@@ -20,7 +22,7 @@ import {
   stepSimulation,
 } from "../engine/simulation.ts";
 import type { GameState } from "../engine/types.ts";
-import { planTownSync } from "../mobility/planner.ts";
+import { planKey, planTownSync } from "../mobility/planner.ts";
 import {
   getSimulationStatus,
   initSimulation,
@@ -180,6 +182,73 @@ describe("Rust/Wasm simulation backend", () => {
 
     expect(serializeGameState(rustState)).toBe(serializeGameState(tsState));
     expect(rustMob.detours).toBe(tsMob.detours);
+  });
+
+  it("projects carts at paved speed after a street upgrade in the middle of a plan", () => {
+    const base = activeTown(restore(scenarioFile("town")).archive);
+    const day = planTownSync(base);
+    const rustState = cloneState(base);
+    const tsState = cloneState(base);
+    const rustMob = new Mobility(rustState);
+    rustMob.plan(day);
+    const tsMob = new Mobility(tsState);
+    tsMob.plan(day);
+    const sessions = vi.spyOn(getSimulationBackend()!, "createTrafficSession");
+
+    const step = () => {
+      setSimulationBackendMode("rust");
+      stepSimulation(rustState, rustMob);
+      setSimulationBackendMode("ts");
+      stepSimulation(tsState, tsMob);
+      expect(rustMob.traffic.moving).toEqual(tsMob.traffic.moving);
+      expect(rustMob.traffic.pauses).toEqual(tsMob.traffic.pauses);
+      // The renderer draws the projection, so it must end where the cart does.
+      for (const motion of rustMob.traffic.moving) {
+        if (motion.arrived) continue; // Arrival turns the cart around.
+        const cart = rustState.carts.find((c) => c.id === motion.id)!;
+        expect([motion.id, motion.nx, motion.nz]).toEqual([cart.id, cart.x, cart.y]);
+      }
+    };
+    const dirtAhead = (state: GameState) =>
+      state.carts.flatMap((c) =>
+        c.pathIndex > 0 || c.stepProgress > 0
+          ? c.path.slice(c.pathIndex + 1).filter((p) => {
+              const road = getBuildingAt(state, p.x, p.y);
+              return road?.type === "road" && road.roadKind !== "stone";
+            })
+          : [],
+      );
+
+    try {
+      // Edit while reservations are booked, so the new session must keep them.
+      let ticks = 0;
+      do step();
+      while (++ticks < 200 && !(rustMob.traffic.pauses.size && dirtAhead(rustState).length));
+      expect(rustMob.traffic.pauses.size).toBeGreaterThan(0);
+      expect(sessions).toHaveBeenCalledTimes(1);
+
+      const booked = new Map(rustMob.traffic.pauses);
+      const key = planKey(rustState);
+      const tiles = dirtAhead(rustState);
+      expect(tiles.length).toBeGreaterThan(0);
+      for (const state of [rustState, tsState]) {
+        state.gold = 100_000;
+        for (const p of tiles) {
+          const plan = planRoad(state, p, null, "stone");
+          if (plan.upgrades?.length) expect(buildRoad(state, plan)).toBe(true);
+        }
+      }
+      expect(dirtAhead(rustState)).toEqual([]);
+      expect(planKey(rustState)).toBe(key); // The walkers' plan stays installed.
+
+      for (let i = 0; i < 40; i++) step();
+      // One replacement for the whole edit, then no further rebuilds.
+      expect(sessions).toHaveBeenCalledTimes(2);
+      expect(sessions.mock.calls[1]![2]).toEqual(booked);
+      expect(serializeGameState(rustState)).toBe(serializeGameState(tsState));
+    } finally {
+      sessions.mockRestore();
+    }
   });
 
   it("preserves exact determinism on the 10k-resident district scenario across Rust and TS", () => {

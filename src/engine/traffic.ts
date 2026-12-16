@@ -1,6 +1,7 @@
 import { getSimulationBackend, type TrafficBackendSession } from "./backend.ts";
 import { START_HOUR, TICKS_PER_DAY, TICKS_PER_HOUR } from "./calendar.ts";
 import { FreightNetwork } from "./freight.ts";
+import { pathRevision } from "./pathfinding.ts";
 import type { Cart, GameState } from "./types.ts";
 import type { Day, Motion } from "../mobility/types.ts";
 
@@ -47,6 +48,7 @@ export class Traffic {
   private network?: FreightNetwork;
   private readonly day: Day;
   private session?: TrafficBackendSession;
+  private sessionRevision = -1;
   moving: Motion[] = [];
   waiting = 0;
   detours = 0;
@@ -68,7 +70,14 @@ export class Traffic {
   route(tick: number, carts: Cart[], advance: (cart: Cart) => boolean, cartSpeed?: number) {
     const backend = cartSpeed !== undefined ? getSimulationBackend() : null;
     if (backend && cartSpeed !== undefined) {
-      this.session ??= backend.createTrafficSession(this.state, this.day, this.pauses);
+      // A session copies the street surfaces. Paving keeps the walkers' plan,
+      // so start a new session here and hand over the booked pauses.
+      const revision = pathRevision(this.state);
+      if (this.session && this.sessionRevision !== revision) this.dispose();
+      if (!this.session) {
+        this.session = backend.createTrafficSession(this.state, this.day, this.pauses);
+        this.sessionRevision = revision;
+      }
       const result = this.session.route(tick, carts, cartSpeed);
       this.moving = result.moving;
       this.waiting = result.waiting;
