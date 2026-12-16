@@ -117,14 +117,24 @@ export async function install(host, options = {}) {
   let closed = false;
   let faultCheck;
   let picking;
+  const failed = error => {
+    console.error("Could not restore the island renderer", error);
+    host.renderFailed?.();
+  };
   function loseContext(event) {
     // Drop resources while the lost context still owns them. Deleting the
     // old handles after WebGL restores the canvas raises INVALID_OPERATION.
     event.preventDefault();
     detach();
-    canvas.addEventListener("webglcontextrestored", () => {
-      void install(host, options);
-    }, { once: true });
+    const restore = () => {
+      clearTimeout(timeout);
+      install(host, options).catch(failed);
+    };
+    const timeout = setTimeout(() => {
+      canvas.removeEventListener("webglcontextrestored", restore);
+      failed(Error("WebGL context unavailable"));
+    }, 10000);
+    canvas.addEventListener("webglcontextrestored", restore, { once: true });
   }
   function detach() {
     if (closed) return;
@@ -133,7 +143,7 @@ export async function install(host, options = {}) {
     if (webgl) {
       canvas.removeEventListener("webglcontextlost", loseContext);
     }
-    picking?.dispose();
+    try { picking?.dispose(); } catch (error) { console.warn("Picker cleanup failed", error); }
     r.setPresenter();
     if (cpuBypass) r.setExternalRender(false);
     if (!webgl) canvas.remove();
@@ -143,7 +153,7 @@ export async function install(host, options = {}) {
     if (!canFallback) return;
     console.warn("WebGPU interrupted, restoring WebGL", error);
     detach();
-    void options.fallback();
+    Promise.resolve().then(options.fallback).catch(failed);
   }
   try {
     return await connect();
@@ -312,11 +322,18 @@ export async function install(host, options = {}) {
         : undefined,
       draw(timeMs, start) {
         if (closed) return;
-        if (!canFallback) return draw(timeMs, start);
+        if (!webgl && !canFallback) return draw(timeMs, start);
         try {
-          if (viewer.gpu_failed()) throw Error("WebGPU device lost");
+          if (viewer.gpu_failed()) throw Error(webgl ? "WebGL device lost" : "WebGPU device lost");
           draw(timeMs, start);
-        } catch (error) { fallback(error); }
+        } catch (error) {
+          if (canFallback) return fallback(error);
+          // A failed draw can precede the browser's contextlost event. Leave
+          // its listener in charge of that case, including preventDefault().
+          if (canvas.getContext("webgl2")?.isContextLost()) return;
+          detach();
+          failed(error);
+        }
       },
     });
     // A paused island might not request another draw after the GPU is lost.

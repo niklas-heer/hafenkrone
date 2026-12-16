@@ -697,6 +697,8 @@ export const DE = {
   },
 
   menu: {
+    renderFailed: "Die Inselansicht ist ausgefallen. Das Spiel pausiert.",
+    retryView: "Inselansicht wiederherstellen",
     title: "Menü",
     newIslandQuestion: "Diese Insel besiedeln? Der bisherige Spielstand auf der freien Insel wird ersetzt. Die fünf Atlasinseln und deine Reisestadt bleiben erhalten.",
     newIslandConfirm: "Insel besiedeln",

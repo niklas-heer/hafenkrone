@@ -51,6 +51,7 @@ try {
     });
     page.on("pageerror", e => errors.push(e.stack));
     page.on("console", m => {
+      if (name==="manual" && m.text().startsWith("Could not restore the island renderer") && m.text().includes("injected draw failure")) return;
       if (/error|warning/.test(m.type())) console.log(name,m.type(),m.text().slice(0,600));
       if (name==="title" && /net::ERR_INTERNET_DISCONNECTED/.test(m.text())) return;
       if (m.type()==="error" || /validation error|invalid shader|WebGL: INVALID_/i.test(m.text())) errors.push(m.text());
@@ -152,6 +153,21 @@ try {
         await inspector.waitFor({ state:"detached" });
       }
       await page.locator('[data-action="speed"][data-speed="1"]').tap();
+      if (name === "manual") {
+        // A draw can fail even without a webglcontextlost event. Use the actual
+        // packaged module and throw once, without exposing a hook in the game.
+        await page.evaluate(async () => {
+          const url = performance.getEntriesByType("resource").find(e => /\/harbor_gl-[\w-]+\.js$/.test(e.name)).name;
+          const {Viewer} = await import(url);
+          const draw = Viewer.prototype.draw_live_crowd;
+          Viewer.prototype.draw_live_crowd = function() {
+            Viewer.prototype.draw_live_crowd = draw;
+            throw Error("injected draw failure");
+          };
+        });
+        await page.locator(".render-retry button").tap({timeout:5000});
+        await page.locator(".render-retry").waitFor({state:"detached"});
+      }
       await page.locator('[data-speed="1"][aria-pressed="true"]').waitFor();
       const clip = {x:Math.floor(width/2)-150, y:Math.floor(height/2)-110,width:300,height:220};
       const first = await page.screenshot({clip});

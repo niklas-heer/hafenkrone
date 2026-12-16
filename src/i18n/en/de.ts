@@ -704,6 +704,8 @@ export const DE = {
   },
 
   menu: {
+    renderFailed: "The island view stopped working. The game is paused.",
+    retryView: "Restore island view",
     title: "Menu",
     newIslandQuestion: "Settle this island? It replaces your current saved game on the free island. The five Atlas islands and your travelling town will be kept.",
     newIslandConfirm: "Settle island",

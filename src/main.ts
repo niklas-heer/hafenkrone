@@ -2014,7 +2014,7 @@ window.addEventListener("storage", (event) => {
   try {
     if (JSON.parse(event.newValue ?? "null")?.id === profile.user.id) return;
   } catch { /* Treat corrupt account metadata as signed out. */ }
-  for (const box of document.querySelectorAll<HTMLDialogElement>("dialog.playtest-panel")) {
+  for (const box of document.querySelectorAll<HTMLDialogElement>("dialog.playtest-panel:not(.render-retry)")) {
     box.close();
     box.remove();
   }
@@ -2022,13 +2022,39 @@ window.addEventListener("storage", (event) => {
   refreshHud(true);
 });
 
+let renderFailure: HTMLDialogElement | undefined;
 if (nativeScene) {
   const label = (name: string) => {
     document.documentElement.dataset.renderer = name;
     document.querySelectorAll(".news-version [data-renderer]").forEach(node => { node.textContent = name; });
   };
   const { install } = await import("../tools/engine-lab/live.mjs");
-  const host = { renderer, state: () => state, invalidateScene };
+  // Keep the game and unsaved edits alive if the last available backend fails.
+  function renderFailed() {
+    if (renderFailure) return;
+    if (!trial && !atTitle) persist();
+    const box = renderFailure = document.createElement("dialog");
+    box.className = "playtest-panel render-retry";
+    box.innerHTML = `<div class="playtest-scroll"><p role="alert">${DE.menu.renderFailed}</p>
+      <button class="btn btn-teal">${DE.menu.retryView}</button></div>`;
+    box.oncancel = event => event.preventDefault();
+    const retry = box.querySelector("button")!;
+    retry.onclick = async () => {
+      retry.disabled = true;
+      try {
+        await useWebGL();
+        renderFailure = undefined;
+        box.close();
+        box.remove();
+      } catch (error) {
+        console.warn("WebGL still unavailable", error);
+        retry.disabled = false;
+      }
+    };
+    document.body.append(box);
+    box.showModal();
+  }
+  const host = { renderer, state: () => state, invalidateScene, renderFailed };
   const useWebGL = async () => {
     await install(host, { streets: true, webgl: true });
     label("WebGL");
@@ -2109,7 +2135,7 @@ function loop(nowMs: number): void {
   const useStreets = !probe?.classic && !atTitle;
   if (useStreets) streets.prepare(state,false,sceneDirty);
   // A dialog stops the island without changing the player's chosen speed.
-  const stopped = activeModal || accountBusy || (trial && document.querySelector("dialog[open]")) || document.hidden;
+  const stopped = activeModal || accountBusy || renderFailure || (trial && document.querySelector("dialog[open]")) || document.hidden;
   if (stopped) shortWait = null;
   const speed = stopped || probe?.hold || (!useStreets && probe?.planning) ? 0 : shortWait ? 3 : state.speed;
   const requested = advanceIslandClock(state.tick, simAccumulator, dt, speed);
