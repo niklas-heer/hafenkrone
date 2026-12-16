@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { webkit } from "playwright";
 import { preview } from "vite";
-import { sizes } from "../../browser-kit.mjs";
+import { muteTestPage, sizes } from "../../browser-kit.mjs";
 
 const origin = process.argv[2];
 const server = origin ? null : await preview({
@@ -67,6 +67,7 @@ try {
     allowed: true, account: false, guest: false, closed: false, until: Date.now() + 86400000,
   } }));
   await page.addInitScript(probe);
+  await muteTestPage(page);
   await page.goto(url.href);
   await page.locator("#launch").waitFor({ state: "detached" });
   const renderer = () => page.evaluate(() => document.documentElement.dataset.renderer);

@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { webkit } from "playwright";
 import { preview } from "vite";
-import { sizes } from "../../browser-kit.mjs";
+import { muteTestPage, sizes } from "../../browser-kit.mjs";
 
-// Opt in to a short startup trace without changing the game's measurement or
-// relying on the names of minified functions. All times start at navigation.
+// Trace the whole run without changing the game's measurement or
+// relying on the names of minified functions. Launch times start at navigation.
+// Intervals and canvas changes are relative to the market timer.
 function traceLaunch() {
-  const trace = window.rushLaunch = { frames: [] };
+  const trace = window.rushLaunch = { frames: [], resizes: [] };
   window.Worker = class extends Worker {
     constructor(url, options) {
       super(url, options);
@@ -17,19 +18,31 @@ function traceLaunch() {
       this.addEventListener("message", () => { trace.planReady ??= performance.now(); }, { once: true });
     }
   };
-  let last;
+  let last, observer, timer;
   requestAnimationFrame(function sample(now) {
-    if (trace.timer === undefined && document.querySelector(".rush-timer")) trace.timer = now;
+    timer ??= document.querySelector(".rush-timer");
+    if (timer && trace.timer === undefined) {
+      trace.timer = now;
+      const canvas = document.querySelector("#wgpu-view") ?? document.querySelector("#game-canvas");
+      const record = () => trace.resizes.push({ at: performance.now() - trace.timer, width: canvas.width, height: canvas.height });
+      record();
+      observer = new MutationObserver(record);
+      observer.observe(canvas, { attributeFilter: ["width", "height"] });
+    }
     if (trace.timer !== undefined) {
+      if (!timer.isConnected) {
+        observer.disconnect();
+        return;
+      }
       if (last !== undefined) trace.frames.push({ start: last, ms: now - last });
-      if (now - trace.timer >= 5000) return;
       last = now;
     }
     requestAnimationFrame(sample);
   });
 }
 
-const origin = process.argv[2];
+const webglOnly = process.argv.includes("--webgl");
+const origin = process.argv.slice(2).find(arg => !arg.startsWith("--"));
 const server = origin ? null : await preview({
   mode: "rust", build: { outDir: ".lab/rust-preview" },
   plugins: [{
@@ -44,6 +57,7 @@ const server = origin ? null : await preview({
   preview: { host: "127.0.0.1", port: 0, open: false },
 });
 const url = new URL("?lang=en&island=rush&measure=1", origin || server.resolvedUrls.local[0]);
+if (webglOnly) url.searchParams.set("engine", "webgl");
 mkdirSync(".lab/ipad", { recursive: true });
 let browser;
 try {
@@ -56,9 +70,11 @@ try {
   page.on("pageerror", e => errors.push(e.message));
   page.on("pageerror", e => console.error(e.stack));
   page.on("response", r => { if (r.status()>=400) console.warn(r.status(), r.url()); });
+  await muteTestPage(page);
   if (process.env.TRACE_RUSH) await page.addInitScript(traceLaunch);
   await page.goto(url.href);
-  for (const [i, engine] of ["Rust · WebGPU", "WebGL"].entries()) {
+  const engines = webglOnly ? ["WebGL"] : ["Rust · WebGPU", "WebGL"];
+  for (const [i, engine] of engines.entries()) {
     await page.locator(".rush-timer").waitFor({ timeout: 60000 });
     assert.equal(await page.evaluate(() => document.documentElement.dataset.renderer), engine);
     assert.equal(await page.evaluate(() => document.documentElement.dataset.simulation), "rust");
@@ -67,19 +83,22 @@ try {
     console.log(engine, await result.innerText());
     if (process.env.TRACE_RUSH) {
       const { frames, ...launch } = await page.evaluate(() => window.rushLaunch);
-      console.log("Launch (ms)", launch, "Longest intervals in first 5 s",
-        frames.sort((a, b) => b.ms - a.ms).slice(0, 5));
+      console.log("Launch and resizes (ms)", launch, "Longest intervals (ms from start)",
+        frames.sort((a, b) => b.ms - a.ms).slice(0, 8)
+          .map(({start, ms}) => ({ at: start - launch.timer, ms })));
     }
     assert.equal(await result.locator("td").count(), 3 * (i + 1));
-    await page.screenshot({path: ".lab/ipad/measure-" + i + ".png"});
+    await page.screenshot({path: ".lab/ipad/measure-" + (webglOnly ? "webgl" : i) + ".png"});
     assert.deepEqual(errors, []);
     assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("hafenkrone.voyage."))), []);
-    await page.locator("[data-compare]").tap();
+    if (!webglOnly) await page.locator("[data-compare]").tap();
   }
-  await page.locator(".rush-timer").tap();
-  await page.locator("dialog[open]").waitFor();
-  assert.equal(await page.locator(".rush-results").count(), 0);
-  assert.deepEqual(errors, []);
+  if (!webglOnly) {
+    await page.locator(".rush-timer").tap();
+    await page.locator("dialog[open]").waitFor();
+    assert.equal(await page.locator(".rush-results").count(), 0);
+    assert.deepEqual(errors, []);
+  }
 } finally {
   await browser?.close();
   await server?.close();

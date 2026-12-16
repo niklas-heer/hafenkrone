@@ -12,8 +12,13 @@ export function launch() {
   const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
   return chromium.launch({
     executablePath: process.env.HK_BROWSER || (existsSync(chrome) ? chrome : undefined),
-    args: ["--enable-unsafe-swiftshader"],
+    args: ["--enable-unsafe-swiftshader", "--mute-audio"],
   });
+}
+// WebKit has no Chromium mute switch. Use the game's master switch in
+// the isolated test profile before boot, including after a comparison reload.
+export function muteTestPage(page) {
+  return page.addInitScript(() => localStorage.setItem("hafenkrone.sound.enabled.v1", "false"));
 }
 export async function withLab(test) {
   const server = await createServer({

@@ -30,11 +30,15 @@ The [artwork test](native.test.mjs) builds the same harbour, buildings and ships
 
 The [build](build.mjs) compiles the renderer twice. WebGPU uses `harbor_probe` and WebGL 2 uses `harbor_gl`. The browser starts one backend and the offline installer caches both. The [build check](../../vite.config.ts) rejects Three.js in any packaged chunk, including lazy imports. Run `mise run rust-preview` and then `mise exec -- node tools/engine-lab/wgpu/check-preview.mjs` to test both backends and recovery after device loss.
 
-### Trace a pause when the first shoppers appear
+### Trace pauses during the market rush
 
 On 16 December 2026 we traced a 180 ms pause to rebuilding the district's roads. The first draw left out pavements while the planner worked. Its reply triggered a second build and upload of every road in both renderers. Choose pavements from the traffic mode before drawing the island. A delayed or missing plan must leave the road meshes intact.
 
-Build with `mise run rust-preview`, then run `TRACE_RUSH=1 mise exec -- node tools/engine-lab/wgpu/tablet.mjs` with Playwright WebKit installed. The trace reports when the planner started, when it replied and when the market timer appeared. Compare these times with the five longest frame intervals in the first five seconds. All timestamps start at navigation. The game still counts every frame in the 72-second run. Use the road identity test in `src/render/threeRenderer.test.ts` to check a late reply even when the planner normally finishes before the first draw.
+Build with `mise run rust-preview`, then run `TRACE_RUSH=1 mise exec -- node tools/engine-lab/wgpu/tablet.mjs` with Playwright WebKit installed. Append `--webgl` to run the fallback on its own. Run comparisons one at a time with the compiler idle. The WebKit tests turn off game audio in their temporary browser profile, so their timings exclude sound synthesis.
+
+The trace times the planner and the appearance of the market timer from navigation. It then reports canvas resizes and the eight longest frame intervals relative to the timer. Camera turns and zooms repeat every 24 seconds. Compare the same movement across all three cycles before attributing a pause to startup or a resize. The game counts every frame in the 72-second run. The road identity test in `src/render/threeRenderer.test.ts` covers late planner replies even when the planner normally finishes before the first draw.
+
+On WebGL, buildings occupy 6 × 6 tile blocks. Rust groups roads and loose building parts into 8 × 8 tile cells with local vertex buffers. A camera turn can then skip more of the town. Each cell's bounds include the tips of triangles that cross its edges, so a kerb or its shadow can remain visible from the next street. WebGPU keeps 12 × 12 building blocks and shares the road vertices across 24 × 24 cells. Check both views with `check-preview.mjs` after changing those sizes.
 
 ### Keep wall fading out of ordinary views
 
