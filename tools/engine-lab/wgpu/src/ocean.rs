@@ -13,6 +13,7 @@ pub(super) struct Ocean {
     coast: Texture,
     clock: Buffer,
     refresh: bool,
+    frustum: culling::Frustum,
 }
 
 const TILE: u32 = 128;
@@ -274,6 +275,7 @@ impl Viewer {
             coast,
             clock,
             refresh: false,
+            frustum: culling::Frustum::unbounded(),
         });
         Ok(())
     }
@@ -295,6 +297,20 @@ impl Viewer {
         self.queue
             .write_buffer(&sea.clock, 0, bytemuck::cast_slice(params));
         sea.refresh = refresh;
+        if refresh {
+            // The mirror looks at reflected geometry. Negating the Y column
+            // keeps objects above the screen whose reflections are visible.
+            let mut mirror_vp = [0.; 16];
+            mirror_vp.copy_from_slice(&params[..16]);
+            for y in &mut mirror_vp[4..8] {
+                *y = -*y;
+            }
+            sea.frustum = if self.culling_enabled {
+                culling::Frustum::from_vp(&mirror_vp)
+            } else {
+                culling::Frustum::unbounded()
+            };
+        }
         Ok(())
     }
 }
@@ -330,14 +346,18 @@ impl Ocean {
         for chunk in viewer
             .world_chunks
             .values()
-            .filter(|c| c.role == ROLE_OPAQUE)
+            .filter(|c| c.role == ROLE_OPAQUE && self.frustum.intersects_aabb(c.bounds))
         {
             pass.set_vertex_buffer(0, chunk.vertices.slice(..));
             pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
             pass.draw_indexed(0..chunk.count, 0, 0..1);
         }
         // Only the moving merchant needs an instanced reflection.
-        if let Some(chunk) = viewer.instanced_chunks.get(&900) {
+        if let Some(chunk) = viewer
+            .instanced_chunks
+            .get(&900)
+            .filter(|c| self.frustum.intersects_aabb(c.world_bounds))
+        {
             pass.set_pipeline(&self.ship);
             pass.set_vertex_buffer(0, chunk.vertices.slice(..));
             pass.set_vertex_buffer(1, chunk.instances.slice(..));

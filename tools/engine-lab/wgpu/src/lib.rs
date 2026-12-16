@@ -1,3 +1,4 @@
+mod culling;
 #[cfg(any(target_arch = "wasm32", test))]
 mod figures;
 mod ocean;
@@ -27,6 +28,7 @@ struct WorldChunk {
     indices: Buffer,
     count: u32,
     role: u32,
+    bounds: Option<culling::Aabb>,
 }
 
 struct InstancedChunk {
@@ -35,6 +37,8 @@ struct InstancedChunk {
     index_count: u32,
     instances: Buffer,
     instance_count: u32,
+    local_bounds: Option<culling::Aabb>,
+    world_bounds: Option<culling::Aabb>,
 }
 
 #[wasm_bindgen]
@@ -97,6 +101,8 @@ pub struct Viewer {
 
     world_chunks: BTreeMap<u32, WorldChunk>,
     instanced_chunks: BTreeMap<u32, InstancedChunk>,
+    culling_enabled: bool,
+    cull_stats: culling::CullStats,
 }
 
 fn srgb_to_linear_u8(v: u8) -> f32 {
@@ -961,6 +967,8 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
         cart_instances,
         world_chunks: BTreeMap::new(),
         instanced_chunks: BTreeMap::new(),
+        culling_enabled: true,
+        cull_stats: culling::CullStats::default(),
     })
 }
 
@@ -1075,6 +1083,7 @@ impl Viewer {
             contents: bytemuck::cast_slice(indices),
             usage: BufferUsages::INDEX,
         });
+        let bounds = culling::world_chunk_bounds(data, WORLD_VERTEX_FLOATS, role);
         self.world_chunks.insert(
             key,
             WorldChunk {
@@ -1082,6 +1091,7 @@ impl Viewer {
                 indices: index_buf,
                 count: indices.len() as u32,
                 role,
+                bounds,
             },
         );
         Ok(())
@@ -1123,6 +1133,9 @@ impl Viewer {
             contents: bytemuck::cast_slice(instances),
             usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
         });
+        let local_bounds = culling::local_mesh_bounds(data, WORLD_VERTEX_FLOATS);
+        let world_bounds =
+            culling::instanced_chunk_bounds(local_bounds, instances, INSTANCE_FLOATS);
         self.instanced_chunks.insert(
             key,
             InstancedChunk {
@@ -1131,6 +1144,8 @@ impl Viewer {
                 index_count: indices.len() as u32,
                 instances: instance_buf,
                 instance_count,
+                local_bounds,
+                world_bounds,
             },
         );
         Ok(())
@@ -1155,11 +1170,24 @@ impl Viewer {
             self.queue.write_buffer(&chunk.instances, 0, bytes);
         }
         chunk.instance_count = count;
+        chunk.world_bounds = if count == 0 {
+            None
+        } else {
+            culling::instanced_chunk_bounds(chunk.local_bounds, instances, INSTANCE_FLOATS)
+        };
         Ok(())
     }
 
     pub fn remove_instanced(&mut self, key: u32) {
         self.instanced_chunks.remove(&key);
+    }
+
+    pub fn set_culling(&mut self, enabled: bool) {
+        self.culling_enabled = enabled;
+    }
+
+    pub fn cull_stats(&self) -> Vec<u32> {
+        self.cull_stats.to_vec()
     }
 
     /// Full live rendering pass with legacy 4-float actor array only.
@@ -1232,6 +1260,21 @@ impl Viewer {
         let actor_count = (agents.len() / 4) as u32;
         let walker_count = (walkers.len() / FIGURE_INSTANCE_FLOATS) as u32;
         let cart_count = (carts.len() / FIGURE_INSTANCE_FLOATS) as u32;
+        let main_frustum = if self.culling_enabled {
+            culling::Frustum::from_vp(&frame[0..16])
+        } else {
+            culling::Frustum::unbounded()
+        };
+        let shadow_frustum = if self.culling_enabled {
+            culling::Frustum::from_vp(&frame[32..48])
+        } else {
+            culling::Frustum::unbounded()
+        };
+        let sun = [frame[52], frame[53], frame[54]];
+        let casts_into_view = |bounds| {
+            shadow_frustum.intersects_aabb(bounds) && main_frustum.receives_shadow(bounds, sun)
+        };
+        let mut cull_stats = culling::CullStats::default();
 
         // 1. Directional Shadow Map Pass (2048x2048 Depth32Float)
         {
@@ -1255,6 +1298,11 @@ impl Viewer {
                 if chunk.role != ROLE_OPAQUE {
                     continue;
                 }
+                let visible = casts_into_view(chunk.bounds);
+                cull_stats.record_shadow_world(visible, chunk.count / 3);
+                if !visible {
+                    continue;
+                }
                 sp.set_vertex_buffer(0, chunk.vertices.slice(..));
                 sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
                 sp.draw_indexed(0..chunk.count, 0, 0..1);
@@ -1264,6 +1312,15 @@ impl Viewer {
                 sp.set_pipeline(&self.shadow_instanced_pipeline);
                 for chunk in self.instanced_chunks.values() {
                     if chunk.instance_count == 0 {
+                        continue;
+                    }
+                    let visible = casts_into_view(chunk.world_bounds);
+                    cull_stats.record_shadow_instanced(
+                        visible,
+                        chunk.index_count / 3,
+                        chunk.instance_count,
+                    );
+                    if !visible {
                         continue;
                     }
                     sp.set_vertex_buffer(0, chunk.vertices.slice(..));
@@ -1336,6 +1393,11 @@ impl Viewer {
                 if chunk.role != ROLE_TERRAIN {
                     continue;
                 }
+                let visible = main_frustum.intersects_aabb(chunk.bounds);
+                cull_stats.record_main_world(visible, chunk.count / 3);
+                if !visible {
+                    continue;
+                }
                 pass.set_vertex_buffer(0, chunk.vertices.slice(..));
                 pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
                 pass.draw_indexed(0..chunk.count, 0, 0..1);
@@ -1345,6 +1407,11 @@ impl Viewer {
             pass.set_pipeline(&self.world_pipeline);
             for chunk in self.world_chunks.values() {
                 if chunk.role != ROLE_OPAQUE {
+                    continue;
+                }
+                let visible = main_frustum.intersects_aabb(chunk.bounds);
+                cull_stats.record_main_world(visible, chunk.count / 3);
+                if !visible {
                     continue;
                 }
                 pass.set_vertex_buffer(0, chunk.vertices.slice(..));
@@ -1357,6 +1424,15 @@ impl Viewer {
                 pass.set_pipeline(&self.instanced_pipeline);
                 for chunk in self.instanced_chunks.values() {
                     if chunk.instance_count == 0 {
+                        continue;
+                    }
+                    let visible = main_frustum.intersects_aabb(chunk.world_bounds);
+                    cull_stats.record_main_instanced(
+                        visible,
+                        chunk.index_count / 3,
+                        chunk.instance_count,
+                    );
+                    if !visible {
                         continue;
                     }
                     pass.set_vertex_buffer(0, chunk.vertices.slice(..));
@@ -1410,6 +1486,11 @@ impl Viewer {
                 if chunk.role != ROLE_WATER {
                     continue;
                 }
+                let visible = main_frustum.intersects_aabb(chunk.bounds);
+                cull_stats.record_main_world(visible, chunk.count / 3);
+                if !visible {
+                    continue;
+                }
                 pass.set_vertex_buffer(0, chunk.vertices.slice(..));
                 pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
                 pass.draw_indexed(0..chunk.count, 0, 0..1);
@@ -1422,6 +1503,11 @@ impl Viewer {
                     if chunk.role != ROLE_FOAM {
                         continue;
                     }
+                    let visible = main_frustum.intersects_aabb(chunk.bounds);
+                    cull_stats.record_main_world(visible, chunk.count / 3);
+                    if !visible {
+                        continue;
+                    }
                     pass.set_vertex_buffer(0, chunk.vertices.slice(..));
                     pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
                     pass.draw_indexed(0..chunk.count, 0, 0..1);
@@ -1429,6 +1515,7 @@ impl Viewer {
             }
         }
 
+        self.cull_stats = cull_stats;
         self.queue.submit([cmd.finish()]);
         self.queue.present(target);
         Ok(())

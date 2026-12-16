@@ -6,6 +6,17 @@ const ROLE_TERRAIN = 1;
 const ROLE_WATER = 2;
 const ROLE_FOAM = 3;
 
+const WORLD_CELL_SIZE = 24;
+const WORLD_SPLIT_MIN_TRIS = 256;
+const INSTANCED_CELL_SIZE = 32;
+const INSTANCED_SPLIT_MIN_COUNT = 16;
+
+const TERRAIN_KEY_BASE = 0x10000000;
+const ROAD_KEY_BASE = 0x20000000;
+const UNBATCHED_KEY_BASE = 0x30000000;
+const FOREST_INST_KEY_BASE = 0x10000000;
+const NATURE_INST_KEY_BASE = 0x20000000;
+
 const KIND_STANDARD = 0;
 const KIND_TERRAIN = 1;
 const KIND_WATER = 2;
@@ -344,6 +355,105 @@ function packInstances(mesh, swayAmp) {
   return out;
 }
 
+/**
+ * Partitions an interleaved 12-float world mesh into XZ grid cells with
+ * compacted vertex buffers (bit-exact Uint32 copy to preserve packed masks).
+ */
+export function splitWorldGeometry(verts, indices, cellSize = WORLD_CELL_SIZE) {
+  if (!verts.length || !indices.length) return [];
+  if (indices.length <= WORLD_SPLIT_MIN_TRIS * 3) return [{ verts, indices }];
+
+  const buckets = new Map();
+  for (let t = 0; t + 2 < indices.length; t += 3) {
+    const i0 = indices[t];
+    const i1 = indices[t + 1];
+    const i2 = indices[t + 2];
+    const o0 = i0 * 12;
+    const o1 = i1 * 12;
+    const o2 = i2 * 12;
+    const cx = (verts[o0] + verts[o1] + verts[o2]) * (1 / 3);
+    const cz = (verts[o0 + 2] + verts[o1 + 2] + verts[o2 + 2]) * (1 / 3);
+    const bx = Number.isFinite(cx) ? Math.floor(cx / cellSize) : 0;
+    const bz = Number.isFinite(cz) ? Math.floor(cz / cellSize) : 0;
+    const bucketKey = (bx + 32768) * 65536 + (bz + 32768);
+    let list = buckets.get(bucketKey);
+    if (!list) {
+      list = [];
+      buckets.set(bucketKey, list);
+    }
+    list.push(i0, i1, i2);
+  }
+  if (buckets.size <= 1) return [{ verts, indices }];
+
+  const vertCount = Math.floor(verts.length / 12);
+  const srcU32 = new Uint32Array(verts.buffer, verts.byteOffset, verts.length);
+  const remap = new Int32Array(vertCount).fill(-1);
+  const out = [];
+
+  for (const bucketIdx of buckets.values()) {
+    const used = [];
+    const outIdx = new Uint32Array(bucketIdx.length);
+    for (let k = 0; k < bucketIdx.length; k++) {
+      const vi = bucketIdx[k];
+      let mapped = remap[vi];
+      if (mapped === -1) {
+        mapped = used.length;
+        remap[vi] = mapped;
+        used.push(vi);
+      }
+      outIdx[k] = mapped;
+    }
+    const buf = new ArrayBuffer(used.length * 48);
+    const dstU32 = new Uint32Array(buf);
+    for (let u = 0; u < used.length; u++) {
+      const srcOff = used[u] * 12;
+      const dstOff = u * 12;
+      for (let w = 0; w < 12; w++) dstU32[dstOff + w] = srcU32[srcOff + w];
+      remap[used[u]] = -1;
+    }
+    out.push({ verts: new Float32Array(buf), indices: outIdx });
+  }
+  return out;
+}
+
+/**
+ * Partitions 20-float instance buffers by world XZ translation into grid cells
+ * so frustum culling skips distant woodland and ground-detail instances.
+ */
+export function splitInstances(instData, cellSize = INSTANCED_CELL_SIZE) {
+  const count = Math.floor(instData.length / 20);
+  if (count === 0) return [];
+  if (count <= INSTANCED_SPLIT_MIN_COUNT) return [instData];
+
+  const buckets = new Map();
+  for (let i = 0; i < count; i++) {
+    const base = i * 20;
+    const tx = instData[base + 12];
+    const tz = instData[base + 14];
+    const bx = Number.isFinite(tx) ? Math.floor(tx / cellSize) : 0;
+    const bz = Number.isFinite(tz) ? Math.floor(tz / cellSize) : 0;
+    const bucketKey = (bx + 32768) * 65536 + (bz + 32768);
+    let list = buckets.get(bucketKey);
+    if (!list) {
+      list = [];
+      buckets.set(bucketKey, list);
+    }
+    list.push(i);
+  }
+  if (buckets.size <= 1) return [instData];
+
+  const out = [];
+  for (const list of buckets.values()) {
+    const cell = new Float32Array(list.length * 20);
+    for (let k = 0; k < list.length; k++) {
+      const src = list[k] * 20;
+      cell.set(instData.subarray(src, src + 20), k * 20);
+    }
+    out.push(cell);
+  }
+  return out;
+}
+
 function collectUnbatchedParts(root, parts, skipRotor = true) {
   if (!root || !root.visible) return;
   root.updateMatrixWorld(true);
@@ -376,9 +486,12 @@ function collectUnbatchedParts(root, parts, skipRotor = true) {
 
 // A TownBlocks flush replaces the children of each changed 12x12 district.
 // Keep other buffers alive, even when a construction site becomes a house.
-export function stream(viewer) {
+export function stream(viewer, partition = true) {
+  const instanceCells = data => partition ? splitInstances(data) : [data];
   let chunks = new Map();
-  let instancedKeys = new Set();
+  const splitGroups = new Map();
+  let forestKeys = new Set();
+  let natureKeys = new Set();
   let layout, forestHash, occupancyHash, terrainRef, siteSig, fixtures;
   let shipRoot, sailPosition, mooring, sailVersion, tied;
   const traderInst = new Float32Array(20);
@@ -422,6 +535,8 @@ export function stream(viewer) {
     const before = stats.uploads;
     const t = r.terrainRig;
     const next = new Map();
+    // Two islands can have the same topology version and building layout.
+    if (terrainRef !== t) splitGroups.clear();
 
     function syncWorld(key, version, role, build) {
       let chunk = chunks.get(key);
@@ -435,9 +550,30 @@ export function stream(viewer) {
       next.set(key, chunk);
     }
 
+    function syncWorldSplit(baseKey, version, role, build) {
+      const prev = splitGroups.get(baseKey);
+      if (prev && prev.version === version) {
+        for (const entry of prev.entries) next.set(entry.key, entry.chunk);
+        return;
+      }
+      const { verts, indices } = build();
+      const parts = partition ? splitWorldGeometry(verts, indices) : [{verts, indices}];
+      const entries = [];
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i];
+        const key = (baseKey + i) >>> 0;
+        viewer.upload_world(key, part.verts, part.indices, role);
+        const chunk = { version, triangles: part.indices.length / 3 };
+        next.set(key, chunk);
+        entries.push({ key, chunk });
+        stats.uploads++;
+      }
+      splitGroups.set(baseKey, { version, entries });
+    }
+
     // 1. Terrain, Water & Coastal Surf/Foam (synced on terrain rebuild)
     if (t) {
-      syncWorld(0, t, ROLE_TERRAIN, () => {
+      syncWorldSplit(TERRAIN_KEY_BASE, t, ROLE_TERRAIN, () => {
         const full = t.terrainChunks?.fullIndices ?? t.terrainMesh.geometry.index.array;
         return richGeometry([[t.terrainMesh, full, { kind: KIND_TERRAIN }]], textureLayer);
       });
@@ -465,7 +601,7 @@ export function stream(viewer) {
     }
 
     // 2. Road networks (with real cobblestone/dirt textures)
-    syncWorld(1, r.roadTopologyVersion, ROLE_OPAQUE, () => {
+    syncWorldSplit(ROAD_KEY_BASE, r.roadTopologyVersion, ROLE_OPAQUE, () => {
       const parts = [], all = { intersectsBox: () => true };
       const networks = new Set([...r.roadNetworks.values()].map(item => item.network));
       for (const net of networks) {
@@ -494,11 +630,11 @@ export function stream(viewer) {
     }
 
     // 5. Unbatched building meshes (construction sites, small buildings, piers, landmarks)
-    let curSiteSig = `${r.lastBuildingLayoutHash}:${r.buildingGroup?.children?.length ?? 0}`;
+    let curSiteSig = `${r.lastBuildingLayoutHash}:${r.honorMask}:${r.buildingGroup?.children?.length ?? 0}`;
     for (const entry of r.buildingEntries.values()) {
       if (entry.isSite) curSiteSig += `:${entry.x},${entry.y}`;
     }
-    syncWorld(2, curSiteSig, ROLE_OPAQUE, () => {
+    syncWorldSplit(UNBATCHED_KEY_BASE, curSiteSig, ROLE_OPAQUE, () => {
       const parts = [];
       collectUnbatchedParts(r.buildingGroup, parts, true);
       collectUnbatchedParts(r.honors?.group, parts, false);
@@ -518,10 +654,10 @@ export function stream(viewer) {
     // 7. Real sculpted GPU-instanced forest trees & natural ground details
     const forestChanged = terrainRef !== t || forestHash !== r.forestHash;
     const natureChanged = terrainRef !== t || occupancyHash !== r.occupancyHash;
-    if (forestChanged || natureChanged) {
+    if (forestChanged) {
       const all = { intersectsBox: () => true };
-      const nextInst = new Set();
-      let instKey = 1;
+      const nextForest = new Set();
+      let key = FOREST_INST_KEY_BASE;
 
       if (r.forestLayer) {
         r.forestLayer.cullToFrusta?.(all, all);
@@ -531,14 +667,15 @@ export function stream(viewer) {
           grp.traverse(obj => {
             if (!obj.isInstancedMesh || seen.has(obj)) return;
             seen.add(obj);
-            const k = instKey++;
-            nextInst.add(k);
-            if (forestChanged) {
-              const kind = isCanopy || obj.name.includes("foliage") ? KIND_FOLIAGE : KIND_STANDARD;
-              const sway = kind === KIND_FOLIAGE ? 0.024 : 0.0;
-              const { verts, indices } = richGeometry([[obj, obj.geometry.index?.array ?? null, { kind }]], textureLayer);
-              const instData = packInstances(obj, sway);
-              viewer.upload_instanced(k, verts, indices, instData);
+            const kind = isCanopy || obj.name.includes("foliage") ? KIND_FOLIAGE : KIND_STANDARD;
+            const sway = kind === KIND_FOLIAGE ? 0.024 : 0.0;
+            const { verts, indices } = richGeometry([[obj, obj.geometry.index?.array ?? null, { kind }]], textureLayer);
+            if (!indices.length) return;
+            const cells = instanceCells(packInstances(obj, sway));
+            for (const cellData of cells) {
+              const k = (key++) >>> 0;
+              nextForest.add(k);
+              viewer.upload_instanced(k, verts, indices, cellData);
               stats.uploads++;
             }
           });
@@ -547,29 +684,41 @@ export function stream(viewer) {
         addForestGroup(r.forestLayer.canopyGroup, true);
       }
 
+      for (const oldKey of forestKeys) {
+        if (!nextForest.has(oldKey)) viewer.remove_instanced(oldKey);
+      }
+      forestKeys = nextForest;
+      forestHash = r.forestHash;
+    }
+
+    if (natureChanged) {
+      const all = { intersectsBox: () => true };
+      const nextNature = new Set();
+      let key = NATURE_INST_KEY_BASE;
+
       if (r.natureLayer?.group) {
         r.natureLayer.cullToFrusta?.(all, all);
         const swaySet = new Set(r.natureLayer.swayMeshes ?? []);
         r.natureLayer.group.traverse(obj => {
           if (!obj.isInstancedMesh) return;
-          const k = 100 + instKey++;
-          nextInst.add(k);
-          if (natureChanged) {
-            const sway = swaySet.has(obj) ? 0.015 : 0.0;
-            const kind = sway > 0 ? KIND_FOLIAGE : KIND_STANDARD;
-            const { verts, indices } = richGeometry([[obj, obj.geometry.index?.array ?? null, { kind }]], textureLayer);
-            const instData = packInstances(obj, sway);
-            viewer.upload_instanced(k, verts, indices, instData);
+          const sway = swaySet.has(obj) ? 0.015 : 0.0;
+          const kind = sway > 0 ? KIND_FOLIAGE : KIND_STANDARD;
+          const { verts, indices } = richGeometry([[obj, obj.geometry.index?.array ?? null, { kind }]], textureLayer);
+          if (!indices.length) return;
+          const cells = instanceCells(packInstances(obj, sway));
+          for (const cellData of cells) {
+            const k = (key++) >>> 0;
+            nextNature.add(k);
+            viewer.upload_instanced(k, verts, indices, cellData);
             stats.uploads++;
           }
         });
       }
 
-      for (const oldKey of instancedKeys) {
-        if (!nextInst.has(oldKey)) viewer.remove_instanced(oldKey);
+      for (const oldKey of natureKeys) {
+        if (!nextNature.has(oldKey)) viewer.remove_instanced(oldKey);
       }
-      instancedKeys = nextInst;
-      forestHash = r.forestHash;
+      natureKeys = nextNature;
       occupancyHash = r.occupancyHash;
     }
 
