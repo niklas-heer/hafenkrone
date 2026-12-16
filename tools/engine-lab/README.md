@@ -274,7 +274,11 @@ mise exec -- node tools/engine-lab/wgpu/bench.mjs --profiles=three,previous,full
 
 [The animation check](wgpu/animation.mjs) saves seven pairs of images under `.lab/animation/`. It checks that a still harbour stays still, that time advances the scene and that the expected effects appear in the draw list. It compares the clock, goods, population, seed and merchant phase across renderers. [The coast check](wgpu/coast.mjs) compares pixels with culling on and off within Rust. [The street check](wgpu/parity.mjs) compares the economy and traffic at district ticks 200, 390 and 430.
 
-The two renderers still differ. Rust draws its own walkers and carts, uses smaller stars and leaves small moving objects out of water reflections. The effect pass receives shadows but does not cast them. The ocean, shading and reflections also differ by design.
+Close walkers and carts use the same models, poses and clothing colours as WebGL. At a distance the renderer switches to compact figures, with 48 bytes per person or cart. For a comparison in the lab, append `&characters=0`. The browser check counts both kinds of upload and requires the detailed models in the close views.
+
+The water now reflects people, carts, moving workshop parts and opaque effects. The reflection pass reuses the same poses as the camera. It skips transparent layers such as smoke. Effects that cast shadows in WebGL also draw into the Rust shadow map. Stars use small quads to hold their size across display scales.
+
+The [iPad preview](../../DEVELOPMENT.md#test-the-rust-renderer-on-ipad) runs the street renderer without the lab controls. A browser without a WebGPU adapter opens in WebGL. If the device stops working mid-game, the game rebuilds the WebGL scene from the current island, including when paused.
 
 ### Cost during play
 

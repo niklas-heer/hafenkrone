@@ -4,6 +4,17 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.1.0-rust.1",
+    date: "2026-12-16",
+    title: "Try Hafenkrone with Rust",
+    art: "kontor",
+    changes: [
+      ["anchor", "Evening at the quay", "Look for reflections of carts, people and sails on the water. The menu shows whether your device is drawing the island with Rust and WebGPU or WebGL."],
+      ["music", "When the ship’s bell rings", "The browser prepares sounds in the background to keep animations moving when you resume play or a ship arrives."],
+      ["book", "Separate saves", "This preview has its own accounts and saves. The sample islands start afresh each time you open them."],
+    ],
+  },
+  {
     version: "1.0.0",
     date: "2026-12-16",
     title: "A day in the harbour",

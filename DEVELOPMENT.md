@@ -171,6 +171,21 @@ Players open **Was ist neu?** from the title screen or the game menu. The badge 
 
 The [update policy](decisions/2026-12-15_172551317_activate-updates-at-the-start-menu-after-saving-the-island.md) still applies. Keep the player-facing version separate from the archive format, playtest build identifier and service worker cache hash.
 
+## Test the Rust renderer on iPad
+
+Open the [Rust preview](https://hafenkrone-rust.heer.family/) in Safari. The label next to **What’s new?** shows which renderer is drawing the island. The preview has its own Worker, database, accounts and saves. The main game and the 1.1 preview keep their own data.
+
+For a quick test, open the [merchant harbour](https://hafenkrone-rust.heer.family/?island=harbour), [mill district](https://hafenkrone-rust.heer.family/?island=town) or [market rush](https://hafenkrone-rust.heer.family/?island=rush). Tap **1×** to start the clock. Tap **Test island** to switch scenes, restart with WebGL or return to the title. Each visit starts from the same paused island and leaves your saved towns alone. Append `&lang=en` for English.
+
+Run `mise run rust-preview` with the Rust toolchain from the [renderer lab](tools/engine-lab/README.md). The build puts the WebAssembly renderer and sample archives in `.lab/rust-preview/`. The regular build still uses WebGL. The browser check exercises touch controls, guest save isolation, WebGL fallback and loss of a running WebGPU device.
+
+```sh
+mise exec -- node tools/engine-lab/wgpu/check-preview.mjs
+mise run deploy-rust
+mise run deployment-check https://hafenkrone-rust.heer.family/
+mise exec -- node tools/engine-lab/wgpu/check-preview.mjs https://hafenkrone-rust.heer.family/
+```
+
 ## Inspect the street models
 
 Run `mise run model-check` to capture six residents in fixed poses and a walk through the market. Compare the images in `.lab/models/` at the same size across revisions. Use the line-up to check faces, clothing and hand positions. Use the street view to judge what players can see while following a resident.

@@ -238,3 +238,8 @@ body:not(.can-record) .recording-link { display:none; }
 .recording .ctl[data-modal="menu"]::after { content:""; position:absolute; top:5px; right:4px;
   width:8px; height:8px; background:#ff9861; border-radius:50%; }
 .recording-choice [role="status"]:empty { display:none; }
+
+.sample-islands { display: grid; gap: 8px; margin-bottom: 16px; }
+.sample-islands .btn { justify-content: flex-start; gap: 12px; }
+.sample-islands img { object-fit: contain; }
+.playtest-panel a.btn { text-decoration: none; }

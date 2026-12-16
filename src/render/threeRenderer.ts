@@ -500,9 +500,14 @@ export class ThreeIslandRenderer {
   private crowdCacheCarts: StreetFrame["carts"] = undefined;
   private crowdCacheFocusId = -1;
   public setStreetFrame(frame: StreetFrame | null) { this.street = frame; }
-  /** Lab-only gate: skip Three.js-only culling, particles and GPU matrices when an external renderer draws the scene. */
+  /** Rust preview and lab only: skip Three.js-only culling, particles and GPU matrices when an external renderer draws the scene. */
   public setExternalRender(enabled: boolean, effects = false): void {
-    if (!import.meta.env.DEV || import.meta.env.MODE !== "lab") return;
+    if (import.meta.env.MODE !== "rust" && !(import.meta.env.DEV && import.meta.env.MODE === "lab")) return;
+    if (this.externalRender && !enabled) {
+      // Rebuild WebGL batches and poses after a lost WebGPU device.
+      this.terrainTiles = null;
+      this.invalidateShadows();
+    }
     this.externalRender = enabled;
     this.externalEffects = enabled && effects;
     this.crowdCacheState = null;

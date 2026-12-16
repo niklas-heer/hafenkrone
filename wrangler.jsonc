@@ -19,6 +19,35 @@
     }
   ],
   "env": {
+    "rust": {
+      "name": "hafenkrone-rust",
+      "workers_dev": false,
+      "routes": [
+        {
+          "pattern": "hafenkrone-rust.heer.family",
+          "custom_domain": true
+        }
+      ],
+      "vars": {
+        "APP_ORIGIN": "https://hafenkrone-rust.heer.family"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "hafenkrone-rust",
+          "database_id": "7f8fb72b-fe84-4e0f-afd4-3de7446065d7"
+        }
+      ],
+      "assets": {
+        "directory": "./.lab/rust-preview",
+        "binding": "ASSETS",
+        "run_worker_first": [
+          "/api/*",
+          "/play/*"
+        ],
+        "not_found_handling": "single-page-application"
+      }
+    },
     "next": {
       "name": "hafenkrone-next",
       "workers_dev": false,

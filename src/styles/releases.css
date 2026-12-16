@@ -87,3 +87,5 @@
   .news-link .icon:last-child { display: none; }
   .news-version { font-size: 12px; }
 }
+
+.news-version [data-renderer] { color: var(--brass-300); white-space: nowrap; }

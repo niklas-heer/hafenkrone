@@ -11,6 +11,17 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.1.0-rust.1",
+    date: "2026-12-16",
+    title: "Hafenkrone mit Rust ausprobieren",
+    art: "kontor",
+    changes: [
+      ["anchor", "Abend am Kai", "Beobachte am Wasser die Spiegelungen von Karren, Menschen und Segeln. Im Menü siehst du, ob dein Gerät mit Rust und WebGPU oder mit WebGL zeichnet."],
+      ["music", "Wenn die Schiffsglocke läutet", "Der Browser bereitet die Klänge im Hintergrund vor. So laufen die Animationen beim Fortsetzen und Anlegen ruhiger."],
+      ["book", "Eigene Spielstände", "Diese Vorschau hat eigene Konten und Spielstände. Die Testinseln zum Ausprobieren starten bei jedem Aufruf von vorn."],
+    ],
+  },
+  {
     version: "1.0.0",
     date: "2026-12-16",
     title: "Ein Tag im Hafen",

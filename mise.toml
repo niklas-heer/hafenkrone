@@ -81,6 +81,18 @@ pnpm exec wrangler d1 migrations apply DB --env next --remote
 pnpm exec wrangler deploy --env next
 """
 
+[tasks.rust-preview]
+description = "Build the standalone Rust/WebGPU preview and its offline sample islands"
+run = "node tools/engine-lab/wgpu/preview.mjs"
+
+[tasks.deploy-rust]
+description = "Deploy only the isolated Rust preview, with its own database"
+depends = ["check", "rust-preview"]
+run = """
+pnpm exec wrangler d1 migrations apply DB --env rust --remote
+pnpm exec wrangler deploy --env rust
+"""
+
 [tasks.lab]
 description = "Open isolated game lab on localhost:5187 (try ?scenario=town)"
 run = "pnpm exec vite --mode lab --host 127.0.0.1 --port 5187 --strictPort"

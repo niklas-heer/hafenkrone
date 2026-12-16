@@ -1,0 +1,8 @@
+import type { ThreeIslandRenderer } from "../../src/render/threeRenderer.ts";
+import type { GameState } from "../../src/engine/types.ts";
+
+export function install(host: {
+  renderer: ThreeIslandRenderer;
+  state(): GameState;
+  invalidateScene(): void;
+}, options: {streets: true; fallback(): void}): Promise<unknown>;

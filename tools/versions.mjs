@@ -5,8 +5,8 @@ import { releases } from "../src/i18n/releases.ts";
 // Keep version order explicit, including the transition from a preview to
 // its final release. Two versions may ship on the same calendar day.
 function parts(version) {
-  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-next\.([1-9]\d*))?$/.exec(version);
-  assert.ok(match, "Expected X.Y.Z or X.Y.Z-next.N, got " + version);
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:next|rust)\.([1-9]\d*))?$/.exec(version);
+  assert.ok(match, "Expected X.Y.Z or X.Y.Z-next.N or X.Y.Z-rust.N, got " + version);
   return match.slice(1).map(n => n === undefined ? Infinity : Number(n));
 }
 

@@ -160,6 +160,32 @@ export function showPlaytest(user: User, onDenied: Denied) {
   void update();
 }
 
+export function sampleControls(island: "harbour" | "town" | "rush", language: string) {
+  const { body } = panel(T.controls);
+  const webgl = new URLSearchParams(location.search).get("engine") === "webgl";
+  const rust = document.documentElement.dataset.renderer === "Rust · WebGPU";
+  const url = (name: string, classic: boolean) => {
+    const query = new URLSearchParams({ lang: language, island: name });
+    if (classic) query.set("engine", "webgl");
+    return "?" + escapeHtml(query.toString());
+  };
+  const islands = [
+    ["harbour", "kontor", T.harbour],
+    ["town", "windmill", T.town],
+    ["rush", "market", T.rush],
+  ] as const;
+  body.innerHTML = `<h3>${T[island]} · ${rust ? "Rust · WebGPU" : "WebGL"}</h3>
+    <p>${T.temp}</p>
+    <nav class="sample-islands">${islands.map(([name, art, label]) =>
+      `<a class="btn ${name === island ? "btn-teal" : ""}" href="${url(name, webgl)}">
+        <img alt="" width="44" height="44" src="/sprites/${art}.webp">
+        <span>${label}${name === island ? " · " + T.reset : ""}</span></a>`).join("")}</nav>
+    <div class="row">
+      ${rust || (webgl && "gpu" in navigator && navigator.gpu) ? `<a class="btn" href="${url(island, rust)}">${T.compare(rust ? "WebGL" : "Rust · WebGPU")}</a>` : ""}
+      <a class="btn" href="/?lang=${language}">${T.retry}</a>
+    </div>`;
+}
+
 export function trialControls(state: GameState, apply: () => void) {
   const { box, body } = panel(T.controls);
   const keys = ["gold", "wood", "tools", "fish", "cloth", "bread", "cider"] as const;

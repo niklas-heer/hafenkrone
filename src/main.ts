@@ -6,9 +6,9 @@ import { revealIsland } from "./ui/launch.ts";
 import { registerServiceWorker } from "./pwa/register.ts";
 import { Recorder } from "./recording/recorder.ts";
 import { previewHouseMove } from "./engine/housing.ts";
-import { openTrial } from "./account/trial.ts";
+import { openTrial, Trial } from "./account/trial.ts";
 import { PLAY } from "./i18n/playtest.ts";
-import { showRecording, showReport, showPlaytest, trialControls } from "./ui/playtest.ts";
+import { showRecording, showReport, showPlaytest, sampleControls, trialControls } from "./ui/playtest.ts";
 import { sampleStock } from "./engine/flows.ts";
 import { FIRSTS } from "./engine/story.ts";
 import { commission } from "./engine/works.ts";
@@ -113,9 +113,12 @@ if (!canvas || !hudRoot) {
 
 // Overlap the session check with texture generation and WebGL setup.
 const lab = import.meta.env.DEV && import.meta.env.MODE === "lab" ? await import("./dev/lab.ts") : null;
-const exampleId = lab ? null : new URLSearchParams(location.search).get("spielprobe");
-const session = lab ? { user: null, offline: false } : resumeUser(exampleId === null);
-const sound = new SoundEngine(exampleId === null);
+const rustPreview = import.meta.env.MODE === "rust";
+const sample = rustPreview ? new URLSearchParams(location.search).get("island") : null;
+const demo = sample === "harbour" || sample === "town" || sample === "rush" ? sample : null;
+const exampleId = lab || demo ? null : new URLSearchParams(location.search).get("spielprobe");
+const session = lab || demo ? { user: null, offline: false } : resumeUser(exampleId === null);
+const sound = new SoundEngine(!demo && exampleId === null);
 const renderer = new ThreeIslandRenderer(canvas);
 // WebGL keeps the last presented picture until the next draw. Edits can
 // change that picture even while the clock is stopped.
@@ -129,7 +132,15 @@ canvas.addEventListener("webglcontextrestored", restoreView);
 window.addEventListener("pageshow", restoreView);
 
 const { user, offline } = await session;
-const trial = exampleId === null ? null : await openTrial(user, exampleId).catch(() => null);
+async function openSample(name: string) {
+  const response = await fetch("/islands/" + name + ".json");
+  const archive = response.ok && decodeArchive(await response.text());
+  if (!archive) throw Error("Preview island unavailable");
+  return new Trial(null, archive);
+}
+
+const trial = demo ? await openSample(demo) :
+  exampleId === null ? null : await openTrial(user, exampleId).catch(() => null);
 if (exampleId !== null && !trial) {
   document.getElementById("launch")?.remove();
   hudRoot.innerHTML = `<div class="voyage-loading trial-unavailable" role="alert"><p>${PLAY.failed}</p><a class="btn" href="/">${PLAY.retry}</a></div>`;
@@ -656,6 +667,7 @@ function startNewState(next: GameState, message: string): void {
 
 function manageTrial() {
   if (!trial || document.querySelector("dialog[open]")) return;
+  if (import.meta.env.MODE === "rust" && demo) return sampleControls(demo, language);
   trialControls(state, () => {
     if (activeModal === "menu") openModal(null);
     refreshHud(true);
@@ -1986,12 +1998,42 @@ window.addEventListener("storage", (event) => {
   refreshHud(true);
 });
 
+if (import.meta.env.MODE === "rust") {
+  const label = (name: string) => {
+    document.documentElement.dataset.renderer = name;
+    document.querySelectorAll(".news-version [data-renderer]").forEach(node => { node.textContent = name; });
+  };
+  label("WebGL");
+  if ("gpu" in navigator && navigator.gpu && new URLSearchParams(location.search).get("engine") !== "webgl") {
+    try {
+      const { install } = await import("../tools/engine-lab/live.mjs");
+      await install({ renderer, state: () => state, invalidateScene }, {
+        streets: true, fallback() { label("WebGL"); },
+      });
+      label("Rust · WebGPU");
+    } catch (error) {
+      console.warn("WebGPU unavailable, continuing with WebGL", error);
+    }
+  }
+}
+
 if (trial) {
   document.body.classList.add("trial");
   atTitle = false;
   activeModal = null;
   centerOnKontor();
-  showToast(PLAY.start, "info", 4600);
+  if (demo) {
+    if (demo === "rush") Object.assign(goalCam, {targetX:81,targetZ:76,distance:23,yaw:.34,pitchOffset:.2});
+    else if (demo === "town") {
+      const mill = state.buildings.find(b => b.type === "windmill");
+      if (mill) Object.assign(goalCam, {targetX:mill.x+.5,targetZ:mill.y+.5,distance:12,yaw:.72,pitchOffset:.1});
+    } else {
+      const k = getKontor(state);
+      if (k) Object.assign(goalCam, {targetX:k.x+.15,targetZ:k.y+1.95,distance:14,yaw:.44,pitchOffset:.08});
+    }
+    Object.assign(camera, goalCam);
+  }
+  showToast(demo ? document.documentElement.dataset.renderer + " · " + PLAY.start : PLAY.start, "info", 4600);
 }
 handleResize();
 refreshHud(true);
