@@ -4,6 +4,16 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.1.0-rust.8",
+    date: "2026-12-16",
+    title: "Full speed through the market",
+    art: "kontor",
+    changes: [
+      ["compass", "Sharper picture at 60 FPS", "The Rust engine now caches static shadows, streamlines water and reflections, and trims distant building details. Busy towns stay crisp and smooth on Retina screens."],
+      ["people", "Lighter crowds and effects", "Yard residents, chimney smoke, and celebrations now skip off-screen work, keeping the frame rate steady even past 10,000 residents."],
+    ],
+  },
+  {
     version: "1.1.0-rust.7",
     date: "2026-12-16",
     title: "Back to the island",

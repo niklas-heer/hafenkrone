@@ -11,6 +11,16 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.1.0-rust.8",
+    date: "2026-12-16",
+    title: "Volle Fahrt durch den Markt",
+    art: "kontor",
+    changes: [
+      ["compass", "Schärferes Bild bei 60 FPS", "Die Rust-Engine spart jetzt bei Schatten, Spiegelungen und fernen Hausdetails massiv Arbeit. Auf Retina-Displays bleibt das Bild in großen Städten scharf und flüssig."],
+      ["people", "Flüssige Menge", "Dorfbewohner, Rauch und Feste rechnen nur noch das, was im Blickfeld liegt. Das hält die Bildrate auch bei über 10.000 Einwohnern ruhig."],
+    ],
+  },
+  {
     version: "1.1.0-rust.7",
     date: "2026-12-16",
     title: "Zurück auf der Insel",
