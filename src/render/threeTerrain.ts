@@ -1,6 +1,7 @@
 import { sampleWaveY, waveGrid } from "./threeWaves.ts";
 import * as THREE from "three";
 import type { GameState } from "../engine/types.ts";
+import { buildingCenter } from "../engine/pathfinding.ts";
 import { SpatialIndexChunks, type SpatialIndexChunk } from "./threeBatch.ts";
 import { createSparkleTexture } from "./threeTextures.ts";
 import {
@@ -116,6 +117,8 @@ export interface TerrainRig {
   skyDirs?: Float32Array;
   starsMesh?: THREE.Points;
   terrainBumpTexture?: THREE.Texture | null;
+  groundWear: THREE.DataTexture;
+  harbourLight: THREE.Vector3;
   waterMesh: THREE.Mesh;
   waterBaseY: Float32Array;
   waterAnimatedIndices: Uint32Array;
@@ -167,7 +170,7 @@ function buildWaterSparkles(
 
     const phase = hash2D(i + 7, 13, seed + 307) * Math.PI * 2;
     const speed = 1.1 + hash2D(i + 19, 31, seed + 409) * 1.45;
-    const baseScale = 0.52 + hash2D(i + 37, 43, seed + 503) * 0.72;
+    const baseScale = 0.16 + hash2D(i + 37, 43, seed + 503) * 0.25;
     const rotY = hash2D(i + 59, 61, seed + 601) * Math.PI;
     specs.push({ x, z, phase, speed, baseScale, rotY });
   }
@@ -303,13 +306,35 @@ function buildNightStars(centerX: number, centerZ: number, seed: number): THREE.
   return stars;
 }
 
+export function updateGroundWear(texture: THREE.DataTexture, state: GameState) {
+  const mask = texture.image.data as Uint8Array;
+  const { mapWidth: width, mapHeight: height, tiles } = state;
+  mask.fill(0);
+  // Neighbouring lots contribute to the same yard. A single isolated
+  // building gets a worn verge, a dense block gets continuous setts.
+  for (let i = 0; i < tiles.length; i++) {
+    if (tiles[i]!.buildingId === null) continue;
+    mask[i] = 255;
+    const x = i % width, z = Math.floor(i / width);
+    for (let dz = -1; dz <= 1; dz++) {
+      if (z + dz < 0 || z + dz >= height) continue;
+      for (let dx = -1; dx <= 1; dx++) {
+        if (x + dx < 0 || x + dx >= width) continue;
+        const n = i + dz * width + dx;
+        if (tiles[n]!.buildingId === null) mask[n] = mask[n]! + (dx && dz ? 17 : 37);
+      }
+    }
+  }
+  texture.needsUpdate = true;
+}
+
 /**
  * Builds a continuous, smoothly sculpted 3D island mesh with varied painterly meadows,
  * mossy woodland floors, weathered rocky bluffs, naturally graduated wet-and-dry beaches,
  * turquoise coastal reef shallows, seamless circular horizon ocean, dual-layer tide foam
  * and coastal ripples, and shimmering sunlit water sparkles.
  */
-export function buildThreeTerrain(state: GameState): TerrainRig {
+export function buildThreeTerrain(state: GameState, paving?: THREE.Texture | null): TerrainRig {
   const mw = state.mapWidth;
   const mh = state.mapHeight;
   const seed = state.seed;
@@ -735,7 +760,12 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
     roughness: 0.93,
     metalness: 0.0,
   });
-  applyTerrainSurfaceShader(terrainMat, seed);
+  // One byte per tile. Linear filtering fades the worn earth beyond each
+  // footprint without overlay meshes, depth offsets or extra draw calls.
+  const groundWear = new THREE.DataTexture(new Uint8Array(mw * mh), mw, mh, THREE.RedFormat);
+  groundWear.magFilter = groundWear.minFilter = THREE.LinearFilter;
+  updateGroundWear(groundWear, state);
+  applyTerrainSurfaceShader(terrainMat, seed, groundWear, paving ?? terrainMap);
   const terrainMesh = new THREE.Mesh(geo, terrainMat);
   terrainMesh.receiveShadow = true;
   terrainMesh.frustumCulled = false;
@@ -872,8 +902,9 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
   waterGeo.computeVertexNormals();
 
   const waterTexture = createPainterlyWaterMap(seed);
+  waterTexture.repeat.set(1.8, 3.8);
   const waterBumpTexture = createWaterRippleBumpMap(seed);
-  waterBumpTexture.repeat.set(1.35, 1.35);
+  waterBumpTexture.repeat.set(3.2, 5.6);
 
   const waterMat = new THREE.MeshStandardMaterial({
     map: waterTexture,
@@ -883,10 +914,12 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
     roughness: 0.28,
     metalness: 0.16,
     transparent: true,
-    opacity: 0.83,
+    opacity: 0.96,
   });
   // Resolve rotated anti-tiled crests up close and fade cleanly to painted bathymetry at chart scale.
-  const waterTimeUniform = applyWaterSurfaceShader(waterMat);
+  const port = state.buildings.find(b => b.type === "kontor");
+  const harbourLight = new THREE.Vector3(-1000, -1000, 0);
+  const waterTimeUniform = applyWaterSurfaceShader(waterMat, harbourLight, port && buildingCenter(port));
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.receiveShadow = true;
   waterMesh.renderOrder = 1;
@@ -909,8 +942,10 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
       landInset: -0.15,
       seaExtentMin: 0.44,
       seaExtentMax: 0.96,
-      yShore: WATER_LEVEL + 0.064,
-      ySea: WATER_LEVEL + 0.05,
+      // The tallest crest is .07 above sea level. Leave room for the
+      // downward part of the lap as well, so passing crests never cut holes.
+      yShore: WATER_LEVEL + .094,
+      ySea: WATER_LEVEL + .084,
       uvScale: 0.16,
       baseColor: 0xf4fbff,
       opacity: 0.66,
@@ -948,8 +983,8 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
       landInset: -0.14,
       seaExtentMin: 0.62,
       seaExtentMax: 1.18,
-      yShore: WATER_LEVEL + 0.048,
-      ySea: WATER_LEVEL + 0.036,
+      yShore: WATER_LEVEL + .089,
+      ySea: WATER_LEVEL + .081,
       uvScale: 0.13,
       baseColor: 0xe2f6fc,
       opacity: 0.42,
@@ -983,6 +1018,8 @@ export function buildThreeTerrain(state: GameState): TerrainRig {
     skyDirs: sky.dirs,
     starsMesh,
     terrainBumpTexture,
+    groundWear,
+    harbourLight,
     waterMesh,
     waterBaseY,
     waterAnimatedIndices,
@@ -1115,6 +1152,7 @@ export function disposeTerrainRig(rig: TerrainRig): void {
   };
 
   disposeTex(rig.terrainBumpTexture);
+  disposeTex(rig.groundWear);
   disposeTex(rig.waterTexture);
   disposeTex(rig.waterBumpTexture);
   disposeTex(rig.foamTexture);

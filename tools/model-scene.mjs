@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { createResidents } from "../src/render/threeResidents.ts";
 import { createBracedCrate } from "../src/render/threeModelParts.ts";
+import { buildBuilding3D } from "../src/render/threeModels.ts";
+import { createPaintedMaterialBank, disposePaintedMaterialBank } from "../src/render/threeTextures.ts";
 import { shadowTuningForHalf } from "../src/render/threeShadows.ts";
 
 // A fixed line-up of the actual instanced residents, including their walking poses.
@@ -37,7 +39,63 @@ export function drawModels(state) {
       return orbitCargo(renderer, scene);
     },
     pan: () => panShadow(renderer),
+    quay: () => panQuay(renderer),
   };
+}
+
+// Sample the deck at oblique angles during a pan. Vary depth
+// precision independently of framing to expose coincident top faces.
+function panQuay(renderer) {
+  const size = 512;
+  renderer.setSize(size, size);
+  renderer.shadowMap.enabled = false;
+  const gl = renderer.getContext();
+  const camera = new THREE.PerspectiveCamera(35, 1, .35, 920);
+  const mats = createPaintedMaterialBank();
+  const scene = new THREE.Scene();
+  scene.add(new THREE.AmbientLight(0xffffff, Math.PI));
+  const base = new Uint8Array(size * size * 4), pixels = base.slice();
+  let changes = 0, samples = 0, missing = 0;
+  for (let turn = 0; turn < 4; turn++) {
+    const { group } = buildBuilding3D("kontor", 1, mats, 1, undefined, turn);
+    // Keep the entire quay, including any independently modelled trim.
+    // Exclude the building, cargo and pilings which occlude the joint.
+    group.traverse(mesh => {
+      if (!mesh.isMesh) return;
+      const box = new THREE.Box3().setFromObject(mesh);
+      const bounds = box.getSize(new THREE.Vector3());
+      mesh.visible = Math.max(bounds.x, bounds.z) > 2.6 && Math.abs(box.max.y - .45) < .001;
+    });
+    scene.add(group);
+    group.position.set(58, 0, 117);
+    for (let step = 0; step < 4; step++) {
+      camera.position.set(56.7 + step * .8, 5.2, 122);
+      camera.lookAt(58, .45, 117);
+      for (const target of [base, pixels]) {
+        camera.near = target === base ? .35 : .13;
+        camera.updateProjectionMatrix();
+        renderer.render(scene, camera);
+        gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, target);
+      }
+      const point = new THREE.Vector3();
+      for (const side of [-1, 1]) for (let k = -135; k <= 135; k++) {
+        for (const [x, z] of [[side * 1.355, k / 100], [k / 100, side * 1.355]]) {
+          point.set(58 + x, .45, 117 + z).project(camera);
+          const col = Math.floor((point.x + 1) * size / 2);
+          const row = Math.floor((point.y + 1) * size / 2);
+          if (col < 0 || col >= size || row < 0 || row >= size) throw new Error("Deck outside frame");
+          const i = (row * size + col) * 4;
+          samples++;
+          if (base[i] === 0 && base[i+1] === 0 && base[i+2] === 0) missing++;
+          if ([0, 1, 2].some(c => Math.abs(base[i+c] - pixels[i+c]) > 20)) changes++;
+        }
+      }
+    }
+    scene.remove(group);
+    group.traverse(mesh => mesh.geometry?.dispose());
+  }
+  disposePaintedMaterialBank(mats);
+  return { changes, samples, missing };
 }
 
 // Use a real quay position and a perspective depth buffer. The centre of the

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 
 export interface PaintedMaterialBank {
+  quay: THREE.MeshStandardMaterial;
   plasterFachwerk: THREE.MeshStandardMaterial;
   plasterPlain: THREE.MeshStandardMaterial;
   stoneMasonry: THREE.MeshStandardMaterial;
@@ -73,6 +74,24 @@ function makeCanvasTexture(
 
 type RoofTileStyle = "terracotta" | "shingle" | "slate";
 
+// Broad patina survives a few levels of mipmapping. Wrap at both edges so
+// the same brush marks can cross a ridge or run along a long foundation.
+function weatherPaint(ctx: CanvasRenderingContext2D, size: number, colour: string, seed: number) {
+  for (let i = 0; i < 21; i++) {
+    const x = texHash(i, 1, seed) * size, y = texHash(i, 2, seed) * size;
+    const r = (0.055 + .18 * texHash(i, 3, seed)) * size;
+    for (const dx of [-size, 0, size]) for (const dy of [-size, 0, size]) {
+      const cx = x + dx, cy = y + dy;
+      if (cx < -r || cy < -r || cx > size + r || cy > size + r) continue;
+      const shade = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      shade.addColorStop(0, colour);
+      shade.addColorStop(1, "transparent");
+      ctx.fillStyle = shade;
+      ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+    }
+  }
+}
+
 /**
  * Painterly historic roof tile texture with overlapping courses, sunlit top ridges,
  * soft cast bottom shadows, subtle weathering, and optional lichen flecks.
@@ -96,7 +115,7 @@ function makeRoofTexture(
     for (let r = 0; r < rows; r++) {
       const offset = (r % 2) * (cw * 0.5);
       for (let c = -1; c <= cols; c++) {
-        const h = texHash(c + 17, r + 31, style === "shingle" ? 9 : 3);
+        const h = texHash((c + cols) % cols + 17, r + 31, style === "shingle" ? 9 : 3);
         const x = c * cw + offset;
         const y = r * rh;
         const w = cw - (style === "shingle" ? 1.5 : 1.2);
@@ -161,7 +180,13 @@ function makeRoofTexture(
           ctx.stroke();
         }
 
-        // Occasional subtle warm moss / patina speck for organic charm
+        // Water and lichen gather at the lower lip of a tile. Keep the
+        // upper ridges clean and vary the exposed courses in short runs.
+        const age = texHash(Math.floor((c + cols) % cols / 3), r, 72);
+        if (age > .55) {
+          ctx.fillStyle = style === "slate" ? "#bed9d43d" : "#643a214a";
+          ctx.fillRect(x + 2, y + rh * .79, w - 4, rh * (.08 + h * .11));
+        }
         if (h > 0.89 && style !== "slate") {
           ctx.fillStyle = "rgba(92, 126, 68, 0.22)";
           ctx.beginPath();
@@ -416,6 +441,7 @@ function makeStoneTexture(dark = false): THREE.CanvasTexture | null {
         col++;
       }
     }
+    weatherPaint(ctx, s, "#59442e69", 14);
   });
 }
 
@@ -448,11 +474,89 @@ function makeStoneBumpTexture(): THREE.CanvasTexture | null {
   );
 }
 
+function paintQuay(ctx: CanvasRenderingContext2D) {
+  ctx.fillStyle = "#584e42";
+  ctx.fillRect(0, 0, 512, 512);
+  function block(x: number, y: number, w: number, h: number, colour: string) {
+    ctx.fillStyle = colour;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 1.9);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255,244,208,.42)";
+    ctx.fillRect(x+1, y, w-2, 1.1);
+    ctx.fillStyle = "rgba(48,27,19,.32)";
+    ctx.fillRect(x+1, y+h-1.6, w-2, 1.6);
+  }
+  const granite = ["#9a8b76","#afa18f","#998f86","#c0ab8e","#928579","#b6ac98"];
+  const brick = ["#96715d","#9b7863","#83635b","#ae8267","#897569","#976e59"];
+  // Small staggered setts with irregular granite headers at the edges.
+  for (let y = 0; y < 36; y++) {
+    for (let x = 0; x < 30; x++) {
+      const n = texHash(x,y,27);
+      block(x*14-(y%2)*7, y*11, 12.8, 9.5+n, granite[Math.floor(n*6)]!);
+    }
+  }
+  for (let side = 0; side < 4; side++) {
+    ctx.save();
+    ctx.translate(200, 200);
+    ctx.rotate(side * Math.PI / 2);
+    ctx.fillStyle = "#514639";
+    ctx.fillRect(-196,-196,371,22);
+    for (let i=0; i<10; i++) block(-192 + i*36.6, -192, 35.5, 16, granite[Math.floor(texHash(side,i,5)*6)]!);
+    ctx.restore();
+  }
+  // Diffuse contact underneath the warehouse, pilings and bollards.
+  function shade(x: number, y: number, r: number, strength: number) {
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, `rgba(34,22,17,${strength})`);
+    grad.addColorStop(1,"rgba(34,22,17,0)");
+    ctx.fillStyle=grad;
+    ctx.fillRect(x-r,y-r,2*r,2*r);
+  }
+  shade(182,170,215,.74);
+  shade(80,305,56,.82);
+  shade(325,292,62,.93);
+  shade(145,325,42,.75);
+  for (const x of [42,190,360]) shade(x,362,21,.85);
+  for (let i=0; i<13; i++) block(8 + i*38.15,400,37,13,granite[i%6]!);
+  for (let y=0; y<9; y++) {
+    for (let x=0; x<23; x++) {
+      const n = texHash(x,y,95);
+      block(x*24-(y%2)*12,418+y*10,22.8,8.9,brick[Math.floor(n*6)]!);
+    }
+  }
+  const damp = ctx.createLinearGradient(0,413,0,505);
+  damp.addColorStop(0,"#301c13d8");
+  damp.addColorStop(.24,"#48271915");
+  damp.addColorStop(.6,"#2b363647");
+  damp.addColorStop(1,"#122e30e6");
+  ctx.fillStyle = damp;
+  ctx.fillRect(0,413,512,99);
+  // Irregular high-water marks on the seaward courses.
+  for (let x = 0; x < 512; x++) {
+    const edge = 471 + Math.sin(x * .13) * 2 + Math.cos(x * .06) * 4 + texHash(x, 0, 7) * 5;
+    ctx.fillStyle = "#132b28a8";
+    ctx.fillRect(x, edge, 1, 512 - edge);
+    ctx.fillStyle = "#d4c5974c";
+    ctx.fillRect(x, edge - 1, 1, 2);
+  }
+  for(let i=0;i<1150;i++){
+    const x=texHash(i,1,7)*512, y=505-43*texHash(i,2,7)**2;
+    ctx.fillStyle=i%3 ? "#304c396b" : "#7e88384d";
+    ctx.fillRect(x,y,1+texHash(i,3,7)*5,1+texHash(i,4,7)*3);
+  }
+  // Mineral flecks and mortar wear. Seeded once, never sampled per frame.
+  for(let i=0;i<12500;i++){
+    ctx.fillStyle=i%2 ? "#fff6cd24" : "#351f1424";
+    ctx.fillRect(texHash(i,1,17)*512,texHash(i,2,17)*512,1+texHash(i,3,17)*2,1);
+  }
+}
+
 function makeCobbleTexture(): THREE.CanvasTexture | null {
   return makeCanvasTexture(256, (ctx, s) => {
     ctx.fillStyle = "#8f826b";
     ctx.fillRect(0, 0, s, s);
-    const step = 20;
+    const step = s / 12;
     const colors = ["#d8ccb2", "#cbbda0", "#e0d5be", "#bfb093", "#d0c2a5"];
     for (let row = 0; row * step < s + step; row++) {
       const y = row * step;
@@ -473,6 +577,7 @@ function makeCobbleTexture(): THREE.CanvasTexture | null {
         ctx.fill();
       }
     }
+    weatherPaint(ctx, s, "#604c397c", 47);
   });
 }
 
@@ -604,11 +709,13 @@ function makeWoodBumpTexture(): THREE.CanvasTexture | null {
 /** Cozy candlelit & sunlit leaded-glass mullion window texture. */
 function makeWindowGlowTexture(): THREE.CanvasTexture | null {
   return makeCanvasTexture(128, (ctx, s) => {
-    // Warm sunlit honey-amber glass gradient (glows warmly from center)
-    const rad = ctx.createRadialGradient(s * 0.5, s * 0.55, s * 0.08, s * 0.5, s * 0.5, s * 0.72);
-    rad.addColorStop(0, "#fff2b5");
-    rad.addColorStop(0.55, "#f5cc6c");
-    rad.addColorStop(1, "#c98b34");
+    // Sky in the upper panes, warm lamplight on the sill.
+    const rad = ctx.createLinearGradient(0, 0, s * .18, s);
+    rad.addColorStop(0, "#345065");
+    rad.addColorStop(.28, "#97c9d4");
+    rad.addColorStop(.52, "#536469");
+    rad.addColorStop(.76, "#e5aa5e");
+    rad.addColorStop(1, "#ffda85");
     ctx.fillStyle = rad;
     ctx.fillRect(0, 0, s, s);
 
@@ -642,8 +749,8 @@ function makeWindowGlowTexture(): THREE.CanvasTexture | null {
     ctx.beginPath();
     ctx.moveTo(s * 0.5, 0);
     ctx.lineTo(s * 0.5, s);
-    ctx.moveTo(0, s * 0.48);
-    ctx.lineTo(s, s * 0.48);
+    ctx.moveTo(0, s * 0.33);
+    ctx.lineTo(s, s * 0.33);
     ctx.stroke();
   });
 }
@@ -681,9 +788,15 @@ function makeSailTexture(): THREE.CanvasTexture | null {
     ctx.fillRect(0, 0, s, s);
 
     // Woven cloth panel seams & reefing stitch rows
-    ctx.strokeStyle = "rgba(138, 112, 74, 0.28)";
+    ctx.strokeStyle = "rgba(138, 112, 74, 0.46)";
     ctx.lineWidth = 2;
     for (let x = 32; x < s; x += 32) {
+      const fold = ctx.createLinearGradient(x - 32, 0, x, 0);
+      fold.addColorStop(0, "#5936123d");
+      fold.addColorStop(.4, "#fffdeb38");
+      fold.addColorStop(1, "#7b501826");
+      ctx.fillStyle = fold;
+      ctx.fillRect(x - 32, 0, 32, s);
       ctx.beginPath();
       ctx.moveTo(x, 0);
       ctx.lineTo(x, s);
@@ -802,15 +915,22 @@ function makeLighthouseBandTexture(): THREE.CanvasTexture | null {
       drawBand(y0 + bandWidth - edge, edge, "rgba(110, 26, 18, 0.3)");
     }
 
-    // Fine stone course lines
-    ctx.strokeStyle = "rgba(128, 114, 92, 0.18)";
-    ctx.lineWidth = 1.5;
-    for (let y = 24; y < s; y += 32) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(s, y);
-      ctx.stroke();
+    // Stagger the joints beneath both the whitewash and painted stripes.
+    for (let row = 0; row < 24; row++) {
+      const y = row * s / 24;
+      ctx.fillStyle = "rgba(64, 43, 36, .34)";
+      ctx.fillRect(0, y, s, 1.5);
+      ctx.fillStyle = "rgba(255, 242, 191, .45)";
+      ctx.fillRect(0, y + 1.5, s, 1.25);
+      for (let col = -1; col < 12; col++) {
+        const x = (col + (row % 2) * .5) * s / 12;
+        ctx.fillStyle = "rgba(60, 33, 25, .26)";
+        ctx.fillRect(x, y, 1.25, s / 24);
+        ctx.fillStyle = `rgba(99, 64, 40, ${((col + 9) * 7 + row * 11) % 13 / 100})`;
+        ctx.fillRect(x, y + 1, s / 12, s / 24 - 1);
+      }
     }
+    weatherPaint(ctx, s, "#6742264c", 93);
   });
 }
 
@@ -978,6 +1098,7 @@ export function createPaintedMaterialBank(): PaintedMaterialBank {
   const windowMap = makeWindowGlowTexture();
 
   return {
+    quay: matWithOptionalMap(makeCanvasTexture(512, paintQuay), 0x9d8a75, { roughness: .86 }),
     plasterFachwerk: matWithOptionalMap(makeFachwerkTexture(), 0xf0e4c8, {
       bumpMap: fachwerkBump,
       bumpScale: 0.025,
@@ -1078,6 +1199,7 @@ export function createPaintedMaterialBank(): PaintedMaterialBank {
     }),
     windowGlow: matWithOptionalMap(windowMap, 0xf9d87c, {
       emissive: 0xd99b2e,
+      emissiveMap: windowMap,
       emissiveIntensity: 0.42,
       roughness: 0.35,
       metalness: 0.08,

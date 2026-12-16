@@ -183,9 +183,11 @@ export function createPainterlyWaterMap(seed: number): THREE.DataTexture {
       const glint = caustic * caustic;
 
       const idx = (y * size + x) * 4;
-      pixels[idx] = clampByte(206 + crest * 34 + glint * 24);
-      pixels[idx + 1] = clampByte(228 + crest * 22 + glint * 18);
-      pixels[idx + 2] = clampByte(238 + crest * 15 + glint * 12);
+      // Narrow, broken wind streaks across the broad swells.
+      const wind = Math.max(0, Math.sin((v * 19 + u * 3 + n1 * .65) * tau) - .68) * n2;
+      pixels[idx] = clampByte(191 + crest * 47 + glint * 25 + wind * 170);
+      pixels[idx + 1] = clampByte(211 + crest * 35 + glint * 21 + wind * 140);
+      pixels[idx + 2] = clampByte(226 + crest * 23 + glint * 16 + wind * 110);
       pixels[idx + 3] = 255;
     }
   }

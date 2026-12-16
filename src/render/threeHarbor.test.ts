@@ -2,10 +2,65 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { batchArchitecture } from "./threeBatch.ts";
 import { harborModel } from "./threeHarbor.ts";
-import { buildBuilding3D } from "./threeModels.ts";
+import { buildBuilding3D, buildTraderShip3D } from "./threeModels.ts";
 import { createPaintedMaterialBank, disposePaintedMaterialBank } from "./threeTextures.ts";
 
 describe("Blender harbor art", () => {
+  it("reefs the merchant's sails in port and restores the same cloth on departure", () => {
+    const mats = createPaintedMaterialBank();
+    const ship = buildTraderShip3D(mats);
+    batchArchitecture(ship);
+    const sails = ["trader-main", "trader-jib"].map(name => {
+      const mesh = ship.group.getObjectByName(name) as THREE.Mesh;
+      return mesh.geometry.getAttribute("position");
+    });
+    const opened = sails.map(attr => attr.array.slice());
+    ship.trimSails(true, .3, false);
+    const midway = sails.map(attr => attr.array.slice());
+    ship.trimSails(true, 0, false);
+    expect(sails.map(attr => attr.array)).toEqual(midway);
+    ship.trimSails(true, 0, true);
+    ship.group.position.set(57.5, 0, 121.6);
+    const berth = ship.group.getObjectByName("trader-mooring")!;
+    expect(berth.visible).toBe(false);
+    for (const t of [0, 1, 2.45]) {
+      ship.animate(t);
+      ship.moor(true, 59, 118, .38);
+      expect(berth.visible).toBe(true);
+      const foot = berth.children[0]!.localToWorld(new THREE.Vector3(0, 0, -1));
+      expect(foot.distanceTo(new THREE.Vector3(58.14, .35, 120.26))).toBeLessThan(.0001);
+    }
+    ship.moor(false, 59, 118, .38);
+    expect(berth.visible).toBe(false);
+    for (const [i, attr] of sails.entries()) {
+      expect(attr.array).not.toEqual(midway[i]);
+      expect(midway[i]).not.toEqual(opened[i]);
+      expect(attr.array.every(Number.isFinite)).toBe(true);
+    }
+    ship.trimSails(false, 2, false);
+    expect(sails.map(attr => attr.array)).toEqual(opened);
+    disposePaintedMaterialBank(mats);
+  });
+
+  it("has a single deck surface under the coping, even at the corners", () => {
+    const mats = createPaintedMaterialBank();
+    const { group } = buildBuilding3D("kontor", 1, mats, 1);
+    group.updateMatrixWorld(true);
+    // Sample off the triangulation diagonal. A second coplanar hit here
+    // can alternate with the deck when the perspective camera moves.
+    const ray = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, -1, 0), 0, .02);
+    for (const sign of [-1, 1]) {
+      for (const span of [-1.416, -1.353, .36, 1.352, 1.418]) {
+        for (const [x, z] of [[sign * 1.358, span], [span, sign * 1.358]] as const) {
+          ray.ray.origin.set(x, .46, z);
+          const hits = ray.intersectObject(group).filter(hit => Math.abs(hit.point.y - .45) < .0001);
+          expect(hits, `Deck at ${x}, ${z}`).toHaveLength(1);
+        }
+      }
+    }
+    disposePaintedMaterialBank(mats);
+  });
+
   it.each(["kontor", "cog"] as const)("loads %s with one mesh per shared paint and no external files", (name) => {
     const mats = createPaintedMaterialBank();
     const model = harborModel(name, mats);

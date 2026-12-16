@@ -719,10 +719,10 @@ export class SmokePool {
         .replace("#include <common>", "#include <common>\nvarying float vSmokeOpacity;")
         .replace(
           "#include <dithering_fragment>",
-          "gl_FragColor.a *= vSmokeOpacity;\n#include <dithering_fragment>",
+          "gl_FragColor.a *= .72 * vSmokeOpacity * pow(max(0., dot(normal, normalize(vViewPosition))), 3.);\n#include <dithering_fragment>",
         );
     };
-    this.material.customProgramCacheKey = () => "hafenkrone-smoke-pool-v1";
+    this.material.customProgramCacheKey = () => "hafenkrone-smoke-pool-v2";
 
     const opacities = new Float32Array(this.capacity);
     this.opacityAttr = new THREE.InstancedBufferAttribute(opacities, 1);

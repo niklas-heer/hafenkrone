@@ -23,6 +23,10 @@ await withLab(async (browser, url) => {
   console.log("Ground pixels changing brightness during a pan", shadow);
   assert.ok(shadow.contrast > 50, "The sample must include both sunlight and shadow");
   assert.equal(shadow.changes, 0, "A stationary shadow shimmers while the camera pans");
+  const quay = await study.evaluate(scene => scene.quay());
+  console.log("Kontor deck during a pan on all four shores", quay);
+  assert.ok(quay.samples > 0 && quay.missing === 0, "Missing quay edge");
+  assert.equal(quay.changes, 0, "Quay edge shimmers during camera movement");
   await page.goto(url + "?scenario=district&showcase=routes&panel=0&lang=en");
   await page.locator(".street-stops button").first().waitFor({ timeout: 90000 });
   await frames(page, 7);

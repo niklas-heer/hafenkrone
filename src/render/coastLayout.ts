@@ -4,7 +4,7 @@ import type { GameState } from "../engine/types.ts";
 export { fisheryWaterLayout, type FisheryWaterLayout } from "../engine/coast.ts";
 
 /** Preferred lighthouse spot relative to the Kontor center: just off the quay's seaward-east corner. */
-const PREFERRED_BEACON = { x: 2.05, z: 1.85 } as const;
+const PREFERRED_BEACON = { x: 3.65, z: 1.85 } as const;
 
 /**
  * Lighthouse spots relative to the Kontor center, nearest to the preferred spot first.
@@ -14,7 +14,7 @@ const PREFERRED_BEACON = { x: 2.05, z: 1.85 } as const;
  */
 export const KONTOR_BEACON_CANDIDATES: ReadonlyArray<{ x: number; z: number }> = (() => {
   const out: Array<{ x: number; z: number }> = [];
-  for (let x = PREFERRED_BEACON.x; x <= 4.6; x += 0.5) {
+  for (let x = 2.05; x <= 4.6; x += 0.5) {
     for (let z = 0.1; z <= 3.65; z += 0.5) {
       out.push({ x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100 });
     }

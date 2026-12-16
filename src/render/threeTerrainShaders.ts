@@ -41,14 +41,22 @@ float hkValueNoise( vec2 p ) {
  *
  * Keeps vertex colors authoritative so seasonal tinting (`threeSeasons.ts`) and daylight lighting stay consistent.
  */
-export function applyTerrainSurfaceShader(material: THREE.MeshStandardMaterial, seed: number): void {
+export function applyTerrainSurfaceShader(
+  material: THREE.MeshStandardMaterial,
+  seed: number,
+  wear: THREE.DataTexture,
+  paving: THREE.Texture,
+): void {
   const seedOffX = ((Math.imul(seed, 2654435761) >>> 0) % 1024) * 0.0625;
   const seedOffZ = ((Math.imul(seed ^ 0x9e3779b9, 2246822519) >>> 0) % 1024) * 0.0625;
   const uSeedOffset = { value: new THREE.Vector2(seedOffX, seedOffZ) };
 
-  material.customProgramCacheKey = () => "hk-terrain-surface-v2";
+  material.customProgramCacheKey = () => "hk-terrain-surface-v3";
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTerrainSeedOffset = uSeedOffset;
+    shader.uniforms.uGroundWear = { value: wear };
+    shader.uniforms.uPaving = { value: paving };
+    shader.uniforms.uIslandSize = { value: new THREE.Vector2(wear.image.width, wear.image.height) };
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -90,6 +98,9 @@ export function applyTerrainSurfaceShader(material: THREE.MeshStandardMaterial, 
         varying vec3 vTerrainWorldPos;
         varying vec4 vTerrainMask;
         varying vec3 vTerrainWash;
+        uniform sampler2D uGroundWear;
+        uniform sampler2D uPaving;
+        uniform vec2 uIslandSize;
         ${GLSL_NOISE_HELPERS}
         `,
       )
@@ -128,15 +139,15 @@ export function applyTerrainSurfaceShader(material: THREE.MeshStandardMaterial, 
           float hkTurf = hkValueNoise( vec2( hkWp.x * 3.9 + hkMacroA * 1.3, hkWp.y * 5.2 - hkMacroB * 1.3 ) );
 
           // Meadow & woodland brushwork: sunlit grass sweeps, tactile meadow turf, clover dapples, humus depth
-          float hkMeadowGrain = ( ( hkMacroA * 0.52 + hkMacroB * 0.48 ) - 0.5 ) * 0.125 * hkMacroFade
-            + ( hkMicro - 0.5 ) * 0.085 * hkDetailFade
-            + ( hkTurf - 0.5 ) * 0.075 * hkDetailFade;
+          float hkMeadowGrain = ( ( hkMacroA * 0.52 + hkMacroB * 0.48 ) - 0.5 ) * 0.32 * hkMacroFade
+            + ( hkMicro - 0.5 ) * 0.17 * hkDetailFade
+            + ( hkTurf - 0.5 ) * 0.14 * hkDetailFade;
           float hkForestGrain = ( ( hkMicro - 0.5 ) * 0.11 + ( hkTurf - 0.5 ) * 0.07 ) * hkDetailFade * hkForest;
-          float hkWarmShift = ( hkMacroB - 0.5 ) * 0.068 * hkMeadow * hkMacroFade;
+          float hkWarmShift = ( hkMacroB - 0.5 ) * 0.24 * hkMeadow * hkMacroFade;
           vec3 hkMeadowTint = vec3(
             1.0 + hkMeadowGrain + hkWarmShift - hkForestGrain * 0.4,
-            1.0 + hkMeadowGrain + hkWarmShift * 0.32 - hkForestGrain * 0.22,
-            1.0 + hkMeadowGrain - hkWarmShift * 0.6 - hkForestGrain * 0.35
+            0.89 + hkMeadowGrain + hkWarmShift * 0.32 - hkForestGrain * 0.22,
+            1.2 + hkMeadowGrain - hkWarmShift * 0.6 - hkForestGrain * 0.35
           );
           sampledDiffuseColor.rgb *= mix( vec3( 1.0 ), hkMeadowTint, hkMeadow );
 
@@ -157,8 +168,24 @@ export function applyTerrainSurfaceShader(material: THREE.MeshStandardMaterial, 
 
           // Wet tide-line sand & splash-zone coastal rock deepen organically
           sampledDiffuseColor.rgb *= mix( 1.0, 0.83, hkWet * 0.7 );
-
+          vec2 hkTile = (vTerrainWorldPos.xz + 0.5) / uIslandSize;
+          float wear = texture2D(uGroundWear, hkTile).r;
+          float dirt = smoothstep(.06, .55, wear + (hkTurf - .5) * .17);
+          sampledDiffuseColor.rgb *= mix(vec3(1.), vec3(1.12, .65, .88), dirt * hkMeadow);
           diffuseColor *= sampledDiffuseColor;
+        #endif
+        `,
+      )
+      .replace(
+        "#include <color_fragment>",
+        /* glsl */ `
+        #include <color_fragment>
+        #ifdef USE_MAP
+          // Paving has its own pigment. Only the verge uses meadow colour.
+          vec3 yard = texture2D(uPaving, vTerrainWorldPos.xz * .9).rgb;
+          float paved = smoothstep(.25, .47, wear + (hkTurf - .5) * .17) * (1. - hkWet);
+          diffuseColor.rgb = mix(diffuseColor.rgb, yard * (.57 + hkMicro * .29), paved);
+          diffuseColor.rgb *= 1. - .36 * smoothstep(.51, .92, wear);
         #endif
         `,
       )
@@ -287,19 +314,33 @@ export function applyShoreRibbonShader(
  * Enhances the coastal water MeshStandardMaterial with rotated counter-drifting anti-tiling
  * up close and the smooth chart-scale distance dissolve over bathymetry vertex colors.
  */
-export function applyWaterSurfaceShader(material: THREE.MeshStandardMaterial): ShaderTimeHandle {
+export function applyWaterSurfaceShader(material: THREE.MeshStandardMaterial, harbourLight: THREE.Vector3, quay?: { x: number; y: number }): ShaderTimeHandle {
   const timeUniform: ShaderTimeHandle = { value: 0 };
 
-  material.customProgramCacheKey = () => "hk-water-surface-v1";
+  material.customProgramCacheKey = () => "hk-water-surface-v2";
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uWaterTime = timeUniform;
-
+    shader.uniforms.uQuay = { value: new THREE.Vector2(quay?.x ?? -1000, quay?.y ?? -1000) };
+    shader.uniforms.uHarbourLight = { value: harbourLight };
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec2 vSeaPosition;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvSeaPosition = position.xz;");
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
         /* glsl */ `
         #include <common>
         uniform float uWaterTime;
+        uniform vec2 uQuay;
+        uniform vec3 uHarbourLight;
+        varying vec2 vSeaPosition;
+        float hkReflection(vec2 delta, vec2 sight, float reach, float ripple) {
+          float along = dot(delta, sight);
+          float across = dot(delta, vec2(-sight.y, sight.x)) + ripple * .62;
+          float width = .17 + max(0., along) * .14;
+          return (1. - smoothstep(0., width, abs(across))) * smoothstep(-.4,.15,along)
+                 * (1. - smoothstep(.3, reach, along));
+        }
         `,
       )
       .replace(
@@ -313,8 +354,40 @@ export function applyWaterSurfaceShader(material: THREE.MeshStandardMaterial): S
           vec4 hkWaterB = texture2D( map, hkWUv2 );
           vec4 sampledDiffuseColor = mix( hkWaterA, hkWaterB, 0.38 );
           diffuseColor *= sampledDiffuseColor;
+          // A dark waterline and a broken band of wash where waves hit masonry.
+          vec2 dock = vSeaPosition - uQuay;
+          vec2 wall = abs(dock);
+          vec2 tower = dock - uHarbourLight.xy;
+          float edge = min(max(wall.x, wall.y) - 1.44, length(tower) - .95);
+          float surge = hkWaterB.g - 0.7;
+          if (edge < 0.74) {
+            float wash = 1.0 - smoothstep(.015, .18, abs(edge - .08 - surge * .58));
+            diffuseColor.rgb *= mix(.46, 1., smoothstep(0., .65, edge));
+            diffuseColor.rgb += vec3(.49, .68, .68) * wash * smoothstep(.52, .78, hkWaterA.g);
+          }
+          if (uHarbourLight.z > .01 && max(wall.x, wall.y) < 10.) {
+            vec2 sight = normalize(cameraPosition.xz - vSeaPosition + vec2(.0001));
+            float glimmer = hkReflection(tower, sight, 5., surge) +
+              hkReflection(dock - vec2(-1.24, 1.48), sight, 2.8, surge);
+            totalEmissiveRadiance += vec3(1.,.51,.115) * uHarbourLight.z * glimmer * (.05 + .86 * smoothstep(.55, .91, hkWaterA.r));
+          }
         #endif
         diffuseColor.rgb = mix( diffuseColor.rgb, calmWater, smoothstep( 36.0, 115.0, vViewPosition.z ) );
+        `,
+      )
+      // On water the rippled sky remains visible inside the cast shadow.
+      // Keep the full shadow map strength on buildings and terrain.
+      .replace("#include <lights_fragment_begin>", THREE.ShaderChunk.lights_fragment_begin.replace(
+        "directionalLightShadow.shadowIntensity,",
+        "directionalLightShadow.shadowIntensity * (.31 + .21 * surge),",
+      ))
+      .replace(
+        "#include <lights_fragment_end>",
+        /* glsl */ `
+        #include <lights_fragment_end>
+        // The moving sky reflection fills shadows without bleaching the sea.
+        reflectedLight.directSpecular *= .24 / (1. + 2. * reflectedLight.directSpecular);
+        reflectedLight.indirectDiffuse *= 1.28;
         `,
       );
   };

@@ -87,7 +87,7 @@ def warehouse():
         box("Hinge", OAK, 0,.763+side*.178,-.785, .484,.04,.019)
     box("Stone doorstep", STONE, 0,.485,-.857, .68,.069,.17)
     box("Projecting storey", LIME, 0,1.51,0, 1.87,.69,1.44)
-    for y in (1.14,1.31,1.825):
+    for y in (1.14,1.31,1.819):
         box("Tie beam", OAK, 0,y,0, 1.96,.07,1.53)
     for x in (-.93,-.33,.33,.93):
         for side in (-1,1):

@@ -1457,7 +1457,8 @@ export class LivingBay {
       const drift = Math.sin(timeSec * 0.65 + phase) * 0.12;
       dummy.position.set(gx + px * drift, WATER_LEVEL + 0.038 + waveY, gz + pz * drift);
       dummy.rotation.set(0, streakYaw + Math.sin(phase) * 0.14, 0);
-      dummy.scale.set(widthMul, 1, depthMul);
+      // Short reflections on individual ripples, even under the noon sun.
+      dummy.scale.set(widthMul * .38, 1, depthMul * .68);
       dummy.updateMatrix();
 
       this.glimmerMesh.setMatrixAt(i, dummy.matrix);

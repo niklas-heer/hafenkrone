@@ -91,6 +91,7 @@ import {
 import {
   animateWater,
   buildThreeTerrain,
+  updateGroundWear,
   cullTerrainToFrustum,
   disposeTerrainRig,
   HORIZON_FOG_COLOR,
@@ -143,6 +144,54 @@ const SKIRT_MIN_DROP = 0.08;
 /** Max per-frame simulation delta (100ms real frame clamp × 3x speed). */
 const MAX_RENDER_DT_SEC = 0.3;
 const WALKER_SHADOW_DISTANCE = 42;
+
+/**
+ * Explicit monotonic draw order for transparent scene layers.
+ * Water writes depth at 1.0, so above-water transparent effects must draw after
+ * it, and distinct surface/bay/atmospheric layers need unique orders so Three.js
+ * never flips them by camera-relative bounding-sphere depth during orbit or pan.
+ */
+const TRANSPARENT_ORDER = {
+  water: 1.0,
+  shoreRipple: 2.0,
+  shoreFoam: 2.1,
+  bayWakePlumes: 2.2,
+  bayWakeCurls: 2.3,
+  baySplashRings: 2.4,
+  bayBowFoam: 2.5,
+  bayGlimmer: 2.6,
+  waterSparkles: 2.7,
+  baySplashSpray: 2.8,
+  bayBowSpray: 2.9,
+  residentShadows: 3.05,
+  yardShadows: 3.1,
+  rainPuddles: 3.2,
+  puddleGlints: 3.3,
+  lanternPools: 3.4,
+  followRing: 3.5,
+  buildGrid: 3.6,
+  selectionPad: 3.75,
+  previewCellPad: 3.8,
+  radiusRing: 3.9,
+  borderFrame: 4.1,
+  buildingGhost: 4.2,
+  beaconLantern: 4.5,
+  beaconHalo: 4.6,
+  beaconBeams: 4.7,
+  chimneySmoke: 4.8,
+  rainbow: 4.85,
+  rain: 4.9,
+} as const;
+
+const BAY_TRANSPARENT_ORDER: Readonly<Record<string, number>> = {
+  "bay-trader-wake-plumes": TRANSPARENT_ORDER.bayWakePlumes,
+  "bay-trader-wake-curls": TRANSPARENT_ORDER.bayWakeCurls,
+  "bay-splash-rings": TRANSPARENT_ORDER.baySplashRings,
+  "bay-trader-bow-foam": TRANSPARENT_ORDER.bayBowFoam,
+  "bay-water-glimmer": TRANSPARENT_ORDER.bayGlimmer,
+  "bay-splash-spray": TRANSPARENT_ORDER.baySplashSpray,
+  "bay-trader-bow-spray": TRANSPARENT_ORDER.bayBowSpray,
+};
 
 // Only the part of this frame after a tick boundary belongs to the new
 // segment. Counting the whole frame makes fast carts arrive too early.
@@ -240,6 +289,7 @@ function collectBeaconNightRig(modelRoot: THREE.Object3D, light: THREE.PointLigh
       if (!mesh.isMesh || Array.isArray(mesh.material)) return;
       const mat = mesh.material;
       if (mat instanceof THREE.MeshBasicMaterial && mat.blending === THREE.AdditiveBlending) {
+        mesh.renderOrder = TRANSPARENT_ORDER.beaconBeams;
         beamMatSet.add(mat);
       }
     });
@@ -250,12 +300,14 @@ function collectBeaconNightRig(modelRoot: THREE.Object3D, light: THREE.PointLigh
     if (!mesh.isMesh || Array.isArray(mesh.material)) return;
     const mat = mesh.material;
     if (mat instanceof THREE.MeshStandardMaterial && mat.transparent && mat.emissiveIntensity > 0.5) {
+      mesh.renderOrder = TRANSPARENT_ORDER.beaconLantern;
       lanternMatSet.add(mat);
     } else if (
       mat instanceof THREE.MeshBasicMaterial &&
       mat.blending === THREE.AdditiveBlending &&
       !beamMatSet.has(mat)
     ) {
+      mesh.renderOrder = TRANSPARENT_ORDER.beaconHalo;
       haloMatSet.add(mat);
     }
   });
@@ -455,7 +507,7 @@ export class ThreeIslandRenderer {
   private deliveryPath?: readonly { x:number; y:number }[];
   private fleet: CarrierFleet;
 
-  private traderShip: AnimatedModel;
+  private traderShip: ReturnType<typeof buildTraderShip3D>;
   private traderMotion: TraderMotionState = {
     initialized: false,
     wasVisible: false,
@@ -597,6 +649,7 @@ export class ThreeIslandRenderer {
     this.followRing.visible = false;
     this.scene.add(this.bay.group, this.followRing);
     this.crowd = createResidents(this.mats);
+    this.orderSceneTransparency();
     this.fleetShips = new MerchantFleet(this.mats, group => this.clearAndDisposeGroup(group));
     this.scene.add(this.crowd.group, this.fleetShips.group);
     this.fleet = new CarrierFleet(this.mats);
@@ -629,6 +682,29 @@ export class ThreeIslandRenderer {
   public sampleFrame(dt: number) {
     const ratio = this.resolution.sample(dt);
     if (ratio !== undefined) this.renderer.setPixelRatio(ratio);
+  }
+
+  private orderSceneTransparency(): void {
+    this.lanterns.renderOrder = TRANSPARENT_ORDER.lanternPools;
+    this.followRing.renderOrder = TRANSPARENT_ORDER.followRing;
+    const smokeMesh = this.smokePool.group.children[0];
+    if (smokeMesh) smokeMesh.renderOrder = TRANSPARENT_ORDER.chimneySmoke;
+    this.bay.group.traverse((obj) => {
+      const order = BAY_TRANSPARENT_ORDER[obj.name];
+      if (order !== undefined) obj.renderOrder = order;
+    });
+    const shadows = this.crowd.group.getObjectByName("residents-shadows");
+    if (shadows) shadows.renderOrder = TRANSPARENT_ORDER.residentShadows;
+    this.life.traverse((obj) => {
+      const renderable = obj as THREE.Mesh | THREE.Line | THREE.Points;
+      const mat = renderable.material;
+      if (!mat || Array.isArray(mat) || !mat.transparent) return;
+      if (obj.name === "fine-rain") obj.renderOrder = TRANSPARENT_ORDER.rain;
+      else if (obj.name === "rainbow") obj.renderOrder = TRANSPARENT_ORDER.rainbow;
+      else if (obj.name === "puddles") obj.renderOrder = TRANSPARENT_ORDER.rainPuddles;
+      else if (obj.parent?.name === "harbor-weather") obj.renderOrder = TRANSPARENT_ORDER.puddleGlints;
+      else if (obj.parent?.name === "island-miniatures") obj.renderOrder = TRANSPARENT_ORDER.yardShadows;
+    });
   }
 
   /** WebGL has lost its palette textures. Re-submit every visible pose
@@ -906,7 +982,14 @@ export class ThreeIslandRenderer {
     this.setRayFromScreen(clientX, clientY, viewportW, viewportH);
 
     const hits = this.raycaster.intersectObject(this.traderShip.group, true);
-    return hits.length > 0;
+    // Raycaster visits hidden children too. The stowed gangplank and
+    // mooring lines must not turn open water into a trade button.
+    return hits.some(({ object }) => {
+      for (let part: THREE.Object3D | null = object; part; part = part.parent) {
+        if (!part.visible) return false;
+      }
+      return true;
+    });
   }
 
   private computeBuildingLayoutHash(state: GameState): number {
@@ -1408,7 +1491,11 @@ export class ThreeIslandRenderer {
       disposeTerrainRig(this.terrainRig);
       this.terrainRig = null;
     }
-    this.terrainRig = buildThreeTerrain(state);
+    this.terrainRig = buildThreeTerrain(state, this.mats.cobble.map);
+    this.terrainRig.waterMesh.renderOrder = TRANSPARENT_ORDER.water;
+    if (this.terrainRig.rippleMesh) this.terrainRig.rippleMesh.renderOrder = TRANSPARENT_ORDER.shoreRipple;
+    if (this.terrainRig.foamMesh) this.terrainRig.foamMesh.renderOrder = TRANSPARENT_ORDER.shoreFoam;
+    if (this.terrainRig.sparkleMesh) this.terrainRig.sparkleMesh.renderOrder = TRANSPARENT_ORDER.waterSparkles;
     this.terrainTiles = state.tiles;
     this.scene.add(this.terrainRig.group);
 
@@ -1453,6 +1540,7 @@ export class ThreeIslandRenderer {
     const hash = computeOccupancyHash(state);
     if (hash === this.natureHash) return;
     this.natureHash = hash;
+    if (this.terrainRig) updateGroundWear(this.terrainRig.groundWear, state);
 
     this.clearAndDisposeGroup(this.natureGroup);
     const sampleHeight = this.terrainRig ? this.terrainRig.sampleHeight : () => LAND_ELEVATION;
@@ -1739,6 +1827,8 @@ export class ThreeIslandRenderer {
 
     this.villagerBatch.finish();
     this.smokePool.end();
+    const smokeMesh = this.smokePool.group.children[0];
+    if (smokeMesh) smokeMesh.renderOrder = TRANSPARENT_ORDER.chimneySmoke;
     this.flock.finish();
     this.lanterns.finish();
     if (this.blocks.flush()) {
@@ -1788,24 +1878,27 @@ export class ThreeIslandRenderer {
       if (span > 0.6) {
         const endX = offset.x - (dx / span) * 0.5;
         const endZ = offset.z - (dz / span) * 0.5;
-        const causeway = buildKontorBeaconCauseway(this.mats);
+        const causeway = buildKontorBeaconCauseway(this.mats, Math.hypot(endX - startX, endZ - startZ));
         causeway.position.set((startX + endX) / 2, 0, (startZ + endZ) / 2);
         causeway.rotation.y = -Math.atan2(dz, dx);
-        causeway.scale.x = Math.max(0.5, Math.hypot(endX - startX, endZ - startZ) / 1.15);
+        batchArchitecture({ group: causeway, animate() {} });
         wrapper.add(causeway);
       }
 
       const model = buildBeacon3D(this.mats);
       batchArchitecture(model);
-      const scaleY = offset === QUAY_BEACON ? 0.8 : 1;
-      if (offset === QUAY_BEACON) model.group.scale.set(0.5, scaleY, 0.5);
+      const scaleY = offset === QUAY_BEACON ? .75 : .84;
+      const width = offset === QUAY_BEACON ? .5 : .89;
+      model.group.scale.set(width, scaleY, width);
       model.group.position.set(offset.x, 0, offset.z);
       wrapper.add(model.group);
 
       // Single lightweight unshadowed PointLight for warm lighthouse night illumination
       const beaconLight = new THREE.PointLight(0xffcb6b, 0, 15, 1.7);
       beaconLight.name = "beacon-night-light";
-      beaconLight.position.set(offset.x, 4.06 * scaleY, offset.z);
+      // Cast the existing warm light from the landing lantern. The beacon
+      // above has its own emissive glass, halo and rotating beam.
+      beaconLight.position.set(startX - .65, 1.65, startZ + .42);
       wrapper.add(beaconLight);
       const nightRig = collectBeaconNightRig(model.group, beaconLight);
 
@@ -1813,6 +1906,10 @@ export class ThreeIslandRenderer {
       this.kontorBeacon = { key: desiredKey, wrapper, model, nightRig };
     }
 
+    if (this.terrainRig) {
+      const tower = this.kontorBeacon?.model.group.position;
+      this.terrainRig.harbourLight.set(tower?.x ?? -1000, tower?.z ?? -1000, this.daylight.nightFactor);
+    }
     if (this.kontorBeacon) {
       this.kontorBeacon.model.animate(timeSec);
       this.kontorBeacon.wrapper.updateMatrixWorld(true);
@@ -1829,7 +1926,7 @@ export class ThreeIslandRenderer {
       }
       for (let i = 0; i < rig.beamMats.length; i++) {
         const entry = rig.beamMats[i]!;
-        entry.mat.opacity = entry.baseOpacity * (1 + glow * 1.45);
+        entry.mat.opacity = entry.baseOpacity * (.15 + glow * 3.5);
       }
     }
   }
@@ -1987,6 +2084,7 @@ export class ThreeIslandRenderer {
 
   private syncTraderAndBirds(state: GameState, timeSec: number, dtSec: number, worldReset: boolean): void {
     const visible = state.trader.phase !== "away";
+    const kontor = state.buildings.find((b) => b.type === "kontor");
     this.traderShip.group.visible = visible;
 
     if (visible) {
@@ -2034,12 +2132,18 @@ export class ThreeIslandRenderer {
       } else if (!snapped && simChanged) {
         rotation.y = heading;
       }
+      const skipped = simChanged && (state.speed === 0 || dtSec === 0);
+      const docked = state.trader.phase === "docked";
+      // Keep the sail bundled until the bow clears the loading crane.
+      const leaving = state.trader.phase === "departing" && state.trader.phaseTicks < 4;
+      this.traderShip.trimSails(docked || leaving, dtSec, snapped || skipped);
       this.traderShip.animate(timeSec);
+      this.traderShip.moor(docked && !!kontor && tm.moveElapsed >= segDuration,
+        (kontor?.x ?? 0) + 1, (kontor?.y ?? 0) + 1, PIER_GROUND_Y);
     }
     this.traderMotion.wasVisible = visible;
 
     // Anchor wheeling seagulls near the actual Kontor harbor bay
-    const kontor = state.buildings.find((b) => b.type === "kontor");
     if (kontor) {
       const kKey = `${state.seed}:${kontor.x},${kontor.y}`;
       if (kKey !== this.lastKontorCenterKey) {
@@ -2158,7 +2262,7 @@ export class ThreeIslandRenderer {
           const gridGeo = new THREE.BufferGeometry();
           gridGeo.setAttribute("position", new THREE.Float32BufferAttribute(linePositions, 3));
           const gridLines = new THREE.LineSegments(gridGeo, this.gridLineMat);
-          gridLines.renderOrder = 2;
+          gridLines.renderOrder = TRANSPARENT_ORDER.buildGrid;
           this.buildGridGroup.add(gridLines);
         }
       }
@@ -2296,7 +2400,7 @@ export class ThreeIslandRenderer {
       );
       ring.rotation.x = -Math.PI / 2;
       ring.position.set(cx, LAND_ELEVATION + 0.08, cz);
-      ring.renderOrder = 3;
+      ring.renderOrder = TRANSPARENT_ORDER.radiusRing;
       this.overlayGroup.add(ring);
     };
 
@@ -2335,7 +2439,7 @@ export class ThreeIslandRenderer {
         geo,
         new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.92, depthWrite: false }),
       );
-      frame.renderOrder = 4;
+      frame.renderOrder = TRANSPARENT_ORDER.borderFrame;
       this.overlayGroup.add(frame);
     };
 
@@ -2377,7 +2481,7 @@ export class ThreeIslandRenderer {
           );
           cellPad.rotation.x = -Math.PI / 2;
           cellPad.position.set(tx, this.sampleOverlayY(tx, ty, 0.075), ty);
-          cellPad.renderOrder = 3;
+          cellPad.renderOrder = TRANSPARENT_ORDER.previewCellPad;
           this.overlayGroup.add(cellPad);
         }
       }
@@ -2412,7 +2516,7 @@ export class ThreeIslandRenderer {
           mesh.material = ghostMat;
           mesh.castShadow = false;
           mesh.receiveShadow = false;
-          mesh.renderOrder = 4;
+          mesh.renderOrder = TRANSPARENT_ORDER.buildingGhost;
         });
         for (const m of obsoleteMats) {
           m.dispose();
@@ -2466,7 +2570,7 @@ export class ThreeIslandRenderer {
       );
       pad.rotation.x = -Math.PI / 2;
       pad.position.set(bc.x, LAND_ELEVATION + 0.072, bc.y);
-      pad.renderOrder = 3;
+      pad.renderOrder = TRANSPARENT_ORDER.selectionPad;
       this.overlayGroup.add(pad);
       addBorderFrame(bc.x, bc.y, def.footprint, 0xffe88c, 0.095);
       if (selectedFacing !== undefined && !overlay.previewPos) {
@@ -2511,7 +2615,7 @@ export class ThreeIslandRenderer {
         );
         pad.rotation.x = -Math.PI / 2;
         pad.position.set(c.x, LAND_ELEVATION + 0.09, c.y);
-        pad.renderOrder = 3;
+        pad.renderOrder = TRANSPARENT_ORDER.selectionPad;
         this.overlayGroup.add(pad);
         addBorderFrame(c.x, c.y, fp, canDemolish ? 0xff7062 : 0xb5b5b5);
       } else {

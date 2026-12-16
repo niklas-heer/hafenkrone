@@ -854,9 +854,11 @@ export function createStavedBarrel(
   ];
   g.add(makeMesh(new THREE.LatheGeometry(pts, 9), woodMat, true, true));
 
-  const hoopGeo = new THREE.TorusGeometry(radius * 0.96, 0.012, 5, 10);
-  hoopGeo.rotateX(Math.PI / 2);
+  // Flat iron hoops follow the same nine staves as the barrel. Open bands
+  // avoid hundreds of hidden torus faces on a stack of small casks.
   for (const hy of [height * 0.26, height * 0.74]) {
+    const taper = hy < height / 2 ? .018 : -.018;
+    const hoopGeo = new THREE.CylinderGeometry(radius * (1.01 + taper), radius * (1.01 - taper), .025, 9, 1, true);
     const hoop = makeMesh(hoopGeo, hoopMat, false, false);
     hoop.position.y = hy;
     g.add(hoop);

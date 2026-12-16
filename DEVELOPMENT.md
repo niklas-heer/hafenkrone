@@ -177,6 +177,8 @@ The same command turns the camera around a cargo crate at a quay position. It co
 
 The second check holds the crate and sun still and pans one pixel at a time. It follows the same strip of ground through 16 frames. A change of more than ten levels in the red channel flags shimmer along the shadow edge. When upgrading Three.js, check that the [sun filter](src/render/threeSunFilter.ts) still uses a fixed sample pattern.
 
+The [quay check](tools/model-scene.mjs) pans past the Kontor at four oblique angles for each shore orientation. At each angle it renders the same view twice with different near clipping distances. This changes depth precision while keeping the deck in place. A top-down view can hide the problem. The original cobbles and coping overlapped by three centimetres at the same height. Keep both on [one surface](src/render/threeQuay.ts) and check that the sampled strip stays visible and stable.
+
 ## Measure rendering and check a release
 
 - The optional [engine experiments](tools/engine-lab/README.md) compare Three.js, Rust/wgpu and Bevy, simulate 10,000 commuters and test GPU visibility. Run `mise run engine-lab` separately from regular benchmarks.

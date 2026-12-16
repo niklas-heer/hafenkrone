@@ -393,6 +393,13 @@ function buildTunicTorsoGeometry(): THREE.BufferGeometry {
     brass(0, .134, .089),
     brass(0, .172, .095),
     brass(.099, .039, .057),
+    {geo: new THREE.BoxGeometry(.046, .021, .036),
+      matrix: matTRS(.094, .055, .04, 0, .3, .1), color: 0x653824, undyed: true},
+    ...[-1, 1].map(side => ({
+      geo: new THREE.BoxGeometry(.013, .081, .009),
+      matrix: matTRS(side * .026, .206, .089, -.12, side * .28, -side * .57),
+      color: 0xffdfa0, undyed: true,
+    })),
   ]);
 }
 
@@ -413,12 +420,14 @@ function buildDressTorsoGeometry(): THREE.BufferGeometry {
   const sash = new THREE.CylinderGeometry(0.09, 0.094, 0.028, 9);
   // Follow the skirt in an open arc. Each pleat is part of the apron.
   const apron = new THREE.LatheGeometry([
-    new THREE.Vector2(.16, -.133), new THREE.Vector2(.149, -.075),
+    new THREE.Vector2(.16, -.133), new THREE.Vector2(.158, -.122),
+    new THREE.Vector2(.157, -.115), new THREE.Vector2(.155, -.105),
+    new THREE.Vector2(.149, -.075),
     new THREE.Vector2(.12, .005), new THREE.Vector2(.096, .065),
   ], 10, -.81, 1.62);
   const cloth = apron.getAttribute("position");
   for (let i = 0; i < cloth.count; i++) {
-    if (Math.floor(i / 4) % 2) cloth.setZ(i, cloth.getZ(i) + .008);
+    if (Math.floor(i / apron.parameters.points.length) % 2) cloth.setZ(i, cloth.getZ(i) + .008);
   }
   apron.computeVertexNormals();
   return mergeColoredParts([
@@ -438,7 +447,10 @@ function buildDressTorsoGeometry(): THREE.BufferGeometry {
       matrix: matTRS(0, 0.068, 0, 0, 0, 0, 1.04, 1, 0.9),
       color: 0x763a26, undyed: true,
     },
-    {geo: apron, matrix: matTRS(0, 0, .002, 0, 0, 0, 1.04, 1, .88), color: 0xffefd0, undyed: true},
+    {geo: apron, matrix: matTRS(0, 0, .002, 0, 0, 0, 1.04, 1, .88), color: 0xffefd0, undyed: true,
+      shade: (_x, y, _z, out) => {
+        if (y > -.127 && y < -.11) out.setHex(0x9f4c38);
+      }},
     {geo: new THREE.CylinderGeometry(.156, .158, .016, 12, 1, true), matrix: matTRS(0, -.151, 0, 0, 0, 0, 1.04, 1, .88), color: 0xe5a553, undyed: true},
     brass(0, .069, .089, .014),
     ...[-1, 1].map(side => ({
@@ -522,8 +534,9 @@ function buildCapeTorsoGeometry(): THREE.BufferGeometry {
       geo: mantle,
       matrix: matTRS(0, 0, -0.012, 0.06, 0, 0, 1.06, 1, 0.92),
       color: 0xffffff,
-      shade: (_x, y, _z, out) => {
-        out.multiplyScalar(0.84 + Math.max(0, (y - 0.08) / 0.18) * 0.2);
+      shade: (x, y, z, out) => {
+        const folds = Math.cos(4 * Math.atan2(x, z + .012));
+        out.multiplyScalar(0.77 + folds * .16 + Math.max(0, (y - 0.08) / 0.18) * 0.24);
       },
     },
     {

@@ -1,5 +1,6 @@
 import { sampleWaveY } from "./threeWaves.ts";
 import { START_HOUR } from "../engine/calendar.ts";
+import { merchantMooring, quayGeometry, quayLanding } from "./threeQuay.ts";
 import { harborModel } from "./threeHarbor.ts";
 import * as THREE from "three";
 import type { BuildingType, CitizenTier, Facing, GoodType } from "../engine/types.ts";
@@ -285,31 +286,17 @@ function buildKontor3D(mats: PaintedMaterialBank, shoreTurn: Facing = 0): Animat
   const turn = (shoreTurn & 3) as Facing;
   const layout = KONTOR_QUAY_LAYOUTS[turn];
 
-  // Dressed-stone harbor quay (3x3 footprint) with battered skirt & granite coping trim
-  const quayBase = makeMesh(new THREE.BoxGeometry(2.88, 0.72, 2.88), mats.stoneMasonry, true, true);
-  quayBase.position.set(0, 0.04, 0);
-  g.add(quayBase);
-
-  const quayDeck = makeMesh(new THREE.BoxGeometry(2.74, 0.06, 2.74), mats.cobble, false, true);
-  quayDeck.position.set(0, 0.42, 0);
-  g.add(quayDeck);
-
-  // Granitic perimeter coping stones framing the cobbled quay apron
-  const copingN = makeMesh(new THREE.BoxGeometry(2.96, 0.08, 0.14), mats.stoneDark, true, true);
-  copingN.position.set(0, 0.41, -1.41);
-  const copingS = copingN.clone();
-  copingS.position.set(0, 0.41, 1.41);
-  const copingW = makeMesh(new THREE.BoxGeometry(0.14, 0.08, 2.96), mats.stoneDark, true, true);
-  copingW.position.set(-1.41, 0.41, 0);
-  const copingE = copingW.clone();
-  copingE.position.set(1.41, 0.41, 0);
-  g.add(copingN, copingS, copingW, copingE);
+  g.add(makeMesh(quayGeometry(), mats.quay), quayLanding(mats));
 
   // Seaward timber fender pilings with horizontal rubbing wale dipping into harbor water
   const fenderGeo = new THREE.CylinderGeometry(0.062, 0.078, 1.02, 7);
+  const binding = new THREE.CylinderGeometry(.067, .068, .043, 7, 1, true);
   for (const fx of [-1.25, -0.58, 0.58, 1.25]) {
     const f = makeMesh(fenderGeo, mats.woodDark, true, false);
     f.position.set(fx, 0.06, 1.48);
+    const iron = makeMesh(binding, mats.copperPatina, false);
+    iron.position.set(fx, .502, 1.48);
+    g.add(iron);
     g.add(f);
   }
   const waleS = makeMesh(new THREE.BoxGeometry(2.72, 0.09, 0.07), mats.woodDark, true, false);
@@ -330,8 +317,8 @@ function buildKontor3D(mats: PaintedMaterialBank, shoreTurn: Facing = 0): Animat
     new THREE.Vector2(0.055, 0.24),
     new THREE.Vector2(0.001, 0.24),
   ];
-  const bollardGeo = new THREE.LatheGeometry(bollardPts, 8);
-  const coilGeo = new THREE.TorusGeometry(0.095, 0.022, 4, 8);
+  const bollardGeo = new THREE.LatheGeometry(bollardPts, 6);
+  const coilGeo = new THREE.TorusGeometry(0.095, 0.022, 3, 7);
   coilGeo.rotateX(Math.PI / 2);
   for (const [bx, bz] of [
     [-1.2, 1.24],
@@ -427,8 +414,8 @@ function buildKontor3D(mats: PaintedMaterialBank, shoreTurn: Facing = 0): Animat
   craneBase.position.y = 0.09;
   cranePivot.add(craneBase);
 
-  const mast = makeMesh(new THREE.CylinderGeometry(0.068, 0.082, 1.48, 7), mats.woodDark, true, false);
-  mast.position.y = 0.78;
+  const mast = makeMesh(new THREE.CylinderGeometry(0.068, 0.082, 2.05, 7), mats.woodDark, true, false);
+  mast.position.y = 1.05;
   cranePivot.add(mast);
 
   // Diagonal trestle braces
@@ -440,22 +427,26 @@ function buildKontor3D(mats: PaintedMaterialBank, shoreTurn: Facing = 0): Animat
     cranePivot.add(leg);
   }
 
-  const boom = makeMesh(new THREE.BoxGeometry(0.095, 0.095, 1.12), mats.woodPlank, true, false);
-  boom.position.set(0, 1.36, 0.44);
-  boom.rotation.x = -0.28;
+  const boom = makeMesh(new THREE.BoxGeometry(0.105, 0.115, 1.62), mats.woodPlank, true, false);
+  boom.position.set(0, 1.46, 0.675);
+  boom.rotation.x = -0.37;
   cranePivot.add(boom);
 
-  const boomStrut = makeMesh(new THREE.BoxGeometry(0.075, 0.075, 0.72), mats.woodDark, false, false);
-  boomStrut.position.set(0, 0.98, 0.28);
-  boomStrut.rotation.x = -0.78;
+  const boomStrut = makeMesh(new THREE.BoxGeometry(0.075, 0.075, 1.09), mats.woodDark, false, false);
+  boomStrut.position.set(0, 1.09, 0.345);
+  boomStrut.rotation.x = -0.86;
   cranePivot.add(boomStrut);
 
-  const craneRope = makeMesh(new THREE.CylinderGeometry(0.014, 0.014, 0.66, 5), mats.ropeHemp, false, false);
-  craneRope.position.set(0, 1.14, 0.92);
+  const sheave = makeMesh(new THREE.CylinderGeometry(.104, .104, .13, 8), mats.copperPatina, true, false);
+  sheave.position.set(0, 1.737, 1.357);
+  sheave.rotation.z = Math.PI / 2;
+  cranePivot.add(sheave, createRopeLine(new THREE.Vector3(0, 2.015, 0), new THREE.Vector3(0, 1.84, 1.357), .016, mats.ropeHemp));
+  const craneRope = makeMesh(new THREE.CylinderGeometry(0.014, 0.014, 1.02, 5), mats.ropeHemp, false, false);
+  craneRope.position.set(0, 1.23, 1.448);
   cranePivot.add(craneRope);
 
-  const slungCrate = createBracedCrate(mats.woodPlank, mats.woodDark, 0.24);
-  slungCrate.position.set(0, 0.62, 0.92);
+  const slungCrate = createBracedCrate(mats.woodPlank, mats.woodDark, 0.34);
+  slungCrate.position.set(0, 0.44, 1.448);
   cranePivot.add(slungCrate);
   g.add(cranePivot);
 
@@ -591,7 +582,7 @@ function buildKontor3D(mats: PaintedMaterialBank, shoreTurn: Facing = 0): Animat
       // The clock keeps island time even when the player prefers constant daylight.
       minuteHand.rotation.z = -(islandHour % 1) * Math.PI * 2;
       hourHand.rotation.z = -(islandHour % 12) * Math.PI / 6;
-      cranePivot.rotation.y = Math.sin(timeSec * 0.45) * 0.42;
+      cranePivot.rotation.y = turn === 0 ? -.21 + Math.sin(timeSec * .45) * .1 : -.025 + Math.sin(timeSec * .45) * .025;
       slungCrate.rotation.y = timeSec * 0.5;
       flag.rotation.y = Math.sin(timeSec * 3.8) * 0.24;
       for (let i = 0; i < pennantMeshes.length; i++) {
@@ -618,6 +609,9 @@ export function buildBeacon3D(mats: PaintedMaterialBank): AnimatedModel {
   // Battered octagonal dressed-stone seawall bastion anchored deep into the harbor
   const subPier = makeMesh(new THREE.CylinderGeometry(0.94, 1.16, 0.96, 8), mats.stoneDark, true, true);
   subPier.position.y = -0.36;
+  const tideBand = makeMesh(new THREE.CylinderGeometry(.997, 1.086, .31, 8, 1, true), mats.copperPatina);
+  tideBand.position.y = -.255;
+  g.add(tideBand);
   g.add(subPier);
 
   const upperPlinth = makeMesh(new THREE.CylinderGeometry(0.82, 0.92, 0.44, 8), mats.stoneMasonry, true, true);
@@ -817,13 +811,13 @@ export function buildBeacon3D(mats: PaintedMaterialBank): AnimatedModel {
     const colors = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) {
       const t = Math.min(1, Math.max(0, -pos.getY(i) / length));
-      const fade = Math.pow(1 - t, 1.8);
+      const fade = Math.pow(1 - t, 1.8) * THREE.MathUtils.smoothstep(t, .08, .35);
       colors[i * 3] = fade;
       colors[i * 3 + 1] = fade;
       colors[i * 3 + 2] = fade;
     }
     geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-    geo.rotateX(dirSign * -Math.PI * 0.53);
+    geo.rotateX(dirSign * -Math.PI * 0.495);
     return geo;
   };
 
@@ -857,29 +851,42 @@ export function buildBeacon3D(mats: PaintedMaterialBank): AnimatedModel {
 /**
  * Arched dressed-stone harbor causeway connecting the Kontor quay to the seaward lighthouse bastion.
  */
-export function buildKontorBeaconCauseway(mats: PaintedMaterialBank): THREE.Group {
+export function buildKontorBeaconCauseway(mats: PaintedMaterialBank, span = 1.15): THREE.Group {
   const g = new THREE.Group();
-  const deck = makeMesh(new THREE.BoxGeometry(1.15, 0.58, 0.72), mats.stoneMasonry, true, true);
-  deck.position.set(0, 0.05, 0);
+  const length = Math.max(.58, span);
+  // Lay a continuous apron one step below the Kontor. Leave both ends
+  // inside the masonry, with no overlapping horizontal faces.
+  const deck = makeMesh(quayGeometry(), mats.quay);
+  deck.scale.set(length / 2.92, 1, .41);
+  deck.position.y = -.035;
   g.add(deck);
 
-  const cobbleTop = makeMesh(new THREE.BoxGeometry(1.14, 0.05, 0.56), mats.cobble, false, true);
-  cobbleTop.position.set(0, 0.365, 0);
-  g.add(cobbleTop);
-
-  // Dressed stone side parapets with coping stones and corner piers
-  for (const side of [-0.33, 0.33]) {
-    const wall = makeMesh(new THREE.BoxGeometry(1.14, 0.18, 0.1), mats.stoneMasonry, true, true);
-    wall.position.set(0, 0.44, side);
-    const cap = makeMesh(new THREE.BoxGeometry(1.18, 0.05, 0.13), mats.stoneDark, true, false);
-    cap.position.set(0, 0.54, side);
-    g.add(wall, cap);
-
-    for (const px of [-0.48, 0.48]) {
-      const pier = makeMesh(new THREE.BoxGeometry(0.14, 0.24, 0.14), mats.stoneDark, true, false);
-      pier.position.set(px, 0.48, side);
-      g.add(pier);
+  const bays = Math.max(1, Math.round(length / .64));
+  for (let i = 0; i < bays; i++) {
+    const x = length * ((i + .5) / bays - .5);
+    for (const side of [-1, 1]) {
+      const post = makeMesh(new THREE.CylinderGeometry(.062, .08, 1.12, 7), mats.woodDark);
+      post.position.set(x, -.012, side * .622);
+      const cap = makeMesh(new THREE.CylinderGeometry(.067, .071, .07, 7), mats.copperPatina);
+      cap.position.set(x, .48, side * .622);
+      g.add(post, cap);
     }
+  }
+  for (const side of [-1, 1]) {
+    const rail = makeMesh(new THREE.BoxGeometry(length, .086, .071), mats.woodDark);
+    rail.position.set(0, .118, side * .62);
+    g.add(rail);
+  }
+  if (length > 1.42) {
+    const freight = createBracedCrate(mats.woodPlank, mats.woodDark, .34);
+    freight.position.set(-.19, .415, -.3);
+    const cask = createStavedBarrel(mats.woodPlank, mats.stoneDark, .152, .36);
+    cask.position.set(.19, .415, -.33);
+    const lamp = createWallLantern(mats.woodDark, mats.windowGlow, mats.copperPatina, 1.18);
+    lamp.position.set(.015, 1.263, .515);
+    const pole = makeMesh(new THREE.CylinderGeometry(.03,.046,.99,6), mats.woodDark);
+    pole.position.set(.015, .895, .48);
+    g.add(freight, cask, lamp, pole);
   }
   return g;
 }
@@ -3276,7 +3283,10 @@ function buildJib(head: THREE.Vector3, tack: THREE.Vector3, clew: THREE.Vector3,
  * crow's nest mast, standing rigging ropes, doubly-curved billowing square mainsail + staysail,
  * and fluttering swallowtail masthead pennant. Bow points along local +X.
  */
-export function buildTraderShip3D(mats: PaintedMaterialBank): AnimatedModel {
+export function buildTraderShip3D(mats: PaintedMaterialBank): AnimatedModel & {
+  trimSails: (docked: boolean, dt: number, snap: boolean) => void;
+  moor: ReturnType<typeof merchantMooring>;
+} {
   const g = new THREE.Group();
 
   g.rotation.order = "YXZ";
@@ -3337,6 +3347,7 @@ export function buildTraderShip3D(mats: PaintedMaterialBank): AnimatedModel {
 
   // Doubly-curved wind-billowed square mainsail centered around x=0.22, y=1.92 (pickable!)
   const sail = createBillowingSail(1.74, 1.54, 0.42, mats.sailCloth);
+  sail.name = "trader-main";
   sail.userData.animated = true;
   sail.position.set(mastX + 0.08, 1.9, 0);
   g.add(sail);
@@ -3347,7 +3358,44 @@ export function buildTraderShip3D(mats: PaintedMaterialBank): AnimatedModel {
   const tack = new THREE.Vector3(2.36, 1.14, 0);
   const clew = new THREE.Vector3(0.85, 1.16, 0.31);
   const jib = buildJib(head, tack, clew, mats.sailCloth);
-  g.add(jib, createRopeLine(clew, new THREE.Vector3(0.49, 0.71, 0.53), 0.009, mats.ropeHemp));
+  jib.name = "trader-jib";
+  jib.userData.animated = true;
+  const sheet = createRopeLine(clew, new THREE.Vector3(0.49, 0.71, 0.53), 0.009, mats.ropeHemp);
+  sheet.userData.animated = true;
+  g.add(jib, sheet);
+
+  // Gather the mainsail in scallops under the yard and draw the jib up
+  // against the forestay. Keep the original buffers for a reversible reef.
+  const mainOpen = sail.geometry.getAttribute("position").clone();
+  const jibOpen = jib.geometry.getAttribute("position").clone();
+  let reef = 0;
+  function trimSails(docked: boolean, dt: number, snap: boolean) {
+    const next = snap ? Number(docked) : THREE.MathUtils.clamp(reef + (docked ? dt : -dt) * .85, 0, 1);
+    if (reef === next) return;
+    reef = next;
+    const f = THREE.MathUtils.smoothstep(reef, 0, 1);
+    const main = sail.geometry.getAttribute("position");
+    const jibPos = jib.geometry.getAttribute("position");
+    for (let i = 0; i < main.count; i++) {
+      const u = sail.geometry.getAttribute("uv").getX(i);
+      const v = 1 - sail.geometry.getAttribute("uv").getY(i);
+      const sag = .11 + .084 * Math.sin(u * Math.PI * 5) ** 2;
+      main.setY(i, THREE.MathUtils.lerp(mainOpen.getY(i), .77 - v * sag, f));
+      main.setZ(i, THREE.MathUtils.lerp(mainOpen.getZ(i), .055 + .051 * Math.sin(v * Math.PI * 5), f));
+    }
+    for (let i = 0; i < jibPos.count; i++) {
+      const x = jibOpen.getX(i);
+      const stayY = head.y + (tack.y - head.y) * (x - head.x) / (tack.x - head.x);
+      jibPos.setY(i, THREE.MathUtils.lerp(jibOpen.getY(i), stayY, f * .946));
+      jibPos.setZ(i, jibOpen.getZ(i) * (1 - .86 * f));
+    }
+    sheet.visible = reef === 0;
+    main.needsUpdate = jibPos.needsUpdate = true;
+    sail.geometry.computeVertexNormals();
+    jib.geometry.computeVertexNormals();
+    sail.geometry.computeBoundingSphere();
+    jib.geometry.computeBoundingSphere();
+  }
 
   // Long streaming crimson swallowtail masthead pennant
   const pennant = createSwallowtailFlag(0.92, 0.22, mats.pennantRed);
@@ -3357,6 +3405,8 @@ export function buildTraderShip3D(mats: PaintedMaterialBank): AnimatedModel {
 
   return {
     group: g,
+    trimSails,
+    moor: merchantMooring(g, mats),
     animate(timeSec: number) {
       // Sample the swell at both ends of the keel and across the beam.
       // Local +X is the bow. Yaw stays in the hands of the navigation rig.
@@ -3371,7 +3421,7 @@ export function buildTraderShip3D(mats: PaintedMaterialBank): AnimatedModel {
       g.rotation.x = Math.atan2(port - starboard, 1.1);
       pennant.rotation.y = Math.PI + Math.sin(timeSec * 5.2) * 0.28;
       // Gentle living wind-fill breathing on the billowed mainsail
-      sail.scale.z = 1 + Math.sin(timeSec * 2.4) * 0.055;
+      sail.scale.z = 1 + Math.sin(timeSec * 2.4) * 0.055 * (1 - reef);
     },
   };
 }

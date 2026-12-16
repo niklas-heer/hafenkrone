@@ -237,7 +237,8 @@ describe("Coastal lighthouse (buildBeacon3D)", () => {
   });
 
   it("places Kontor beacon seaward-east without obscuring or colliding with the docked trader", () => {
-    // Trader docks at (kc.x - 1.5, kc.y + 3.6); beacon sits at (kc.x + 2.05, kc.y + 1.85)
+    // Trader docks at (kc.x - 1.5, kc.y + 3.6). Keep the hoist visible beside the tower.
+    expect(KONTOR_BEACON_LOCAL_OFFSET.x).toBeGreaterThan(3);
     const dist = Math.hypot(
       KONTOR_BEACON_LOCAL_OFFSET.x - -1.5,
       KONTOR_BEACON_LOCAL_OFFSET.z - 3.6,
@@ -323,7 +324,7 @@ describe("ThreeIslandRenderer picking, overlays, harborStage beacon, smoothing, 
       kontor.id,
     );
 
-    // Pick docked trader by aiming at its tall billowing sail
+    // The mast remains pickable with the sails gathered in port.
     const traderSailScreen = projectWorldToScreen(
       renderer,
       new THREE.Vector3(state.trader.x + 0.2, 1.9, state.trader.y),
@@ -753,6 +754,117 @@ describe("Building grounding on sand", () => {
       const skirtBottom = built!.position.y + skirt.position.y + skirt.geometry.boundingBox!.min.y;
       expect(skirtBottom).toBeLessThan(built!.position.y - 0.08);
     }
+
+    renderer.dispose();
+  });
+});
+
+describe("Opening harbour transparent draw order", () => {
+  const dummyCanvas = {} as HTMLCanvasElement;
+
+  it("keeps all above-water transparent layers after water and prevents camera-relative order flips during orbit", () => {
+    const renderer = new ThreeIslandRenderer(dummyCanvas);
+    const state = createInitialState(1492);
+    const kontor = getKontor(state)!;
+    const kc = buildingCenter(kontor);
+    state.stats.harborStage = 5;
+    state.trader.phase = "docked";
+    state.trader.x = kc.x - 1.5;
+    state.trader.y = kc.y + 3.6;
+
+    const cam = makeTestCamera(kc.x, kc.y, 23);
+    const overlay = { selectedTool: null, previewPos: null, selectedBuildingId: null };
+    renderer.resize(1180, 820);
+    renderer.render(state, cam, overlay, 1000);
+
+    const internal = renderer as unknown as {
+      scene: THREE.Scene;
+      camera: THREE.PerspectiveCamera;
+      terrainRig: {
+        waterMesh: THREE.Mesh;
+        rippleMesh?: THREE.Mesh;
+        foamMesh?: THREE.Mesh;
+        sparkleMesh?: THREE.InstancedMesh;
+      };
+    };
+    const { scene, terrainRig } = internal;
+    const waterOrder = terrainRig.waterMesh.renderOrder;
+    expect(waterOrder).toBe(1);
+
+    // Every transparent renderable (except sky stars and water itself) must draw strictly after waterMesh
+    // because waterMesh writes depth at renderOrder 1.
+    const transparents: Array<{ obj: THREE.Object3D; mat: THREE.Material }> = [];
+    scene.updateMatrixWorld(true);
+    scene.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points)) return;
+      if (obj.layers.mask === 2) return;
+      const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+      if (!mat || !mat.transparent) return;
+      // Ignore retired per-building local smoke puffs hidden under Kontor (replaced by SmokePool)
+      if (obj.parent?.name === "kontor-smoke") return;
+      transparents.push({ obj, mat });
+    });
+
+    expect(transparents.length).toBeGreaterThan(10);
+    for (const { obj } of transparents) {
+      if (obj === terrainRig.waterMesh) continue;
+      if (obj.name === "night-stars") {
+        expect(obj.renderOrder).toBeLessThan(waterOrder);
+      } else {
+        expect(obj.renderOrder).toBeGreaterThan(waterOrder);
+      }
+    }
+
+    // Coastal foam must always draw above outer coastal ripples, and chimney smoke above water/bay
+    if (terrainRig.rippleMesh && terrainRig.foamMesh) {
+      expect(terrainRig.foamMesh.renderOrder).toBeGreaterThan(terrainRig.rippleMesh.renderOrder);
+    }
+    const smoke = scene.getObjectByName("chimney-smoke-puffs");
+    expect(smoke).toBeDefined();
+    expect(smoke!.renderOrder).toBeGreaterThan(waterOrder);
+
+    // Verify no non-commutative transparent layer pair (any pair where at least one is non-additive)
+    // shares a renderOrder with distinct bounding-sphere centers that would flip during a 360° orbit.
+    const worldCenter = (obj: THREE.Object3D): THREE.Vector3 => {
+      const target = new THREE.Vector3();
+      const inst = obj as THREE.InstancedMesh;
+      const mesh = obj as THREE.Mesh;
+      if (inst.boundingSphere !== undefined) {
+        if (inst.boundingSphere === null) inst.computeBoundingSphere();
+        target.copy(inst.boundingSphere!.center);
+      } else {
+        if (mesh.geometry.boundingSphere === null) mesh.geometry.computeBoundingSphere();
+        target.copy(mesh.geometry.boundingSphere!.center);
+      }
+      return target.applyMatrix4(obj.matrixWorld);
+    };
+
+    const proj = new THREE.Matrix4();
+    const prevSign = new Map<string, number>();
+    let flips = 0;
+    for (let step = 0; step < 72; step++) {
+      cam.yaw = (step / 72) * Math.PI * 2;
+      renderer.syncCamera(cam);
+      internal.camera.matrixWorldInverse.copy(internal.camera.matrixWorld).invert();
+      proj.multiplyMatrices(internal.camera.projectionMatrix, internal.camera.matrixWorldInverse);
+
+      const zs = transparents.map(({ obj }) => worldCenter(obj).applyMatrix4(proj).z);
+      for (let i = 0; i < transparents.length; i++) {
+        for (let j = i + 1; j < transparents.length; j++) {
+          const a = transparents[i]!;
+          const b = transparents[j]!;
+          if (a.obj.renderOrder !== b.obj.renderOrder) continue;
+          // Additive meshes sharing a tier (e.g. twin lighthouse beam cones) commute mathematically.
+          if (a.mat.blending === THREE.AdditiveBlending && b.mat.blending === THREE.AdditiveBlending) continue;
+          const diff = zs[j]! - zs[i]!;
+          const s = diff > 1e-7 ? 1 : diff < -1e-7 ? -1 : 0;
+          const key = `${i}:${j}`;
+          if (prevSign.has(key) && s !== 0 && prevSign.get(key) !== s) flips++;
+          if (s !== 0) prevSign.set(key, s);
+        }
+      }
+    }
+    expect(flips).toBe(0);
 
     renderer.dispose();
   });

@@ -15,6 +15,7 @@ import {
   animateWater,
   buildThreeTerrain,
   disposeTerrainRig,
+  updateGroundWear,
   LAND_ELEVATION,
   sculptedSurfaceY,
 } from "./threeTerrain.ts";
@@ -163,10 +164,25 @@ describe("Painterly terrain, coastal shallows, tide foam/ripples, and disposal",
     expect(rig.waterBumpTexture!.offset.x).not.toBe(snapA.bOff[0]);
 
     // Resource disposal releases all procedural textures cleanly
+    const wear = rig.groundWear;
+    const vacant = state.tiles.findIndex((tile, i) => tile.buildingId === null && wear.image.data![i] === 0);
+    expect(vacant).toBeGreaterThanOrEqual(0);
+    const neighbour = vacant % state.mapWidth ? vacant - 1 : vacant + 1;
+    const original = wear.image.data![neighbour]!;
+    state.tiles[vacant]!.buildingId = 42;
+    updateGroundWear(wear, state);
+    expect(wear.image.data![vacant]).toBe(255);
+    expect(wear.image.data![neighbour]).toBe(original + 37);
+    state.tiles[vacant]!.buildingId = null;
+    updateGroundWear(wear, state);
+    expect(wear.image.data![vacant]).toBe(0);
+    expect(wear.image.data![neighbour]).toBe(original);
+    const wearSpy = vi.spyOn(wear, "dispose");
     const bumpSpy = vi.spyOn(rig.terrainBumpTexture!, "dispose");
     const waterBumpSpy = vi.spyOn(rig.waterBumpTexture!, "dispose");
     const rippleTexSpy = vi.spyOn(rig.rippleTexture!, "dispose");
     disposeTerrainRig(rig);
+    expect(wearSpy).toHaveBeenCalledTimes(1);
     expect(bumpSpy).toHaveBeenCalledTimes(1);
     expect(waterBumpSpy).toHaveBeenCalledTimes(1);
     expect(rippleTexSpy).toHaveBeenCalledTimes(1);

@@ -111,9 +111,10 @@ function inspectAndValidateSubtree(
 }
 
 describe("PaintedMaterialBank contract & disposal", () => {
-  it("preserves all 34 PaintedMaterialBank keys and disposes cleanly", () => {
+  it("preserves all 35 PaintedMaterialBank keys and disposes cleanly", () => {
     const bank = createPaintedMaterialBank();
     const expectedKeys = [
+      "quay",
       "plasterFachwerk",
       "plasterPlain",
       "stoneMasonry",
@@ -151,7 +152,7 @@ describe("PaintedMaterialBank contract & disposal", () => {
     ].sort();
 
     expect(Object.keys(bank).sort()).toEqual(expectedKeys);
-    expect(collectBankMaterials(bank).size).toBe(34);
+    expect(collectBankMaterials(bank).size).toBe(35);
     expect(() => disposePaintedMaterialBank(bank)).not.toThrow();
   });
 });
