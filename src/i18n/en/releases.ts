@@ -4,6 +4,16 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.0.0-next.4",
+    date: "2026-12-16",
+    title: "From wool to cloth",
+    art: "sheep_farm",
+    changes: [
+      ["cloth", "Plan both workshops", "If cloth is running low, the goal card shows how many Sheep Farms and Weavers to add. Tap either building to find a site. Each confirmed site counts straight away."],
+      ["book", "A day’s supplies", "Open Storage & economy to see how much cloth and food your residents need each day and how many buildings can supply them."],
+    ],
+  },
+  {
     version: "1.0.0-next.3",
     date: "2026-12-16",
     title: "A town in motion",

@@ -11,6 +11,16 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.0.0-next.4",
+    date: "2026-12-16",
+    title: "Von der Wolle zum Stoff",
+    art: "sheep_farm",
+    changes: [
+      ["cloth", "Beide Betriebe im Blick", "Wird der Stoff knapp, zeigt die Zielkarte, wie viele Schaffarmen und Webereien noch fehlen. Tippe auf einen der Betriebe, um einen Bauplatz zu finden. Jede bestätigte Baustelle zählt sofort mit."],
+      ["book", "Vorräte für einen Tag", "Unter „Lager & Wirtschaft“ siehst du, wie viel Stoff und Essen deine Einwohner täglich brauchen und wie viele Betriebe sie versorgen können."],
+    ],
+  },
+  {
     version: "1.0.0-next.3",
     date: "2026-12-16",
     title: "Die Stadt bleibt in Bewegung",
