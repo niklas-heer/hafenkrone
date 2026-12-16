@@ -369,12 +369,7 @@ impl Ocean {
             {
                 continue;
             }
-            let start = chunk.motion_start.unwrap_or(0);
-            let instances = if chunk.motion_start.is_some() {
-                viewer.motion.as_ref().unwrap()
-            } else {
-                &chunk.instances
-            };
+            let (instances, start) = viewer.instances(chunk);
             pass.set_vertex_buffer(0, chunk.vertices.slice(..));
             pass.set_vertex_buffer(1, instances.slice(..));
             pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);

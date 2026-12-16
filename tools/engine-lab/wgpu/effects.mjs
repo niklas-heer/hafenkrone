@@ -191,8 +191,8 @@ export function islandEffects(viewer, r, stats, textureLayer) {
       poses[k+23] = additive;
       if (points) {
         // Three.js sizes these points in CSS pixels. The shader needs clip units.
-        const {width,height} = r.renderer.domElement;
-        const size = m.size*r.renderer.getPixelRatio();
+        const {width,height} = r.externalViewport ?? r.renderer.domElement;
+        const size = m.size*(r.externalViewport?.ratio ?? r.renderer.getPixelRatio());
         // A negative width marks overlays that should stay visible through roofs.
         poses[k+21] = (m.depthTest ? size : -size)/width;
         poses[k+22] = size/height;

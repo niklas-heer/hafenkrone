@@ -485,6 +485,10 @@ export class ThreeIslandRenderer {
   private street: StreetFrame | null = null;
   private hasFootways = false;
   private externalRender = false;
+  // Keep the input canvas in CSS pixels. Only the active GPU needs a full-size
+  // drawing buffer during a resolution change or an iPad rotation.
+  public externalViewport?: { width: number; height: number; ratio: number };
+  private viewportWidth = 0;
   private externalEffects = false;
   private forestPlanning = false;
   private crowdCacheState: GameState | null = null;
@@ -504,9 +508,17 @@ export class ThreeIslandRenderer {
   public setExternalRender(enabled: boolean, effects = false): void {
     if (import.meta.env.MODE !== "rust" && !(import.meta.env.DEV && import.meta.env.MODE === "lab")) return;
     if (this.externalRender && !enabled) {
+      if (this.externalViewport && this.viewportWidth) {
+        this.renderer.setDrawingBufferSize(this.viewportWidth, this.viewportHeight, this.resolution.ratio);
+      }
+      this.externalViewport = undefined;
       // Rebuild WebGL batches and poses after a lost WebGPU device.
       this.terrainTiles = null;
       this.invalidateShadows();
+    }
+    if (enabled && import.meta.env.MODE === "rust") {
+      this.externalViewport = { width: 0, height: 0, ratio: 1 };
+      this.syncExternalViewport();
     }
     this.externalRender = enabled;
     this.externalEffects = enabled && effects;
@@ -717,7 +729,17 @@ export class ThreeIslandRenderer {
 
   public sampleFrame(dt: number) {
     const ratio = this.resolution.sample(dt);
-    if (ratio !== undefined) this.renderer.setPixelRatio(ratio);
+    if (ratio === undefined) return;
+    if (this.externalViewport) this.syncExternalViewport();
+    else this.renderer.setPixelRatio(ratio);
+  }
+
+  private syncExternalViewport(): void {
+    const view = this.externalViewport;
+    if (!view) return;
+    view.ratio = this.resolution.ratio;
+    view.width = Math.max(1, Math.floor(this.viewportWidth * view.ratio));
+    view.height = Math.max(1, Math.floor(this.viewportHeight * view.ratio));
   }
 
   private orderSceneTransparency(): void {
@@ -756,13 +778,17 @@ export class ThreeIslandRenderer {
 
   public resize(width: number, height: number): void {
     this.invalidateShadows();
+    this.viewportWidth = Math.max(1, width);
     this.viewportHeight = Math.max(1, height);
     const touch = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio : 1;
     const ceiling = islandPixelRatio(width, height, dpr, touch);
     if (ceiling !== this.resolution.ceiling) this.resolution = new IslandResolution(ceiling);
-    this.renderer.setPixelRatio(this.resolution.ratio);
-    this.renderer.setSize(width, height, false);
+    if (this.externalViewport) this.syncExternalViewport();
+    else {
+      this.renderer.setPixelRatio(this.resolution.ratio);
+      this.renderer.setSize(width, height, false);
+    }
     this.camera.aspect = Math.max(0.1, width / Math.max(1, height));
     this.camera.updateProjectionMatrix();
   }

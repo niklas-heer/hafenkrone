@@ -202,9 +202,10 @@ export async function install(host, options = {}) {
     const draw = () => {
       const t0 = performance.now();
       const hostMs = renderStart ? t0 - renderStart : 0;
-      if (canvas.width !== source.width || canvas.height !== source.height) {
-        canvas.width = source.width;
-        canvas.height = source.height;
+      const viewport = r.externalViewport ?? source;
+      if (canvas.width !== viewport.width || canvas.height !== viewport.height) {
+        if (canvas.width !== viewport.width) canvas.width = viewport.width;
+        if (canvas.height !== viewport.height) canvas.height = viewport.height;
         viewer.resize(canvas.width, canvas.height);
       }
       const state = host.state();

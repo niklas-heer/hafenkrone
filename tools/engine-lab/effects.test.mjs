@@ -114,4 +114,8 @@ test("stars keep their CSS pixel size at every display scale", () => {
   stars.material.depthTest = false;
   draw();
   assert.equal(seen.poses[21],Math.fround(-2.1/2000));
+  r.externalViewport = {width:1200, height:1800, ratio:1.5};
+  draw();
+  assert.deepEqual([...seen.poses.slice(21,23)],[Math.fround(-3.15/1200),Math.fround(3.15/1800)]);
+  assert.equal(seen.uploads.length,1);
 });

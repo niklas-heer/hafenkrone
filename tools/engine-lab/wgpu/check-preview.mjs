@@ -66,9 +66,22 @@ try {
       await page.context().setOffline(false);
     }
     if (name==="loss") {
+      // Rotate while WebGL is idle, then lose the device while paused.
+      const backing = id => page.locator(id).evaluate(c => [c.width,c.height]);
+      const idleSize = await backing("#game-canvas");
+      await page.setViewportSize({width:height, height:width});
+      await page.waitForFunction(()=> {
+        const c = document.querySelector("#wgpu-view");
+        return c && c.height > c.width;
+      });
+      const portrait = await backing("#wgpu-view");
+      assert.deepEqual(await backing("#game-canvas"),idleSize);
       await page.evaluate(()=>window.testDevice.destroy());
       await page.waitForFunction(()=>document.documentElement.dataset.renderer==="WebGL",null,{timeout:6000});
       assert.equal(await page.locator("#wgpu-view").count(),0);
+      assert.deepEqual(await backing("#game-canvas"),portrait);
+      await page.setViewportSize({width,height});
+      await frames(page,4);
     }
     if (name!=="title") {
       assert.equal(await paused.getAttribute("aria-pressed"),"true");

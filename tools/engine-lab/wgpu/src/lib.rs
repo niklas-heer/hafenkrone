@@ -5,6 +5,7 @@ mod effects;
 mod figures;
 mod ocean;
 
+use characters::PoseStream;
 use std::collections::BTreeMap;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -43,7 +44,7 @@ struct InstancedChunk {
     index_count: u32,
     instances: Buffer,
     instance_count: u32,
-    motion_start: Option<u32>,
+    pose: Option<(PoseStream, u32)>,
     local_bounds: Option<culling::Aabb>,
     world_bounds: Option<culling::Aabb>,
 }
@@ -60,7 +61,7 @@ pub struct Viewer {
     pipeline: RenderPipeline,
     actors: RenderPipeline,
     instances: Buffer,
-    depth: TextureView,
+    replay_depth: Option<TextureView>,
     camera: Buffer,
     group: BindGroup,
     chunks: BTreeMap<u32, (Buffer, Buffer, u32)>,
@@ -68,7 +69,8 @@ pub struct Viewer {
     // Live textured + shadowed + animated-water path
     ocean: Option<ocean::Ocean>,
     effects: Option<effects::Effects>,
-    motion: Option<Buffer>,
+    building_poses: Option<Buffer>,
+    character_poses: Option<Buffer>,
     live_frame: Buffer,
     live_layout: BindGroupLayout,
     live_group: BindGroup,
@@ -493,7 +495,7 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
         },
     );
     let actors = make_legacy_pipeline("actor", actor_instance_layout());
-    let depth = make_depth(&device, width, height, 1);
+
     let make_buf = |contents: &[u8], usage| {
         device.create_buffer_init(&util::BufferInitDescriptor {
             label: None,
@@ -941,13 +943,14 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
         pipeline,
         actors,
         instances,
-        depth,
+        replay_depth: None,
         camera,
         group,
         chunks: BTreeMap::new(),
         ocean: None,
         effects: None,
-        motion: None,
+        building_poses: None,
+        character_poses: None,
         live_frame,
         live_layout,
         live_group,
@@ -992,6 +995,69 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
     })
 }
 
+impl Viewer {
+    // The camera, reflection and shadow passes must use the same pose offsets.
+    fn instances<'a>(&'a self, chunk: &'a InstancedChunk) -> (&'a Buffer, u32) {
+        match chunk.pose {
+            None => (&chunk.instances, 0),
+            Some((PoseStream::Buildings, start)) => (self.building_poses.as_ref().unwrap(), start),
+            Some((PoseStream::Characters, start)) => {
+                (self.character_poses.as_ref().unwrap(), start)
+            }
+        }
+    }
+
+    // One write per stream. Buildings can keep their last pose while walkers move.
+    fn upload_poses(
+        &mut self,
+        stream: PoseStream,
+        ranges: &[u32],
+        poses: &[f32],
+    ) -> Result<(), JsValue> {
+        stream.validate_ranges(ranges, poses.len() / INSTANCE_FLOATS)?;
+        if ranges
+            .chunks_exact(2)
+            .any(|p| !self.instanced_chunks.contains_key(&p[0]))
+        {
+            return Err("unknown pose mesh".into());
+        }
+
+        let mut start = 0;
+        for pair in ranges.chunks_exact(2) {
+            let count = pair[1] as usize;
+            let chunk = self.instanced_chunks.get_mut(&pair[0]).unwrap();
+            chunk.pose = Some((stream, start as u32));
+            chunk.instance_count = pair[1];
+            chunk.world_bounds = culling::instanced_chunk_bounds(
+                chunk.local_bounds,
+                &poses[start * INSTANCE_FLOATS..(start + count) * INSTANCE_FLOATS],
+                INSTANCE_FLOATS,
+            );
+            start += count;
+        }
+        let bytes = bytemuck::cast_slice(poses);
+        if !bytes.is_empty() {
+            let (buffer, label) = match stream {
+                PoseStream::Buildings => (&mut self.building_poses, "building poses"),
+                PoseStream::Characters => (&mut self.character_poses, "character poses"),
+            };
+            if buffer
+                .as_ref()
+                .is_none_or(|b| b.size() < bytes.len() as u64)
+            {
+                *buffer = Some(self.device.create_buffer(&BufferDescriptor {
+                    label: Some(label),
+                    size: bytes.len().next_power_of_two() as u64,
+                    usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+            }
+            self.queue.write_buffer(buffer.as_ref().unwrap(), 0, bytes);
+        }
+        Ok(())
+    }
+}
+
 #[wasm_bindgen]
 impl Viewer {
     pub fn gpu_failed(&self) -> bool {
@@ -1004,7 +1070,7 @@ impl Viewer {
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
-        self.depth = make_depth(&self.device, width, height, 1);
+        self.replay_depth = None;
         self.msaa_color = make_msaa_color(&self.device, width, height, self.config.format);
         self.msaa_depth = make_depth(&self.device, width, height, LIVE_MSAA);
     }
@@ -1168,7 +1234,7 @@ impl Viewer {
                 index_count: indices.len() as u32,
                 instances: instance_buf,
                 instance_count,
-                motion_start: None,
+                pose: None,
                 local_bounds,
                 world_bounds,
             },
@@ -1194,7 +1260,7 @@ impl Viewer {
         } else if !bytes.is_empty() {
             self.queue.write_buffer(&chunk.instances, 0, bytes);
         }
-        chunk.motion_start = None;
+        chunk.pose = None;
         chunk.instance_count = count;
         chunk.world_bounds = if count == 0 {
             None
@@ -1210,43 +1276,7 @@ impl Viewer {
         if !ranges.len().is_multiple_of(2) || !poses.len().is_multiple_of(INSTANCE_FLOATS) {
             return Err("invalid motion data".into());
         }
-        let mut start = 0;
-        for pair in ranges.chunks_exact(2) {
-            let count = pair[1] as usize;
-            if count > poses.len() / INSTANCE_FLOATS - start || pair[0] < 0x4000_0000 {
-                return Err("invalid motion range".into());
-            }
-            let chunk = self
-                .instanced_chunks
-                .get_mut(&pair[0])
-                .ok_or("unknown motion mesh")?;
-            chunk.motion_start = Some(start as u32);
-            chunk.instance_count = pair[1];
-            chunk.world_bounds = culling::instanced_chunk_bounds(
-                chunk.local_bounds,
-                &poses[start * INSTANCE_FLOATS..(start + count) * INSTANCE_FLOATS],
-                INSTANCE_FLOATS,
-            );
-            start += count;
-        }
-        let bytes = bytemuck::cast_slice(poses);
-        if !bytes.is_empty() {
-            if self
-                .motion
-                .as_ref()
-                .is_none_or(|b| b.size() < bytes.len() as u64)
-            {
-                self.motion = Some(self.device.create_buffer(&BufferDescriptor {
-                    label: Some("building poses"),
-                    size: bytes.len().next_power_of_two() as u64,
-                    usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                }));
-            }
-            self.queue
-                .write_buffer(self.motion.as_ref().unwrap(), 0, bytes);
-        }
-        Ok(())
+        self.upload_poses(PoseStream::Buildings, ranges, poses)
     }
 
     pub fn remove_instanced(&mut self, key: u32) {
@@ -1395,12 +1425,7 @@ impl Viewer {
                         continue;
                     }
                     sp.set_vertex_buffer(0, chunk.vertices.slice(..));
-                    let start = chunk.motion_start.unwrap_or(0);
-                    let buffer = if chunk.motion_start.is_some() {
-                        self.motion.as_ref().unwrap()
-                    } else {
-                        &chunk.instances
-                    };
+                    let (buffer, start) = self.instances(chunk);
                     sp.set_vertex_buffer(1, buffer.slice(..));
                     sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
                     sp.draw_indexed(0..chunk.index_count, 0, start..start + chunk.instance_count);
@@ -1517,12 +1542,7 @@ impl Viewer {
                         continue;
                     }
                     pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-                    let start = chunk.motion_start.unwrap_or(0);
-                    let buffer = if chunk.motion_start.is_some() {
-                        self.motion.as_ref().unwrap()
-                    } else {
-                        &chunk.instances
-                    };
+                    let (buffer, start) = self.instances(chunk);
                     pass.set_vertex_buffer(1, buffer.slice(..));
                     pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
                     pass.draw_indexed(0..chunk.index_count, 0, start..start + chunk.instance_count);
@@ -1639,6 +1659,10 @@ impl Viewer {
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::cast_slice(view));
         let color = target.texture.create_view(&Default::default());
+        // Live play only needs the MSAA depth attachment.
+        let depth = self.replay_depth.get_or_insert_with(|| {
+            make_depth(&self.device, self.config.width, self.config.height, 1)
+        });
         let mut cmd = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = cmd.begin_render_pass(&RenderPassDescriptor {
@@ -1652,7 +1676,7 @@ impl Viewer {
                     },
                 })],
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                    view: &self.depth,
+                    view: depth,
                     depth_ops: Some(Operations {
                         load: LoadOp::Clear(1.),
                         store: StoreOp::Discard,
