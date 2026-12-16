@@ -132,10 +132,49 @@ function planes(vp, result) {
   }
 }
 
-function reference(world, view, ids, commands) {
+// Compare compute against a CPU that can reject a whole stand of trees at
+// once. Keep original IDs for comparison with the exhaustive scan. Actors
+// move, so they bypass the static index and use the same test as before.
+function indexProps(props) {
+  const cells = new Map();
+  for (let i=0; i<props.length; i+=4) {
+    const key = Math.floor(props[i]/32) + "/" + Math.floor(props[i+2]/32);
+    let cell = cells.get(key);
+    if (!cell) {
+      cell = { min:[Infinity,Infinity,Infinity], max:[-Infinity,-Infinity,-Infinity], radius:0, ids:[] };
+      cells.set(key,cell);
+    }
+    for (let j=0; j<3; j++) {
+      const p = Math.trunc(props[i+j]*units);
+      cell.min[j] = Math.min(cell.min[j], p);
+      cell.max[j] = Math.max(cell.max[j], p);
+    }
+    cell.radius = Math.max(cell.radius,radius[props[i+3]]);
+    cell.ids.push(i/4);
+  }
+  const groups = [...cells.values()];
+  const candidates = new Uint32Array(props.length/4);
+  return view => {
+    let n=0;
+    group: for (const cell of groups) {
+      for (let j=0; j<24; j+=4) {
+        const x=view[j], y=view[j+1], z=view[j+2];
+        const dist = x*(x>0 ? cell.max : cell.min)[0] + y*(y>0 ? cell.max : cell.min)[1]
+          + z*(z>0 ? cell.max : cell.min)[2] + view[j+3];
+        if (dist < -cell.radius) continue group;
+      }
+      candidates.set(cell.ids,n);
+      n+=cell.ids.length;
+    }
+    return candidates.subarray(0,n);
+  };
+}
+
+function reference(world, view, ids, commands, candidates) {
   const [total, props, offset] = view.subarray(24);
-  item: for (let i = 0; i < total; i++) {
-    const id = i < props ? i : i + offset;
+  const retained = candidates?.length ?? props;
+  item: for (let i = 0; i < retained + total - props; i++) {
+    const id = i < retained ? (candidates ? candidates[i] : i) : i - retained + props + offset;
     const p = 4 * id;
     const x = Math.trunc(world[p] * units), y = Math.trunc(world[p + 1] * units);
     const z = Math.trunc(world[p + 2] * units), kind = world[p + 3];
@@ -152,14 +191,15 @@ function reference(world, view, ids, commands) {
 
 export async function create(canvas, verts, indices, agents, props, mode) {
   const moving = agents.length / (frames * 4), total = props.length / 4 + moving;
-  if (!["cpu", "gpu"].includes(mode) || !Number.isInteger(moving) || !Number.isInteger(total) || !total)
-    throw Error("Expected CPU or GPU mode and 180 frames of packed instances");
+  if (!["cpu", "indexed", "gpu"].includes(mode) || !Number.isInteger(moving) || !Number.isInteger(total) || !total)
+    throw Error("Expected cpu, indexed or gpu mode and 180 frames of packed instances");
   const world = new Float32Array(props.length + agents.length);
   world.set(props);
   world.set(agents, props.length);
   for (let i = 3; i < world.length; i += 4) {
     if (!Number.isInteger(world[i]) || world[i] < 0 || world[i] >= names.length) throw Error("Unknown instance kind");
   }
+  const candidates = mode === "indexed" ? indexProps(props) : null;
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter) throw Error("WebGPU unavailable");
   const timed = adapter.features.has("timestamp-query");
@@ -235,7 +275,7 @@ export async function create(canvas, verts, indices, agents, props, mode) {
       pass.dispatchWorkgroups(Math.ceil(total / 64));
       pass.end();
     } else {
-      reference(world, view, ids, commands);
+      reference(world, view, ids, commands, candidates?.(view));
       queue.writeBuffer(draws, 0, commands);
       for (let i = 0; i < buckets; i++) {
         const count = commands[i * 4 + 1];

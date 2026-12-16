@@ -27,6 +27,7 @@ export async function play(browser, url, mode) {
     return {samples, ticks:__hk.state().tick-tick, initial:window.engineLab};
   });
   assert.ok(live.ticks>0 && live.samples.some(s => s.drawn));
+  if (mode === "three-gpu") assert.equal(live.initial.backend, "webgpu");
   if (mode === "crowd") assert.ok(live.initial.moving > 1000);
   clean();
   await page.evaluate(() => __hk.camera({targetX:75,targetZ:78,distance:19,yaw:Math.PI/4}));

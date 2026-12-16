@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { buildWasm, cargo, run } from "./build.mjs";
 import { mkdirSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { buildBusyCity } from "../../src/dev/city.ts";
@@ -10,16 +10,11 @@ import { fixture, verify } from "./crowd/check.mjs";
 import { playDistrict } from "./crowd/browser.mjs";
 
 const root = "tools/engine-lab/";
-function run(command,...args) {
-  execFileSync(command,args,{stdio:"inherit"});
-}
-function cargo(name,action,...args) {
-  run("cargo","+1.97.1",action,"--release","--locked","--manifest-path",root+name+"/Cargo.toml",
-    "--target-dir",out+name+"-target",...args);
-}
 
-const modes = ["three","wgpu","bevy","cpu","gpu","cpu-wide","gpu-wide"];
+const modes = ["three","wgpu","bevy","cpu","indexed","gpu","cpu-wide","indexed-wide","gpu-wide"];
+const live = ["three","wgpu","crowd","three-gpu","ocean","grove"].map(mode => "live-"+mode);
 const only = process.argv.slice(2);
+mkdirSync(out,{recursive:true});
 if (only.length === 0 || only.includes("district")) {
   mkdirSync(out+"pkg",{recursive:true});
   const roads = buildBusyCity(160,350).buildings.filter(b => b.type === "road");
@@ -33,9 +28,7 @@ if (only.length === 0 || only.includes("district")) {
   await verify(district);
   for (const [name,module] of [["wgpu","harbor_probe"],["bevy","harbor_bevy"]]) {
     if (name==="bevy" && only.length && !only.includes("bevy")) continue;
-    cargo(name,"build","--target","wasm32-unknown-unknown");
-    run("wasm-bindgen","--target","web","--out-dir",out+"pkg",
-      out+name+"-target/wasm32-unknown-unknown/release/"+module+".wasm");
+    buildWasm(name,module);
   }
   if (!only.length || only.some(m => m.startsWith("gpu"))) run(process.execPath,root+"gpu/check.mjs");
 }
@@ -48,7 +41,7 @@ await withLab(async (browser,url) => {
       await playDistrict(browser,url);
       continue;
     }
-    if (mode === "live-three" || mode === "live-wgpu" || mode === "live-crowd") {
+    if (live.includes(mode)) {
       await play(browser,url,mode.slice(5));
       continue;
     }
@@ -56,7 +49,7 @@ await withLab(async (browser,url) => {
     reports.set(mode, await compare(browser,url,mode));
   }
   for (const suffix of ["","-wide"]) {
-    const cpu = reports.get("cpu"+suffix), gpu = reports.get("gpu"+suffix);
-    if (cpu && gpu) assert.deepEqual(cpu.check.counts,gpu.check.counts);
+    const checks = ["cpu","indexed","gpu"].map(m => reports.get(m+suffix)?.check).filter(Boolean);
+    for (const check of checks) assert.deepEqual(check.counts,checks[0].counts);
   }
 });

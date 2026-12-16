@@ -12,7 +12,7 @@ try {
     ? route.fulfill({ contentType: "text/javascript", body: readFileSync(new URL("./index.mjs", import.meta.url)) })
     : route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
   await page.goto("http://127.0.0.1/");
-  for (const mode of ["cpu", "gpu"]) {
+  for (const mode of ["cpu", "indexed", "gpu"]) {
     const [start, end, empty] = await page.evaluate(async mode => {
       const { create } = await import("/gpu.mjs");
       const agents = new Float32Array(180 * 8);
