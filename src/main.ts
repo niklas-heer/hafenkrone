@@ -68,7 +68,7 @@ import { beginWait, waitEnded, type ShortWait } from "./ui/shortWait.ts";
 import { firstLetter, tutorialStep, type LibraryView } from "./ui/start.ts";
 import { START, gameIsland } from "./i18n/start.ts";
 import { gathering, islandDay } from "./engine/islandLife.ts";
-import { advanceIslandClock, islandTime } from "./engine/calendar.ts";
+import { advanceIslandClock, interpolatePendingTick, islandTime } from "./engine/calendar.ts";
 import { buildingFacing, moveHouse, rotateBuilding, turnFacing } from "./engine/housing.ts";
 import { research } from "./engine/discoveries.ts";
 import type { RoadKind, Facing } from "./engine/types.ts";
@@ -2022,15 +2022,17 @@ function loop(nowMs: number): void {
   // A dialog stops the island without changing the player's chosen speed.
   const stopped = activeModal || accountBusy || (trial && document.querySelector("dialog[open]")) || document.hidden;
   if (stopped) shortWait = null;
-  const speed = stopped || probe?.hold || probe?.planning || (useStreets && streets.planning) ? 0 : shortWait ? 3 : state.speed;
-  const { steps, remainderMs, islandMs } = advanceIslandClock(state.tick, simAccumulator, dt, speed);
-  simAccumulator = remainderMs;
-  probe?.begin(steps);
-  for (let i = 0; i < steps; i++) {
+  const speed = stopped || probe?.hold || (!useStreets && probe?.planning) ? 0 : shortWait ? 3 : state.speed;
+  const requested = advanceIslandClock(state.tick, simAccumulator, dt, speed);
+  probe?.begin();
+  let steps = 0;
+  for (; steps < requested.steps; steps++) {
+    if (useStreets && streets.planning) break;
     const { year, phase: previousPhase } = islandTime(state.tick);
-    // A fast frame can cross two ticks. The first may finish a road or
-    // change the population, so recheck the plan before the second.
-    stepSimulation(state, useStreets ? (i ? streets.services(state) : streets.economy) : probe?.services());
+    stepSimulation(state, useStreets ? streets.beginStep() : probe?.services());
+    // Start planning as soon as a house opens or residents move in. Even a
+    // second tick in this frame must never force a synchronous Wasm replan.
+    if (useStreets) streets.prepare(state, false, false);
     if (shortWait && waitEnded(state, shortWait)) shortWait = null;
     checkAwards();
     const now = islandTime(state.tick);
@@ -2043,7 +2045,13 @@ function loop(nowMs: number): void {
     autosaveCounter += 1;
   }
 
-  probe?.simulated();
+  // Only the unfinished interval can be animated. Never carry a backlog
+  // of simulation steps into the frame when the worker answers.
+  simAccumulator = useStreets && streets.planning
+    ? interpolatePendingTick(steps ? 0 : simAccumulator, requested.remainderMs + (requested.steps - steps) * TICK_MS)
+    : requested.remainderMs;
+  const islandMs = state.tick * TICK_MS + simAccumulator;
+  probe?.simulated(steps);
   const frame = useStreets ? streets.frame(state,simAccumulator/TICK_MS) : null;
   if (visit instanceof StreetVisit) visit.update(state,goalCam,frame);
   else if (visit) visit.update(state,renderer,goalCam,(state.tick*TICK_MS+simAccumulator)/1000);

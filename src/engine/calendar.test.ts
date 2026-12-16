@@ -1,9 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { advanceIslandClock, TICKS_PER_DAY, islandTime, phaseForHour, yearProgress } from "./calendar.ts";
+import { advanceIslandClock, interpolatePendingTick, TICKS_PER_DAY, islandTime, phaseForHour, yearProgress } from "./calendar.ts";
 
 const at = (day: number, hour: number) => (day - 1) * TICKS_PER_DAY + (hour - 9) * 60;
 
 describe("advanceIslandClock", () => {
+  it("keeps animating during a slow replan without spending another simulation tick", () => {
+    expect(interpolatePendingTick(0, 100)).toBe(100);
+    let ms = 0;
+    for (let frame = 0; frame < 60; frame++) {
+      const next = interpolatePendingTick(ms, ms + 20);
+      expect(next).toBeGreaterThan(ms);
+      expect(next).toBeLessThan(250);
+      ms = next;
+    }
+    expect(ms).toBeCloseTo(interpolatePendingTick(0, 1200), 9);
+    expect(interpolatePendingTick(ms, ms)).toBe(ms);
+    expect(advanceIslandClock(224, ms, 20, 1).steps).toBe(1);
+    // At 3×, the first step of a two-step frame may have opened a house.
+    const fast = advanceIslandClock(223, 210, 100, 3);
+    expect(interpolatePendingTick(0, 250 + fast.remainderMs)).toBeLessThan(250);
+  });
+
   it("holds the exact frame during a mid-tick pause and resumes without catch-up", () => {
     const running = advanceIslandClock(100, 220, 30, 2);
     expect(running).toEqual({ steps: 1, remainderMs: 30, islandMs: 25_280 });

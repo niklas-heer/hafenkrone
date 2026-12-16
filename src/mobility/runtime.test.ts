@@ -9,6 +9,40 @@ import { clock } from "../engine/traffic.ts";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the street clock", () => {
+  it("finishes the current walk and cart trip before adopting a new plan", async () => {
+    const town = activeTown(restore(scenarioFile("town")).archive);
+    const runtime = new StreetRuntime(vi.fn());
+    stepSimulation(town, runtime.services(town));
+    const day = runtime.day;
+    const motion = runtime.frame(town, .25)!;
+    town.buildings.find(b => b.type === "house" && b.residents > 0)!.residents--;
+    const replacement = planTownSync(town);
+    let deliver!: () => void;
+    vi.stubGlobal("Worker", class {
+      onmessage!: (event: {data: typeof replacement}) => void;
+      postMessage() { deliver = () => this.onmessage({data: replacement}); }
+      terminate() {}
+    });
+
+    runtime.prepare(town, false, false);
+    expect(runtime.planning).toBe(true);
+    expect(() => runtime.beginStep()).toThrow(/planning routes/);
+    deliver();
+    await vi.waitFor(() => expect(runtime.planning).toBe(false));
+    const later = runtime.frame(town, .75)!;
+    expect(runtime.day).toBe(day);
+    expect(later.carts).toBe(motion.carts);
+    expect(later.slot).toBe(motion.slot! + 1);
+    expect(later.cartFraction).toBe(.75);
+
+    const reference = structuredClone(town);
+    stepSimulation(reference, new StreetRuntime(vi.fn()).services(reference));
+    stepSimulation(town, runtime.beginStep());
+    expect(runtime.day).toBe(replacement);
+    expect(town.mobility).toEqual(reference.mobility);
+    expect(town.goods).toEqual(reference.goods);
+  });
+
   it("cancels the departed island's worker and isolates the next save", async () => {
     const cancelled = vi.fn();
     class Worker {

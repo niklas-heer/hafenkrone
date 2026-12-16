@@ -3,8 +3,53 @@ import { runFolder, json } from "./runs.mjs";
 import { parseArgs } from "node:util";
 import { readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
+import { generate, snapshot } from "../src/dev/scenarios.ts";
+import { dreamTurn } from "../src/dev/dreamTurn.ts";
+import { stepSimulation } from "../src/engine/simulation.ts";
+import { startArchive } from "../src/account/archive.ts";
 const { values } = parseArgs({ options: { layout: { type: "string" }, against: { type: "string" }, lang: { type: "string" } } });
 const folder = runFolder("browser");
+
+async function announcementSmoke(page) {
+  // The next family takes this island from 11 residents to 12, which both
+  // changes the street plan and triggers the second harbour announcement.
+  const town = generate("fresh");
+  while (town.tick < 223) {
+    if (town.tick % 60 === 0) dreamTurn(town);
+    stepSimulation(town);
+  }
+  const save = snapshot(startArchive(town), { scenario: "fresh", tutorial: false, daylightOnly: false });
+  await page.evaluate(raw => __hk.import(raw), save);
+  await page.waitForFunction(() => !__hk.planning);
+  await page.evaluate(() => {
+    // Hold just the route request until we have observed several frames.
+    // This exercises the real worker without relying on the machine's speed.
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (data, ...args) {
+      if (!data?.surfaces || ![224, 240].includes(__hk.state().tick)) return send.call(this, data, ...args);
+      window.resumeRoutes = () => {
+        delete window.resumeRoutes;
+        send.call(this, data, ...args);
+      };
+    };
+    __hk.speed(3);
+  });
+  for (const tick of [224, 240]) {
+    await page.waitForFunction(t => window.resumeRoutes && __hk.state().tick === t, tick);
+    if (tick === 224) assert.equal(await page.evaluate(() => __hk.state().notices[0]?.code), "harbor_2");
+    else assert.ok(await page.evaluate(() => JSON.parse(__hk.export()).progress.earned.includes("village")));
+    await page.evaluate(() => { __hk.samples.length = 0; });
+    await frames(page, 6);
+    const held = await page.evaluate(() => __hk.samples.filter(f => f.dt > 0));
+    assert.ok(held.length && held.every(f => f.drawn && f.steps === 0), "Animation stopped or economy ran ahead");
+    await page.evaluate(() => __hk.speed(0));
+    await frames(page, 3);
+    assert.equal(await page.evaluate(() => __hk.samples.at(-1).drawn), false);
+    await page.evaluate(() => { window.resumeRoutes(); __hk.speed(3); });
+    await page.waitForFunction(t => __hk.state().tick > t, tick);
+  }
+}
+
 async function panelSmoke(browser, url) {
   const page = await browser.newPage();
   const clean = watch(page);
@@ -26,6 +71,7 @@ async function panelSmoke(browser, url) {
     await page.evaluate(() => __hk.load("fresh"));
     await page.locator("#file").setInputFiles(path);
     await page.waitForFunction(() => __hk.state().droughtTicksRemaining === 99);
+    await announcementSmoke(page);
     clean();
   } finally {
     await page.close();

@@ -111,12 +111,12 @@ export function attach(h: Host) {
       triangles: number;
       drawn: boolean;
     }[],
-    begin(count: number) {
+    begin() {
       start = performance.now();
-      steps = count;
       drew = false;
     },
-    simulated() {
+    simulated(count: number) {
+      steps = count;
       sim = performance.now() - start;
     },
     drawn() {

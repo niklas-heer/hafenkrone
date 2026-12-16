@@ -61,7 +61,7 @@ const SPEED_CUE_CHOKE_S = 0.04;
 /** Pause between background renders, so preparing sounds never stalls a frame for long. */
 const WARM_STEP_MS = 120;
 /** Everyday effects render first; the music's instruments follow in the order the score needs them. */
-const WARM_FIRST: SfxName[] = ["tap", "build", "road", "coin", "demolish"];
+const WARM_FIRST: SfxName[] = ["tap", "build", "road", "coin", "demolish", "upgrade"];
 
 
 /** Nodes that play together and are stopped and disconnected together. */

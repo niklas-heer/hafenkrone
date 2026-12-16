@@ -28,6 +28,20 @@ export function advanceIslandClock(tick: number, remainderMs: number, elapsedMs:
   };
 }
 
+/**
+ * While the next simulation step is waiting for routes, finish the current
+ * movement at normal speed for half a tick. Ease towards the boundary if
+ * the worker takes longer. Advancing the reciprocal of the remaining time
+ * by a constant per millisecond makes the slowdown independent of frame rate.
+ */
+export function interpolatePendingTick(previousMs: number, targetMs: number): number {
+  const half = TICK_MS / 2;
+  const start = Math.max(half, previousMs);
+  if (targetMs <= start) return targetMs;
+  const left = TICK_MS - start;
+  return TICK_MS - left / (1 + (targetMs - start) * left / (half * half));
+}
+
 export type DayPhase = "dawn" | "day" | "dusk" | "night";
 
 export interface IslandTime {

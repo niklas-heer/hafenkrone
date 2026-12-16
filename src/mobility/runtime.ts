@@ -4,12 +4,13 @@ import type { GameState } from "../engine/types.ts";
 import { planKey, planTown, planTownSync } from "./planner.ts";
 import type { Day, StreetFrame } from "./types.ts";
 
-// Island time only advances with a matching street plan. A late worker from
-// another save or a superseded street edit must never change this island.
+// Each simulation step needs a matching plan. The renderer can finish the
+// previous step's movements while the worker is preparing its replacement.
 export class StreetRuntime {
   private state?: GameState;
   private version?: number;
   private pending?: AbortController;
+  private nextDay?: Day;
   private installedAt = -1;
   private failed = false;
   private checkedTick = -1;
@@ -28,6 +29,25 @@ export class StreetRuntime {
 
   get planning() { return !!this.pending; }
 
+  private install(state: GameState, day: Day) {
+    const economy = this.economy ?? new Mobility(state);
+    economy.plan(day);
+    this.economy = economy;
+    this.day = day;
+    this.installedAt = state.tick;
+  }
+
+  // Keep the walker's schedule, the cart movements and the inspector on the
+  // same plan for the whole interval, even if the worker answers halfway in.
+  beginStep() {
+    if (this.pending) throw new Error("Cannot advance while planning routes");
+    if (this.nextDay) {
+      this.install(this.state!, this.nextDay);
+      this.nextDay = undefined;
+    }
+    return this.economy;
+  }
+
   prepare(state: GameState, sync = false, edited = true) {
     if (this.state !== state) {
       this.pending?.abort();
@@ -40,14 +60,15 @@ export class StreetRuntime {
     const key = planKey(state);
     if (this.version === key && !(sync && this.pending)) return;
     this.version = key;
+    this.nextDay = undefined;
     this.pending?.abort();
     this.pending = undefined;
     const accept = (day: Day) => {
-      const economy = this.economy ?? new Mobility(state);
-      economy.plan(day);
-      this.economy = economy;
-      this.day = day;
-      this.installedAt = state.tick;
+      if (!sync && !edited && this.day && state.tick > this.installedAt) {
+        this.nextDay = day;
+        return;
+      }
+      this.install(state, day);
       this.invalidate();
     };
     // Explicit lab steps run in a single JS turn. Use the same planner there
@@ -85,7 +106,7 @@ export class StreetRuntime {
 
   services(state: GameState) {
     this.prepare(state, true);
-    return this.economy;
+    return this.beginStep();
   }
 
   frame(state: GameState, fraction: number): StreetFrame | null {

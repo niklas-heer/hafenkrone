@@ -45,6 +45,8 @@ The [day replay](tools/streets-day.mjs) checks the tutorial, town, port and dist
 
 The [Rust planner](tools/engine-lab/crowd/src/streets.rs) assigns daily walks. The [worker](src/mobility/planner.worker.ts) returns positions and schedules. [TypeScript](src/engine/mobility.ts) charges stock, settles baskets and advances carts on the island clock. Saves store the household purchases and cart waits. The game regenerates the schedule when loading a save.
 
+Run `mise run browser` without a layout filter to check the twelfth resident’s arrival. At tick 224 the test holds the route request during the harbour announcement. Walkers and carts should [finish their current movement](decisions/2026-12-16_011528812_finish-street-movements-while-the-next-routes-are-calculated.md) while the economy waits for the next plan. Pressing pause should still hold the frame.
+
 The normal build uses the checked-in WebAssembly module. To change it, install Rust 1.97.1 with the `wasm32-unknown-unknown` target and wasm-bindgen-cli 0.2.128. Run `mise run mobility` after editing Rust. Run `mise run mobility -- --check` to compare a clean build with the checked-in files. Use `mise run release-check` to exercise the worker offline with the production content security policy.
 
 ## Check the interface
