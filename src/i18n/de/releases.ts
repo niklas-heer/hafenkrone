@@ -11,6 +11,16 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.1.0-rust.9",
+    date: "2026-12-16",
+    title: "Handwerk bis ins Dachgebälk",
+    art: "kontor",
+    changes: [
+      ["island", "Neue Modelle für die ganze Stadt", "Windmühle, Kapelle, Marktplatz, Taverne, Gildehaus und alle zwölf Hausformen wurden mit feinen Giebeln, Balkonen, Strebepfeilern und weichen Schattierungen neu geformt."],
+      ["compass", "Scharfe Ziegel und lebendige Wälder", "Dächer, Fachwerk, Kopfsteinpflaster und Holzplanken nutzen unter WebGPU viermal schärfere Texturen. Baumkronen zeigen jetzt feines Blattwerk statt glatter Flächen."],
+    ],
+  },
+  {
     version: "1.1.0-rust.8",
     date: "2026-12-16",
     title: "Volle Fahrt durch den Markt",

@@ -4,6 +4,16 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.1.0-rust.9",
+    date: "2026-12-16",
+    title: "Craftwork down to the rafters",
+    art: "kontor",
+    changes: [
+      ["island", "Sculpted buildings across the town", "The Windmill, Chapel, Market, Tavern, Guildhall and all twelve house styles have new detailed silhouettes with stepped gables, jetty corbels, arches and baked crevice shadows."],
+      ["compass", "Sharper stonework and dappled woods", "Roofs, timber framing, cobbles and planks now render at four times the texture detail on WebGPU, while forest canopies show dappled foliage rather than smooth shapes."],
+    ],
+  },
+  {
     version: "1.1.0-rust.8",
     date: "2026-12-16",
     title: "Full speed through the market",
