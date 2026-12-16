@@ -1,3 +1,4 @@
+import { getSimulationBackend, type TrafficBackendSession } from "./backend.ts";
 import { START_HOUR, TICKS_PER_DAY, TICKS_PER_HOUR } from "./calendar.ts";
 import { FreightNetwork } from "./freight.ts";
 import type { Cart, GameState } from "./types.ts";
@@ -42,22 +43,41 @@ function blocked(cells: Set<number>, rect: Rect) {
 
 export class Traffic {
   private readonly walkers = new Map<number, Set<number>>();
-  private readonly network: FreightNetwork;
+  private readonly state: GameState;
+  private network?: FreightNetwork;
   private readonly day: Day;
+  private session?: TrafficBackendSession;
   moving: Motion[] = [];
   waiting = 0;
   detours = 0;
   pauses: Map<number, number[]>;
 
   constructor(state: GameState, day: Day, pauses: Map<number, number[]>) {
+    this.state = state;
     this.day = day;
-    this.network = new FreightNetwork(state);
     this.pauses = pauses;
+  }
+
+  dispose() {
+    this.session?.dispose?.();
+    this.session = undefined;
   }
 
   // Reconstruct from the actual carts every tick, including after import.
   // Carts already outside go first. Others wait at the depot with their load.
-  route(tick: number, carts: Cart[], advance: (cart: Cart) => boolean) {
+  route(tick: number, carts: Cart[], advance: (cart: Cart) => boolean, cartSpeed?: number) {
+    const backend = cartSpeed !== undefined ? getSimulationBackend() : null;
+    if (backend && cartSpeed !== undefined) {
+      this.session ??= backend.createTrafficSession(this.state, this.day, this.pauses);
+      const result = this.session.route(tick, carts, cartSpeed);
+      this.moving = result.moving;
+      this.waiting = result.waiting;
+      this.detours = result.detours;
+      this.pauses = result.pauses;
+      return result.allowed;
+    }
+    if (this.session) this.dispose();
+    const network = this.network ??= new FreightNetwork(this.state);
     const allowed = new Set<number>(),
       reserved: Rect[][] = [];
     const first = clock(tick - 1);
@@ -81,7 +101,7 @@ export class Traffic {
           furthest = t;
           conflict =
             Math.round((rect.left + rect.right) / 2) +
-            this.network.width * Math.round((rect.top + rect.bottom) / 2);
+            network.width * Math.round((rect.top + rect.bottom) / 2);
         }
         return false;
       };
@@ -181,7 +201,7 @@ export class Traffic {
       };
       const reroute = () => {
         if (underway(cart) || (tick + cart.id) % 4 !== 0) return false;
-        const path = this.network.detour(cart, conflict);
+        const path = network.detour(cart, conflict);
         if (!path) return false;
         // Test the whole alternate leg before committing any change. Never
         // edit the shared path cached by the game's logistics system.

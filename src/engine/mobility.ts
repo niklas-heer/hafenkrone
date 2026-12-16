@@ -67,6 +67,7 @@ export class Mobility implements TownServices {
       this.readHouseholds();
     }
     this.day = day;
+    this.traffic?.dispose();
     this.traffic = new Traffic(this.state, day, new Map(this.ledger.pauses));
     this.crews.clear();
     this.shoppers.clear();
@@ -99,8 +100,8 @@ export class Mobility implements TownServices {
     return this.shoppers.has(home);
   }
 
-  routeCarts(carts: Cart[], advance: (cart: Cart) => boolean) {
-    const allowed = this.traffic.route(this.state.tick, carts, advance);
+  routeCarts(carts: Cart[], advance: (cart: Cart) => boolean, cartSpeed?: number) {
+    const allowed = this.traffic.route(this.state.tick, carts, advance, cartSpeed);
     this.ledger.pauses = Array.from(this.traffic.pauses);
     return allowed;
   }

@@ -2,6 +2,7 @@ import { LANGUAGE } from "./i18n/language.ts";
 import { language } from "./i18n/locale.ts";
 import { switchLanguage } from "./ui/language.ts";
 import { checkAccess, forgetAccess, offlineAccess } from "./account/admission.ts";
+import { initSimulation, setSimulationBackendMode } from "./simulation/init.ts";
 import { revealIsland } from "./ui/launch.ts";
 import { registerServiceWorker } from "./pwa/register.ts";
 import { Recorder } from "./recording/recorder.ts";
@@ -119,6 +120,10 @@ const sample = rustPreview ? new URLSearchParams(location.search).get("island") 
 const demo = sample === "harbour" || sample === "town" || sample === "rush" ? sample : null;
 const exampleId = lab || demo ? null : new URLSearchParams(location.search).get("spielprobe");
 const session = lab || demo ? { user: null, offline: false } : resumeUser(exampleId === null);
+if ((lab || rustPreview) && new URLSearchParams(location.search).get("simulation") === "ts") {
+  setSimulationBackendMode("ts");
+}
+const simulation = initSimulation();
 const sound = new SoundEngine(!demo && exampleId === null);
 const renderer = new ThreeIslandRenderer(canvas, { classicSea: lab?.classicSea() });
 // WebGL keeps the last presented picture until the next draw. Edits can
@@ -132,6 +137,7 @@ function restoreView() {
 canvas.addEventListener("webglcontextrestored", restoreView);
 window.addEventListener("pageshow", restoreView);
 
+document.documentElement.dataset.simulation = (await simulation).backend;
 const { user, offline } = await session;
 async function openSample(name: string) {
   const response = await fetch("/islands/" + name + ".json");

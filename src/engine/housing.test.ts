@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { initSimulationSync, resetSimulationBackend } from "../simulation/init.ts";
 import { facingFromYaw, fisheryWaterLayout } from "./coast.ts";
 import {
   buildingFacing,
@@ -196,7 +197,11 @@ describe("moving houses", () => {
     expect(idle.path).toEqual(idlePath);
   });
 
-  it("reroutes carts whose way the house now blocks, in both directions, without losing cargo", () => {
+  it.for(["ts", "rust"])("reroutes loaded carts around a moved house in both directions (%s)", (backend, { onTestFinished }) => {
+    if (backend === "rust") {
+      onTestFinished(resetSimulationBackend);
+      expect(initSimulationSync().backend).toBe("rust");
+    }
     const { s, k, x, y } = town();
     const h = house(s, x, y);
     const target = house(s, k.x - 12, k.y);

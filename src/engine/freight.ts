@@ -1,5 +1,6 @@
+import { getSimulationBackend } from "./backend.ts";
 import type { Cart, GameState, GridPos } from "./types.ts";
-import { buildingById, findTilePath, getBuildingAccessTiles, isLandTile } from "./pathfinding.ts";
+import { buildingById, findTilePath, getBuildingAccessTiles, isLandTile, pathRevision } from "./pathfinding.ts";
 
 // Keep engine dispatch, cargo and destination. After a failed reservation,
 // look for another street or entrance, using the same weighted route search.
@@ -41,6 +42,10 @@ export class FreightNetwork {
   }
 
   detour(cart: Cart, blocked: number) {
+    const backend = getSimulationBackend();
+    if (backend) {
+      return backend.freightDetour(this.state, cart, blocked, pathRevision(this.state));
+    }
     const outbound = cart.state === "to_target";
     const offRoad = cart.path.some((p) => this.cost[this.tile(p)] === 255);
     const cost = offRoad ? this.ground : this.cost;

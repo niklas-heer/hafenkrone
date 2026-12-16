@@ -1,3 +1,4 @@
+import { getSimulationBackend } from "./backend.ts";
 import { quietUntil } from "./works.ts";
 import { rememberTown, marketNoon } from "./market.ts";
 import { foundingStock, operatingCosts, householdShare, type Mode } from "./economyMode.ts";
@@ -465,6 +466,11 @@ export function setTaxLevel(state: GameState, level: TaxLevel): void {
 }
 
 export function computeEconomySummary(state: GameState): EconomySummary {
+  const backend = getSimulationBackend();
+  if (backend) {
+    const result = backend.computeEconomySummary(state);
+    if (result) return result;
+  }
   const populationByTier: Record<CitizenTier, number> = { 1: 0, 2: 0, 3: 0 };
   let taxIncome = 0;
   let upkeep = 0;
@@ -525,6 +531,11 @@ interface ProsperityDetail extends ProsperitySummary {
 }
 
 export function prosperityDetail(state: GameState): ProsperityDetail {
+  const backend = getSimulationBackend();
+  if (backend) {
+    const result = backend.computeProsperityDetail(state);
+    if (result) return result;
+  }
   const bread = state.goods.bread > 0;
   const cider = state.goods.cider > 0;
   const result: ProsperityDetail = {
@@ -581,7 +592,7 @@ export function prosperitySummary(state: GameState): ProsperitySummary {
 export interface TownServices {
   staffing(workplace: number): number;
   shops?(home: number): boolean;
-  routeCarts(carts: Cart[], advance: (cart: Cart) => boolean): ReadonlySet<number>;
+  routeCarts(carts: Cart[], advance: (cart: Cart) => boolean, cartSpeed?: number): ReadonlySet<number>;
   shop(state: GameState): void;
   useMeals(needed: number): number;
   supplied(home: number): boolean;
@@ -1055,7 +1066,7 @@ function updateCarts(state: GameState, services?: TownServices): void {
     return !posB;
   }
 
-  const allowed = services?.routeCarts(state.carts, advance);
+  const allowed = services?.routeCarts(state.carts, advance, cartSpeed);
   for (const cart of state.carts) {
     if (!cart.path[cart.pathIndex] || !cart.path[cart.pathIndex + 1]) continue;
     if (allowed && !allowed.has(cart.id)) {

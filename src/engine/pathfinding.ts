@@ -1,3 +1,4 @@
+import { getSimulationBackend } from "./backend.ts";
 import { BUILDING_DEFS } from "./buildings.ts";
 import type { Building, GameState, GridPos, RoadKind, Tile } from "./types.ts";
 
@@ -143,6 +144,21 @@ function beginSearch(tiles: number): number {
  * (Feldweg 1, ground 3, stone street ½); equal-cost ties keep discovery order.
  */
 export function findTilePath(
+  state: GameState,
+  starts: readonly GridPos[],
+  goals: readonly GridPos[],
+  maxCost = 72,
+  penalties?: Uint8Array,
+): GridPos[] | null {
+  const backend = getSimulationBackend();
+  if (backend) {
+    return backend.findTilePath(state, starts, goals, maxCost, penalties, pathRevision(state));
+  }
+  return findTilePathReference(state, starts, goals, maxCost, penalties);
+}
+
+/** Pure TypeScript reference implementation of `findTilePath`. */
+export function findTilePathReference(
   state: GameState,
   starts: readonly GridPos[],
   goals: readonly GridPos[],

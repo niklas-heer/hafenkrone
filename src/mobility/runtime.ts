@@ -52,6 +52,7 @@ export class StreetRuntime {
     if (this.state !== state) {
       this.pending?.abort();
       this.pending = undefined;
+      this.economy?.traffic.dispose();
       this.state = state;
       this.version = this.day = this.economy = undefined;
       this.failed = false;
@@ -77,6 +78,7 @@ export class StreetRuntime {
       try {
         accept(planTownSync(state));
       } catch (error) {
+        this.economy?.traffic.dispose();
         this.day = this.economy = undefined;
         console.warn("Street planner unavailable", error);
         this.invalidate();

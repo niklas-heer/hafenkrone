@@ -13,6 +13,7 @@ describe("the street clock", () => {
     const town = activeTown(restore(scenarioFile("town")).archive);
     const runtime = new StreetRuntime(vi.fn());
     stepSimulation(town, runtime.services(town));
+    const release = vi.spyOn(runtime.economy!.traffic, "dispose");
     const day = runtime.day;
     const motion = runtime.frame(town, .25)!;
     town.buildings.find(b => b.type === "house" && b.residents > 0)!.residents--;
@@ -30,6 +31,7 @@ describe("the street clock", () => {
     deliver();
     await vi.waitFor(() => expect(runtime.planning).toBe(false));
     const later = runtime.frame(town, .75)!;
+    expect(release).not.toHaveBeenCalled();
     expect(runtime.day).toBe(day);
     expect(later.carts).toBe(motion.carts);
     expect(later.slot).toBe(motion.slot! + 1);
@@ -38,6 +40,7 @@ describe("the street clock", () => {
     const reference = structuredClone(town);
     stepSimulation(reference, new StreetRuntime(vi.fn()).services(reference));
     stepSimulation(town, runtime.beginStep());
+    expect(release).toHaveBeenCalledTimes(1);
     expect(runtime.day).toBe(replacement);
     expect(town.mobility).toEqual(reference.mobility);
     expect(town.goods).toEqual(reference.goods);

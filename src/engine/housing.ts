@@ -154,6 +154,8 @@ export function moveHouse(state: GameState, id: number, x: number, y: number, fa
   house.y = y;
   if (facing === undefined) delete house.facing;
   else house.facing = facing;
+  // Reroute against the new footprint, even if a cart searched the old grid this tick.
+  markPathsChanged(state);
   for (const cart of state.carts) {
     const involved = cart.homeBuildingId === id || cart.targetBuildingId === id;
     const blocked = cart.path
@@ -161,7 +163,6 @@ export function moveHouse(state: GameState, id: number, x: number, y: number, fa
       .some((p) => covered.has(p.y * state.mapWidth + p.x));
     if (involved || blocked) reroute(state, cart);
   }
-  markPathsChanged(state);
   return true;
 }
 
