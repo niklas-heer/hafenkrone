@@ -11,6 +11,18 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.0.0-next.7",
+    date: "2026-12-16",
+    title: "Unten am Kai",
+    art: "kontor",
+    changes: [
+      ["anchor", "Rund ums Kontor", "Schwenke die Kamera über den neuen Anleger, den Kran und die Ladung. Die Steinkante am Kai flimmert beim Schwenken nicht mehr."],
+      ["ship", "Anlegen am Kai", "Der Händler holt im Hafen die Segel ein und setzt sie beim Auslaufen wieder. Nach Abschluss der Hafenurkunde spiegeln sich nachts die Laternen und das Leuchtfeuer in der Bucht."],
+      ["people", "Auf den zweiten Blick", "Begleite jemanden durch die Stadt und entdecke die bunten Säume, die Messingknöpfe und den Himmel, der sich in den Fenstern spiegelt."],
+      ["music", "Ein kleines Hafenorchester", "Alle fünf Stücke sind neu arrangiert. Hör einmal hin, wie Cello und Oboe der Flöte antworten. Unter „Musik & Ton“ kannst du mit „Nächstes Stück“ weiterhören."],
+    ],
+  },
+  {
     version: "1.0.0-next.6",
     date: "2026-12-16",
     title: "Vorräte für wachsende Städte",

@@ -4,6 +4,18 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.0.0-next.7",
+    date: "2026-12-16",
+    title: "Down by the quay",
+    art: "kontor",
+    changes: [
+      ["anchor", "A steadier waterfront", "Pan around the harbour to see the new landing, crane and cargo. The stone rim of the quay no longer flickers as you move the camera."],
+      ["ship", "Coming alongside", "Watch the trader gather the sails in port and spread them again on departure. Once you finish the Harbour Charter, look for the lanterns and lighthouse reflected in the bay at night."],
+      ["people", "A closer look", "Follow a resident through town to see striped hems, brass buttons and the sky reflected in the windows."],
+      ["music", "A little harbour orchestra", "All five pieces have new arrangements. Listen for cello and oboe answering the flute. Choose Next piece in Music & sound to hear another."],
+    ],
+  },
+  {
     version: "1.0.0-next.6",
     date: "2026-12-16",
     title: "Supplies for growing towns",
