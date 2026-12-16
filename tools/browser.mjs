@@ -103,8 +103,12 @@ async function play(browser, url, layout) {
   async function tap(selector) {
     stage = selector;
     const control = page.locator(selector + ":visible").first();
-    await control.scrollIntoViewIfNeeded();
-    const box = await control.boundingBox();
+    // The running clock can replace the speed bar between frames. Measure
+    // the current control in one turn, then let click/tap re-resolve and scroll.
+    const box = await control.evaluate(el => {
+      const {width, height} = el.getBoundingClientRect();
+      return {width, height};
+    });
     assert.ok(
       box && box.width >= 43.5 && box.height >= 43.5,
       selector + " small target " + JSON.stringify(box),
