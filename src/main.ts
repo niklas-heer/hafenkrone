@@ -2085,6 +2085,7 @@ if (nativeScene) {
   }
 }
 
+const runMeasurement = import.meta.env.MODE === "rust" && demo === "rush" && new URLSearchParams(location.search).get("measure") === "1";
 if (trial) {
   document.body.classList.add("trial");
   atTitle = false;
@@ -2101,7 +2102,7 @@ if (trial) {
     }
     Object.assign(camera, goalCam);
   }
-  showToast(demo ? document.documentElement.dataset.renderer + " · " + PLAY.start : PLAY.start, "info", 4600);
+  if (!runMeasurement) showToast(demo ? document.documentElement.dataset.renderer + " · " + PLAY.start : PLAY.start, "info", 4600);
 }
 handleResize();
 refreshHud(true);
@@ -2242,6 +2243,9 @@ await new Promise<void>((resolve, reject) => {
   requestAnimationFrame((now) => {
     try {
       loop(now);
+      // The first callback includes loading the entire scene behind the
+      // launch screen. Start measuring intervals from the first visible draw.
+      hud.performanceOverlay.suspend();
       revealIsland();
       resolve();
     } catch (error) {
@@ -2250,7 +2254,7 @@ await new Promise<void>((resolve, reject) => {
   });
 });
 
-if (import.meta.env.MODE === "rust" && demo === "rush" && new URLSearchParams(location.search).get("measure") === "1") {
+if (runMeasurement) {
   const { measureRush } = await import("./ui/rushTest.ts");
   measureRush(goalCam, setSpeed);
 }

@@ -42,6 +42,7 @@ function traceLaunch() {
 }
 
 const webglOnly = process.argv.includes("--webgl");
+const overlay = process.argv.includes("--overlay");
 const origin = process.argv.slice(2).find(arg => !arg.startsWith("--"));
 const server = origin ? null : await preview({
   mode: "rust", build: { outDir: ".lab/rust-preview" },
@@ -58,6 +59,7 @@ const server = origin ? null : await preview({
 });
 const url = new URL("?lang=en&island=rush&measure=1", origin || server.resolvedUrls.local[0]);
 if (webglOnly) url.searchParams.set("engine", "webgl");
+if (overlay) url.searchParams.set("perf", "details");
 mkdirSync(".lab/ipad", { recursive: true });
 let browser;
 try {
@@ -78,6 +80,11 @@ try {
     await page.locator(".rush-timer").waitFor({ timeout: 60000 });
     assert.equal(await page.evaluate(() => document.documentElement.dataset.renderer), engine);
     assert.equal(await page.evaluate(() => document.documentElement.dataset.simulation), "rust");
+    if (overlay) {
+      await page.waitForFunction(() => document.querySelector(".meter-line")?.getAttribute("d"));
+      assert.match(await page.locator(".meter-device").innerText(), engine === "WebGL" ? /^WebGL / : /^WebGPU /);
+      assert.match(await page.locator(".frame-meter strong").innerText(), /^\d+ FPS$/);
+    }
     const result = page.locator(".rush-results");
     await result.waitFor({ timeout: 105000 });
     console.log(engine, await result.innerText());
