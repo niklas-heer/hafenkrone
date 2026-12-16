@@ -402,6 +402,15 @@ function findBuildingIdOnHierarchy(obj: THREE.Object3D | null): number | null {
 
 const devWebGL = import.meta.env?.DEV && !THREE.nativeScene ? await import("./webgl.ts") : undefined;
 
+export interface RenderTelemetry {
+  draws: number;
+  shadowDraws: number;
+  triangles: number;
+  walkers: number;
+  carts: number;
+  submitMs: number;
+}
+
 interface Presenter {
   townBlockSize?: 6 | 12;
   pickBuilding?: ThreeIslandRenderer["screenToBuildingId"];
@@ -410,6 +419,7 @@ interface Presenter {
   frameFacing?: ThreeIslandRenderer["frameFacing"];
   pickLandmark?: ThreeIslandRenderer["pickLandmark"];
   screenHitsTrader?: ThreeIslandRenderer["screenHitsTrader"];
+  telemetry?: () => RenderTelemetry;
   draw(islandMs: number, startMs: number): void;
   dispose(): void;
 }
@@ -423,6 +433,10 @@ export class ThreeIslandRenderer {
 
   public setPresenter(presenter?: Presenter): void {
     this.presenter = presenter;
+  }
+
+  public getTelemetry(): RenderTelemetry | null {
+    return this.presenter?.telemetry?.() ?? null;
   }
 
   private scene: THREE.Scene;

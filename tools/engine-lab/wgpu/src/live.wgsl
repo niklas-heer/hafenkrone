@@ -394,15 +394,15 @@ fn shade_world(i: WorldOut, front: bool) -> vec4f {
     let cam_d2 = dot(cam_delta, cam_delta);
     var n = geo_n;
 
-    // Architectural grounding: deepen eave soffits, lower wall skirts, and add
-    // subtle weathered tonal variation across rooftops and stonework.
+    // Architectural grounding: gently deepen eave soffits and lower wall skirts
+    // while keeping stonework bright, warm, and sunlit.
     if is_foliage < 0.5 && emissive_mask <= 0.005 {
-        let eave_ao = mix(1.0, 0.76, smoothstep(-0.05, -0.72, geo_n.y));
+        let eave_ao = mix(1.0, 0.85, smoothstep(-0.08, -0.75, geo_n.y));
         var skirt_ao = 1.0;
         if is_building && abs(geo_n.y) < 0.45 {
-            skirt_ao = mix(0.86, 1.0, smoothstep(0.35, 0.90, i.world_pos.y));
+            skirt_ao = mix(0.94, 1.0, smoothstep(0.35, 0.85, i.world_pos.y));
         }
-        let patina = 1.0 + (value_noise(i.world_pos.xz * 0.38) - 0.5) * 0.07;
+        let patina = 1.0 + (value_noise(i.world_pos.xz * 0.38) - 0.5) * 0.045;
         albedo *= eave_ao * skirt_ao * patina;
     } else if is_foliage > 0.5 {
         // Painterly 3D leaf-cluster breakup and dappled micro-relief on woodland canopies.
@@ -1128,7 +1128,9 @@ fn deform_walker(v: FigureVertIn, inst: WalkerInstIn) -> FigureGeom {
         prop_col = mix(vec3f(0.32, 0.16, 0.07), vec3f(0.22, 0.12, 0.06), tint_mix);
     } else if prop_kind == 4u {
         prop_col = vec3f(1.0, 0.80, 0.36);
-        emissive = 1.0;
+        if part == 6u {
+            emissive = 1.0;
+        }
     }
 
     var color = garment;

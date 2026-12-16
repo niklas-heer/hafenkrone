@@ -108,43 +108,175 @@ impl MeshBuilder {
         self.push_tri(a, c, d, joint);
     }
 
-    /// Flat-shaded tapered prism along +Y with outward-pointing normals.
-    #[allow(clippy::too_many_arguments)]
-    fn add_prism(
+    /// Smooth-shaded multi-ring lathe along +Y with analytic outward normals.
+    /// Each ring is `(y, rx, rz)` ordered from bottom to top.
+    fn add_lathe_smooth(
         &mut self,
         cx: f32,
-        y0: f32,
         cz: f32,
-        height: f32,
-        rx_bot: f32,
-        rz_bot: f32,
-        rx_top: f32,
-        rz_top: f32,
+        rings: &[(f32, f32, f32)],
         sides: usize,
         joint: [f32; 4],
     ) {
-        let mut bot = Vec::with_capacity(sides);
-        let mut top = Vec::with_capacity(sides);
-        let scale = 1.0 / (std::f32::consts::PI / sides as f32).cos();
-        for i in 0..sides {
-            // Clockwise around +Y when viewed from above so side quads wind outward (CCW)
-            let theta = (i as f32 + 0.5) * std::f32::consts::TAU / sides as f32;
-            let ct = theta.cos() * scale;
-            let st = theta.sin() * scale;
-            bot.push([cx + ct * rx_bot, y0, cz + st * rz_bot]);
-            top.push([cx + ct * rx_top, y0 + height, cz + st * rz_top]);
+        if rings.len() < 2 || sides < 3 {
+            return;
         }
-        for i in 0..sides {
-            let next = (i + 1) % sides;
-            // Outward winding: (bot[i], top[i], top[next], bot[next]) -> check cross product
-            // With theta increasing from +X toward +Z: bot[next]-bot[i] is (-sin, 0, cos),
-            // top[i]-bot[i] is (0, +h, 0). (top[i]-bot[i]) x (bot[next]-bot[i]) = (h*cos, 0, h*sin) = outward!
-            self.push_quad(bot[i], top[i], top[next], bot[next], joint);
+        let base = self.vertices.len() as u32;
+        let nr = rings.len();
+        for (ri, &(y, rx, rz)) in rings.iter().enumerate() {
+            let (dy, dr) = if ri == 0 {
+                (rings[1].0 - y, (rings[1].1 + rings[1].2 - rx - rz) * 0.5)
+            } else if ri + 1 == nr {
+                (
+                    y - rings[ri - 1].0,
+                    (rx + rz - rings[ri - 1].1 - rings[ri - 1].2) * 0.5,
+                )
+            } else {
+                (
+                    rings[ri + 1].0 - rings[ri - 1].0,
+                    (rings[ri + 1].1 + rings[ri + 1].2 - rings[ri - 1].1 - rings[ri - 1].2) * 0.5,
+                )
+            };
+            let ny_raw = -dr;
+            let nr_raw = dy.max(1e-4);
+            for i in 0..sides {
+                let theta = (i as f32 + 0.5) * std::f32::consts::TAU / sides as f32;
+                let ct = theta.cos();
+                let st = theta.sin();
+                let nx = ct * nr_raw;
+                let nz = st * nr_raw;
+                let nlen = (nx * nx + ny_raw * ny_raw + nz * nz).sqrt().max(1e-6);
+                self.vertices.push(FigureVertex {
+                    pos: [cx + ct * rx, y, cz + st * rz],
+                    normal: [nx / nlen, ny_raw / nlen, nz / nlen],
+                    joint,
+                });
+            }
         }
-        // Bottom cap (-Y) and top cap (+Y)
-        for i in 1..(sides - 1) {
-            self.push_tri(bot[0], bot[i], bot[i + 1], joint);
-            self.push_tri(top[0], top[i + 1], top[i], joint);
+        let s = sides as u32;
+        for ri in 0..(nr - 1) {
+            let r0 = base + (ri as u32) * s;
+            let r1 = r0 + s;
+            for i in 0..s {
+                let next = (i + 1) % s;
+                self.indices.extend_from_slice(&[
+                    r0 + i,
+                    r1 + i,
+                    r1 + next,
+                    r0 + i,
+                    r1 + next,
+                    r0 + next,
+                ]);
+            }
+        }
+        // Bottom cap (-Y) and top cap (+Y) when ends are open (rx > 0.004)
+        let (y_bot, rx_bot, rz_bot) = rings[0];
+        if rx_bot > 0.004 || rz_bot > 0.004 {
+            let center = self.vertices.len() as u32;
+            self.vertices.push(FigureVertex {
+                pos: [cx, y_bot, cz],
+                normal: [0.0, -1.0, 0.0],
+                joint,
+            });
+            for i in 0..s {
+                let next = (i + 1) % s;
+                self.indices
+                    .extend_from_slice(&[center, base + i, base + next]);
+            }
+        }
+        let (y_top, rx_top, rz_top) = rings[nr - 1];
+        if rx_top > 0.004 || rz_top > 0.004 {
+            let center = self.vertices.len() as u32;
+            self.vertices.push(FigureVertex {
+                pos: [cx, y_top, cz],
+                normal: [0.0, 1.0, 0.0],
+                joint,
+            });
+            let top_ring = base + ((nr - 1) as u32) * s;
+            for i in 0..s {
+                let next = (i + 1) % s;
+                self.indices
+                    .extend_from_slice(&[center, top_ring + next, top_ring + i]);
+            }
+        }
+    }
+
+    /// Smooth-shaded sculpted ellipsoid centered at `(cx, cy, cz)` with radii `(rx, ry, rz)`.
+    #[allow(clippy::too_many_arguments)]
+    fn add_ellipsoid_smooth(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        cz: f32,
+        rx: f32,
+        ry: f32,
+        rz: f32,
+        sides: usize,
+        lat_rings: usize,
+        joint: [f32; 4],
+    ) {
+        let bot = self.vertices.len() as u32;
+        self.vertices.push(FigureVertex {
+            pos: [cx, cy - ry, cz],
+            normal: [0.0, -1.0, 0.0],
+            joint,
+        });
+        let ring_base = self.vertices.len() as u32;
+        for ri in 1..=lat_rings {
+            let phi = -std::f32::consts::FRAC_PI_2
+                + (ri as f32 / (lat_rings + 1) as f32) * std::f32::consts::PI;
+            let cp = phi.cos();
+            let sp = phi.sin();
+            for i in 0..sides {
+                let theta = (i as f32 + 0.5) * std::f32::consts::TAU / sides as f32;
+                let ct = theta.cos();
+                let st = theta.sin();
+                let dx = ct * cp;
+                let dy = sp;
+                let dz = st * cp;
+                let nx = dx / rx.max(1e-4);
+                let ny = dy / ry.max(1e-4);
+                let nz = dz / rz.max(1e-4);
+                let nlen = (nx * nx + ny * ny + nz * nz).sqrt().max(1e-6);
+                self.vertices.push(FigureVertex {
+                    pos: [cx + dx * rx, cy + dy * ry, cz + dz * rz],
+                    normal: [nx / nlen, ny / nlen, nz / nlen],
+                    joint,
+                });
+            }
+        }
+        let top = self.vertices.len() as u32;
+        self.vertices.push(FigureVertex {
+            pos: [cx, cy + ry, cz],
+            normal: [0.0, 1.0, 0.0],
+            joint,
+        });
+        let s = sides as u32;
+        for i in 0..s {
+            let next = (i + 1) % s;
+            self.indices
+                .extend_from_slice(&[bot, ring_base + i, ring_base + next]);
+        }
+        for ri in 0..(lat_rings - 1) {
+            let r0 = ring_base + (ri as u32) * s;
+            let r1 = r0 + s;
+            for i in 0..s {
+                let next = (i + 1) % s;
+                self.indices.extend_from_slice(&[
+                    r0 + i,
+                    r1 + i,
+                    r1 + next,
+                    r0 + i,
+                    r1 + next,
+                    r0 + next,
+                ]);
+            }
+        }
+        let last_ring = ring_base + ((lat_rings - 1) as u32) * s;
+        for i in 0..s {
+            let next = (i + 1) % s;
+            self.indices
+                .extend_from_slice(&[top, last_ring + next, last_ring + i]);
         }
     }
 
@@ -277,205 +409,272 @@ impl MeshBuilder {
     }
 }
 
-/// Builds an articulated low-poly Hanseatic townsperson matching `RESIDENT_RIG` proportions
-/// (feet at y = 0, facing +Z, total height ~0.61 in canonical resident units).
+/// Builds a smooth-shaded sculpted Hanseatic townsperson matching `RESIDENT_RIG` proportions
+/// (feet at y = 0, facing +Z, total height ~0.62 in canonical resident units).
 pub fn build_walker_mesh() -> FigureMesh {
     let mut b = MeshBuilder::new();
     let hip_y = 0.195;
     let shoulder_y = 0.405;
 
-    // Legs & boots (swing around hip_y in opposite directions)
+    // Sculpted legs, cuffed leather boots, and forward-pointing shoes (swing around hip_y)
     for side in [-1.0_f32, 1.0] {
         let leg_x = 0.052 * side;
-        // Boot lower segment
-        b.add_prism(
+        let boot_j = [hip_y, side, WALKER_PART_LEG, WALKER_SWATCH_BOOT];
+        let leg_j = [hip_y, side, WALKER_PART_LEG, WALKER_SWATCH_LEG];
+        // Forward-pointing leather boot foot resting strictly at y = 0.0
+        b.add_box_pitched(leg_x, 0.016, 0.016, 0.048, 0.032, 0.088, 0.0, boot_j);
+        // Sculpted calf boot shaft with rolled leather cuff
+        b.add_lathe_smooth(
             leg_x,
-            0.0,
-            0.006,
-            0.068,
-            0.032,
-            0.044,
-            0.029,
-            0.036,
-            4,
-            [hip_y, side, WALKER_PART_LEG, WALKER_SWATCH_BOOT],
+            0.002,
+            &[
+                (0.022, 0.026, 0.030),
+                (0.068, 0.032, 0.036),
+                (0.086, 0.036, 0.040),
+                (0.092, 0.031, 0.035),
+            ],
+            8,
+            boot_j,
         );
-        // Trouser upper leg
-        b.add_prism(
+        // Tapered trouser thigh up to hip
+        b.add_lathe_smooth(
             leg_x,
-            0.064,
             0.0,
-            0.136,
-            0.032,
-            0.038,
-            0.038,
-            0.044,
-            4,
-            [hip_y, side, WALKER_PART_LEG, WALKER_SWATCH_LEG],
+            &[
+                (0.084, 0.031, 0.035),
+                (0.145, 0.037, 0.042),
+                (0.205, 0.039, 0.044),
+            ],
+            8,
+            leg_j,
         );
     }
 
-    // Tapered tunic / coat torso (slight stride bob and subtle sway in WGSL)
-    b.add_prism(
+    // Tailored Hanseatic coat/tunic torso: flared hem -> cinched waist -> broad chest -> shoulders
+    b.add_lathe_smooth(
         0.0,
-        0.155,
         0.0,
-        0.262,
-        0.105,
-        0.082,
-        0.092,
-        0.072,
-        6,
+        &[
+            (0.148, 0.112, 0.088),
+            (0.215, 0.096, 0.075),
+            (0.252, 0.088, 0.070),
+            (0.355, 0.106, 0.080),
+            (0.402, 0.104, 0.076),
+            (0.422, 0.068, 0.056),
+        ],
+        10,
         [hip_y, 0.0, WALKER_PART_TORSO, WALKER_SWATCH_GARMENT],
     );
-    // Leather waist belt band matching resident silhouettes
-    b.add_prism(
+    // Cinched leather waist belt + brass buckle front accent
+    b.add_lathe_smooth(
         0.0,
-        0.238,
         0.0,
-        0.028,
-        0.106,
-        0.084,
-        0.105,
-        0.083,
-        6,
+        &[
+            (0.236, 0.094, 0.076),
+            (0.252, 0.097, 0.078),
+            (0.268, 0.094, 0.076),
+        ],
+        10,
         [hip_y, 0.0, WALKER_PART_TORSO, WALKER_SWATCH_BELT],
     );
-    // Crisp linen collar / kerchief accent at the neckline
-    b.add_prism(
+    b.add_box_pitched(
         0.0,
-        0.412,
-        0.004,
-        0.034,
-        0.076,
-        0.064,
-        0.052,
-        0.048,
-        6,
+        0.252,
+        0.078,
+        0.028,
+        0.026,
+        0.014,
+        0.0,
         [hip_y, 0.0, WALKER_PART_TORSO, WALKER_SWATCH_COLLAR],
     );
+    // Draped cream linen shoulder collar / kerchief & slender neck
+    b.add_lathe_smooth(
+        0.0,
+        0.002,
+        &[
+            (0.396, 0.106, 0.078),
+            (0.418, 0.076, 0.062),
+            (0.436, 0.052, 0.048),
+        ],
+        10,
+        [hip_y, 0.0, WALKER_PART_TORSO, WALKER_SWATCH_COLLAR],
+    );
+    b.add_lathe_smooth(
+        0.0,
+        0.002,
+        &[(0.428, 0.032, 0.032), (0.458, 0.028, 0.028)],
+        8,
+        [hip_y, 0.0, WALKER_PART_TORSO, WALKER_SWATCH_SKIN],
+    );
 
-    // Arms & hands (swing counter to legs around shoulder_y)
+    // Sculpted arms with rounded shoulder cap, tapered sleeves, cuff & rounded hands
     for side in [-1.0_f32, 1.0] {
         let arm_x = 0.118 * side;
-        // Sleeve
-        b.add_prism(
+        let arm_garment = [shoulder_y, -side, WALKER_PART_ARM, WALKER_SWATCH_GARMENT];
+        let arm_cuff = [shoulder_y, -side, WALKER_PART_ARM, WALKER_SWATCH_COLLAR];
+        let arm_skin = [shoulder_y, -side, WALKER_PART_ARM, WALKER_SWATCH_SKIN];
+        b.add_lathe_smooth(
             arm_x,
-            0.232,
             0.004,
-            0.175,
-            0.026,
-            0.028,
-            0.034,
-            0.035,
-            4,
-            [shoulder_y, -side, WALKER_PART_ARM, WALKER_SWATCH_GARMENT],
+            &[
+                (0.238, 0.026, 0.028),
+                (0.315, 0.031, 0.033),
+                (0.390, 0.037, 0.038),
+                (0.410, 0.028, 0.029),
+            ],
+            8,
+            arm_garment,
         );
-        // Hand at bottom of sleeve
-        b.add_prism(
+        // Crisp sleeve cuff
+        b.add_lathe_smooth(
             arm_x,
-            0.194,
-            0.014,
-            0.042,
-            0.022,
-            0.024,
-            0.024,
-            0.026,
-            4,
-            [shoulder_y, -side, WALKER_PART_ARM, WALKER_SWATCH_SKIN],
+            0.006,
+            &[(0.228, 0.028, 0.030), (0.244, 0.029, 0.031)],
+            8,
+            arm_cuff,
         );
+        // Smooth rounded hand
+        b.add_ellipsoid_smooth(arm_x, 0.208, 0.014, 0.022, 0.026, 0.024, 8, 3, arm_skin);
     }
 
-    // Faceted head (glances smoothly left/right via head_yaw)
-    b.add_prism(
+    // Smooth sculpted oval head + subtle nose bridge (glances cleanly via head_yaw)
+    b.add_ellipsoid_smooth(
         0.0,
-        0.442,
+        0.502,
         0.004,
-        0.108,
-        0.064,
-        0.066,
+        0.062,
         0.068,
+        0.065,
+        10,
+        4,
+        [0.442, 0.0, WALKER_PART_HEAD, WALKER_SWATCH_SKIN],
+    );
+    b.add_ellipsoid_smooth(
+        0.0,
+        0.498,
         0.068,
+        0.011,
+        0.015,
+        0.014,
         6,
+        2,
         [0.442, 0.0, WALKER_PART_HEAD, WALKER_SWATCH_SKIN],
     );
 
-    // Hair / hat crown
-    b.add_prism(
+    // Sculpted domed hair / hat crown
+    b.add_lathe_smooth(
         0.0,
-        0.532,
-        0.0,
-        0.074,
-        0.074,
-        0.076,
-        0.052,
-        0.054,
-        6,
+        -0.002,
+        &[
+            (0.526, 0.072, 0.075),
+            (0.558, 0.068, 0.071),
+            (0.592, 0.052, 0.055),
+            (0.608, 0.022, 0.024),
+        ],
+        10,
         [0.442, 0.0, WALKER_PART_HAT_CROWN, WALKER_SWATCH_HAT],
     );
 
-    // Optional wider hat brim (collapsed in WGSL when bareheaded)
-    b.add_prism(
+    // Sculpted curved hat brim (collapsed in WGSL when bareheaded)
+    b.add_lathe_smooth(
         0.0,
-        0.528,
         0.002,
-        0.018,
-        0.114,
-        0.114,
-        0.104,
-        0.104,
-        6,
+        &[
+            (0.526, 0.118, 0.118),
+            (0.538, 0.112, 0.112),
+            (0.544, 0.068, 0.068),
+        ],
+        10,
         [0.442, 0.0, WALKER_PART_HAT_BRIM, WALKER_SWATCH_HAT],
     );
 
-    // Carried hand prop (market basket / satchel / evening lantern) suspended from right hand.
+    // Sculpted carried hand prop (woven market basket / leather satchel / evening lantern).
     // Collapsed to zero in WGSL when prop_kind == 0 or == 2 (sack).
-    b.add_prism(
+    b.add_lathe_smooth(
         0.145,
-        0.108,
         0.048,
-        0.098,
-        0.056,
-        0.064,
-        0.068,
-        0.076,
-        6,
+        &[
+            (0.108, 0.048, 0.054),
+            (0.145, 0.064, 0.070),
+            (0.194, 0.068, 0.074),
+            (0.204, 0.056, 0.062),
+        ],
+        8,
         [shoulder_y, -1.0, WALKER_PART_PROP_HAND, WALKER_SWATCH_PROP],
     );
 
-    // Carried shoulder sack (collapsed in WGSL unless prop_kind == 2).
-    b.add_prism(
+    // Sculpted pinched-neck shoulder grain sack (collapsed in WGSL unless prop_kind == 2).
+    b.add_lathe_smooth(
         0.112,
-        0.345,
         0.036,
-        0.125,
-        0.064,
-        0.068,
-        0.046,
-        0.050,
-        6,
+        &[
+            (0.342, 0.048, 0.052),
+            (0.388, 0.070, 0.074),
+            (0.445, 0.058, 0.062),
+            (0.468, 0.028, 0.030),
+        ],
+        8,
         [hip_y, 0.0, WALKER_PART_PROP_SACK, WALKER_SWATCH_PROP],
     );
 
     b.build()
 }
 
-/// Builds an articulated low-poly two-wheeled medieval handcart with sculpted cargo pile
-/// and a pushing carrier villager behind the handles, matching `buildCarrier3D` proportions.
+/// Builds a smooth sculpted two-wheeled medieval handcart with banded cargo
+/// and a detailed pushing carrier villager behind the handles, matching `buildCarrier3D`.
 pub fn build_cart_mesh() -> FigureMesh {
     let mut b = MeshBuilder::new();
     let chassis_light = [0.0, 0.0, CART_PART_CHASSIS, CART_SWATCH_WOOD_LIGHT];
     let chassis_dark = [0.0, 0.0, CART_PART_CHASSIS, CART_SWATCH_WOOD_DARK];
 
-    // Wooden cart bed
-    b.add_box_pitched(0.0, 0.19, 0.14, 0.36, 0.05, 0.48, 0.0, chassis_light);
-    // Side rails and front headboard
-    b.add_box_pitched(-0.18, 0.26, 0.14, 0.035, 0.11, 0.50, 0.0, chassis_dark);
-    b.add_box_pitched(0.18, 0.26, 0.14, 0.035, 0.11, 0.50, 0.0, chassis_dark);
+    // Wooden plank cart bed with framed corner posts & slatted side rails
+    b.add_box_pitched(0.0, 0.19, 0.14, 0.36, 0.052, 0.48, 0.0, chassis_light);
+    for side in [-1.0_f32, 1.0] {
+        b.add_box_pitched(
+            0.18 * side,
+            0.245,
+            0.14,
+            0.032,
+            0.046,
+            0.50,
+            0.0,
+            chassis_dark,
+        );
+        b.add_box_pitched(
+            0.18 * side,
+            0.305,
+            0.14,
+            0.034,
+            0.036,
+            0.50,
+            0.0,
+            chassis_dark,
+        );
+        for &rz in &[-0.08, 0.14, 0.36] {
+            b.add_box_pitched(
+                0.18 * side,
+                0.255,
+                rz,
+                0.040,
+                0.13,
+                0.036,
+                0.0,
+                chassis_dark,
+            );
+        }
+        // Twin push-handles rising back to the carrier's hands
+        b.add_box_pitched(
+            0.14 * side,
+            0.255,
+            -0.18,
+            0.032,
+            0.034,
+            0.36,
+            0.22,
+            chassis_light,
+        );
+    }
     b.add_box_pitched(0.0, 0.265, 0.38, 0.38, 0.12, 0.04, 0.0, chassis_dark);
-    // Twin push-handles rising back to the carrier's hands
-    b.add_box_pitched(-0.14, 0.255, -0.18, 0.032, 0.034, 0.36, 0.22, chassis_light);
-    b.add_box_pitched(0.14, 0.255, -0.18, 0.032, 0.034, 0.36, 0.22, chassis_light);
     // Transverse wooden axle
     b.add_box_pitched(
         0.0,
@@ -488,7 +687,7 @@ pub fn build_cart_mesh() -> FigureMesh {
         chassis_dark,
     );
 
-    // Hollow spoked medieval wooden wheels matching `createSpokedWheel`
+    // Smooth 12-sided spoked medieval wooden wheels matching `createSpokedWheel`
     let wheel_joint = [
         CART_WHEEL_Y,
         CART_WHEEL_Z,
@@ -510,134 +709,124 @@ pub fn build_cart_mesh() -> FigureMesh {
             0.15,
             0.032,
             0.038,
-            8,
+            12,
             wheel_joint,
             spoke_joint,
         );
     }
 
-    // Sculpted cargo mound in the cart bed (collapsed in WGSL when empty, scaled by cargo_height)
+    // Sculpted cargo pile in the cart bed (collapsed in WGSL when empty, scaled by cargo_height)
     let cargo_main = [0.22, 0.0, CART_PART_CARGO, CART_SWATCH_CARGO];
     let cargo_accent = [0.22, 0.0, CART_PART_CARGO, CART_SWATCH_CARGO_ACCENT];
-    // Lower crate / stacked timber base
-    b.add_box_pitched(0.0, 0.29, 0.14, 0.29, 0.14, 0.38, 0.0, cargo_main);
-    // Upper rounded bale / loaf / bundle crown
-    b.add_prism(
-        0.0,
-        0.34,
-        0.14,
-        0.12,
-        0.125,
-        0.155,
-        0.085,
-        0.105,
-        6,
-        cargo_accent,
-    );
+    b.add_box_pitched(0.0, 0.285, 0.14, 0.29, 0.135, 0.38, 0.0, cargo_main);
+    b.add_ellipsoid_smooth(-0.04, 0.39, 0.08, 0.11, 0.075, 0.13, 8, 3, cargo_accent);
+    b.add_ellipsoid_smooth(0.05, 0.38, 0.21, 0.095, 0.068, 0.11, 8, 3, cargo_accent);
 
-    // Articulated pushing carrier villager standing at z = -0.44 behind the handles
+    // Smooth sculpted pushing carrier standing at z = -0.44 behind the handles
     let pz = -0.44;
     let pusher_hip_y = 0.19;
     for side in [-1.0_f32, 1.0] {
-        // Dark leather boot
-        b.add_prism(
+        let boot_j = [pusher_hip_y, side, CART_PART_PUSHER_LEG, CART_SWATCH_WHEEL];
+        let leg_j = [
+            pusher_hip_y,
+            side,
+            CART_PART_PUSHER_LEG,
+            CART_SWATCH_TROUSERS,
+        ];
+        // Forward leather boot resting at y = 0.0
+        b.add_box_pitched(
             0.050 * side,
+            0.015,
+            pz + 0.016,
+            0.044,
+            0.030,
+            0.082,
             0.0,
-            pz + 0.006,
-            0.068,
-            0.030,
-            0.042,
-            0.028,
-            0.035,
-            4,
-            [pusher_hip_y, side, CART_PART_PUSHER_LEG, CART_SWATCH_WHEEL],
+            boot_j,
         );
-        // Trouser leg
-        b.add_prism(
+        b.add_lathe_smooth(
             0.050 * side,
-            0.064,
+            pz + 0.002,
+            &[(0.022, 0.025, 0.028), (0.076, 0.032, 0.036)],
+            8,
+            boot_j,
+        );
+        b.add_lathe_smooth(
+            0.050 * side,
             pz,
-            0.132,
-            0.030,
-            0.036,
-            0.036,
-            0.042,
-            4,
-            [
-                pusher_hip_y,
-                side,
-                CART_PART_PUSHER_LEG,
-                CART_SWATCH_TROUSERS,
-            ],
+            &[(0.072, 0.030, 0.034), (0.198, 0.037, 0.042)],
+            8,
+            leg_j,
         );
     }
-    // Forward-leaning carrier tunic torso + crisp linen shirt/apron front matching createVillager3D
-    b.add_box_pitched(
+    // Forward-leaning sculpted carrier torso + crisp linen apron
+    b.add_lathe_smooth(
         0.0,
-        0.31,
         pz + 0.035,
-        0.185,
-        0.235,
-        0.135,
-        0.18,
+        &[
+            (0.185, 0.100, 0.076),
+            (0.255, 0.088, 0.068),
+            (0.365, 0.104, 0.078),
+            (0.418, 0.066, 0.054),
+        ],
+        10,
         [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, CART_SWATCH_COAT],
     );
     b.add_box_pitched(
         0.0,
         0.30,
-        pz + 0.095,
+        pz + 0.102,
         0.132,
         0.215,
-        0.036,
-        0.18,
+        0.032,
+        0.14,
         [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, CART_SWATCH_APRON],
     );
-    // Reaching arms & hands gripping the twin push handles
+    // Reaching sculpted arms & rounded hands gripping the twin push handles
     for side in [-1.0_f32, 1.0] {
         b.add_box_pitched(
             0.118 * side,
             0.34,
             pz + 0.135,
-            0.048,
-            0.048,
+            0.046,
+            0.046,
             0.205,
             0.25,
             [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, CART_SWATCH_COAT],
         );
-        b.add_box_pitched(
+        b.add_ellipsoid_smooth(
             0.125 * side,
             0.312,
             pz + 0.245,
-            0.040,
-            0.040,
-            0.042,
-            0.25,
+            0.024,
+            0.024,
+            0.026,
+            8,
+            3,
             [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, CART_SWATCH_SKIN],
         );
     }
-    // Carrier head & cap
-    b.add_prism(
+    // Smooth oval carrier head & Hanseatic flat cap
+    b.add_ellipsoid_smooth(
         0.0,
-        0.43,
+        0.488,
         pz + 0.065,
-        0.102,
+        0.058,
+        0.064,
         0.060,
-        0.062,
-        0.064,
-        0.064,
-        6,
+        10,
+        4,
         [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, CART_SWATCH_SKIN],
     );
-    b.add_prism(
+    b.add_lathe_smooth(
         0.0,
-        0.522,
         pz + 0.062,
-        0.056,
-        0.072,
-        0.074,
-        0.050,
-        0.052,
-        6,
+        &[
+            (0.518, 0.074, 0.078),
+            (0.548, 0.066, 0.068),
+            (0.576, 0.038, 0.040),
+        ],
+        10,
         [
             pusher_hip_y,
             0.0,

@@ -60,9 +60,9 @@ def _bake_vertex_ao(depsgraph, positions, face_groups):
             if hit:
                 dist = (hit_loc - ray_origin).length
                 occluded += max(0.0, 1.0 - dist / 1.35) ** 1.35
-        visibility = 1.0 - min(1.0, (occluded / len(_HEMI_DIRS)) * 1.45)
-        # Keep crevices warm and readable (never pitch black), grounding eaves and arches.
-        ao = 0.48 + 0.52 * visibility
+        visibility = 1.0 - min(1.0, (occluded / len(_HEMI_DIRS)) * 1.3)
+        # Keep crevices warm, bright, and sunlit so stone stays clean and inviting.
+        ao = 0.68 + 0.32 * visibility
         ao_bytes[i] = max(0, min(255, round(ao * 255)))
     return bytes(ao_bytes)
 

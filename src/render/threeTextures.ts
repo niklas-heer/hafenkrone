@@ -399,70 +399,69 @@ function makePlasterPlainTexture(): THREE.CanvasTexture | null {
 
 function makeStoneTexture(dark = false): THREE.CanvasTexture | null {
   return makeCanvasTexture(512, (ctx, s) => {
-    // Recessed mortar bed
-    ctx.fillStyle = dark ? "#5c5548" : "#968c78";
+    // Clean sunlit recessed mortar bed (warm limestone vs silver-slate ashlar)
+    ctx.fillStyle = dark ? "#868074" : "#b2a996";
     ctx.fillRect(0, 0, s, s);
 
     const rows = 8;
     const rh = s / rows;
-    const lightPalette = ["#d9d0bc", "#cec4ae", "#c5ba9f", "#dfd7c6", "#b9ae95"];
-    const darkPalette = ["#8b8272", "#7e7566", "#968c7b", "#71695b", "#867c6b"];
+    const lightPalette = ["#e8e2d3", "#dfd8c7", "#d8cfbd", "#efeae0", "#d4cab6"];
+    const darkPalette = ["#b8b2a6", "#aca69a", "#c2bcb0", "#a19b90", "#b2aca0"];
     const palette = dark ? darkPalette : lightPalette;
 
     for (let r = 0; r < rows; r++) {
-      let x = (r % 2) * -22;
+      let x = (r % 2) * -44;
       let col = 0;
       while (x < s) {
         const h = texHash(col, r, dark ? 23 : 19);
-        const w = 32 + Math.floor(h * 26);
-        const bx = x + 2;
-        const by = r * rh + 2;
-        const bw = w - 4;
-        const bh = rh - 4;
+        const w = 64 + Math.floor(h * 52);
+        const bx = x + 3;
+        const by = r * rh + 3;
+        const bw = w - 6;
+        const bh = rh - 6;
         const base = palette[Math.floor(h * palette.length)] ?? palette[0]!;
 
         ctx.fillStyle = base;
         ctx.beginPath();
-        ctx.roundRect(bx, by, bw, bh, 3);
+        ctx.roundRect(bx, by, bw, bh, 5);
         ctx.fill();
 
-        // Sunlit top bevel & shaded lower bevel for dressed ashlar depth
-        ctx.fillStyle = dark ? "rgba(220, 212, 195, 0.15)" : "rgba(255, 250, 238, 0.28)";
-        ctx.fillRect(bx + 1, by + 1, bw - 2, 3);
-        ctx.fillStyle = "rgba(42, 36, 28, 0.22)";
-        ctx.fillRect(bx + 1, by + bh - 3, bw - 2, 3);
+        // Crisp sunlit top bevel & gentle lower bevel for dressed ashlar depth
+        ctx.fillStyle = dark ? "rgba(240, 236, 224, 0.22)" : "rgba(255, 252, 244, 0.32)";
+        ctx.fillRect(bx + 2, by + 2, bw - 4, 4);
+        ctx.fillStyle = "rgba(62, 56, 48, 0.14)";
+        ctx.fillRect(bx + 2, by + bh - 4, bw - 4, 4);
 
-        // Subtle stone grain speckling
+        // Subtle warm mineral variation (no dark mud spots)
         if (h > 0.55) {
-          ctx.fillStyle = "rgba(86, 78, 64, 0.14)";
-          ctx.fillRect(bx + bw * 0.2, by + bh * 0.35, bw * 0.35, bh * 0.22);
+          ctx.fillStyle = dark ? "rgba(255, 250, 238, 0.06)" : "rgba(140, 130, 114, 0.07)";
+          ctx.fillRect(bx + bw * 0.18, by + bh * 0.32, bw * 0.38, bh * 0.24);
         }
         x += w;
         col++;
       }
     }
-    weatherPaint(ctx, s, "#59442e69", 14);
   });
 }
 
 function makeStoneBumpTexture(): THREE.CanvasTexture | null {
   return makeCanvasTexture(
-    128,
+    256,
     (ctx, s) => {
-      ctx.fillStyle = "#222222";
+      ctx.fillStyle = "#343434";
       ctx.fillRect(0, 0, s, s);
       const rows = 8;
       const rh = s / rows;
       for (let r = 0; r < rows; r++) {
-        let x = (r % 2) * -11;
+        let x = (r % 2) * -22;
         let col = 0;
         while (x < s) {
           const h = texHash(col, r, 19);
-          const w = 16 + Math.floor(h * 13);
-          const shade = 175 + Math.floor(h * 55);
+          const w = 32 + Math.floor(h * 26);
+          const shade = 185 + Math.floor(h * 45);
           ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
           ctx.beginPath();
-          ctx.roundRect(x + 1.2, r * rh + 1.2, w - 2.4, rh - 2.4, 2);
+          ctx.roundRect(x + 1.5, r * rh + 1.5, w - 3, rh - 3, 2.5);
           ctx.fill();
           x += w;
           col++;
@@ -554,34 +553,34 @@ function paintQuay(ctx: CanvasRenderingContext2D) {
 
 function makeCobbleTexture(): THREE.CanvasTexture | null {
   return makeCanvasTexture(512, (ctx, s) => {
-    ctx.fillStyle = "#8f826b";
+    // Clean sandy-grey mortar bed with sunlit coastal granite setts (no muddy brown spots)
+    ctx.fillStyle = "#a89f8d";
     ctx.fillRect(0, 0, s, s);
     const step = s / 12;
-    const colors = ["#d8ccb2", "#cbbda0", "#e0d5be", "#bfb093", "#d0c2a5"];
+    const colors = ["#e6decb", "#dcd3be", "#ece5d5", "#d3cab5", "#e1d8c4"];
     for (let row = 0; row * step < s + step; row++) {
       const y = row * step;
       const off = (row & 1) * (step * 0.5);
       for (let col = -1; col * step < s + step; col++) {
         const x = col * step + off;
         const h = texHash(col + 10, row + 10, 41);
-        const pad = step * 0.14;
-        const w = step - pad * 2 + (h - 0.5) * (step * 0.11);
+        const pad = step * 0.12;
+        const w = step - pad * 2 + (h - 0.5) * (step * 0.09);
         const hh = step - pad * 2;
-        ctx.fillStyle = colors[Math.floor(h * colors.length)] ?? "#d0c2a5";
+        ctx.fillStyle = colors[Math.floor(h * colors.length)] ?? "#e1d8c4";
         ctx.beginPath();
         ctx.roundRect(x + pad, y + pad, w, hh, step * 0.22);
         ctx.fill();
-        // Sunlit pebble dome highlight & bottom bevel shadow
-        ctx.fillStyle = "rgba(255, 250, 236, 0.28)";
+        // Crisp sunlit pebble highlight & subtle mortar seam
+        ctx.fillStyle = "rgba(255, 252, 244, 0.30)";
         ctx.beginPath();
         ctx.ellipse(x + pad + w * 0.44, y + pad + hh * 0.32, w * 0.3, hh * 0.17, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = "rgba(62, 48, 34, 0.26)";
-        ctx.lineWidth = Math.max(1, step * 0.045);
+        ctx.strokeStyle = "rgba(82, 74, 62, 0.18)";
+        ctx.lineWidth = Math.max(1, step * 0.04);
         ctx.stroke();
       }
     }
-    weatherPaint(ctx, s, "#604c397c", 47);
   });
 }
 
@@ -1311,31 +1310,35 @@ export function createPaintedMaterialBank(): PaintedMaterialBank {
     }),
     foliagePineDark: new THREE.MeshStandardMaterial({
       color: 0x2e6432,
-      map: makeFoliageTexture("#dce0da", "#ffffff", "#b0b9ac", true, 141) ?? undefined,
-      bumpMap: needleBump ?? undefined,
-      bumpScale: 0.024,
       roughness: 0.9,
+      ...(() => {
+        const m = makeFoliageTexture("#dce0da", "#ffffff", "#b0b9ac", true, 141);
+        return { ...(m ? { map: m } : {}), ...(needleBump ? { bumpMap: needleBump, bumpScale: 0.024 } : {}) };
+      })(),
     }),
     foliagePineLight: new THREE.MeshStandardMaterial({
       color: 0x4b8a42,
-      map: makeFoliageTexture("#dde2da", "#ffffff", "#b5beb1", true, 149) ?? undefined,
-      bumpMap: needleBump ?? undefined,
-      bumpScale: 0.022,
       roughness: 0.88,
+      ...(() => {
+        const m = makeFoliageTexture("#dde2da", "#ffffff", "#b5beb1", true, 149);
+        return { ...(m ? { map: m } : {}), ...(needleBump ? { bumpMap: needleBump, bumpScale: 0.022 } : {}) };
+      })(),
     }),
     foliageOak: new THREE.MeshStandardMaterial({
       color: 0x5d9640,
-      map: makeFoliageTexture("#e0e4dc", "#ffffff", "#b6bfb2", false, 157) ?? undefined,
-      bumpMap: leafBump ?? undefined,
-      bumpScale: 0.024,
       roughness: 0.88,
+      ...(() => {
+        const m = makeFoliageTexture("#e0e4dc", "#ffffff", "#b6bfb2", false, 157);
+        return { ...(m ? { map: m } : {}), ...(leafBump ? { bumpMap: leafBump, bumpScale: 0.024 } : {}) };
+      })(),
     }),
     foliageOakSun: new THREE.MeshStandardMaterial({
       color: 0x90ba52,
-      map: makeFoliageTexture("#e2e6de", "#ffffff", "#bbc4b6", false, 163) ?? undefined,
-      bumpMap: leafBump ?? undefined,
-      bumpScale: 0.022,
       roughness: 0.86,
+      ...(() => {
+        const m = makeFoliageTexture("#e2e6de", "#ffffff", "#bbc4b6", false, 163);
+        return { ...(m ? { map: m } : {}), ...(leafBump ? { bumpMap: leafBump, bumpScale: 0.022 } : {}) };
+      })(),
     }),
     bark: matWithOptionalMap(makeBarkTexture(), 0x694528, {
       roughness: 0.94,

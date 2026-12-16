@@ -622,7 +622,7 @@ function buildHeadGeometry(profile: ResolvedProfile): THREE.BufferGeometry {
   const b = new ColoredPartBuilder();
   const headY = 0.068;
 
-  // Sculpted head oval with subtle rosy cheeks & warm chin shadow
+  // Sculpted smooth head oval with subtle rosy cheeks & warm chin shadow
   b.add(new THREE.SphereGeometry(0.063, 8, 5), profile.skinColor, {
     pos: [0, headY, 0],
     scale: [0.9, 1.08, 0.96],
@@ -720,7 +720,7 @@ function buildHeadGeometry(profile: ResolvedProfile): THREE.BufferGeometry {
   // Characterful Hanseatic headgear (distinct small-screen silhouette!)
   switch (profile.hatStyle) {
     case "brimmed": {
-      b.add(new THREE.CylinderGeometry(0.104, 0.114, 0.014, 7), profile.hatColor, {
+      b.add(new THREE.CylinderGeometry(0.104, 0.114, 0.014, 8), profile.hatColor, {
         pos: [0, headY + 0.044, -0.004],
         rot: [-0.08, 0, 0.04],
         shade: [0.86, 1.05],
@@ -730,7 +730,7 @@ function buildHeadGeometry(profile: ResolvedProfile): THREE.BufferGeometry {
         rot: [-0.08, 0, 0.04],
         shade: [0.88, 1.02],
       });
-      b.add(new THREE.CylinderGeometry(0.05, 0.068, 0.062, 7), profile.hatColor, {
+      b.add(new THREE.CylinderGeometry(0.05, 0.068, 0.062, 8), profile.hatColor, {
         pos: [0, headY + 0.088, -0.008],
         rot: [-0.1, 0, 0.04],
         shade: [0.88, 1.08],

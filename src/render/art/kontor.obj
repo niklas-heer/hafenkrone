@@ -1,27 +1,27 @@
 # Hafenkrone kontor | tools/blender/kontor.py | Y up
-# ao /////9va3t96enp6enp6enp6lnqMepF6jnqni656enp6enp6enp6enp6enryznrJnXp6evTgenrHmHp69daO4bqmmHqWjtjQz8ibeouL49DPyJp6eoTZxrvE
-# ao oHp6et7KesSRenp63Hp6yIt6enraesi/j3p/etK62smQen162cDrx4x6f3rdz+zBenqugZ56mXqMepp6mXp6enp6enp6enp6enp6evLOesmdenp69NWTesem
-# ao enr31pDhzImOeoN62OLgyIp6gHri3dXIj3p6etnOu8SWenp63sp6xI16enrcenrIiHqHet16yL+PepF60rrayZV6lXrZwNvHlnqeid3I3sHBs3p6enp6enp6
-# ao enryenr0enp6erh6euf73pN+4YqP7//uenr1enrw78Z6es96euufrXp63Xp60uv/g5PRl3rz8/96eu96evTo1np6yHp69u3renrYenr1///w6dh+m+t6enp6
-# ao enp6euHj4ebPzNPNztrZ4NHKysfHetLZenp6ev+7enp6enp6zXp6enp6enp6euTnenp6enp64Hp6enp65LV6enp6enrOenp6enp6enp65MF6enp6enqxenp6
-# ao enrcwXp6enp6erF6enp6enp6enrkwXp6enp6es56enp6euTnenp6enp6enp6enp6enp6ev/Benp6enp6zXp6enp639iAepiBgaHx7Hp6snp6we7Henqaenqx
-# ao 4t16eqB6esX/13p6sHp6ufTYenqcenq739WBhJCQgJ7q63p6snp6wezGenqWenqx2tt6epp6esXz1Xp6nHp6ufDXenqcenq729t6gI+Ienrs73p6snp6tu7H
-# ao enqWenqw29t6epl6errz3Hp6nXp6ufLqenqaenp623t89ry1inr1enr129Z6esp6eufPsXp6enp6enp6enrwipH069KeiPh6evzs7np61Il99ry1jID0enr1
-# ao 29Z6esl6eufOsXp6enp6enp6enrkmZP469KgnO96ev/s7np61Il69by1goP0enr71tZ6esl6eu3OuHp6enp6enp6enrkloL4692Sm+96ev/s8np6eoDf23qh
-# ao j4t6euz1esGyenp67sd6sZZ6enrd5HrFmnp6evTsesCcenp69dx6uZ16gYTf24KhkJF6euztesGyenp67sd6sZZ6enrd3nrFmnp6evTberucenp69dh6uZx6
-# ao gHrf24GhmH96evHtesGyenp67sd6sZp6enri3nrFoHp6evTZerucenp6/9l6ubB6euzUh3qDtXp68fR6enrIenrkyXp6er96enp6enp6enqC+OSWkpvr3Xr/
-# ao 73p6euzyffbUiYqBua969fR6enrX1XrnyXp6es6uenp6enp6enqT+OSZoJzr0nr/73p6euzue/bae4h6u7J69fV6enra1XrnyXp6es6xenp6enp6enqR9PCK
-# ao nojr0nr8+Hp6euzuevx6evh6/nr7eux643r9evl6enp6evX/+/t6enrf9fz8evv6vtb4jIv6enp66veK5nrY/3r/6Hp6es3lmHroenq3//x6vf96eoPE+KF6
-# ao 6nrNenrt77V8er+KeuvY2Hp68np6+Pjkenrpenr5+ON6etXW+/ui/POMenp8eorq6dJ6evZ6er16enp65nqgetj/4Xrkenr/zOV6et96m3p67c16fXrvsHp6
-# ao xHp6etZ6eunpenp68916+PJ6enr45IWZl6V6enp6enrO1nqRenp6etboesKxeo56ru+u96CApJJ6enp6enrXyXqQenp6et3WesK9erF8fqfH/3p/u5d6enp6
-# ao ysqIlP/z+f96enp6n3qYnnp6ysZ6enp6enq4vNnr6cl6enp6enp6enp6tbbm6+7aenqdnHp6enqKlLnC6+vx5np6qpp6enp6mqbEyPj4//h6enp6evayenp6
-# ao enp63s16enqQk5Dy23p6enp6enp6enp6enp6enp6enp6euiy4nrol9am0ouHes6R1JjMrPCrenp6enp6enp6enp6enp6enp6enrwufLE98LmsOmi0pjpquSw
-# ao 67LxxHp6enp6enp6enp6enp6enp6enp6/8DyxffD7LjxquGr+armt/+z8sR6yOJ6enrO73rC6Xp6es7resrgenp6zfN6xOd6enrI8XrL7Hp6etTxesrbenp6
-# ao xvl6yuJ6enrL83rE3Hp6er/3esvhenp6uvF6xOB6enrC5XrA43p6erztesDpenp6yeh6enp6enp6evj17+7y9fj42uLh39LS1tjt75mOi3rW+Xp6enp6enp6
-# ao +Hp6enp6ev/C5np6enp8unrgsOivrIOhenp6enp6enp64bDoqtGSnHp6enp6enp6enp6enp6enp6enp6+OHj/tD2enp6enp6enp6euPMqHp6eoh6enp6enp6
-# ao enqAr4eMenqYenp6enp6enp6nY6ie3p6mH56enp6enp6esnYsbF6enp6enp6enp6enrf3+LK2np6wnp6enp6enp6+OHj+/h6erN6enp6enp6evDR4ufx8Hp6
-# ao enp6es7xuZZ6pKXfvvbY+Xp6enp6enp6enp6ev/50L7O5Pf+//////fu3djf6PH39/f39/n16ujp7vX5+fn5+f//+/f3+/3///////j49fL19fj4+Pj4+HrF
-# ao esF6xnrH+fj6+Pv4+fj59PP39/n5+f///P7/////
+# ao /////+vr7e2tra2tra2tra2txa3ArcKtwLPOv9Ktra2tra2tra2tra2tra345K3hya2trfnusK3gxq2t+enB7tnOxq3Fwerl5eHIrb+/8OXl4cettLvq4Nrf
+# ao y62tsO3hrd/Cra2t7K2t4L+ttK3rreDcwa24rebZ6uHCrbet6tz04MCtuK3s5PTdra3Sucqzx62/rcevx62tra2tra2tra2tra2trfjkreHJra2t+ejDreDO
+# ao ra376cLu477Brbqw6u/u4b6tua/v7Ojhwa2xrurk2t/Fra2t7eGt38Ctra3sra3gva29reyt4NzBrcKt5tnq4cStxbbq3Ovgxa3Kvuzh7d3d1a2tra2tra2t
+# ao ra34ra35ra2tsNitsfL97cS4777B9v/1ra35ra339uCtreStrvTK0a2t7K2t5vT/u8PlxrX5+P+trfatrfny6a2t4a2x+vX0ra3pra35///38+m4yPStra2t
+# ao ra2tre/w7/Hl4+fj5Ovq7uXi4uDgrebqr6+trf/ara2tra2t462tra2tra2trfDyra2tra2t7q2tra2t8Natra2tra3kra2tra2tra2t8N2tra2tra3Ura2t
+# ao ra3s3a2tra2trdStra2tra2tra3w3a2tra2treStra2trfDyra2tra2tra2tra2tra2trf/dra2tra2t462tra2t7em5sca5ucv49K2t1a2t3fbgrbLHra3U
+# ao 7+ytrcqtrd//6a2t1K2t2Pnpra3Ira3Z7ei5u8LCucnz9K2t1a2t3fXfrbLFra3U6+utrcetrd/46K2tya2t2Pbpra3Ira3Z6+uxucG9ra309q2t1a2t1/bg
+# ao rbLFra3U6+utrcetrdn47K2tya2t2Pjzra3Hra2t67a3+trWvrP5ra356+itreKtrfLk1K2tra2tra2tra33vsL59ObJvvutrf319q2t5763+trWwLn5ra36
+# ao 6+itreGtrfLk1K2tra2tra2tra3wx8P79ObKyPatrf/19q2t576x+drWurv5ra396OitreGtrfXk2K2tra2tra2tra3wxbr79OzDyPatrf/1+K2tsrnt67DL
+# ao wb+trfT6rd3Vra2y9uCt1MWtra3s8K3fx62trfn0rdzIra2t+eyt2Mmturvt67rLwsKtrfT1rd3Vra2y9uCt1MWtra3s7a3fx62trfnrrdnIra2t+emt2Mmt
+# ao ubHt67rLxrmtrfj1rd3Vra2y9uCt1Metra3v7a3fyq2trfnqrdnIra2t/+qt2NStsfTnva271q2t+Pmtra3gra3w4a2trdytra2tra2tra26+/DFw8j07K3/
+# ao 9q2trfX4t/rnvr652NOt+vmtra3p6K3y4a2treTSra2tra2tra3D+/DHysj05q3/9q2trfX2tvrrtr2z2tWt+fmtra3r6K3y4a2treTUra2tra2tra3C+fe+
+# ao yr705q39+62trfX2rf2trfut/q39rfWt8K3+rfytra2trfn//f2tra3u+f39rf382+j7wL/8rbWt8/u+8a/p/63/8q+xr+Txxq3yra3X//6t2v+trbrf+8ut
+# ao 863jra319ta3sNy+tPTp6q2t+K2t+/vwra3zra38+/Ctrejo/f3L/fjAra23rb7z8+atrfqtrdqtra2t8a3Lrer/7q3wsa3/4/Gwre2tyK2t9eOtt672062t
+# ao 37atreitrfPzra2t+Oyt+/itra378LzGxs2tra2tra3k6a3Cra2trejyrd3UrcGx0vbS+su5zcOtra2tra3p4a3Bra2tre3ord3ardS3uM/g/6242catra2t
+# ao 4uK9xP/4/P+tra2tyq3Gya2t4uCtra2tsq3Y2ur08+GtrbGxra2trbW11tfx9PXrsa3JyK2tra2/xNjd9PT38bWv0Metra2tyM7f4fv7//utra2trfrUra2t
+# ao ra2t7eOtra3CxML4666tra2tra2tra2tra2tra2tra2trfLU763yxujO5r+9reTC58bj0ffRra2tra2tra2tra2tra2tra2tra332Pjf+93x0/PM5sbz0PDT
+# ao 9NT33q2tra2tra2tra2tra2tra2tra2t/9z43/ve9dj30O/Q+9Dx2P/V+N+t4e+tra3k9q3e862treT0reLura2t4/it3vKtra3g963j9a2tref3reLrra2t
+# ao 3/yt4u+tra3i+K3f7K2trdz7reLvra2t2fet3+6tra3d8a3c762trdr1rdzzra2t4fOtra2tra2trfv69vb4+fv76+/v7ebm6On19sfAv63o/K2tra2tra2t
+# ao +62tra2trf/e8a2xra232bHu0/LT0bvLra2tra2tra2t7tPy0OXDyK2tra2tra2tra2tra2tra2tra2t++/v/+X6ra2tra2tra2trfDjz62trb2tra2tra2t
+# ao ra25073Ara/Gra2tra2tra2tycHMtq2txritra2tra2treHq1NStrbWtra2tra2tra3t7u/i662t3a2tra2tra2t++/v/futrdWtra2tra2trffm7/L3962t
+# ao ra2treT32MWtzc3t2/rp+62tra2tra2tra2trf/85dvk8Pv///////v17Onu8vf6+/v7+/z59PLz9vn8/Pz8/P///fv6/f7///////v7+vj6+fv7+/v7+63f
+# ao rd2t363g/Pv8+/37+/v8+fj6+/z8/P///f7/////
 v -1.135 0.44 -1.08
 v 0.735 0.44 -1.08
 v 0.735 0.44 0.38

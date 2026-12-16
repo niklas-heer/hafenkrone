@@ -111,14 +111,14 @@ function makeWarmDirtBumpTexture(): THREE.CanvasTexture | null {
 }
 
 function makeDressedStoneTexture(): THREE.CanvasTexture | null {
-  return makeRoadCanvasTexture(256, (ctx, s) => {
-    // Deep recessed mortar joints between dressed granite setts
-    ctx.fillStyle = "#6c6962";
+  return makeRoadCanvasTexture(512, (ctx, s) => {
+    // Clean sunlit mortar joints between dressed granite setts
+    ctx.fillStyle = "#88847c";
     ctx.fillRect(0, 0, s, s);
 
     const rows = 10;
     const rh = s / rows;
-    const palette = ["#d2cfc4", "#c5c3ba", "#b8b9b3", "#dad6ca", "#adb1b0", "#ccc8bc"];
+    const palette = ["#ddd9ce", "#d1cfc6", "#c6c6c0", "#e4e0d5", "#bec2c0", "#d7d3c7"];
 
     for (let r = 0; r < rows; r++) {
       const y = r * rh;
@@ -128,21 +128,21 @@ function makeDressedStoneTexture(): THREE.CanvasTexture | null {
       for (let c = -1; c <= cols; c++) {
         const x = c * cw + offset;
         const h = hash2D(c + 13, r + 29, 419);
-        const gap = 2.2;
+        const gap = 3.8;
         const sw = cw - gap * 2;
         const sh = rh - gap * 2;
         const col = palette[Math.floor(h * palette.length)] ?? palette[0]!;
 
         ctx.fillStyle = col;
         ctx.beginPath();
-        ctx.roundRect(x + gap, y + gap, sw, sh, 3.2);
+        ctx.roundRect(x + gap, y + gap, sw, sh, 6);
         ctx.fill();
 
-        // Crisp sunlit top bevel and shaded lower edge on each dressed cobble
-        ctx.fillStyle = "rgba(255, 253, 245, 0.34)";
-        ctx.fillRect(x + gap + 1.5, y + gap + 1, sw - 3, 2.5);
-        ctx.fillStyle = "rgba(56, 54, 50, 0.26)";
-        ctx.fillRect(x + gap + 1.5, y + gap + sh - 3, sw - 3, 2.5);
+        // Crisp sunlit top bevel and subtle lower edge on each dressed cobble
+        ctx.fillStyle = "rgba(255, 253, 245, 0.36)";
+        ctx.fillRect(x + gap + 3, y + gap + 2, sw - 6, 4.5);
+        ctx.fillStyle = "rgba(68, 65, 60, 0.18)";
+        ctx.fillRect(x + gap + 3, y + gap + sh - 5, sw - 6, 4.5);
       }
     }
   });
@@ -150,9 +150,9 @@ function makeDressedStoneTexture(): THREE.CanvasTexture | null {
 
 function makeDressedStoneBumpTexture(): THREE.CanvasTexture | null {
   return makeRoadCanvasTexture(
-    128,
+    256,
     (ctx, s) => {
-      ctx.fillStyle = "#202020";
+      ctx.fillStyle = "#2e2e2e";
       ctx.fillRect(0, 0, s, s);
       const rows = 10;
       const rh = s / rows;
@@ -167,7 +167,7 @@ function makeDressedStoneBumpTexture(): THREE.CanvasTexture | null {
           const shade = 185 + Math.floor(h * 52);
           ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
           ctx.beginPath();
-          ctx.roundRect(x + 1.2, y + 1.2, cw - 2.4, rh - 2.4, 2);
+          ctx.roundRect(x + 2, y + 2, cw - 4, rh - 4, 3.5);
           ctx.fill();
         }
       }

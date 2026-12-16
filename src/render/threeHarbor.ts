@@ -117,10 +117,10 @@ function parseBakedAo(source: string): Map<string, Float32Array> | null {
     const col = new Float32Array(indices.length * 3);
     for (let i = 0; i < indices.length; i++) {
       const ao = lut[indices[i]!] ?? 1;
-      // Warm crevice shading (slight golden tint in shadow pockets, never flat grey).
-      col[i * 3] = Math.pow(ao, 0.92);
+      // Soft warm crevice shading so stone and plaster stay sunlit and clean.
+      col[i * 3] = Math.pow(ao, 0.96);
       col[i * 3 + 1] = ao;
-      col[i * 3 + 2] = Math.pow(ao, 1.08);
+      col[i * 3 + 2] = Math.pow(ao, 1.04);
     }
     colorsByObject.set(name, col);
   }

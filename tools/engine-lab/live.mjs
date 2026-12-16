@@ -325,6 +325,17 @@ export async function install(host, options = {}) {
       screenHitsTrader: picking && typeof viewer.pick_trader === "function"
         ? (...args) => picking.screenHitsTrader(r, ...args)
         : undefined,
+      telemetry() {
+        const c = stats.culling;
+        return {
+          draws: c.main.draws,
+          shadowDraws: c.shadow.draws,
+          triangles: c.main.triangles,
+          walkers: stats.walkers,
+          carts: stats.carts,
+          submitMs: stats.timing.submitMs,
+        };
+      },
       draw(timeMs, start) {
         if (closed) return;
         if (!webgl && !canFallback) return draw(timeMs, start);
