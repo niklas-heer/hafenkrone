@@ -1,6 +1,7 @@
 import { preview } from "vite";
 import { launch, frames } from "./browser-kit.mjs";
 import { parseArgs } from "node:util";
+import { resolve } from "node:path";
 import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import { scenarioFile } from "../src/dev/scenarios.ts";
@@ -17,6 +18,9 @@ async function checkLanguages(page) {
   const picker = page.locator("select[data-language]");
   const resume = page.locator('[data-action="title"][data-id="continue"]');
   await page.locator('[data-modal="menu"]').click();
+  const details = page.locator('[data-action="performance"][data-id="details"]');
+  await details.click();
+  assert.equal(await details.getAttribute("aria-pressed"), "true");
   await picker.selectOption("en");
   await page.locator('html[lang="en"] .title-screen').waitFor();
   await page.locator("#launch").waitFor({ state: "detached" });
@@ -36,7 +40,13 @@ async function checkLanguages(page) {
   await resume.click();
   await page.locator('[data-speed="0"][aria-pressed="true"]').waitFor();
   assert.equal(await page.locator(".res-pop").innerText(), population);
+  const meter = page.locator('.frame-meter[data-mode="details"]');
+  await meter.waitFor();
+  assert.match(await meter.getAttribute("aria-label"), /Performance overlay/);
   await page.locator('[data-modal="menu"]').click();
+  assert.equal(await details.getAttribute("aria-pressed"), "true");
+  await page.locator('[data-action="performance"][data-id="off"]').click();
+  await meter.waitFor({state:"detached"});
   await picker.selectOption("de");
   await page.locator('html[lang="de"] .title-screen').waitFor();
   assert.equal(await picker.inputValue(), "de");
@@ -136,11 +146,13 @@ async function checkLaunch(browser, target) {
   }
 }
 const {
-  values: { url },
-} = parseArgs({ options: { url: { type: "string" } } });
+  values: { url, previous },
+} = parseArgs({ options: { url: { type: "string" }, previous: { type: "string" } } });
+assert.ok(!previous || !url, "--previous is only for a local upgrade");
 const start = performance.now();
 let server,
-  releasePrefix = "previous-",
+  priorServer,
+  releasePrefix = "",
   browser;
 try {
   if (!url) {
@@ -153,6 +165,15 @@ try {
         );
       }
     const sw = readFileSync("dist/sw.js", "utf8");
+    if (previous) {
+      const outDir = resolve(previous);
+      assert.notEqual(readFileSync(resolve(outDir, "sw.js"), "utf8"), sw, "Use a different release for --previous");
+      // Serve both builds at one browser origin, through the same access
+      // stub. The old worker must see the real new files on reconnect.
+      priorServer = await preview({
+        configFile: false, build: {outDir}, preview: { host: "127.0.0.1", port: 0, open: false },
+      });
+    }
     // Match the static host for both the page and the planner worker.
     const csp = readFileSync("dist/_headers","utf8").match(/Content-Security-Policy: (.+)/)[1];
     server = await preview({
@@ -170,6 +191,11 @@ try {
                 res.end(JSON.stringify({ allowed: true, closed: false, guest: false, account: false, until: Date.now() + 86400000 }));
                 return;
               }
+              if (req.url === "/api/session") {
+                res.setHeader("Content-Type", "application/json");
+                return res.end(JSON.stringify({user:null}));
+              }
+              if (priorServer && releasePrefix === "previous-") return priorServer.middlewares(req, res);
               if (req.url !== "/sw.js" || !releasePrefix) return next();
               res.setHeader("Content-Type", "text/javascript");
               res.end(
@@ -189,6 +215,7 @@ try {
     throw Error("Offline verification requires HTTPS or localhost");
   browser = await launch();
   if (!url) await checkLaunch(browser, target);
+  releasePrefix = "previous-";
   const context = await browser.newContext();
   const errors = [];
   const page = async () => {
@@ -239,7 +266,11 @@ try {
     const before = await keys();
     assert.ok(before.length);
     if (!url) {
-      assert.ok(before.some((k) => k.includes("previous-")));
+      if (previous) {
+        const label = await p.locator(".news-version").first().innerText();
+        assert.ok(!label.trim().endsWith("v" + releases[0].version), "Expected an older version");
+        console.log("Upgrading", label, "to", releases[0].version);
+      } else assert.ok(before.some((k) => k.includes("previous-")));
       assert.ok(
         await p.evaluate((v) => {
           const slot = (n) => "hafenkrone.voyage.v" + n + ".guest";
@@ -302,6 +333,7 @@ try {
       await p.evaluate(() => navigator.serviceWorker.ready.then(() => true));
       const next = await keys();
       assert.equal(next.length, 1, JSON.stringify(next));
+      assert.ok(!before.includes(next[0]), "Previous build retired");
       assert.ok(!next[0].includes("previous-"));
 
       // Another release while the captain stays on the title should load
@@ -370,4 +402,5 @@ try {
 } finally {
   await browser?.close();
   if (server) await server.close();
+  if (priorServer) await priorServer.close();
 }
