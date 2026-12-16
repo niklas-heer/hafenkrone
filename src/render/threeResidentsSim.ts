@@ -1070,6 +1070,7 @@ export class ResidentSimulation {
   private lastMapW = 0;
   private lastMapH = 0;
   private lastTick = -1;
+  private lastBuildingsLen = -1;
   private outing?: number;
   private occasion?: Gathering;
   private news?: First;
@@ -1177,7 +1178,7 @@ export class ResidentSimulation {
   /**
    * Advances the resident simulation to `(state, timeSec, hour)` deterministically.
    */
-  update(state: GameState, timeSec: number, hour: number): void {
+  update(state: GameState, timeSec: number, hour: number, plannedHomes?: ReadonlySet<number>): void {
     const safeTime = Number.isFinite(timeSec) ? Math.max(0, timeSec) : 0;
     const normHour = normalizeHour(hour);
 
@@ -1198,7 +1199,14 @@ export class ResidentSimulation {
     if (worldReset || prevTick !== state.tick) this.news = streetNews(state);
     this.lastTick = state.tick;
 
-    const hash = computeNavHash(state);
+    const checkNav =
+      worldReset ||
+      !this.nav ||
+      prevTick !== state.tick ||
+      state.buildings.length !== this.lastBuildingsLen ||
+      safeTime === this.lastTimeSec;
+    this.lastBuildingsLen = state.buildings.length;
+    const hash = checkNav ? computeNavHash(state) : this.nav!.hash;
     const navChanged = !this.nav || this.nav.hash !== hash || worldReset;
     if (navChanged || prevTick !== state.tick) {
       const occasion = gathering(islandDay(state.tick), normHour);
@@ -1251,6 +1259,19 @@ export class ResidentSimulation {
     if(navChanged || changedLetters || hourJump>0.65 || state.tick!==prevTick) this.bindHouseholds();
     if (rawDt <= 0) return;
 
+    if (plannedHomes && plannedHomes.size > 0 && !this.festivalActiveNow) {
+      let hasExtra = false;
+      for (let i = 0; i < this.agents.length; i++) {
+        const a = this.agents[i]!;
+        if (a.active && a.activity !== "indoors" &&
+            (a.encounter || a.neighbor !== undefined || a.activity === "celebrating" || !plannedHomes.has(a.homeHouseId))) {
+          hasExtra = true;
+          break;
+        }
+      }
+      if (!hasExtra) return;
+    }
+
     // Step in bounded increments so smooth turning, cart avoidance, and corner checks never overshoot
     const effectiveDt = Math.min(rawDt, MAX_STEP_DT * MAX_CATCHUP_STEPS);
     this.syncCartTrackers(state, nav, safeTime, effectiveDt, state.tick > prevTick, false);
@@ -1259,7 +1280,7 @@ export class ResidentSimulation {
     while (remaining > 1e-6) {
       const dt = Math.min(MAX_STEP_DT, remaining);
       this.advanceCartTrackers(dt);
-      this.stepAgents(nav, dt, normHour);
+      this.stepAgents(nav, dt, normHour, plannedHomes);
       remaining -= dt;
     }
   }
@@ -2814,15 +2835,18 @@ export class ResidentSimulation {
     return out;
   }
 
-  private stepAgents(nav: TownNavGrid, dt: number, hour: number): void {
+  private stepAgents(nav: TownNavGrid, dt: number, hour: number, plannedHomes?: ReadonlySet<number>): void {
     const desiredOutdoor = computeTargetCrowdSize(nav.totalHouseResidents, hour, this.festivalActiveNow);
 
     this.outdoorAgents.length = 0;
+    const skipPlanned = Boolean(plannedHomes && plannedHomes.size > 0 && !this.festivalActiveNow);
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i]!;
-      if (a.active && a.activity !== "indoors") {
-        this.outdoorAgents.push(a);
+      if (!a.active || a.activity === "indoors") continue;
+      if (skipPlanned && !a.encounter && a.neighbor === undefined && a.activity !== "celebrating" && plannedHomes!.has(a.homeHouseId)) {
+        continue;
       }
+      this.outdoorAgents.push(a);
     }
     let currentOutdoor = this.outdoorAgents.length;
 

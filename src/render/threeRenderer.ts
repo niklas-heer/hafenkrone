@@ -215,6 +215,7 @@ function addGroundSkirt(group: THREE.Object3D, footprint: number, depth: number,
 }
 
 interface BuildingEntry {
+  building: Building;
   type: BuildingType;
   tier: Building["tier"];
   isSite: boolean;
@@ -455,7 +456,6 @@ export class ThreeIslandRenderer {
   private lastRenderedTick = -1;
   private lastRenderTimeMs: number | null = null;
   private frameId = 0;
-  private lastTileScanTick = -1;
   private lastBuildingLayoutHash = -1;
   private cachedTerritoryHash = 0;
   private cachedTerritoryLayoutHash = -1;
@@ -475,6 +475,7 @@ export class ThreeIslandRenderer {
   private originalRoads?: RoadNetworkMeshes;
   private roadNetworks = new Map<number, { signature: string; network: RoadNetworkMeshes }>();
 
+  public hasConstructionSites = false;
   private buildingEntries = new Map<number, BuildingEntry>();
   private blocks = new TownBlocks();
   private mergedTown = new MergedTownLayer();
@@ -1190,10 +1191,8 @@ export class ThreeIslandRenderer {
     const layoutHash = this.computeBuildingLayoutHash(state);
     const layoutChanged = worldReset || layoutHash !== this.lastBuildingLayoutHash;
     this.lastBuildingLayoutHash = layoutHash;
-    const shouldScanTiles = worldReset || layoutChanged || tickChanged || this.lastTileScanTick !== state.tick;
-    if (shouldScanTiles) {
-      this.lastTileScanTick = state.tick;
-    }
+    // Tile terrain only changes on mapgen, building placement or house moves (all trigger worldReset/layoutChanged).
+    const shouldScanTiles = worldReset || layoutChanged;
 
     this.ensureForest(state, shouldScanTiles);
     if (this.forestLayer && this.terrainRig) colourSeasons(state.tick, this.terrainRig, this.forestLayer);
@@ -1235,7 +1234,7 @@ export class ThreeIslandRenderer {
     let refresh = false;
     let prev = this.shadowView;
     if (external) {
-      if (worldReset || layoutChanged || tickChanged || overlay.selectedBuildingId !== null) {
+      if (worldReset || layoutChanged || (tickChanged && this.hasConstructionSites)) {
         this.syncBuildings(state, timeSec, islandHour, cam, false);
       }
     } else {
@@ -1260,7 +1259,7 @@ export class ThreeIslandRenderer {
       this.syncBuildings(state, timeSec, islandHour, cam, refresh);
     }
     if (effects) {
-      if (external) this.collectVisibleEffects(state, timeSec, cam);
+      if (external) this.collectVisibleEffects(timeSec, cam);
       this.life.finish();
       this.festival.update(state, timeSec, worldReset);
     }
@@ -1428,19 +1427,22 @@ export class ThreeIslandRenderer {
 
   // The external path can reuse a building snapshot while the camera moves.
   // Emit from visible buildings every frame, independent of geometry rebuilds.
-  private collectVisibleEffects(state: GameState, time: number, cam: Camera3D) {
+  private collectVisibleEffects(time: number, cam: Camera3D) {
     this.smokePool.begin();
-    for (const b of state.buildings) {
-      if (b.type === "road") continue;
-      const e = this.buildingEntries.get(b.id);
-      if (!e || e.isSite) continue;
-      this.cullSphere.center.set(e.cx, e.groundY + 1.4, e.cz);
-      this.cullSphere.radius = e.boundRadius;
-      if (!this.camFrustum.intersectsSphere(this.cullSphere)) continue;
+    const sphere = this.cullSphere;
+    const frustum = this.camFrustum;
+    const litNight = this.daylight.nightFactor > 0.01;
+    for (const e of this.buildingEntries.values()) {
+      if (e.isSite) continue;
+      sphere.center.set(e.cx, e.groundY + 1.4, e.cz);
+      sphere.radius = e.boundRadius;
+      if (!frustum.intersectsSphere(sphere)) continue;
+      const b = e.building;
       if (b.type === "house") this.life.yard(b, e.groundY, e.model.group.rotation.y, cam);
       if (b.onFire || b.paused) continue;
-      this.lanterns.illuminate(e.model);
-      for (const emitter of e.smokeEmitters) this.smokePool.emit(emitter, time);
+      if (litNight) this.lanterns.illuminate(e.model);
+      const emitters = e.smokeEmitters;
+      for (let i = 0; i < emitters.length; i++) this.smokePool.emit(emitters[i]!, time);
     }
     this.smokePool.end();
     this.lanterns.finish();
@@ -1699,7 +1701,6 @@ export class ThreeIslandRenderer {
     this.clearAndDisposeGroup(this.roadGroup);
     this.originalRoads = undefined;
     this.roadNetworks.clear();
-    this.lastTileScanTick = -1;
     this.lastBuildingLayoutHash = -1;
     this.cachedTerritoryLayoutHash = -1;
     this.clearAndDisposeGroup(this.buildGridGroup);
@@ -1881,6 +1882,7 @@ export class ThreeIslandRenderer {
     const frame = this.frameId;
     const buildings = state.buildings;
     let nonRoadCount = 0;
+    let hasSites = false;
 
     for (let i = 0; i < buildings.length; i++) {
       const b = buildings[i]!;
@@ -1888,6 +1890,7 @@ export class ThreeIslandRenderer {
       nonRoadCount++;
 
       const isSite = b.buildProgress < 100;
+      if (isSite) hasSites = true;
       // Only a waterfront turn changes the geometry baked into a model.
       const quay = !isSite && (b.type === "kontor" || b.type === "fishery");
       const quayFacing = quay ? b.facing : undefined;
@@ -1928,6 +1931,7 @@ export class ThreeIslandRenderer {
           site.group.updateMatrixWorld(true);
           this.buildingGroup.add(site.group);
           entry = {
+            building: b,
             type: b.type,
             tier: b.tier,
             isSite: true,
@@ -1960,6 +1964,7 @@ export class ThreeIslandRenderer {
           const smokeEmitters = this.extractSmokeEmitters(model.group);
           const hasVillagers = this.villagerBatch.registerBuilding(b.id, model.group);
           entry = {
+            building: b,
             type: b.type,
             tier: b.tier,
             isSite: false,
@@ -1984,6 +1989,7 @@ export class ThreeIslandRenderer {
         this.buildingEntries.set(b.id, entry);
         freshlyCreated = true;
       } else {
+        entry.building = b;
         entry.seenFrame = frame;
         const streetsChanged = b.type === "house" && entry.roadTopologyVersion !== this.roadTopologyVersion;
         if (entry.rawFacing !== b.facing || streetsChanged) {
@@ -2067,6 +2073,7 @@ export class ThreeIslandRenderer {
       }
     }
 
+    this.hasConstructionSites = hasSites;
     if (this.buildingEntries.size > nonRoadCount) {
       for (const [id, entry] of this.buildingEntries) {
         if (entry.seenFrame !== frame) {

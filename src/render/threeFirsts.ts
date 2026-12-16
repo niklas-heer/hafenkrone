@@ -561,6 +561,9 @@ export class TownHonors {
   /**
    * Advances all active celebrations and lasting city ambition honor emblems deterministically.
    */
+  private hadHonors = true;
+  private hadCelebrations = true;
+
   public update(
     state: GameState,
     timeSec: number,
@@ -574,15 +577,34 @@ export class TownHonors {
       for (let i = 0; i < this.celebrations.length; i++) {
         this.celebrations[i]!.active = false;
       }
+      this.hadHonors = true;
+      this.hadCelebrations = true;
     }
+
+    let hasCelebrations = false;
+    for (let i = 0; i < this.celebrations.length; i++) {
+      if (this.celebrations[i]!.active) {
+        hasCelebrations = true;
+        break;
+      }
+    }
+    const runHonors = marks.length > 0 || this.hadHonors;
+    const runCelebrations = hasCelebrations || this.hadCelebrations;
+    if (!runHonors && !runCelebrations) return;
 
     const { hour } = islandTime(state.tick);
     sampleDaylight(hour, this.daylight);
     const night = this.daylight.nightFactor;
     const reducedMotion = prefersReducedMotion();
 
-    this.updateHonors(state, t, marks, night, reducedMotion);
-    this.updateCelebrations(state, t, night, reducedMotion);
+    if (runHonors) {
+      this.updateHonors(state, t, marks, night, reducedMotion);
+      this.hadHonors = marks.length > 0;
+    }
+    if (runCelebrations) {
+      this.updateCelebrations(state, t, night, reducedMotion);
+      this.hadCelebrations = this.celebrations.some((c) => c.active);
+    }
   }
 
   public dispose(): void {

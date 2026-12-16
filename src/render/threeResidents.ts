@@ -123,7 +123,8 @@ export function createResidents(mats: PaintedMaterialBank, webgl = true): Reside
     ): void {
       if (disposed) return;
 
-      sim.update(state, timeSec, hour);
+      const planned = street ? streetLife.plannedHomes(street) : undefined;
+      sim.update(state, timeSec, hour, planned);
       agents = street ? streetLife.update(state,street,timeSec,hour,sim.agents) : sim.agents;
       if (!group.visible) return;
       pools?.draw(state, agents, sampleHeight, inView, detailedShadows, street, camera);

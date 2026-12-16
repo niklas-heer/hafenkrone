@@ -9,7 +9,8 @@ const FLOATS = 20;
 const PHASES = [0, 0.37, 1.371, 2.9, 5.3, 9.7, 17.1, 31.3, 53.9, 97.7];
 const HOURS = [2.3, 7.15, 12.6, 18.85, 22.4];
 // Matches the overview distance at which the game hides yard residents.
-const RESIDENT_DISTANCE = 48;
+const RESIDENT_DISTANCE = 36;
+const RESIDENT_DISTANCE_SQ = RESIDENT_DISTANCE * RESIDENT_DISTANCE;
 // Keep casters just outside the view, because their shadows can reach into it.
 const SHADOW_MARGIN = 4;
 
@@ -101,24 +102,34 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
     entry.setProgress?.(building.buildProgress);
     // Paused workshops never animate, so leave them in their resting pose.
     model.animate(entry.lastPose ?? 0);
-    const record = { group: model.group, entry, parts: [], visible: false, resident: false,
+    const record = { group: model.group, entry, parts: [], chain: [], visible: false, resident: false,
       time: undefined, facing: undefined, progress: undefined, seen: true };
+    const inChain = new Set([model.group]);
+    const chain = [];
+    const addAncestors = (node) => {
+      if (!node || inChain.has(node)) return;
+      addAncestors(node.parent);
+      inChain.add(node);
+      chain.push(node);
+    };
     for (const part of parts) {
+      addAncestors(part.frame);
       for (const [mesh] of part.meshes) claimed.add(mesh);
       const { verts, indices } = bake(part, richGeometry, textureLayer);
       if (!indices.length) continue;
       const id = hash(verts, indices);
       let batch = batches.get(id);
       if (!batch) {
-        batch = { id, key: freeKeys.pop() ?? nextKey++, verts, indices, members: new Set(),
+        batch = { id, key: freeKeys.pop() ?? nextKey++, verts, indices, members: [],
           data: new Float32Array(FLOATS), count: 0, dirty: true };
         batches.set(id, batch);
       }
-      const member = { ...part, record, batch };
-      batch.members.add(member);
+      const member = { ...part, record, batch, index: batch.members.length };
+      batch.members.push(member);
       batch.dirty = true;
       record.parts.push(member);
     }
+    record.chain = chain;
     record.onlyResidents = record.parts.every(part => part.villager);
     records.set(id, record);
     return record;
@@ -126,7 +137,12 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
 
   function remove(id, record) {
     for (const part of record.parts) {
-      part.batch.members.delete(part);
+      const members = part.batch.members;
+      const last = members.pop();
+      if (last !== part) {
+        last.index = part.index;
+        members[part.index] = last;
+      }
       part.batch.dirty = true;
     }
     records.delete(id);
@@ -153,6 +169,9 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
 
   function pose(r, time, hour) {
     const {camera, camFrustum} = r;
+    const camX = camera.position.x, camY = camera.position.y, camZ = camera.position.z;
+    const planes = camFrustum.planes;
+    const external = Number.isFinite(time);
     let posed = 0;
     for (const [id, record] of records) {
       if (!record.parts.length) continue;
@@ -160,28 +179,37 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
       const x = sphere.center.x = entry.cx;
       const y = sphere.center.y = entry.groundY + 1.4;
       const z = sphere.center.z = entry.cz;
-      sphere.radius = entry.boundRadius + SHADOW_MARGIN;
-      const distance = Math.sqrt((x-camera.position.x)**2 + (y-camera.position.y)**2 + (z-camera.position.z)**2);
-      const resident = building.type !== "house" || entry.isSite || distance < RESIDENT_DISTANCE;
-      const visible = (resident || !record.onlyResidents) &&
-        (sphereInPlanes(camFrustum.planes, x, y, z, -sphere.radius) || Boolean(r.castsIntoView?.(sphere)));
+      const radius = sphere.radius = entry.boundRadius + SHADOW_MARGIN;
+      const dx = x - camX, dy = y - camY, dz = z - camZ;
+      const distSq = dx * dx + dy * dy + dz * dz;
+      const isHouse = building.type === "house" && !entry.isSite;
+      const resident = !isHouse || distSq < RESIDENT_DISTANCE_SQ;
+      const visible = distSq < 4900 && (resident || !record.onlyResidents) &&
+        (sphereInPlanes(planes, x, y, z, -radius) || Boolean(r.castsIntoView?.(sphere)));
       let dirty = visible !== record.visible || resident !== record.resident;
       const appeared = visible && !record.visible;
       record.visible = visible;
       record.resident = resident;
       if (visible) {
         const moved = record.facing !== entry.facing || record.progress !== building.buildProgress;
-        // Distant workshops occupy a few pixels. Use the game's pose rates.
-        const hz = distance > 32 ? 20 : distance > 14 ? 30 : 0;
-        const phase = (id * 0.61803398875) % 1;
+        // Distant houses share instanced villager batches; step them on a shared clock
+        // so unchanged frames skip rewriting and uploading all shared house batches.
+        const hz = isHouse
+          ? (distSq > 484 ? 10 : distSq > 144 ? 15 : 30)
+          : (distSq > 1024 ? 15 : distSq > 256 ? 30 : 0);
+        const phase = isHouse && distSq > 144 ? 0 : (id * 0.61803398875) % 1;
         const due = (time === record.time && hour !== record.hour) || time !== record.time && (!hz || entry.isSite || appeared || record.time === undefined ||
           Math.floor(time * hz + phase) !== Math.floor(record.time * hz + phase));
         // Without a clock, Three has already posed the model.
-        const external = Number.isFinite(time);
         if (moved || due || appeared) {
           if (external && due && !building.paused && !building.onFire) entry.model.animate(time, hour);
-          group.updateWorldMatrix(false, false);
-          for (const child of entry.moving ?? group.children) child.updateMatrixWorld(true);
+          if (moved || appeared || record.time === undefined) group.updateWorldMatrix(false, false);
+          const chain = record.chain;
+          for (let c = 0; c < chain.length; c++) {
+            const node = chain[c];
+            if (node.matrixAutoUpdate) node.updateMatrix();
+            node.matrixWorld.multiplyMatrices(node.parent.matrixWorld, node.matrix);
+          }
           record.time = external ? time : undefined;
           record.hour = hour;
           record.facing = entry.facing;
@@ -190,7 +218,10 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
           posed++;
         }
       }
-      if (dirty) for (const part of record.parts) part.batch.dirty = true;
+      if (dirty) {
+        const parts = record.parts;
+        for (let p = 0; p < parts.length; p++) parts[p].batch.dirty = true;
+      }
     }
 
     let instances = 0, draws = 0, changed = false;
@@ -222,23 +253,36 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
 
   function write(batch) {
     batch.dirty = false;
-    if (!batch.members.size) {
+    const members = batch.members;
+    const memberCount = members.length;
+    if (!memberCount) {
       if (batch.uploaded) viewer.remove_instanced(batch.key);
       freeKeys.push(batch.key);
       batches.delete(batch.id);
       return;
     }
-    if (batch.data.length < batch.members.size * FLOATS) {
-      batch.data = new Float32Array(batch.members.size * 2 * FLOATS);
+    if (batch.data.length < memberCount * FLOATS) {
+      batch.data = new Float32Array(memberCount * 2 * FLOATS);
     }
     let at = 0;
-    for (const { record, frame, gates, villager } of batch.members) {
-      if (!record.visible || (villager && !record.resident) || !gates.every(node => node.visible)) continue;
+    const buf = batch.data;
+    for (let m = 0; m < memberCount; m++) {
+      const member = members[m];
+      const record = member.record;
+      if (!record.visible || (member.villager && !record.resident)) continue;
+      const gates = member.gates;
+      if (gates.length) {
+        let ok = true;
+        for (let g = 0; g < gates.length; g++) {
+          if (!gates[g].visible) { ok = false; break; }
+        }
+        if (!ok) continue;
+      }
       // Plain loops are faster here than set() with a JavaScript array.
-      const { elements } = frame.matrixWorld;
-      for (let i = 0; i < 16; i++) batch.data[at + i] = elements[i];
-      batch.data[at + 16] = batch.data[at + 17] = batch.data[at + 18] = 1;
-      batch.data[at + 19] = 0;
+      const elements = member.frame.matrixWorld.elements;
+      for (let i = 0; i < 16; i++) buf[at + i] = elements[i];
+      buf[at + 16] = buf[at + 17] = buf[at + 18] = 1;
+      buf[at + 19] = 0;
       at += FLOATS;
     }
     const before = batch.count;

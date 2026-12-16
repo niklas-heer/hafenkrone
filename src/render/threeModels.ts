@@ -1490,7 +1490,7 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
   const hatHex = tier === 3 ? 0x3b2618 : tier === 2 ? 0x523b26 : 0x614428;
   const resident = createVillager3D(mats, tunicHex, hatHex, {
     role: tier === 3 ? "citizen" : tier === 2 ? "settler" : "pioneer",
-    seed: 200 + tier * 37 + seedId * 13,
+    seed: 200 + tier * 37 + (Math.abs(seedId) % 4) * 13,
   });
   resident.group.name = "house-resident";
   resident.group.userData.animated = true;
@@ -1641,7 +1641,7 @@ function buildWoodcutter3D(mats: PaintedMaterialBank, seedId: number): AnimatedM
   // Animated lumberjack swinging a bearded woodcutter's axe with weighted strikes & rest beats
   const worker = createVillager3D(mats, 0x456e38, 0x5c3e24, {
     role: "woodcutter",
-    seed: 300 + seedId * 11,
+    seed: 300 + (Math.abs(seedId) % 2) * 11,
   });
   worker.group.name = "woodcutter-worker";
   worker.group.userData.animated = true;
@@ -1842,7 +1842,7 @@ function buildFishery3D(
   // Animated fisherman casting a tapered fishing rod from the seaward deck edge
   const fisher = createVillager3D(mats, 0x3b6e8c, 0x8f6b3a, {
     role: "fisher",
-    seed: 400 + seedId * 11,
+    seed: 400 + (Math.abs(seedId) % 2) * 11,
     scale: 1.0,
   });
   fisher.group.name = "fishery-fisher";
@@ -2398,19 +2398,19 @@ function buildMarket3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel
     role: "market_vendor",
     garmentStyle: "gown",
     hatStyle: "coif",
-    seed: 501 + seedId * 7,
+    seed: 501 + (Math.abs(seedId) % 2) * 7,
   });
   const v2 = createVillager3D(mats, 0x3b6e9e, 0x6b4b2b, {
     role: "townsfolk",
     garmentStyle: "vest",
     hatStyle: "flatcap",
-    seed: 502 + seedId * 7,
+    seed: 502 + (Math.abs(seedId) % 2) * 7,
   });
   const v3 = createVillager3D(mats, 0x628c42, 0x452d1a, {
     role: "townsfolk",
     garmentStyle: "tunic",
     hatStyle: "brimmed",
-    seed: 503 + seedId * 7,
+    seed: 503 + (Math.abs(seedId) % 2) * 7,
   });
   v1.group.name = "market-villager-1";
   v2.group.name = "market-villager-2";

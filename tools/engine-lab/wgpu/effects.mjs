@@ -201,7 +201,7 @@ export function islandEffects(viewer, r, stats, textureLayer) {
     objects.push(obj);
   }
   function collect(root, filter=add) {
-    if (!root?.visible) return;
+    if (!root?.visible || (root.isGroup && !root.children.length)) return;
     root.updateWorldMatrix(true,true);
     root.traverseVisible(filter);
   }
@@ -233,27 +233,45 @@ export function islandEffects(viewer, r, stats, textureLayer) {
     draws[j+4] = start;
     draws[j+5] = len;
     poses = grow(poses,(count+size)*STRIDE);
+    const mw = obj.matrixWorld.elements;
+    const isInst = Boolean(obj.isInstancedMesh);
+    const instArr = isInst ? obj.instanceMatrix.array : null;
+    const mwIdentity = isInst &&
+      mw[0] === 1 && mw[5] === 1 && mw[10] === 1 && mw[15] === 1 &&
+      mw[1] === 0 && mw[2] === 0 && mw[3] === 0 && mw[4] === 0 &&
+      mw[6] === 0 && mw[7] === 0 && mw[8] === 0 && mw[9] === 0 &&
+      mw[11] === 0 && mw[12] === 0 && mw[13] === 0 && mw[14] === 0;
+    const cr = m.color.r, cg = m.color.g, cb = m.color.b, mop = m.opacity;
+    const sideFlag = opacity ? 1 : m.side === FrontSide && obj.isMesh ? -1 : 0;
+    let pointW = 0, pointH = 0;
+    if (points) {
+      // Three.js sizes these points in CSS pixels. The shader needs clip units.
+      const {width,height} = r.externalViewport ?? r.renderer.domElement;
+      const sz = m.size*(r.externalViewport?.ratio ?? r.renderer.getPixelRatio());
+      // A negative width marks overlays that should stay visible through roofs.
+      pointW = (m.depthTest ? sz : -sz)/width;
+      pointH = sz/height;
+    }
     for (let i=0; i<size; i++) {
       const k = count++*STRIDE;
-      if (obj.isInstancedMesh) {
-        product(poses, obj.matrixWorld.elements, obj.instanceMatrix.array, k, i*16);
-      } else poses.set(obj.matrixWorld.elements,k);
-      poses[k+16] = m.color.r*(colors?.[i*3] ?? 1);
-      poses[k+17] = m.color.g*(colors?.[i*3+1] ?? 1);
-      poses[k+18] = m.color.b*(colors?.[i*3+2] ?? 1);
-      poses[k+19] = m.opacity*(opacity?.[i] ?? 1);
-      poses[k+20] = tex;
-      poses[k+21] = lit;
-      poses[k+22] = opacity ? 1 : m.side === FrontSide && obj.isMesh ? -1 : 0;
-      poses[k+23] = additive;
-      if (points) {
-        // Three.js sizes these points in CSS pixels. The shader needs clip units.
-        const {width,height} = r.externalViewport ?? r.renderer.domElement;
-        const size = m.size*(r.externalViewport?.ratio ?? r.renderer.getPixelRatio());
-        // A negative width marks overlays that should stay visible through roofs.
-        poses[k+21] = (m.depthTest ? size : -size)/width;
-        poses[k+22] = size/height;
+      if (isInst) {
+        if (mwIdentity) {
+          const src = i * 16;
+          for (let f = 0; f < 16; f++) poses[k + f] = instArr[src + f];
+        } else {
+          product(poses, mw, instArr, k, i*16);
+        }
+      } else {
+        for (let f = 0; f < 16; f++) poses[k + f] = mw[f];
       }
+      poses[k+16] = colors ? cr*colors[i*3] : cr;
+      poses[k+17] = colors ? cg*colors[i*3+1] : cg;
+      poses[k+18] = colors ? cb*colors[i*3+2] : cb;
+      poses[k+19] = opacity ? mop*opacity[i] : mop;
+      poses[k+20] = tex;
+      poses[k+21] = points ? pointW : lit;
+      poses[k+22] = points ? pointH : sideFlag;
+      poses[k+23] = additive;
     }
   }
 

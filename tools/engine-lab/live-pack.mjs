@@ -233,6 +233,11 @@ export function packLiveWalkers(r, walkers, heightCache = null, detail = null, t
     const scheduled = i >= MAX_LOCAL_RESIDENTS;
     const px = p.x;
     const pz = p.z;
+    if (useInlineFrustum) {
+      if (!sphereInPlanes(camPlanes, px, 1.0, pz, -2.5) && !sphereInPlanes(shdPlanes, px, 1.0, pz, -2.5)) {
+        continue;
+      }
+    }
     let y;
     if (cxArr) {
       if (cxArr[i] === px && czArr[i] === pz) {

@@ -1,5 +1,4 @@
 import * as THREE from "#island-scene";
-import { buildingById } from "../engine/pathfinding.ts";
 import type { GameState } from "../engine/types.ts";
 import type { StreetFrame } from "../mobility/types.ts";
 import { generateResidentAppearance, type ResidentAppearance } from "./threeResidentsGeo.ts";
@@ -90,67 +89,106 @@ export class StreetLife {
   private active: ResidentAgent[] = [];
   private wardrobe: ResidentAppearance[] = [];
   private planned = new Set<number>();
+  private houseTiers = new Map<number, 1 | 2 | 3>();
   private occupied = new Set<number>();
   private inactive = ResidentSimulation.createBlankAgent(-1);
   private routines?: Uint32Array;
+  private tierState?: GameState;
+  private tierRoutines?: Uint32Array;
+  private tierCount = -1;
 
-  update(state: GameState, frame: StreetFrame, time: number, hour: number, locals: ResidentAgent[]) {
-    const { walkers, fraction, routines, slot = 0 } = frame;
+  plannedHomes(frame: StreetFrame): ReadonlySet<number> {
+    const { routines } = frame;
     if (routines !== this.routines) {
       this.routines = routines;
       this.wardrobe.length = 0;
       this.planned.clear();
-      if (routines) for (let i=0; i<routines.length; i+=10) this.planned.add(routines[i]!);
+      if (routines) for (let i = 0; i < routines.length; i += 10) this.planned.add(routines[i]!);
+    }
+    return this.planned;
+  }
+
+  update(state: GameState, frame: StreetFrame, time: number, hour: number, locals: ResidentAgent[]) {
+    const { walkers, fraction, routines, slot = 0 } = frame;
+    this.plannedHomes(frame);
+    if (this.tierState !== state || this.tierRoutines !== routines || this.tierCount !== state.buildings.length) {
+      this.tierState = state;
+      this.tierRoutines = routines;
+      this.tierCount = state.buildings.length;
+      this.houseTiers.clear();
+      const buildings = state.buildings;
+      for (let i = 0; i < buildings.length; i++) {
+        const b = buildings[i]!;
+        if (b.type === "house") this.houseTiers.set(b.id, b.tier);
+      }
     }
     const width = state.mapWidth;
-    const occupied = this.occupied;
-    occupied.clear();
-    if (frame.carts) for (const c of frame.carts) {
-      occupied.add(Math.round(c.x) + width*Math.round(c.z));
-      occupied.add(Math.round(c.nx) + width*Math.round(c.nz));
+    let hasExtras = false;
+    for (let i = 0; i < locals.length; i++) {
+      const a = locals[i]!;
+      if (a.active && (a.encounter || a.neighbor !== undefined || a.activity === "celebrating" || !this.planned.has(a.homeHouseId))) {
+        hasExtras = true;
+        break;
+      }
     }
-    this.active.length = MAX_RESIDENTS;
+    const occupied = this.occupied;
+    if (hasExtras) {
+      occupied.clear();
+      if (frame.carts) for (const c of frame.carts) {
+        occupied.add(Math.round(c.x) + width * Math.round(c.z));
+        occupied.add(Math.round(c.nx) + width * Math.round(c.nz));
+      }
+    }
+    const walkerCount = walkers.length / 5;
+    this.active.length = MAX_RESIDENTS + walkerCount;
     this.focusIndex = -1;
-    for (let i=0; i<walkers.length; i+=5) {
-      const id = walkers[i]!, row = id*10;
-      const x = walkers[i+1]!, z = walkers[i+2]!;
-      const dx = walkers[i+3]!-x, dz = walkers[i+4]!-z;
+    const focusId = frame.focus?.walkerId;
+    const isNight = hour >= 19 || hour < 6;
+    for (let i = 0, wIdx = 0; i < walkers.length; i += 5, wIdx++) {
+      const id = walkers[i]!, row = id * 10;
+      const x = walkers[i + 1]!, z = walkers[i + 2]!;
+      const dx = walkers[i + 3]! - x, dz = walkers[i + 4]! - z;
       const home = routines?.[row] ?? -1;
-      const a = this.people[i/5] ??= ResidentSimulation.createBlankAgent(0);
+      const a = this.people[wIdx] ??= ResidentSimulation.createBlankAgent(0);
       a.slot = MAX_RESIDENTS + id;
       a.active = true;
       a.activity = "walking";
       a.homeHouseId = home;
-      a.homeTier = home < 0 ? 1 : buildingById(state,home)?.tier ?? 1;
-      a.seed = state.seed ^ Math.imul(home, 65537) ^ (routines?.[row+3] ?? id);
-      a.appearance = this.wardrobe[id] ??= generateResidentAppearance(a.seed,a.homeTier);
-      const market = routines?.[row+2];
-      const leavingWork = routines && slot >= routines[row+6]!;
-      const returning = routines && (slot >= routines[row+8]! || (leavingWork && market===home));
+      a.homeTier = home < 0 ? 1 : (this.houseTiers.get(home) ?? 1);
+      a.seed = state.seed ^ Math.imul(home, 65537) ^ (routines?.[row + 3] ?? id);
+      a.appearance = this.wardrobe[id] ??= generateResidentAppearance(a.seed, a.homeTier);
+      const market = routines?.[row + 2];
+      const leavingWork = routines && slot >= routines[row + 6]!;
+      const returning = routines && (slot >= routines[row + 8]! || (leavingWork && market === home));
       const shopping = leavingWork && !returning;
       a.destCategory = returning ? "home" : shopping ? "market" : "job";
-      a.destBuildingId = routines?.[row+(returning ? 0 : shopping ? 2 : 1)] ?? null;
-      if (hour >= 19 || hour < 6) a.prop = "lantern";
-      else if (returning) a.prop = market!==home && frame.purchased?.(id) ? "basket" : "none";
-      else a.prop = shopping ? "satchel" : a.seed%3 === 0 ? "sack" : "none";
-      a.x = x + dx*fraction;
-      a.z = z + dz*fraction;
-      if (id === frame.focus?.walkerId) this.focusIndex = this.active.length;
-      a.yaw = Math.atan2(dx,dz);
+      a.destBuildingId = routines?.[row + (returning ? 0 : shopping ? 2 : 1)] ?? null;
+      if (isNight) a.prop = "lantern";
+      else if (returning) a.prop = market !== home && frame.purchased?.(id) ? "basket" : "none";
+      else a.prop = shopping ? "satchel" : a.seed % 3 === 0 ? "sack" : "none";
+      a.x = x + dx * fraction;
+      a.z = z + dz * fraction;
+      const outIdx = MAX_RESIDENTS + wIdx;
+      if (id === focusId) this.focusIndex = outIdx;
+      a.yaw = Math.atan2(dx, dz);
       a.speed = 2;
       a.idleTime = time;
-      a.gaitPhase = time*21 + (a.seed & 255);
-      a.headYaw = Math.sin(time*1.6 + a.slot)*0.15;
-      occupied.add(Math.round(a.x) + width*Math.round(a.z));
-      this.active.push(a);
+      a.gaitPhase = time * 21 + (a.seed & 255);
+      a.headYaw = Math.sin(time * 1.6 + a.slot) * 0.15;
+      if (hasExtras) occupied.add(Math.round(a.x) + width * Math.round(a.z));
+      this.active[outIdx] = a;
     }
     // Preserve festivals, brief conversations and the named visitors in the
     // old tour. Only use ordinary ambient errands for homes without a plan.
-    for (let i=0; i<locals.length; i++) {
-      const a = locals[i]!;
-      const extra = a.encounter || a.neighbor !== undefined || a.activity === "celebrating" ||
-        !this.planned.has(a.homeHouseId);
-      this.active[i] = extra && !occupied.has(Math.round(a.x)+width*Math.round(a.z)) ? a : this.inactive;
+    if (!hasExtras) {
+      for (let i = 0; i < locals.length; i++) this.active[i] = this.inactive;
+    } else {
+      for (let i = 0; i < locals.length; i++) {
+        const a = locals[i]!;
+        const extra = a.encounter || a.neighbor !== undefined || a.activity === "celebrating" ||
+          !this.planned.has(a.homeHouseId);
+        this.active[i] = extra && !occupied.has(Math.round(a.x) + width * Math.round(a.z)) ? a : this.inactive;
+      }
     }
     return this.active;
   }
