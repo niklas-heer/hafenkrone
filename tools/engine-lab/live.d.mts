@@ -5,4 +5,4 @@ export function install(host: {
   renderer: ThreeIslandRenderer;
   state(): GameState;
   invalidateScene(): void;
-}, options: {streets: true; fallback(): void}): Promise<unknown>;
+}, options: {streets: true; fallback(): void} | {streets: true; webgl: true}): Promise<unknown>;

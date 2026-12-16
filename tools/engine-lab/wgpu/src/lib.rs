@@ -23,6 +23,7 @@ const TEX_LAYERS: u32 = 64;
 const TEX_MIPS: u32 = 9; // 256 -> 128 -> 64 -> 32 -> 16 -> 8 -> 4 -> 2 -> 1
 #[cfg(target_arch = "wasm32")]
 const SHADOW_SIZE: u32 = 2048;
+#[cfg(target_arch = "wasm32")]
 const LIVE_MSAA: u32 = 4;
 const LIVE_FRAME_FLOATS: usize = 120;
 const WORLD_VERTEX_FLOATS: usize = 12;
@@ -90,7 +91,10 @@ pub struct Viewer {
     wear_view: TextureView,
     wear_sampler: Sampler,
     wear_size: (u32, u32),
-    msaa_color: TextureView,
+    sample_count: u32,
+    max_texture_dim: u32,
+    backend_name: &'static str,
+    msaa_color: Option<TextureView>,
     msaa_depth: TextureView,
 
     sky_pipeline: RenderPipeline,
@@ -253,7 +257,13 @@ fn make_depth(device: &Device, width: u32, height: u32, sample_count: u32) -> Te
         .create_view(&Default::default())
 }
 
-fn make_msaa_color(device: &Device, width: u32, height: u32, format: TextureFormat) -> TextureView {
+fn make_msaa_color(
+    device: &Device,
+    width: u32,
+    height: u32,
+    format: TextureFormat,
+    sample_count: u32,
+) -> TextureView {
     device
         .create_texture(&TextureDescriptor {
             label: Some("msaa_color"),
@@ -263,7 +273,7 @@ fn make_msaa_color(device: &Device, width: u32, height: u32, format: TextureForm
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
-            sample_count: LIVE_MSAA,
+            sample_count,
             dimension: TextureDimension::D2,
             format,
             usage: TextureUsages::RENDER_ATTACHMENT,
@@ -411,8 +421,36 @@ fn figure_instance_layout() -> VertexBufferLayout<'static> {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsValue> {
-    let (width, height) = (canvas.width().max(1), canvas.height().max(1));
-    let instance = Instance::default();
+    init_viewer(canvas, false).await
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub async fn init_view_webgl(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsValue> {
+    init_viewer(canvas, true).await
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<Viewer, JsValue> {
+    let raw_width = canvas.width().max(1);
+    let raw_height = canvas.height().max(1);
+    let backends = if webgl {
+        Backends::GL
+    } else {
+        Backends::BROWSER_WEBGPU
+    };
+    if !Instance::enabled_backend_features().contains(backends) {
+        return Err(if webgl {
+            "webgl backend not enabled in this build"
+        } else {
+            "webgpu backend not enabled in this build"
+        }
+        .into());
+    }
+    let instance = Instance::new(InstanceDescriptor {
+        backends,
+        ..InstanceDescriptor::new_without_display_handle()
+    });
     let surface = instance
         .create_surface(SurfaceTarget::Canvas(canvas))
         .map_err(|e| e.to_string())?;
@@ -423,8 +461,19 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
         })
         .await
         .map_err(|e| e.to_string())?;
+    let adapter_limits = adapter.limits();
+    let required_limits = if webgl {
+        Limits::downlevel_webgl2_defaults()
+            .using_resolution(adapter_limits.clone())
+            .using_alignment(adapter_limits)
+    } else {
+        Limits::default()
+    };
     let (device, queue) = adapter
-        .request_device(&DeviceDescriptor::default())
+        .request_device(&DeviceDescriptor {
+            required_limits,
+            ..Default::default()
+        })
         .await
         .map_err(|e| e.to_string())?;
     let failed = Arc::new(AtomicBool::new(false));
@@ -435,11 +484,27 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
         web_sys::console::error_1(&error.to_string().into());
         invalid.store(true, Ordering::Relaxed);
     }));
+    let max_texture_dim = device.limits().max_texture_dimension_2d.max(1);
+    let width = raw_width.clamp(1, max_texture_dim);
+    let height = raw_height.clamp(1, max_texture_dim);
     let mut config = surface
         .get_default_config(&adapter, width, height)
         .ok_or("no config")?;
     config.format = config.format.remove_srgb_suffix();
     surface.configure(&device, &config);
+    let msaa_supported = adapter
+        .get_texture_format_features(config.format)
+        .flags
+        .contains(
+            TextureFormatFeatureFlags::MULTISAMPLE_X4
+                | TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE,
+        )
+        && adapter
+            .get_texture_format_features(TextureFormat::Depth24Plus)
+            .flags
+            .contains(TextureFormatFeatureFlags::MULTISAMPLE_X4);
+    let sample_count = if msaa_supported { LIVE_MSAA } else { 1 };
+    let backend_name = if webgl { "webgl" } else { "webgpu" };
 
     // ------------------------------------------------------------------------
     // Legacy replay pipelines (unchanged contract for replay.mjs)
@@ -729,7 +794,7 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
     });
 
     let msaa = MultisampleState {
-        count: LIVE_MSAA,
+        count: sample_count,
         mask: !0,
         alpha_to_coverage_enabled: false,
     };
@@ -958,8 +1023,9 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
         BufferUsages::VERTEX | BufferUsages::COPY_DST,
     );
 
-    let msaa_color = make_msaa_color(&device, width, height, config.format);
-    let msaa_depth = make_depth(&device, width, height, LIVE_MSAA);
+    let msaa_color = (sample_count > 1)
+        .then(|| make_msaa_color(&device, width, height, config.format, sample_count));
+    let msaa_depth = make_depth(&device, width, height, sample_count);
 
     Ok(Viewer {
         failed,
@@ -991,6 +1057,9 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
         wear_view,
         wear_sampler,
         wear_size: (1, 1),
+        sample_count,
+        max_texture_dim,
+        backend_name,
         msaa_color,
         msaa_depth,
         sky_pipeline,
@@ -1090,19 +1159,31 @@ impl Viewer {
 
 #[wasm_bindgen]
 impl Viewer {
+    pub fn backend(&self) -> String {
+        self.backend_name.to_string()
+    }
+
     pub fn gpu_failed(&self) -> bool {
         self.failed.load(Ordering::Relaxed)
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
-        let width = width.max(1);
-        let height = height.max(1);
+        let width = width.clamp(1, self.max_texture_dim);
+        let height = height.clamp(1, self.max_texture_dim);
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
         self.replay_depth = None;
-        self.msaa_color = make_msaa_color(&self.device, width, height, self.config.format);
-        self.msaa_depth = make_depth(&self.device, width, height, LIVE_MSAA);
+        self.msaa_color = (self.sample_count > 1).then(|| {
+            make_msaa_color(
+                &self.device,
+                width,
+                height,
+                self.config.format,
+                self.sample_count,
+            )
+        });
+        self.msaa_depth = make_depth(&self.device, width, height, self.sample_count);
     }
 
     pub fn remove(&mut self, key: u32) {
@@ -1498,14 +1579,18 @@ impl Viewer {
             sea.reflect(self, &mut cmd, walker_count, cart_count);
         }
 
-        // 2. Main 4x MSAA Color Pass
+        // 2. Main Color Pass (4x MSAA when supported, 1x fallback otherwise)
         {
+            let (color_view, resolve_target, color_store) = match &self.msaa_color {
+                Some(msaa) => (msaa, Some(&swapchain_view), StoreOp::Discard),
+                None => (&swapchain_view, None, StoreOp::Store),
+            };
             let mut pass = cmd.begin_render_pass(&RenderPassDescriptor {
                 label: Some("main_pass"),
                 color_attachments: &[Some(RenderPassColorAttachment {
-                    view: &self.msaa_color,
+                    view: color_view,
                     depth_slice: None,
-                    resolve_target: Some(&swapchain_view),
+                    resolve_target,
                     ops: Operations {
                         load: LoadOp::Clear(Color {
                             r: f64::from(frame[76]),
@@ -1513,7 +1598,7 @@ impl Viewer {
                             b: f64::from(frame[78]),
                             a: 1.0,
                         }),
-                        store: StoreOp::Discard,
+                        store: color_store,
                     },
                 })],
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {

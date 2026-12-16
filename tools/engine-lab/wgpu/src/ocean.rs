@@ -250,7 +250,7 @@ impl Viewer {
                         bias: Default::default(),
                     }),
                     multisample: MultisampleState {
-                        count: if mirror { 1 } else { LIVE_MSAA },
+                        count: if mirror { 1 } else { self.sample_count },
                         ..Default::default()
                     },
                     multiview_mask: None,

@@ -1,4 +1,3 @@
-import init, { init_view } from "../../.lab/engine-lab/pkg/harbor_probe.js";
 import { TICK_MS } from "../../src/engine/buildings.ts";
 import { RESIDENT_RIG } from "../../src/render/residentAppearance.ts";
 import { computeResidentPose } from "../../src/render/threeResidentsSim.ts";
@@ -93,35 +92,55 @@ async function commuters() {
 // Both builds use the game's controls, clock and saves. Only the development
 // lab exposes diagnostic switches and legacy comparison modes.
 export async function install(host, options = {}) {
-  const preview = import.meta.env.PROD;
+  const preview = import.meta.env.PROD || Boolean(options.fallback || options.webgl);
+  const webgl = Boolean(options.webgl);
   const streets = preview || Boolean(options.streets);
   const { cpu, cpuBypass } = resolveCpuMode(preview ? "" : location.search, streets);
   const r = host.renderer;
   const source = r.canvas;
-  const canvas = document.createElement("canvas");
-  canvas.id = "wgpu-view";
-  canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none";
-  canvas.width = source.width;
-  canvas.height = source.height;
-  await init();
-  const viewer = await init_view(canvas);
+  const canvas = webgl ? source : document.createElement("canvas");
+  if (!webgl) {
+    canvas.id = "wgpu-view";
+    canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none";
+    canvas.width = source.width;
+    canvas.height = source.height;
+  }
+  const driver = webgl
+    ? await import("../../.lab/engine-lab/pkg/harbor_gl.js")
+    : await import("../../.lab/engine-lab/pkg/harbor_probe.js");
+  await driver.default();
+  const viewer = webgl ? await driver.init_view_webgl(canvas) : await driver.init_view(canvas);
   const flags = new URLSearchParams(preview ? "" : location.search);
   const showEffects = streets && flags.get("effects") !== "0";
   const animate = streets && flags.get("motion") !== "0";
+  const canFallback = preview && !webgl && typeof options.fallback === "function";
   let closed = false;
   let faultCheck;
   let picking;
+  function loseContext(event) {
+    // Drop resources while the lost context still owns them. Deleting the
+    // old handles after WebGL restores the canvas raises INVALID_OPERATION.
+    event.preventDefault();
+    detach();
+    canvas.addEventListener("webglcontextrestored", () => {
+      void install(host, options);
+    }, { once: true });
+  }
   function detach() {
     if (closed) return;
     closed = true;
     clearInterval(faultCheck);
+    if (webgl) {
+      canvas.removeEventListener("webglcontextlost", loseContext);
+    }
     picking?.dispose();
     r.setPresenter();
     if (cpuBypass) r.setExternalRender(false);
-    canvas.remove();
-    try { viewer.free(); } catch (error) { console.warn("WebGPU cleanup failed", error); }
+    if (!webgl) canvas.remove();
+    try { viewer.free(); } catch (error) { console.warn("Renderer cleanup failed", error); }
   }
   function fallback(error) {
+    if (!canFallback) return;
     console.warn("WebGPU interrupted, restoring WebGL", error);
     detach();
     void options.fallback();
@@ -135,8 +154,25 @@ export async function install(host, options = {}) {
 
   async function connect() {
     if (cpuBypass) r.setExternalRender(true, showEffects);
+    let viewW = canvas.width;
+    let viewH = canvas.height;
+    const syncViewport = () => {
+      const viewport = r.externalViewport ?? source;
+      const width = Math.max(1, viewport.width);
+      const height = Math.max(1, viewport.height);
+      if (width !== viewW || height !== viewH) {
+        viewW = width;
+        viewH = height;
+        if (canvas.width !== width) canvas.width = width;
+        if (canvas.height !== height) canvas.height = height;
+        viewer.resize(width, height);
+      }
+    };
+    if (webgl && r.externalViewport && (r.externalViewport.width > 1 || r.externalViewport.height > 1)) {
+      syncViewport();
+    }
     const commute = !preview && !streets && new URLSearchParams(location.search).has("commute") ? await commuters() : null;
-    source.after(canvas);
+    if (!webgl) source.after(canvas);
     let district;
     if (!import.meta.env.PROD && !streets) {
       const { districtView } = await import("./crowd/view.mjs");
@@ -178,7 +214,10 @@ export async function install(host, options = {}) {
           triangles:shadowTriangles, saved:skippedShadowTriangles},
       };
     }});
-    stats.mode = streets ? "wgpu-streets" : "wgpu";
+    stats.mode = webgl
+      ? (streets ? "wgpu-webgl-streets" : "wgpu-webgl")
+      : (streets ? "wgpu-streets" : "wgpu");
+    stats.backend = typeof viewer.backend === "function" ? viewer.backend() : (webgl ? "webgl" : "webgpu");
     stats.cpu = cpu;
     stats.cpuBypass = cpuBypass;
     stats.walkers = 0;
@@ -191,12 +230,7 @@ export async function install(host, options = {}) {
       const seconds = timeMs / 1000;
       const t0 = performance.now();
       const hostMs = renderStart ? t0 - renderStart : 0;
-      const viewport = r.externalViewport ?? source;
-      if (canvas.width !== viewport.width || canvas.height !== viewport.height) {
-        if (canvas.width !== viewport.width) canvas.width = viewport.width;
-        if (canvas.height !== viewport.height) canvas.height = viewport.height;
-        viewer.resize(canvas.width, canvas.height);
-      }
+      syncViewport();
       const state = host.state();
       picking?.onFrame(r);
       // Production roads in wgpu-streets already include built-in footways.
@@ -254,6 +288,9 @@ export async function install(host, options = {}) {
       stats.draws++;
       recordTiming(stats.timing, stats.draws, hostMs, t1 - t0, t2 - t1, t3 - t2);
     };
+    if (webgl) {
+      canvas.addEventListener("webglcontextlost", loseContext);
+    }
     r.setPresenter({dispose: detach,
       pickBuilding: picking ? (...args) => picking.screenToBuildingId(r, ...args) : undefined,
       screenToGrid: picking && typeof viewer.pick_plane === "function"
@@ -271,14 +308,17 @@ export async function install(host, options = {}) {
       screenHitsTrader: picking && typeof viewer.pick_trader === "function"
         ? (...args) => picking.screenHitsTrader(r, ...args)
         : undefined,
-      draw: preview ? (timeMs, start) => {
-      try {
-        if (viewer.gpu_failed()) throw Error("WebGPU device lost");
-        draw(timeMs, start);
-      } catch (error) { fallback(error); }
-    } : draw});
+      draw(timeMs, start) {
+        if (closed) return;
+        if (!canFallback) return draw(timeMs, start);
+        try {
+          if (viewer.gpu_failed()) throw Error("WebGPU device lost");
+          draw(timeMs, start);
+        } catch (error) { fallback(error); }
+      },
+    });
     // A paused island might not request another draw after the GPU is lost.
-    if (preview) faultCheck = setInterval(() => {
+    if (canFallback) faultCheck = setInterval(() => {
       if (!closed && viewer.gpu_failed()) fallback(Error("WebGPU device lost"));
     }, 1000);
     host.invalidateScene();

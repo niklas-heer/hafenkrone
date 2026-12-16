@@ -113,8 +113,9 @@ impl Viewer {
                 cache: None,
             })
         };
+        let sample_count = self.sample_count;
         let surface =
-            |topology, opaque| pipeline("vs_effect", "fs_effect", topology, opaque, LIVE_MSAA);
+            |topology, opaque| pipeline("vs_effect", "fs_effect", topology, opaque, sample_count);
         // Match the other casters, including their bind group and depth bias.
         let shadow_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("effect shadow layout"),
@@ -160,7 +161,7 @@ impl Viewer {
                     "fs_point",
                     PrimitiveTopology::TriangleList,
                     false,
-                    LIVE_MSAA,
+                    sample_count,
                 ),
             ],
             shadow,
