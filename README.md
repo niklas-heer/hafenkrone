@@ -1,60 +1,69 @@
-# [![Hafenkrone](docs/images/hafenkrone.jpg)](https://hafenkrone.heer.family/)
+# [![Hafenkrone](docs/images/hafenkrone.jpg)](https://hafenkrone.heer.family/?lang=en)
 
 <p align="center">
-  <strong>Wo heute ein Kontor steht, leuchtet morgen deine Stadt.</strong>
+  <strong>Where a Trading Post stands today, your harbour town shines tomorrow.</strong>
 </p>
 
 <p align="center">
-  <a href="https://hafenkrone.heer.family/"><strong>Jetzt spielen</strong></a> ·
-  <a href="https://hafenkrone-next.heer.family/?lang=en">Play the English preview</a> ·
-  <a href="HANDBUCH.md">Handbuch</a> ·
-  <a href="SPIELTEST.md">Ein Abend auf der Insel</a>
+  <a href="https://hafenkrone.heer.family/?lang=en"><strong>Play now</strong></a> ·
+  <a href="README.de.md">Deutsch</a> ·
+  <a href="HANDBUCH.md">Handbook (DE)</a> ·
+  <a href="DEVELOPMENT.md">Developer lab</a>
 </p>
 
-Hafenkrone ist ein ruhiges Aufbauspiel. Du spielst direkt im Browser am Rechner oder auf dem iPad, auch ohne Konto.
+Hafenkrone is a peaceful island city-builder. You play straight in your browser on desktop or iPad, in English or German, with no account required.
 
-Der Händler hat angelegt und möchte Holz kaufen. Gibst du ihm die Ladung oder brauchst du das Holz für deine erste Mühle? Lass dir Zeit. Der Händler kommt wieder.
+The trader has docked and wants to buy wood. Do you sell the cargo, or keep it for your first windmill? Take your time. The trader will be back.
 
-[![Die Hafenstadt Kapland mit 240 Einwohnern. Am Kai wartet der Händler, unten ist das Baumenü geöffnet.](docs/images/kapland.jpg)](docs/images/kapland.jpg)
+[![The harbour town of Cape Land with 158 residents. The trader is moored at the quay, and the build menu is open at the bottom.](docs/images/kapland-en.jpg)](docs/images/kapland-en.jpg)
 
-## Vom Markt bis zur Haustür
+## From market stall to front door
 
-Öffne die **Inselkarte** und tippe auf **Inselwege entdecken**. Begleite jemanden nach Feierabend zum Markt. Schau ins Wohnhaus, wenn der Einkauf ankommt. Unter **Einkauf heute** siehst du, wie viele Mahlzeiten noch im Vorrat liegen.
+Open the **Island Map** and tap **Explore the Island Routes**. Follow a neighbour to the market after work, then tap their house when the shopping arrives. Under **Today's shopping**, you can see how many meals are in the pantry.
 
-[![Die Kamera folgt einem Einkauf zwischen den Marktständen. Unten siehst du den Tagesweg mit den Uhrzeiten.](docs/images/inselwege.jpg)](docs/images/inselwege.jpg)
+[![The camera follows a shopper passing the market stalls. The bar at the bottom shows their daily round with arrival times.](docs/images/island-routes.jpg)](docs/images/island-routes.jpg)
 
-Mit **Mitfahren** wechselst du zu einem Karren. An einer vollen Kreuzung wartet der Fahrer oder sucht einen Umweg.
+Tap **Ride along** to switch to a handcart. At a busy crossing, the driver waits for walkers or looks for a detour.
 
-## Ein Spaziergang durch deine Stadt
+## A walk through your town
 
-Tippe auf ein Wohnhaus und wähle **Mitgehen**, wenn jemand unterwegs ist. Vielleicht triffst du die Briefträgerin Jette Mohn. Sie hat einen Brief ohne Hausnummer.
+Tap an occupied house and choose **Walk along** when someone is out. You might meet postwoman Jette Mohn. She is carrying a letter with no house number.
 
-> „Für das Haus, vor dem man gern stehen bleibt“ steht auf diesem Umschlag. Sonst nichts. Ich dachte, vielleicht ist ja meins gemeint.
+> “For the house where people love to linger”, it says on this envelope. Nothing else. I thought perhaps it might mean mine.
 
-Was würdest du Jette empfehlen? Rosen vor der Tür oder eine Bank unter der Dorflinde?
+What would you suggest to Jette? Roses outside the door, or a bench under the village linden?
 
 <p align="center">
-  <a href="docs/images/marktplatz.jpg"><img src="docs/images/marktplatz.jpg" width="49%" alt="Bewohner zwischen Marktständen, Fachwerkhäusern und dem Brunnen am Ufer"></a>
-  <a href="docs/images/leuchtfeuer.jpg"><img src="docs/images/leuchtfeuer.jpg" width="49%" alt="Das Leuchtfeuer fällt nachts auf ein Segelschiff vor dem Kai"></a>
+  <a href="docs/images/marktplatz.jpg"><img src="docs/images/marktplatz.jpg" width="49%" alt="Windmills, bakeries, a chapel, a fountain and a fisherman on the dock in a cobbled harbour town"></a>
+  <a href="docs/images/leuchtfeuer.jpg"><img src="docs/images/leuchtfeuer.jpg" width="49%" alt="The lighthouse beam sweeps past the Trading Post and a moored sailing ship while lanterns reflect on the bay at night"></a>
 </p>
 
-Für einen Abendspaziergang schalte unter **Menü → Beleuchtung** auf **Tag und Nacht**. Dann siehst du die Leute mit Laternen nach Hause gehen.
+For an evening stroll, open **Menu → Lighting** and switch to **Day and night**. Residents walk home by lantern light while the lighthouse reflects on the water. Open **Music & sound** for five original harbour themes on harp, oboe, flute and cello. The Harbour Master speaks in English or German.
 
-## Wo fängst du an?
+## Where to begin
 
-- In der **Einführung** baust du eine Fischerhütte am Ufer und legst deinen ersten Garten an. Danach kannst du auf derselben Insel weiterbauen.
-- **Neues Spiel → Gemütlich** gibt dir reichlich Vorräte und senkt den Unterhalt deiner Betriebe.
-- **[Die große Hafenreise](HANDBUCH.md#die-große-hafenreise)** bietet 100 Karten. Segle zum Beispiel mit der Bäckergilde nach Lindenwerder und baue dort eine schwimmende Festhalle.
+- **Tutorial**: Build a Woodcutter, a Fishing Hut, your first house and a rose garden. Afterwards, you can keep building on the same island.
+- **New game → Cosy**: Start with generous supplies and 30% lower upkeep, or pick **Classic** or **Challenging** for tighter trade margins.
+- **[The Great Harbour Voyage](HANDBUCH.md#die-große-hafenreise)**: Play 100 guild commissions across ten harbours. Sail with The Bakers to Lindenwerder, for example, and build a floating festival hall in five stages.
+- **Desktop and iPad, online or offline**: On tablets, hold the one-thumb controls to turn and zoom, or pinch directly on the island. Hafenkrone saves your islands automatically in the browser. Add a passkey-based **Captain's Account** to continue on another device. Once the browser loads the game, you can play offline for up to seven days after your last online check. Both languages and spoken narration work offline.
 
-Hafenkrone speichert deine Inseln automatisch im Browser. Mit einem [Kapitänskonto](HANDBUCH.md#mit-kapitänskonto-auf-mehreren-geräten-spielen) kannst du auf einem anderen Gerät weiterbauen. Sobald der Browser alle Spieldaten geladen hat, kannst du bis zu sieben Tage nach der letzten Online-Prüfung offline spielen.
+## How it is built
 
-## Lokal starten
+- **Simulation**: Pure deterministic TypeScript in [`src/engine/`](src/engine/) driven by a seeded random generator so saves and balance runs replay identically.
+- **3D island**: Interactive WebGL renderer built with Three.js in [`src/render/`](src/render/) and original Blender harbour models in [`tools/blender/`](tools/blender/).
+- **Daily routes**: A Rust/WebAssembly route planner in [`tools/engine-lab/crowd/`](tools/engine-lab/crowd/) running in a Web Worker for up to 10,000 residents.
+- **Audio**: Synthesised harbour music and effects in [`src/audio/`](src/audio/), paired with bundled offline Harbour Master recordings in English and German.
+- **Hosting and sync**: Offline PWA served through Cloudflare Workers Static Assets, with optional D1 and WebAuthn passkey sync in [`worker/`](worker/).
 
-Du brauchst Node.js 24, pnpm und [mise](https://mise.jdx.dev/).
+## Run it locally
+
+You need Node.js 24, pnpm and [mise](https://mise.jdx.dev/).
 
 ```sh
 mise run setup
 mise run dev
 ```
 
-[Wie das Spiel aufgebaut ist](HANDBUCH.md#entwicklung) · [Testinseln und Messungen](DEVELOPMENT.md) · [MIT-Lizenz](LICENSE)
+For a developed town with isolated saves and inspection tools, run `mise run lab` and open `http://127.0.0.1:5187/?scenario=town`.
+
+[Developer lab and benchmarks](DEVELOPMENT.md) · [Handbook (DE)](HANDBUCH.md) · [Playtest guide (DE)](SPIELTEST.md) · [MIT License](LICENSE)

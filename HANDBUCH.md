@@ -1,6 +1,6 @@
 # Hafenkrone · Handbuch
 
-[Zur Übersicht](README.md) · [Hafenkrone spielen](https://hafenkrone.heer.family/)
+[Zur Übersicht](README.de.md) · [English](README.md) · [Hafenkrone spielen](https://hafenkrone.heer.family/)
 
 [Erste Insel](#deine-erste-insel) · [Wege und Werkstätten](#wege-und-werkstätten) · [Nachbarschaft](#aus-der-nachbarschaft) · [Seehandel](#reederei-und-seehandel) · [Steuerung](#steuerung) · [Spielstand](#spielstand) · [Entwicklung](#entwicklung)
 
