@@ -1,20 +1,25 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import * as THREE from "three";
 import { createServer } from "vite";
 import {
+  CART_INPUT_FLOATS,
+  CART_TRANSFORM_FLOATS,
   CHARACTER_KEY_BASE,
   WALKER_INPUT_FLOATS,
   WALKER_TRANSFORM_FLOATS,
-  composeWalkers,
+  cartPivots,
   createCharacters,
+  linearRgbFromHex,
+  packCartRig,
   packRig,
   splitRichGeometryByUndyed,
 } from "./characters.mjs";
 import { FigureBuffer, packLiveCarts, packLiveWalkers } from "./live-pack.mjs";
 
-let server, mats, residentsMod, residentsGeo, residentsSim, fleetMod;
+let server, mats, residentsMod, residentsGeo, residentsSim, fleetMod, referenceFleet;
 
 before(async () => {
   server = await createServer({
@@ -30,14 +35,115 @@ before(async () => {
   residentsSim = await server.ssrLoadModule("/src/render/threeResidentsSim.ts");
   fleetMod = await server.ssrLoadModule("/src/render/threeFleet.ts");
   mats = textures.createPaintedMaterialBank();
+  referenceFleet = new fleetMod.CarrierFleet(mats);
 });
 
 after(() => server.close());
+
+const rootMat = new THREE.Matrix4();
+const localMat = new THREE.Matrix4();
+const torsoMat = new THREE.Matrix4();
+const armMat = new THREE.Matrix4();
+const partMat = new THREE.Matrix4();
+const tmpPos = new THREE.Vector3();
+const tmpScale = new THREE.Vector3();
+const tmpQuat = new THREE.Quaternion();
+const tmpEuler = new THREE.Euler(0, 0, 0, "YXZ");
+
+function composeLocal(tx, ty, tz, rx, ry, rz) {
+  tmpPos.set(tx, ty, tz);
+  tmpEuler.set(rx, ry, rz, "YXZ");
+  tmpQuat.setFromEuler(tmpEuler);
+  tmpScale.set(1, 1, 1);
+  return localMat.compose(tmpPos, tmpQuat, tmpScale);
+}
+
+/** Three.js reference for Rust's `pose_walkers`: same inputs, same output layout. */
+function composeWalkers(inputs, rig) {
+  const [hip, hipHalfWidth, shoulderX, shoulderY, neckY, neckZ, collarY, handY, handZ] = rig;
+  const walkers = inputs.length / WALKER_INPUT_FLOATS;
+  const out = new Float32Array(walkers * WALKER_TRANSFORM_FLOATS);
+  for (let w = 0; w < walkers; w++) {
+    const i = w * WALKER_INPUT_FLOATS;
+    const o = w * WALKER_TRANSFORM_FLOATS;
+    const width = inputs[i + 4];
+    const hipY = hip + inputs[i + 6];
+    const rightArmX = inputs[i + 14];
+
+    tmpPos.set(inputs[i], inputs[i + 1], inputs[i + 2]);
+    tmpEuler.set(0, inputs[i + 3], 0, "YXZ");
+    tmpQuat.setFromEuler(tmpEuler);
+    tmpScale.set(width, inputs[i + 5], width);
+    rootMat.compose(tmpPos, tmpQuat, tmpScale);
+
+    // Left & right hip-pivoted booted legs
+    composeLocal(-hipHalfWidth, hipY, 0, inputs[i + 10], 0, 0);
+    partMat.multiplyMatrices(rootMat, localMat).toArray(out, o + 0 * 16);
+    composeLocal(hipHalfWidth, hipY, 0, inputs[i + 11], 0, 0);
+    partMat.multiplyMatrices(rootMat, localMat).toArray(out, o + 1 * 16);
+
+    // Articulated upper torso with collar, arms and head hanging off it
+    composeLocal(0, hipY, 0, inputs[i + 7], inputs[i + 9], inputs[i + 8]);
+    torsoMat.multiplyMatrices(rootMat, localMat).toArray(out, o + 2 * 16);
+    composeLocal(0, collarY, 0, 0, 0, 0);
+    partMat.multiplyMatrices(torsoMat, localMat).toArray(out, o + 3 * 16);
+    composeLocal(-shoulderX, shoulderY, 0, inputs[i + 12], 0, inputs[i + 13]);
+    partMat.multiplyMatrices(torsoMat, localMat).toArray(out, o + 4 * 16);
+    composeLocal(shoulderX, shoulderY, 0, rightArmX, 0, inputs[i + 15]);
+    armMat.multiplyMatrices(torsoMat, localMat).toArray(out, o + 5 * 16);
+    composeLocal(0, neckY, neckZ, inputs[i + 17], inputs[i + 16], 0);
+    partMat.multiplyMatrices(torsoMat, localMat).toArray(out, o + 6 * 16);
+
+    // Carried prop: 1 basket, 2 sack, 3 satchel, 4 evening lantern
+    let parent = armMat;
+    switch (inputs[i + 18]) {
+      case 1: {
+        const tilt = -rightArmX * 0.82;
+        composeLocal(0.022, handY - 0.056 * Math.cos(tilt), handZ - 0.056 * Math.sin(tilt), tilt, 0, 0.14);
+        break;
+      }
+      case 2:
+        composeLocal(0.115, 0.165, 0.038, 0.14, 0.18, -0.22);
+        parent = torsoMat;
+        break;
+      case 3:
+        composeLocal(0.032, handY + 0.008, handZ, -rightArmX * 0.5, 0, 0);
+        break;
+      case 4:
+        composeLocal(0, handY, handZ + 0.014, -rightArmX * 0.85, 0, 0);
+        break;
+      default:
+        continue;
+    }
+    partMat.multiplyMatrices(parent, localMat).toArray(out, o + 7 * 16);
+  }
+  return out;
+}
+
+/** Three.js reference for Rust's `pose_carts`, posed by the game's own cart rig. */
+function composeCarts(inputs) {
+  const { rig } = referenceFleet;
+  const carts = inputs.length / CART_INPUT_FLOATS;
+  const out = new Float32Array(carts * CART_TRANSFORM_FLOATS);
+  const pivots = cartPivots(rig.group);
+  for (let c = 0; c < carts; c++) {
+    const [x, y, z, yaw, scale, time, moving] = inputs.subarray(c * CART_INPUT_FLOATS);
+    rig.group.position.set(x, y, z);
+    rig.group.scale.setScalar(scale);
+    rig.group.rotation.y = yaw;
+    rig.animate(time, moving !== 0);
+    rig.group.updateMatrixWorld(true);
+    pivots.forEach((pivot, part) => pivot.matrixWorld.toArray(out, c * CART_TRANSFORM_FLOATS + part * 16));
+  }
+  return out;
+}
 
 function makeViewer(withBulk = true) {
   const chunks = new Map();
   const viewer = {
     chunks,
+    pose_walkers: composeWalkers,
+    pose_carts: composeCarts,
     uploads: 0,
     bulkCalls: 0,
     singleUpdates: 0,
@@ -315,6 +421,16 @@ test("near carts reuse CarrierFleet rig across cargo types and match Three.js ma
   for (const child of fleet.group.children) threeInstances += child.count;
   assert.equal(stats2.instances, threeInstances, "wgpu near cart slot count must match CarrierFleet exactly");
 
+  // Both sides number their batches in `batchDefs` order. Every mesh must sit exactly where the fleet puts it.
+  fleet.group.children.forEach((mesh, b) => {
+    const chunk = viewer.chunks.get(CHARACTER_KEY_BASE + b);
+    assert.equal(chunk?.count ?? 0, mesh.count);
+    for (let i = 0; i < mesh.count; i++) {
+      assert.deepEqual(chunk.data.slice(i * 20, i * 20 + 16), mesh.instanceMatrix.array.slice(i * 16, i * 16 + 16));
+      assert.deepEqual([...chunk.data.slice(i * 20 + 16, i * 20 + 20)], [1, 1, 1, 0]);
+    }
+  });
+
   // Verify fallback path when viewer lacks update_character_batches.
   const legacyViewer = makeViewer(false);
   const legacyChars = createCharacters(legacyViewer, () => 0);
@@ -359,17 +475,21 @@ function poseRows() {
   return Float64Array.from(rows);
 }
 
-test("one pose batch per frame drives every walker matrix and matches the fallback", () => {
-  const crowd = residentsMod.createResidents(mats);
-  const options = { computeResidentPose: residentsSim.computeResidentPose, rig: residentsGeo.RESIDENT_RIG, maxWalkers: 8 };
-  const fallbackViewer = makeViewer(true);
-  const rustViewer = makeViewer(true);
+test("one pose batch per frame drives every walker matrix", () => {
+  const crowd = residentsMod.createResidents(mats, false);
+  assert.equal(crowd.group.children.length, 0);
+  const options = { computeResidentPose: residentsSim.computeResidentPose, rig: residentsGeo.RESIDENT_RIG };
+  const roomyViewer = makeViewer(true);
+  const growingViewer = makeViewer(true);
   const calls = [];
-  rustViewer.pose_walkers = (inputs, rig) => {
+  growingViewer.pose_walkers = (inputs, rig) => {
     calls.push(inputs.length / WALKER_INPUT_FLOATS);
     return composeWalkers(inputs, rig);
   };
-  const runs = [fallbackViewer, rustViewer].map(viewer => createCharacters(viewer, () => 0, options));
+  const runs = [
+    createCharacters(roomyViewer, () => 0, { ...options, maxWalkers: 64 }),
+    createCharacters(growingViewer, () => 0, { ...options, maxWalkers: 8 }),
+  ];
   try {
     const frame = (chars, walkers) => {
       chars.begin({ crowd });
@@ -384,7 +504,7 @@ test("one pose batch per frame drives every walker matrix and matches the fallba
     };
     for (const walkers of [40, 3]) {
       for (const chars of runs) assert.equal(frame(chars, walkers).walkers, walkers);
-      assert.deepEqual([...rustViewer.chunks], [...fallbackViewer.chunks]);
+      assert.deepEqual([...growingViewer.chunks], [...roomyViewer.chunks]);
     }
     for (const chars of runs) frame(chars, 0);
     assert.deepEqual(calls, [40, 3], "one call per frame with near walkers, none without");
@@ -407,29 +527,86 @@ test("one pose batch per frame drives every walker matrix and matches the fallba
   }
 });
 
-test("real Wasm pose_walkers matches the Three.js matrices", async t => {
-  const pkg = new URL("../../.lab/engine-lab/pkg/", import.meta.url);
+test("a Wasm build without the pose methods leaves everyone to the compact figures", () => {
+  const crowd = residentsMod.createResidents(mats);
+  const viewer = makeViewer(true);
+  delete viewer.pose_walkers;
+  delete viewer.pose_carts;
+  const chars = createCharacters(viewer, () => 0, { computeResidentPose: residentsSim.computeResidentPose });
+  try {
+    chars.begin({ crowd, fleet: referenceFleet });
+    assert.equal(chars.canAddWalker(), false);
+    assert.equal(chars.canAddCart(), false);
+    assert.equal(chars.commit().draws, 0);
+    assert.equal(viewer.chunks.size, 0);
+  } finally {
+    chars.dispose();
+    crowd.dispose();
+  }
+});
+
+test("clothing colours convert to linear exactly like Three.js", () => {
+  const color = new THREE.Color();
+  for (let c = 0; c < 256; c++) {
+    const hex = (c << 16) | ((255 - c) << 8) | ((c * 7) & 255);
+    assert.deepEqual(linearRgbFromHex(hex), color.setHex(hex).toArray());
+  }
+});
+
+// Moving and resting carts across headings, scales and long play sessions.
+function cartRows() {
+  const rows = [];
+  for (let i = 0; i < 60; i++) {
+    const time = i < 40 ? i * 0.37 : 5000 + i * 13.7;
+    rows.push(i * 1.9, 0.4 + (i % 5) * 0.3, 113 - i * 1.7, i * 0.83 - 20, i % 3 ? 0.78 : 1, time, i % 2);
+  }
+  return Float64Array.from(rows);
+}
+
+async function loadWasm(t, method) {
+  const pkg = process.env.HARBOR_PROBE_PKG
+    ? pathToFileURL(`${process.env.HARBOR_PROBE_PKG}/`)
+    : new URL("../../.lab/engine-lab/pkg/", import.meta.url);
   const glue = new URL("harbor_probe.js", pkg);
   const wasm = existsSync(glue) ? await import(glue.href) : {};
-  if (!wasm.pose_walkers || !wasm.Viewer.prototype.pose_walkers) {
+  if (!wasm[method] || !wasm.Viewer.prototype[method]) {
     t.skip("rebuild first: node tools/engine-lab/wgpu/build.mjs");
-    return;
+    return null;
   }
   wasm.initSync({ module: readFileSync(new URL("harbor_probe_bg.wasm", pkg)) });
-  const rig = packRig(residentsGeo.RESIDENT_RIG);
-  const rows = poseRows();
-  const expected = composeWalkers(rows, rig);
-  const actual = wasm.pose_walkers(rows, rig);
+  return wasm;
+}
+
+function assertTransformsMatch(t, actual, expected, stride) {
   assert.ok(actual instanceof Float32Array);
   assert.equal(actual.length, expected.length);
   let worst = 0;
   for (let i = 0; i < expected.length; i++) {
     const error = Math.abs(actual[i] - expected[i]);
-    assert.ok(error <= 1e-5, `walker ${Math.floor(i / WALKER_TRANSFORM_FLOATS)} float ${i % WALKER_TRANSFORM_FLOATS}: ${actual[i]} != ${expected[i]}`);
+    assert.ok(error <= 1e-5, `row ${Math.floor(i / stride)} float ${i % stride}: ${actual[i]} != ${expected[i]}`);
     worst = Math.max(worst, error);
   }
-  t.diagnostic(`${rows.length / WALKER_INPUT_FLOATS} walkers, largest difference ${worst}`);
+  t.diagnostic(`${expected.length / stride} rows, largest difference ${worst}`);
+}
+
+test("real Wasm pose_walkers matches the Three.js matrices", async t => {
+  const wasm = await loadWasm(t, "pose_walkers");
+  if (!wasm) return;
+  const rig = packRig(residentsGeo.RESIDENT_RIG);
+  const rows = poseRows();
+  assertTransformsMatch(t, wasm.pose_walkers(rows, rig), composeWalkers(rows, rig), WALKER_TRANSFORM_FLOATS);
   assert.equal(wasm.pose_walkers(new Float64Array(0), rig).length, 0);
   assert.throws(() => wasm.pose_walkers(rows.subarray(1), rig), /invalid walker pose stride/);
   assert.throws(() => wasm.pose_walkers(rows, rig.subarray(1)), /invalid walker rig/);
+});
+
+test("real Wasm pose_carts matches the game's Three.js cart rig", async t => {
+  const wasm = await loadWasm(t, "pose_carts");
+  if (!wasm) return;
+  const rig = packCartRig(referenceFleet.rig);
+  const rows = cartRows();
+  assertTransformsMatch(t, wasm.pose_carts(rows, rig), composeCarts(rows), CART_TRANSFORM_FLOATS);
+  assert.equal(wasm.pose_carts(new Float64Array(0), rig).length, 0);
+  assert.throws(() => wasm.pose_carts(rows.subarray(1), rig), /invalid cart pose stride/);
+  assert.throws(() => wasm.pose_carts(rows, rig.subarray(1)), /invalid cart rig/);
 });

@@ -1,6 +1,6 @@
 import init, { init_view } from "../../.lab/engine-lab/pkg/harbor_probe.js";
 import { TICK_MS } from "../../src/engine/buildings.ts";
-import { RESIDENT_RIG } from "../../src/render/threeResidentsGeo.ts";
+import { RESIDENT_RIG } from "../../src/render/residentAppearance.ts";
 import { computeResidentPose } from "../../src/render/threeResidentsSim.ts";
 import { createCharacters } from "./characters.mjs";
 import {

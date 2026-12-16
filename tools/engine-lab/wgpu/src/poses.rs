@@ -1,9 +1,11 @@
 //! Part matrices for close-up articulated residents, one batch per frame.
 //!
 //! JavaScript still solves gait and gestures with the game's `computeResidentPose`.
-//! This module turns those joint values into world matrices. `composeWalkers` in
-//! `characters.mjs` is the Three.js reference: keep the row layout, the part order
-//! and the prop offsets in step with it.
+//! This module turns those joint values into world matrices. `characters.mjs` packs the
+//! rows and reads the parts. `composeWalkers` in `characters.test.mjs` is the Three.js
+//! reference: keep the row layout, the part order and the prop offsets in step.
+
+mod carts;
 
 use super::*;
 
@@ -15,16 +17,29 @@ const PARTS: usize = 8;
 #[derive(Clone, Copy)]
 struct Affine([[f64; 3]; 4]);
 
+/// Rotations around x, y and z in Three's two orders used here.
+#[derive(Clone, Copy)]
+enum Euler {
+    /// Three's default, used by the handcart rig.
+    Xyz([f64; 3]),
+    /// Used by the resident rig.
+    Yxz([f64; 3]),
+}
+
 impl Affine {
-    /// Same as Three's `Matrix4.compose` with a `YXZ` Euler rotation.
-    fn new(at: [f64; 3], [rx, ry, rz]: [f64; 3], scale: [f64; 3]) -> Self {
+    /// Same as Three's `Matrix4.compose` after `Quaternion.setFromEuler`.
+    fn new(at: [f64; 3], rotation: Euler, scale: [f64; 3]) -> Self {
+        let ([rx, ry, rz], order) = match rotation {
+            Euler::Xyz(angles) => (angles, -1.0),
+            Euler::Yxz(angles) => (angles, 1.0),
+        };
         let (s1, c1) = (rx / 2.0).sin_cos();
         let (s2, c2) = (ry / 2.0).sin_cos();
         let (s3, c3) = (rz / 2.0).sin_cos();
         let x = s1 * c2 * c3 + c1 * s2 * s3;
         let y = c1 * s2 * c3 - s1 * c2 * s3;
-        let z = c1 * c2 * s3 - s1 * s2 * c3;
-        let w = c1 * c2 * c3 + s1 * s2 * s3;
+        let z = c1 * c2 * s3 - order * (s1 * s2 * c3);
+        let w = c1 * c2 * c3 + order * (s1 * s2 * s3);
         let (x2, y2, z2) = (x + x, y + y, z + z);
         let (xx, xy, xz) = (x * x2, x * y2, x * z2);
         let (yy, yz, zz) = (y * y2, y * z2, z * z2);
@@ -39,7 +54,7 @@ impl Affine {
     }
 
     /// `self * Affine::new(at, rotation, [1, 1, 1])`
-    fn child(&self, at: [f64; 3], rotation: [f64; 3]) -> Self {
+    fn child(&self, at: [f64; 3], rotation: Euler) -> Self {
         let a = &self.0;
         let mut out = Self::new(at, rotation, [1.0; 3]).0;
         for (i, column) in out.iter_mut().enumerate() {
@@ -78,29 +93,47 @@ fn compose(inputs: &[f64], rig: &[f64]) -> Result<Vec<f32>, &'static str> {
         else {
             unreachable!("chunks_exact yields full rows");
         };
-        let root = Affine::new([x, y, z], [0.0, yaw, 0.0], [width, height, width]);
+        let root = Affine::new(
+            [x, y, z],
+            Euler::Yxz([0.0, yaw, 0.0]),
+            [width, height, width],
+        );
         let hip_y = hip + bob;
-        let torso = root.child([0.0, hip_y, 0.0], [torso_pitch, torso_yaw, torso_roll]);
+        let torso = root.child(
+            [0.0, hip_y, 0.0],
+            Euler::Yxz([torso_pitch, torso_yaw, torso_roll]),
+        );
         let right_arm = torso.child(
             [shoulder_x, shoulder_y, 0.0],
-            [right_arm_x, 0.0, right_arm_z],
+            Euler::Yxz([right_arm_x, 0.0, right_arm_z]),
         );
 
-        root.child([-hip_half_width, hip_y, 0.0], [left_leg, 0.0, 0.0])
-            .write(&mut out);
-        root.child([hip_half_width, hip_y, 0.0], [right_leg, 0.0, 0.0])
-            .write(&mut out);
+        root.child(
+            [-hip_half_width, hip_y, 0.0],
+            Euler::Yxz([left_leg, 0.0, 0.0]),
+        )
+        .write(&mut out);
+        root.child(
+            [hip_half_width, hip_y, 0.0],
+            Euler::Yxz([right_leg, 0.0, 0.0]),
+        )
+        .write(&mut out);
         torso.write(&mut out);
-        torso.child([0.0, collar_y, 0.0], [0.0; 3]).write(&mut out);
+        torso
+            .child([0.0, collar_y, 0.0], Euler::Yxz([0.0; 3]))
+            .write(&mut out);
         torso
             .child(
                 [-shoulder_x, shoulder_y, 0.0],
-                [left_arm_x, 0.0, left_arm_z],
+                Euler::Yxz([left_arm_x, 0.0, left_arm_z]),
             )
             .write(&mut out);
         right_arm.write(&mut out);
         torso
-            .child([0.0, neck_y, neck_z], [head_pitch, head_yaw, 0.0])
+            .child(
+                [0.0, neck_y, neck_z],
+                Euler::Yxz([head_pitch, head_yaw, 0.0]),
+            )
             .write(&mut out);
 
         match prop as u32 {
@@ -111,26 +144,26 @@ fn compose(inputs: &[f64], rig: &[f64]) -> Result<Vec<f32>, &'static str> {
                 right_arm
                     .child(
                         [0.022, hand_y - 0.056 * cos, hand_z - 0.056 * sin],
-                        [tilt, 0.0, 0.14],
+                        Euler::Yxz([tilt, 0.0, 0.14]),
                     )
                     .write(&mut out);
             }
             // Sack: rests on the shoulder.
             2 => torso
-                .child([0.115, 0.165, 0.038], [0.14, 0.18, -0.22])
+                .child([0.115, 0.165, 0.038], Euler::Yxz([0.14, 0.18, -0.22]))
                 .write(&mut out),
             // Satchel
             3 => right_arm
                 .child(
                     [0.032, hand_y + 0.008, hand_z],
-                    [-right_arm_x * 0.5, 0.0, 0.0],
+                    Euler::Yxz([-right_arm_x * 0.5, 0.0, 0.0]),
                 )
                 .write(&mut out),
             // Lantern
             4 => right_arm
                 .child(
                     [0.0, hand_y, hand_z + 0.014],
-                    [-right_arm_x * 0.85, 0.0, 0.0],
+                    Euler::Yxz([-right_arm_x * 0.85, 0.0, 0.0]),
                 )
                 .write(&mut out),
             _ => out.extend([0.0; 16]),
@@ -174,7 +207,7 @@ mod tests {
         ]
     }
 
-    // Position and basis columns printed by `composeWalkers` in `characters.mjs`.
+    // Position and basis columns printed by `composeWalkers` in `characters.test.mjs`.
     #[expect(clippy::excessive_precision, reason = "verbatim Three.js reference output")]
     #[rustfmt::skip]
     const THREE: [(usize, usize, [f32; 12]); 11] = [

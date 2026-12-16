@@ -1,13 +1,15 @@
+import { linearRgbFromHex } from "./color.mjs";
 // Close-up articulated resident and handcart parity for wgpu-streets.
-// Reuses the game's actual Three.js resident geometries (`threeResidentsGeo.ts`),
+// Reuses the game's actual resident geometries (`threeResidentsGeo.ts`),
 // pose solver (`computeResidentPose`), and compacted handcart rig (`CarrierFleet`)
 // for characters near the camera, while distant crowds remain in the compact
-// 48-byte `FigureBuffer` path. Rust composes every walker's part matrices in one
-// `Viewer.pose_walkers` call per frame; `composeWalkers` is the Three.js reference
-// and the fallback for a Wasm build without that method. No lab or `window.__hk` globals are referenced so
-// production `import.meta.env.MODE === "rust"` preview runs identically.
+// 48-byte `FigureBuffer` path. Rust composes every part matrix with one
+// `Viewer.pose_walkers` and one `Viewer.pose_carts` call per frame. A Wasm build
+// without a method keeps those characters in the compact path at every distance.
+// The Three.js reference matrices live in `characters.test.mjs`. No lab or
+// `window.__hk` globals are referenced so production `import.meta.env.MODE === "rust"`
+// preview runs identically.
 
-import * as THREE from "three";
 import { richGeometry } from "./scene.mjs";
 
 export const CHARACTER_KEY_BASE = 0x50000000;
@@ -63,84 +65,40 @@ export function packRig(rig) {
   );
 }
 
-const rootMat = new THREE.Matrix4();
-const localMat = new THREE.Matrix4();
-const torsoMat = new THREE.Matrix4();
-const armMat = new THREE.Matrix4();
-const partMat = new THREE.Matrix4();
-const tmpPos = new THREE.Vector3();
-const tmpScale = new THREE.Vector3();
-const tmpQuat = new THREE.Quaternion();
-const tmpEuler = new THREE.Euler(0, 0, 0, "YXZ");
+// Keep this layout in step with `wgpu/src/poses/carts.rs`.
+// Input row: x, y, z, yaw, scale, animation time, moving.
+export const CART_INPUT_FLOATS = 7;
+export const CART_PARTS = 10;
+export const CART_TRANSFORM_FLOATS = CART_PARTS * 16;
 
-function composeLocal(tx, ty, tz, rx, ry, rz) {
-  tmpPos.set(tx, ty, tz);
-  tmpEuler.set(rx, ry, rz, "YXZ");
-  tmpQuat.setFromEuler(tmpEuler);
-  tmpScale.set(1, 1, 1);
-  return localMat.compose(tmpPos, tmpQuat, tmpScale);
+/** The moving groups of the game's `CarrierFleet` prototype, in Rust's part order. */
+export function cartPivots(root) {
+  const [leftWheel, rightWheel, cargo, carrier] = root.children.filter(child => !child.geometry);
+  const [leftLeg, rightLeg, torso] = carrier.children;
+  const [, head, leftArm, rightArm] = torso.children;
+  return [root, leftWheel, rightWheel, cargo, leftLeg, rightLeg, torso, head, leftArm, rightArm];
 }
 
-/** Three.js reference for Rust's `pose_walkers`: same inputs, same output layout. */
-export function composeWalkers(inputs, rig) {
-  const [hip, hipHalfWidth, shoulderX, shoulderY, neckY, neckZ, collarY, handY, handZ] = rig;
-  const walkers = inputs.length / WALKER_INPUT_FLOATS;
-  const out = new Float32Array(walkers * WALKER_TRANSFORM_FLOATS);
-  for (let w = 0; w < walkers; w++) {
-    const i = w * WALKER_INPUT_FLOATS;
-    const o = w * WALKER_TRANSFORM_FLOATS;
-    const width = inputs[i + 4];
-    const hipY = hip + inputs[i + 6];
-    const rightArmX = inputs[i + 14];
-
-    tmpPos.set(inputs[i], inputs[i + 1], inputs[i + 2]);
-    tmpEuler.set(0, inputs[i + 3], 0, "YXZ");
-    tmpQuat.setFromEuler(tmpEuler);
-    tmpScale.set(width, inputs[i + 5], width);
-    rootMat.compose(tmpPos, tmpQuat, tmpScale);
-
-    // Left & right hip-pivoted booted legs
-    composeLocal(-hipHalfWidth, hipY, 0, inputs[i + 10], 0, 0);
-    partMat.multiplyMatrices(rootMat, localMat).toArray(out, o + LEFT_LEG * 16);
-    composeLocal(hipHalfWidth, hipY, 0, inputs[i + 11], 0, 0);
-    partMat.multiplyMatrices(rootMat, localMat).toArray(out, o + RIGHT_LEG * 16);
-
-    // Articulated upper torso with collar, arms and head hanging off it
-    composeLocal(0, hipY, 0, inputs[i + 7], inputs[i + 9], inputs[i + 8]);
-    torsoMat.multiplyMatrices(rootMat, localMat).toArray(out, o + TORSO * 16);
-    composeLocal(0, collarY, 0, 0, 0, 0);
-    partMat.multiplyMatrices(torsoMat, localMat).toArray(out, o + COLLAR * 16);
-    composeLocal(-shoulderX, shoulderY, 0, inputs[i + 12], 0, inputs[i + 13]);
-    partMat.multiplyMatrices(torsoMat, localMat).toArray(out, o + LEFT_ARM * 16);
-    composeLocal(shoulderX, shoulderY, 0, rightArmX, 0, inputs[i + 15]);
-    armMat.multiplyMatrices(torsoMat, localMat).toArray(out, o + RIGHT_ARM * 16);
-    composeLocal(0, neckY, neckZ, inputs[i + 17], inputs[i + 16], 0);
-    partMat.multiplyMatrices(torsoMat, localMat).toArray(out, o + HEAD * 16);
-
-    // Carried prop (basket / sack / satchel / evening lantern)
-    let parent = armMat;
-    switch (inputs[i + 18]) {
-      case PROP_CODES.basket: {
-        const tilt = -rightArmX * 0.82;
-        composeLocal(0.022, handY - 0.056 * Math.cos(tilt), handZ - 0.056 * Math.sin(tilt), tilt, 0, 0.14);
-        break;
-      }
-      case PROP_CODES.sack:
-        composeLocal(0.115, 0.165, 0.038, 0.14, 0.18, -0.22);
-        parent = torsoMat;
-        break;
-      case PROP_CODES.satchel:
-        composeLocal(0.032, handY + 0.008, handZ, -rightArmX * 0.5, 0, 0);
-        break;
-      case PROP_CODES.lantern:
-        composeLocal(0, handY, handZ + 0.014, -rightArmX * 0.85, 0, 0);
-        break;
-      default:
-        continue;
-    }
-    partMat.multiplyMatrices(parent, localMat).toArray(out, o + PROP * 16);
-  }
-  return out;
+/** Cart joint offsets in the order `pose_carts` expects, read from the sculpted rig. */
+export function packCartRig(rig) {
+  // The resting stance puts the hips at their modelled height.
+  rig.animate(0, false);
+  const pivots = cartPivots(rig.group);
+  const [, , wheel, cargo, , leg, , head, , arm] = pivots.map(pivot => pivot.position);
+  const carrier = pivots[5].parent.position;
+  return Float64Array.of(
+    wheel.x,
+    wheel.y,
+    wheel.z,
+    cargo.y,
+    cargo.z,
+    carrier.z,
+    leg.x,
+    leg.y,
+    head.y,
+    arm.x,
+    arm.y,
+  );
 }
 
 function compactRichMesh(srcVerts, rawIndices) {
@@ -238,7 +196,7 @@ function makeBatch(key, meshData, initialCapacity = 8) {
     verts: meshData.verts,
     indices: meshData.indices,
     data: new Float32Array(initialCapacity * INSTANCE_FLOATS),
-    // Walker batches: where each instance's matrix starts in the composed transforms.
+    // Where each instance's matrix starts in the transforms from Rust.
     sources: new Uint32Array(initialCapacity),
     capacity: initialCapacity,
     count: 0,
@@ -268,16 +226,29 @@ function reserveInstance(batch, rgb) {
   return index;
 }
 
-function pushBatchInstance(batch, elements, rgb) {
-  const o = reserveInstance(batch, rgb) * INSTANCE_FLOATS;
-  const d = batch.data;
-  for (let i = 0; i < 16; i++) d[o + i] = elements[i];
-}
-
-function pushWalkerInstance(batch, source, rgb) {
+function pushInstance(batch, source, rgb) {
   const index = reserveInstance(batch, rgb);
   batch.sources[index] = source;
 }
+
+function fillMatrices(batches, transforms) {
+  for (let b = 0; b < batches.length; b++) {
+    const { count, data, sources } = batches[b];
+    for (let i = 0; i < count; i++) {
+      const o = i * INSTANCE_FLOATS;
+      const source = sources[i];
+      for (let k = 0; k < 16; k++) data[o + k] = transforms[source + k];
+    }
+  }
+}
+
+function growRows(rows) {
+  const grown = new Float64Array(rows.length * 2);
+  grown.set(rows);
+  return grown;
+}
+
+export { linearRgbFromHex };
 
 export function createCharacters(viewer, textureLayer, options = {}) {
   const computePose = options.computeResidentPose;
@@ -292,7 +263,7 @@ export function createCharacters(viewer, textureLayer, options = {}) {
   const freeKeys = [];
   const allocKey = () => (freeKeys.length ? freeKeys.pop() : nextKey++);
 
-  let crowdGroupRef = null;
+  let residentArt = null;
   let residentRig = null;
   const residentBatches = [];
 
@@ -301,12 +272,10 @@ export function createCharacters(viewer, textureLayer, options = {}) {
   const cartBatches = [];
 
   const colorCache = new Map();
-  const tmpColor = new THREE.Color();
   const linearRgb = hex => {
     let rgb = colorCache.get(hex);
     if (!rgb) {
-      tmpColor.setHex(hex);
-      rgb = [tmpColor.r, tmpColor.g, tmpColor.b];
+      rgb = linearRgbFromHex(hex);
       colorCache.set(hex, rgb);
     }
     return rgb;
@@ -329,6 +298,7 @@ export function createCharacters(viewer, textureLayer, options = {}) {
 
   const rigInput = packRig(rig);
   let walkerInputs = new Float64Array(Math.max(1, maxWalkers) * WALKER_INPUT_FLOATS);
+  let cartInputs = new Float64Array(Math.max(1, maxCarts) * CART_INPUT_FLOATS);
   let bulkRanges = new Uint32Array(128);
   let bulkPoses = new Float32Array(256 * INSTANCE_FLOATS);
   let walkerCount = 0;
@@ -343,10 +313,8 @@ export function createCharacters(viewer, textureLayer, options = {}) {
     list.length = 0;
   }
 
-  function registerPart(group, name, capacity, opts) {
-    const mesh = group.getObjectByName(name);
-    if (!mesh) return null;
-    const split = splitRichGeometryByUndyed(mesh, textureLayer, opts);
+  function registerPart(geometry, material, capacity, opts) {
+    const split = splitRichGeometryByUndyed({geometry, material}, textureLayer, opts);
     const dyed = split.dyed ? makeBatch(allocKey(), split.dyed, capacity) : null;
     const undyed = split.undyed ? makeBatch(allocKey(), split.undyed, capacity) : null;
     if (dyed) residentBatches.push(dyed);
@@ -354,58 +322,27 @@ export function createCharacters(viewer, textureLayer, options = {}) {
     return dyed || undyed ? { dyed, undyed } : null;
   }
 
-  function syncResidentRig(group) {
-    if (crowdGroupRef === group) return;
+  function syncResidentRig(art) {
+    if (residentArt === art) return;
     releaseBatches(residentBatches);
-    crowdGroupRef = group;
+    residentArt = art;
     residentRig = null;
-    if (!group || typeof computePose !== "function") return;
+    if (!art || typeof computePose !== "function" || typeof viewer.pose_walkers !== "function") return;
 
-    const leg = registerPart(group, "residents-legs", 64);
-    const torsos = [
-      registerPart(group, "residents-torso-0", 32),
-      registerPart(group, "residents-torso-1", 32),
-      registerPart(group, "residents-torso-2", 32),
-      registerPart(group, "residents-torso-3", 32),
-    ];
-    const collar = registerPart(group, "residents-collars", 32);
-    const sleeve = registerPart(group, "residents-sleeves", 64);
-    const hand = registerPart(group, "residents-hands", 64);
-    const head = registerPart(group, "residents-heads", 32);
-    const hairs = [
-      registerPart(group, "residents-hair-0", 32),
-      registerPart(group, "residents-hair-1", 32),
-      registerPart(group, "residents-hair-2", 32),
-    ];
-    const hats = [
-      registerPart(group, "residents-hat-0", 24),
-      registerPart(group, "residents-hat-1", 24),
-      registerPart(group, "residents-hat-2", 24),
-      registerPart(group, "residents-hat-3", 24),
-    ];
-    const basket = registerPart(group, "residents-baskets", 24);
-    const sack = registerPart(group, "residents-sacks", 24);
-    const satchel = registerPart(group, "residents-satchels", 24);
-    const lantern = registerPart(group, "residents-lanterns", 24, { emissiveGlass: true });
-
-    if (!leg || !head || !torsos[0]) {
-      releaseBatches(residentBatches);
-      return;
-    }
-
+    const {geos, matBank: mats} = art;
     residentRig = {
-      leg,
-      torsos,
-      collar,
-      sleeve,
-      hand,
-      head,
-      hairs,
-      hats,
-      basket,
-      sack,
-      satchel,
-      lantern,
+      leg: registerPart(geos.leg,mats.cloth,64),
+      torsos: geos.torsos.map(g => registerPart(g,mats.cloth,32)),
+      collar: registerPart(geos.collar,mats.cloth,32),
+      sleeve: registerPart(geos.sleeve,mats.cloth,64),
+      hand: registerPart(geos.hand,mats.skin,64),
+      head: registerPart(geos.head,mats.skin,32),
+      hairs: geos.hairs.map(g => registerPart(g,mats.hair,32)),
+      hats: geos.hats.map(g => registerPart(g,mats.cloth,24)),
+      basket: registerPart(geos.basket,mats.cloth,24),
+      sack: registerPart(geos.sack,mats.cloth,24),
+      satchel: registerPart(geos.satchel,mats.cloth,24),
+      lantern: registerPart(geos.lantern,mats.lanternGlow,24,{emissiveGlass:true}),
     };
   }
 
@@ -414,6 +351,7 @@ export function createCharacters(viewer, textureLayer, options = {}) {
     releaseBatches(cartBatches);
     fleetRef = fleet;
     cartRig = null;
+    if (typeof viewer.pose_carts !== "function") return;
     if (!fleet?.rig || !Array.isArray(fleet.batchDefs) || !Array.isArray(fleet.slots)) return;
 
     const byKey = new Map();
@@ -429,12 +367,17 @@ export function createCharacters(viewer, textureLayer, options = {}) {
       byKey.set(def.key, batch);
     }
 
+    const pivots = cartPivots(fleet.rig.group);
     const slots = [];
     for (let i = 0; i < fleet.slots.length; i++) {
       const slot = fleet.slots[i];
       const batch = byKey.get(slot.batchKey);
       if (!batch) continue;
-      slots.push({ mesh: slot.mesh, ancestors: slot.ancestors, batch });
+      // Meshes keep no offset of their own, so each one moves with its innermost pivot.
+      // Nested pivots come later in the part order.
+      let part = 0;
+      for (const ancestor of slot.ancestors) part = Math.max(part, pivots.indexOf(ancestor));
+      slots.push({ offset: part * 16, ancestors: slot.ancestors, batch });
     }
 
     if (!slots.length) {
@@ -442,21 +385,21 @@ export function createCharacters(viewer, textureLayer, options = {}) {
       return;
     }
 
-    cartRig = { rig: fleet.rig, slots };
+    cartRig = { rig: fleet.rig, rigInput: packCartRig(fleet.rig), slots, loads: new Map() };
   }
 
   function pushPart(part, source, colorHex) {
     if (!part) return;
     if (part.dyed) {
-      pushWalkerInstance(part.dyed, source, colorHex !== undefined ? linearRgb(colorHex) : WHITE_RGB);
+      pushInstance(part.dyed, source, colorHex !== undefined ? linearRgb(colorHex) : WHITE_RGB);
     }
     if (part.undyed) {
-      pushWalkerInstance(part.undyed, source, WHITE_RGB);
+      pushInstance(part.undyed, source, WHITE_RGB);
     }
   }
 
   function begin(r) {
-    syncResidentRig(r.crowd?.group ?? null);
+    syncResidentRig(r.crowd?.art ?? null);
     syncCartRig(r.fleet ?? null);
     walkerCount = 0;
     cartCount = 0;
@@ -491,11 +434,7 @@ export function createCharacters(viewer, textureLayer, options = {}) {
     computePose(agent, pose, trader);
 
     const i = walker * WALKER_INPUT_FLOATS;
-    if (i === walkerInputs.length) {
-      const grown = new Float64Array(walkerInputs.length * 2);
-      grown.set(walkerInputs);
-      walkerInputs = grown;
-    }
+    if (i === walkerInputs.length) walkerInputs = growRows(walkerInputs);
     const d = walkerInputs;
     d[i] = agent.x;
     d[i + 1] = groundY;
@@ -543,53 +482,52 @@ export function createCharacters(viewer, textureLayer, options = {}) {
     return true;
   }
 
-  function fillWalkerMatrices() {
-    if (walkerCount === 0) return;
-    const inputs = walkerInputs.subarray(0, walkerCount * WALKER_INPUT_FLOATS);
-    const transforms = typeof viewer.pose_walkers === "function"
-      ? viewer.pose_walkers(inputs, rigInput)
-      : composeWalkers(inputs, rigInput);
-    for (let b = 0; b < residentBatches.length; b++) {
-      const { count, data, sources } = residentBatches[b];
-      for (let i = 0; i < count; i++) {
-        const o = i * INSTANCE_FLOATS;
-        const source = sources[i];
-        for (let k = 0; k < 16; k++) data[o + k] = transforms[source + k];
-      }
+  // Only the meshes for this load. The rig decides once per cargo type which ones show.
+  function loadSlots(cr, good) {
+    let slots = cr.loads.get(good);
+    if (!slots) {
+      cr.rig.setCargo(good);
+      slots = cr.slots.filter(slot => slot.ancestors.every(ancestor => ancestor.visible));
+      cr.loads.set(good, slots);
     }
+    return slots;
   }
 
   function addCart(x, y, z, yaw, cargoGood, phase, scale, moving) {
     const cr = cartRig;
     if (!cr) return false;
-    cartCount++;
+    const cart = cartCount++;
 
-    const { rig: cRig, slots } = cr;
-    cRig.group.position.set(x, y, z);
-    cRig.group.scale.setScalar(scale);
-    cRig.group.rotation.y = yaw;
-    cRig.setCargo(cargoGood ?? null);
-    cRig.animate(phase, moving);
-    cRig.group.updateMatrixWorld(true);
+    const i = cart * CART_INPUT_FLOATS;
+    if (i === cartInputs.length) cartInputs = growRows(cartInputs);
+    const d = cartInputs;
+    d[i] = x;
+    d[i + 1] = y;
+    d[i + 2] = z;
+    d[i + 3] = yaw;
+    d[i + 4] = scale;
+    d[i + 5] = phase;
+    d[i + 6] = moving ? 1 : 0;
 
-    for (let i = 0; i < slots.length; i++) {
-      const slot = slots[i];
-      const anc = slot.ancestors;
-      let vis = true;
-      for (let a = 0; a < anc.length; a++) {
-        if (!anc[a].visible) {
-          vis = false;
-          break;
-        }
-      }
-      if (!vis) continue;
-      pushBatchInstance(slot.batch, slot.mesh.matrixWorld.elements, WHITE_RGB);
-    }
+    const o = cart * CART_TRANSFORM_FLOATS;
+    const slots = loadSlots(cr, cargoGood ?? null);
+    for (let s = 0; s < slots.length; s++) pushInstance(slots[s].batch, o + slots[s].offset, WHITE_RGB);
     return true;
   }
 
+  function composeMatrices() {
+    if (walkerCount > 0) {
+      const inputs = walkerInputs.subarray(0, walkerCount * WALKER_INPUT_FLOATS);
+      fillMatrices(residentBatches, viewer.pose_walkers(inputs, rigInput));
+    }
+    if (cartCount > 0) {
+      const inputs = cartInputs.subarray(0, cartCount * CART_INPUT_FLOATS);
+      fillMatrices(cartBatches, viewer.pose_carts(inputs, cartRig.rigInput));
+    }
+  }
+
   function commit() {
-    fillWalkerMatrices();
+    composeMatrices();
     const hasBulk = typeof viewer.update_character_batches === "function";
     let draws = 0;
     let instances = 0;
@@ -671,7 +609,7 @@ export function createCharacters(viewer, textureLayer, options = {}) {
   function dispose() {
     releaseBatches(residentBatches);
     releaseBatches(cartBatches);
-    crowdGroupRef = null;
+    residentArt = null;
     residentRig = null;
     fleetRef = null;
     cartRig = null;

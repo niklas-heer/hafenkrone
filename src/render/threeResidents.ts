@@ -24,7 +24,8 @@ import {
 
 export interface ResidentCrowd {
   readonly agents: readonly import("./threeResidentsSim.ts").ResidentAgent[];
-  distant: Pick<DistantWalkers, "begin" | "add" | "end" | "dispose">;
+  readonly art: ResidentArt;
+  enableWebGL(): void;
   /** Root Three.js group containing all instanced resident body-part meshes. */
   group: THREE.Group;
   /**
@@ -83,13 +84,14 @@ function makeInstancedPool(
   return mesh;
 }
 
-/**
- * Creates a bounded, iPad-friendly instanced population of animated Hanseatic townspeople.
- *
- * The detailed rigs share 21 instanced meshes. The schedule can add one
- * more draw for distant figures and any people beyond the rig budget.
- */
-export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
+interface ResidentArt {
+  readonly geos: ReturnType<typeof createResidentGeometries>;
+  readonly matBank: ReturnType<typeof createResidentMaterials>;
+}
+
+/** WebGPU reads the model data directly. Allocate WebGL instance buffers
+ * only when that driver takes over, keeping the same people and schedules. */
+export function createResidents(mats: PaintedMaterialBank, webgl = true): ResidentCrowd {
   const group = new THREE.Group();
   group.name = "town-residents";
 
@@ -99,6 +101,45 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
   const streetLife = new StreetLife();
   let agents = sim.agents;
 
+  const art = { geos, matBank };
+  let disposed = false;
+  let pools = webgl ? createWebGLPools(group, art, streetLife) : undefined;
+  return {
+    art,
+    group,
+    get agents() { return agents; },
+    enableWebGL() {
+      if (!disposed) pools ??= createWebGLPools(group, art, streetLife);
+    },
+    update(
+      state: GameState,
+      timeSec: number,
+      sampleHeight: (x: number, z: number) => number,
+      hour: number,
+      inView?: (x: number, y: number, z: number) => boolean,
+      detailedShadows = true,
+      street?: StreetFrame | null,
+      camera?: THREE.Vector3,
+    ): void {
+      if (disposed) return;
+
+      sim.update(state, timeSec, hour);
+      agents = street ? streetLife.update(state,street,timeSec,hour,sim.agents) : sim.agents;
+      if (!group.visible) return;
+      pools?.draw(state, agents, sampleHeight, inView, detailedShadows, street, camera);
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      pools?.dispose();
+      group.clear();
+      disposeResidentGeometries(geos);
+      disposeResidentMaterials(matBank);
+    },
+  };
+}
+
+function createWebGLPools(group: THREE.Group, {geos, matBank}: ResidentArt, streetLife: StreetLife) {
   // Instanced pools: fixed bounded capacities suitable for iPad Safari
   const legs = makeInstancedPool("residents-legs", geos.leg, matBank.cloth, MAX_RESIDENTS * 2, true, false, true);
   const torsos: THREE.InstancedMesh[] = [];
@@ -220,8 +261,6 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
     headPitch: 0,
   };
 
-  let disposed = false;
-
   const composeLocal = (
     tx: number,
     ty: number,
@@ -246,26 +285,17 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
     }
   };
 
+  const distant = new DistantWalkers(group);
   return {
-    group,
-    distant: new DistantWalkers(group),
-    get agents() { return agents; },
-
-    update(
+    draw(
       state: GameState,
-      timeSec: number,
+      agents: ResidentCrowd["agents"],
       sampleHeight: (x: number, z: number) => number,
-      hour: number,
       inView?: (x: number, y: number, z: number) => boolean,
       detailedShadows = true,
       street?: StreetFrame | null,
       camera?: THREE.Vector3,
     ): void {
-      if (disposed) return;
-
-      sim.update(state, timeSec, hour);
-      agents = street ? streetLife.update(state,street,timeSec,hour,sim.agents) : sim.agents;
-      if (!group.visible) return;
       // The ground contact discs remain visible at overview scale.
       for (const pool of casters) pool.castShadow = detailedShadows;
 
@@ -273,7 +303,6 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
         allPools[i]!.count = 0;
       }
 
-      const { distant } = this;
       distant.begin();
       // A dense market may exhaust the detailed rigs before the person in
       // the brass ring. Give that person the first slot, even on a long pan.
@@ -398,15 +427,8 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
     },
 
     dispose(): void {
-      if (disposed) return;
-      disposed = true;
-      this.distant.dispose();
-      for (let i = 0; i < allPools.length; i++) {
-        allPools[i]!.dispose();
-      }
-      group.clear();
-      disposeResidentGeometries(geos);
-      disposeResidentMaterials(matBank);
+      distant.dispose();
+      for (const pool of allPools) pool.dispose();
     },
   };
 }

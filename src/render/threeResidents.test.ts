@@ -171,6 +171,30 @@ function extractPositions(pool: THREE.InstancedMesh): Array<{ x: number; y: numb
 }
 
 describe("threeResidents — instanced Hanseatic population", () => {
+  it("allocates WebGL bodies once on fallback and keeps the same people", () => {
+    const mats = createPaintedMaterialBank();
+    const crowd = createResidents(mats, false);
+    const state = makeBustlingVillage();
+    crowd.update(state, 1, () => 0, 11);
+    const people = crowd.agents;
+    expect(people.some(a => a.active)).toBe(true);
+    expect(crowd.group.children).toHaveLength(0);
+    crowd.enableWebGL();
+    const count = crowd.group.children.length;
+    expect(count).toBeGreaterThan(0);
+    crowd.enableWebGL();
+    crowd.update(state, 1, () => 0, 11);
+    expect(crowd.agents).toBe(people);
+    expect(crowd.group.children).toHaveLength(count);
+    const heads = getPool(crowd.group, "residents-heads");
+    expect(heads.count).toBeGreaterThan(0);
+    expect(heads.geometry).toBe(crowd.art.geos.head);
+    crowd.dispose();
+    crowd.enableWebGL();
+    expect(crowd.group.children).toHaveLength(0);
+    disposePaintedMaterialBank(mats);
+  });
+
   it("draws every scheduled walker, including overflow and distant silhouettes, without duplicate rigs", () => {
     const mats = createPaintedMaterialBank();
     const crowd = createResidents(mats);

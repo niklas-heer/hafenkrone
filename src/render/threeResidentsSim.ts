@@ -12,7 +12,7 @@ import {
   RESIDENT_RIG,
   type PropKind,
   type ResidentAppearance,
-} from "./threeResidentsGeo.ts";
+} from "./residentAppearance.ts";
 
 /** Hard upper bound on simultaneous resident agents for steady 60fps on iPad Safari. */
 export const MAX_RESIDENTS = 96;

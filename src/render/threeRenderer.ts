@@ -423,6 +423,8 @@ export class ThreeIslandRenderer {
     if (this.renderer) return;
     const backend = await import("./webgl.ts");
     this.renderer = backend.createWebGL(this.canvas);
+    this.crowd.enableWebGL();
+    this.orderSceneTransparency();
     this.createSea(backend);
     if (this.viewportWidth) {
       this.renderer.setDrawingBufferSize(this.viewportWidth, this.viewportHeight, this.resolution.ratio);
@@ -714,7 +716,7 @@ export class ThreeIslandRenderer {
     this.followRing.name = "traveller-ring";
     this.followRing.visible = false;
     this.scene.add(this.bay.group, this.followRing);
-    this.crowd = createResidents(this.mats);
+    this.crowd = createResidents(this.mats, !!this.renderer);
     this.orderSceneTransparency();
     this.fleetShips = new MerchantFleet(this.mats, group => this.clearAndDisposeGroup(group));
     this.scene.add(this.crowd.group, this.fleetShips.group);
