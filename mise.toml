@@ -182,7 +182,8 @@ run = 'node tools/release.mjs --url="$usage_url"'
 description = "Run full checks, toolkit tests, all scenarios, four layouts and offline upgrade"
 depends = ["check"]
 run = [
- "node --test tools/lab.test.mjs tools/recordings.test.mjs",
+ "node --test tools/lab.test.mjs tools/recordings.test.mjs tools/engine-lab/*.test.mjs",
+ "node tools/engine-lab/simulation/build.mjs --check",
  "node tools/scenario.mjs --verify",
  "node tools/browser.mjs",
  "node tools/counters-browser.mjs",
@@ -204,6 +205,14 @@ run = "node tools/streets-soak.mjs"
 [tasks.mobility]
 description = "Rebuild the Rust route planner or verify it with --check"
 run = "node tools/build-mobility.mjs"
+
+[tasks.simulation-wasm]
+description = "Rebuild Rust freight and economy calculations or verify them with --check"
+run = "node tools/engine-lab/simulation/build.mjs"
+
+[tasks.simulation-bench]
+description = "Compare Rust and TypeScript traffic, paths, economy and saves"
+run = "node tools/engine-lab/simulation/bench.mjs"
 
 [tasks.engine-lab]
 description = "Build the optional Rust experiments and compare city replays in Chrome"

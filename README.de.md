@@ -50,7 +50,7 @@ Hafenkrone speichert deine Inseln automatisch im Browser. Mit einem [Kapitänsko
 
 ## Lokal starten
 
-Du brauchst Node.js 24, pnpm und [mise](https://mise.jdx.dev/).
+Du brauchst Node.js 24, pnpm und [mise](https://mise.jdx.dev/). Für den Produktionsbuild mit WebGPU brauchst du auf diesem Branch auch die [Rust-Werkzeuge](DEVELOPMENT.md#develop-hafenkrone-on-a-reproducible-island).
 
 ```sh
 mise run setup

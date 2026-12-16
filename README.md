@@ -49,15 +49,15 @@ For an evening stroll, open **Menu → Lighting** and switch to **Day and night*
 
 ## How it is built
 
-- **Simulation**: Pure deterministic TypeScript in [`src/engine/`](src/engine/) driven by a seeded random generator so saves and balance runs replay identically.
-- **3D island**: Interactive WebGL renderer built with Three.js in [`src/render/`](src/render/) and original Blender harbour models in [`tools/blender/`](tools/blender/).
+- **Simulation** runs on a seeded clock in [TypeScript](src/engine/). On this branch, [Rust](tools/engine-lab/simulation/) handles path searches, cart traffic and economic summaries.
+- **Island graphics** use the [Rust WebGPU renderer](tools/engine-lab/wgpu/) in packaged builds on this branch. [Three.js](src/render/) supplies the scene, the local development view and the WebGL fallback.
 - **Daily routes**: A Rust/WebAssembly route planner in [`tools/engine-lab/crowd/`](tools/engine-lab/crowd/) running in a Web Worker for up to 10,000 residents.
 - **Audio**: Synthesised harbour music and effects in [`src/audio/`](src/audio/), paired with bundled offline Harbour Master recordings in English and German.
 - **Hosting and sync**: Offline PWA served through Cloudflare Workers Static Assets, with optional D1 and WebAuthn passkey sync in [`worker/`](worker/).
 
 ## Run it locally
 
-You need Node.js 24, pnpm and [mise](https://mise.jdx.dev/).
+You need Node.js 24, pnpm and [mise](https://mise.jdx.dev/). For a production build, install the [Rust tools](DEVELOPMENT.md#develop-hafenkrone-on-a-reproducible-island) too.
 
 ```sh
 mise run setup

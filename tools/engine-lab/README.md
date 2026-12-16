@@ -1,6 +1,26 @@
 # Hafenkrone engine experiments
 
-Use this lab to test how many residents can travel across the island and how much work the browser can hand to the GPU. The game now uses the Rust walking planner with Three.js and the TypeScript economy. See [Follow one delivery](../../DEVELOPMENT.md#follow-one-delivery) for the version players use. The experiments below keep their own renderers and traffic rules. The lab uses isolated guest saves.
+Use this lab to test how many residents can travel across the island and how much work the browser can hand to the GPU. The migration branch builds the game with the Rust WebGPU renderer from this directory. The regular developer lab starts in WebGL. See [the iPad guide](../../DEVELOPMENT.md#test-the-rust-renderer-on-ipad) for the installable preview.
+
+## Check the migration
+
+Run these commands from the repository root. Rebuild before testing any change to the frame layout or Rust code.
+
+```sh
+mise exec -- node tools/engine-lab/wgpu/build.mjs
+mise exec -- node --test tools/engine-lab/*.test.mjs
+mise exec -- node tools/engine-lab/wgpu/sightline.mjs
+mise exec -- node tools/engine-lab/wgpu/coast.mjs
+mise exec -- node tools/engine-lab/wgpu/animation.mjs
+mise exec -- node tools/engine-lab/wgpu/parity.mjs
+mise exec -- node tools/engine-lab/simulation/build.mjs --check
+```
+
+- **Street view.** The sightline check pauses a tour and looks at the same person from 16 angles. Only buildings inside the focus circle should change. Settle the camera before taking screenshots. Pausing the island alone leaves the camera moving.
+- **Scenery.** The coast check compares Rust and JavaScript spatial partitions, then repeats the views with culling disabled. A shadow cast into view by an offscreen building must survive both comparisons.
+- **Simulation.** The parity check runs the same district with WebGL and TypeScript, then WebGPU and Rust. It compares goods, purchases, deliveries and traffic at ticks 200, 390 and 430. Use `&simulation=ts` in the lab or preview to isolate the simulation from the choice of renderer. Regenerate the checked-in simulation module with `mise exec -- node tools/engine-lab/simulation/build.mjs` after editing its Rust sources. Run `mise run simulation-bench` for three paired runs on each island. Headless tools use the TypeScript rules until they call `initSimulation()`.
+
+Three.js still supplies the scene, model geometry and camera matrices. Rust handles building picks, spatial partitions, visibility and the final transforms for nearby walkers. JavaScript still chooses their gestures and poses the handcarts. TypeScript owns the simulation clock, saves and most game rules.
 
 ## Run the experiments
 

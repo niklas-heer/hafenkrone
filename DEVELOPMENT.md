@@ -4,6 +4,14 @@ Run `mise run setup` once. Run `mise run lab` and open [a developed town](http:/
 
 For a quick edit, run `mise run fast` and the test closest to your change. For example, `mise exec -- pnpm exec vitest run src/render/threeTiming.test.ts` checks the rendering clock. Run `mise run check` for the whole game. All commands below run from the project root.
 
+This branch builds the renderer from Rust. Install the matching tools before running `mise run build` or `mise run check`.
+
+```sh
+rustup toolchain install 1.97.1 --profile minimal
+rustup target add wasm32-unknown-unknown --toolchain 1.97.1
+cargo +1.97.1 install wasm-bindgen-cli --version 0.2.128 --locked
+```
+
 ## Reproduce a shortage
 
 1. Load **Developed town**. Select **crisis** and **Trigger**. This drains fish, wood and tools and pauses the fisheries and woodcutters.
@@ -201,10 +209,13 @@ Open the [Rust preview](https://hafenkrone-rust.heer.family/) in Safari. The lab
 
 For a quick test, open the [merchant harbour](https://hafenkrone-rust.heer.family/?island=harbour), [mill district](https://hafenkrone-rust.heer.family/?island=town) or [market rush](https://hafenkrone-rust.heer.family/?island=rush). Tap **1×** to start the clock. Tap **Test island** to switch scenes, restart with WebGL or return to the title. Each visit starts from the same paused island and leaves your saved towns alone. Append `&lang=en` for English.
 
-Run `mise run rust-preview` with the Rust toolchain from the [renderer lab](tools/engine-lab/README.md). The build puts the WebAssembly renderer and sample archives in `.lab/rust-preview/`. The regular build still uses WebGL. The browser check exercises touch controls, guest save isolation, WebGL fallback and loss of a running WebGPU device.
+To compare frame pacing, open the [72-second market rush](https://hafenkrone-rust.heer.family/?island=rush&measure=1&lang=en). Keep the iPad in one orientation. The camera turns and zooms three times. Tap **Restart with WebGL** to compare both runs side by side in the same tab. The test stops if you switch tabs, change the window size or lose the graphics device. Results stay on screen until you close them. The test measures browser frame intervals, including work outside the game.
+
+Run `mise run rust-preview` with the Rust toolchain from the [renderer lab](tools/engine-lab/README.md). The build puts the WebAssembly renderer and sample archives in `.lab/rust-preview/`. Both builds on this branch try WebGPU first. Only the preview includes the sample islands. Add `?engine=webgl` to start with WebGL. Each renderer can use the same Rust simulation. The browser check exercises touch controls, guest save isolation, WebGL fallback and loss of a running WebGPU device.
 
 ```sh
 mise exec -- node tools/engine-lab/wgpu/check-preview.mjs
+mise exec -- node tools/engine-lab/wgpu/tablet.mjs
 mise run deploy-rust
 mise run deployment-check https://hafenkrone-rust.heer.family/
 mise exec -- node tools/engine-lab/wgpu/check-preview.mjs https://hafenkrone-rust.heer.family/
