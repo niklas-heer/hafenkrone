@@ -4,6 +4,16 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.0.0-next.5",
+    date: "2026-12-16",
+    title: "From grain to bread",
+    art: "windmill",
+    changes: [
+      ["bread", "Plan all six production chains", "Open Storage & economy to see how many buildings you need at each step. Bread and cider include supplies for Town Festivals. Tap a suggested building to find a site."],
+      ["tools", "Budget for construction", "See how much wood and how many tools you need for home upgrades in progress and suggested workshops. As soon as you confirm a site, its cost drops out of the estimate."],
+    ],
+  },
+  {
     version: "1.0.0-next.4",
     date: "2026-12-16",
     title: "From wool to cloth",

@@ -11,6 +11,16 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.0.0-next.5",
+    date: "2026-12-16",
+    title: "Vom Korn zum Brot",
+    art: "windmill",
+    changes: [
+      ["bread", "Alle sechs Produktionsketten planen", "Unter „Lager & Wirtschaft“ siehst du, wie viele Betriebe du für jeden Schritt brauchst. Bei Brot und Most zählen die Stadtfeste mit. Tippe auf einen vorgeschlagenen Betrieb, um einen Bauplatz zu finden."],
+      ["tools", "Baumaterial einplanen", "Du siehst, wie viel Holz und Werkzeug du für den laufenden Hausausbau und die vorgeschlagenen Betriebe brauchst. Sobald du einen Bauplatz bestätigst, fällt sein Material aus der Rechnung."],
+    ],
+  },
+  {
     version: "1.0.0-next.4",
     date: "2026-12-16",
     title: "Von der Wolle zum Stoff",
