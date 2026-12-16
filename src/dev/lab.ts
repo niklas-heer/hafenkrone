@@ -63,11 +63,15 @@ export function attach(h: Host) {
   const params = new URLSearchParams(location.search);
   let district: District | undefined;
   let installing: Promise<void> | undefined;
-  if (params.get("engine") === "wgpu") {
+  const engine = params.get("engine");
+  if (engine === "wgpu") {
     const adapter = "/tools/engine-lab/live.mjs";
     installing = import(/* @vite-ignore */ adapter).then(async module => {
       district = await module.install(h);
     });
+  } else if (engine === "three-gpu" || engine === "ocean" || engine === "grove") {
+    const adapter = `/tools/engine-lab/${engine}/live.mjs`;
+    installing = import(/* @vite-ignore */ adapter).then(module => module.install(h));
   }
   let scenario = "fresh",
     history: string[] = [],
@@ -79,7 +83,7 @@ export function attach(h: Host) {
     last = 0;
   const record = (action: string) => history.push(h.state().tick + " " + action);
   // Preserve the original renderer and economy for controlled comparisons.
-  const classic = params.get("engine") === "wgpu" || params.get("traffic") === "classic";
+  const classic = engine === "wgpu" || params.get("traffic") === "classic";
   const api = {
     classic,
     streetStats() {

@@ -24,6 +24,7 @@ import {
 
 export interface ResidentCrowd {
   readonly agents: readonly import("./threeResidentsSim.ts").ResidentAgent[];
+  distant: Pick<DistantWalkers, "begin" | "add" | "end" | "dispose">;
   /** Root Three.js group containing all instanced resident body-part meshes. */
   group: THREE.Group;
   /**
@@ -96,7 +97,6 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
   const matBank = createResidentMaterials(mats);
   const sim = new ResidentSimulation();
   const streetLife = new StreetLife();
-  const distant = new DistantWalkers(group);
   let agents = sim.agents;
 
   // Instanced pools: fixed bounded capacities suitable for iPad Safari
@@ -248,6 +248,7 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
 
   return {
     group,
+    distant: new DistantWalkers(group),
     get agents() { return agents; },
 
     update(
@@ -272,6 +273,7 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
         allPools[i]!.count = 0;
       }
 
+      const { distant } = this;
       distant.begin();
       // A dense market may exhaust the detailed rigs before the person in
       // the brass ring. Give that person the first slot, even on a long pan.
@@ -398,7 +400,7 @@ export function createResidents(mats: PaintedMaterialBank): ResidentCrowd {
     dispose(): void {
       if (disposed) return;
       disposed = true;
-      distant.dispose();
+      this.distant.dispose();
       for (let i = 0; i < allPools.length; i++) {
         allPools[i]!.dispose();
       }
