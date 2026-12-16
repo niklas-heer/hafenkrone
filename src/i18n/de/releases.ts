@@ -11,6 +11,15 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.0.0-next.3",
+    date: "2026-12-16",
+    title: "Die Stadt bleibt in Bewegung",
+    art: "house_2",
+    changes: [
+      ["people", "Neue Nachbarn", "Zieht eine Familie ein, gehen die Leute weiter und die Karren rollen, während die Stadt neue Wege plant. Bisher blieb bei den Ansagen des Hafenmeisters manchmal die ganze Insel kurz stehen."],
+    ],
+  },
+  {
     version: "1.0.0-next.2",
     date: "2026-12-16",
     title: "Von Angesicht zu Angesicht",

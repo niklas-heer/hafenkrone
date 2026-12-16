@@ -4,6 +4,15 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.0.0-next.3",
+    date: "2026-12-16",
+    title: "A town in motion",
+    art: "house_2",
+    changes: [
+      ["people", "New neighbours", "When a family moves in, walkers and carts keep moving while the town works out new routes. This fixes a pause you could see during the Harbour Master’s announcements."],
+    ],
+  },
+  {
     version: "1.0.0-next.2",
     date: "2026-12-16",
     title: "Faces in the crowd",
