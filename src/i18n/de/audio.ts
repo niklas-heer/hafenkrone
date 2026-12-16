@@ -5,7 +5,7 @@ export const AUDIO = {
   music: "Musik",
   effects: "Geräusche",
   voice: "Hafenmeister",
-  instruments: "Laute, Flöte und Streicher",
+  instruments: "Harfe, Oboe und Cello",
   harbor: "Wellen, Möwen und Stadtleben",
   narrator: "KI-Stimme des Hafenmeisters",
   themes: {

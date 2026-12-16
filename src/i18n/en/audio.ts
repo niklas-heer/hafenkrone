@@ -5,7 +5,7 @@ export const AUDIO = {
   music: "Music",
   effects: "Sound effects",
   voice: "Harbour Master",
-  instruments: "Lute, flute and strings",
+  instruments: "Harp, oboe and cello",
   harbor: "Waves, gulls and town life",
   narrator: "The Harbour Master’s AI voice",
   themes: {

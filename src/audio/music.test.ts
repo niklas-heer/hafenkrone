@@ -1,15 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { Rng, peak, rms } from "./dsp.ts";
-import { INSTRUMENTS, INSTRUMENT_MIX, sampleFor, type RenderedSample } from "./instruments.ts";
+import { INSTRUMENTS, INSTRUMENT_MIX, noteShape, sampleFor, type RenderedSample } from "./instruments.ts";
 import { THEMES, THEME_IDS, composePiece, degreeToMidi, nextTheme, splitBars, type NoteEvent, type Piece } from "./music.ts";
 import { MUSIC_LEVEL } from "./sound.ts";
 import { isFinite32 } from "./testing/signal.ts";
 
 const RANGES: Record<string, [number, number]> = {
+  harp: [41, 81],
   lute: [41, 81],
-  // The flute stays out of its piercing top octave.
-  flute: [60, 86],
-  strings: [36, 86],
+  // The woodwinds stay out of their piercing top octaves.
+  flute: [60, 84],
+  oboe: [58, 82],
+  strings: [48, 84],
+  // The cello sings in its tenor range and never reaches for the thumb positions.
+  cello: [36, 71],
 };
 
 function sectionEvents(piece: Piece, name: string, from = 0, to = 1): NoteEvent[] {
@@ -47,6 +51,29 @@ describe("original themes are well-formed folk tunes", () => {
       expect(theme.bridge.some(([d]) => d === null), theme.id).toBe(true);
       const lastNote = [...theme.b].reverse().find(([d]) => d !== null)!;
       expect(lastNote[0]! % 7, theme.id).toBe(0);
+    }
+  });
+
+  it("pairs each theme with a cello line that fills its eight bars and never clashes on a held note", () => {
+    for (const theme of Object.values(THEMES)) {
+      const bars = splitBars(theme.counter, theme.beatsPerBar);
+      expect(bars.length, theme.id).toBe(8);
+      for (const bar of bars) expect(bar.reduce((sum, [, beats]) => sum + beats, 0), theme.id).toBeCloseTo(theme.beatsPerBar);
+
+      const timed = (steps: typeof theme.counter) => {
+        let at = 0;
+        return steps.map(([degree, beats]) => ({ degree, from: at, to: (at += beats) }));
+      };
+      for (const tune of timed([...theme.a, ...theme.b])) {
+        for (const low of timed(theme.counter)) {
+          if (tune.degree === null || low.degree === null) continue;
+          const interval = degreeToMidi(theme, tune.degree) - degreeToMidi(theme, low.degree);
+          const seconds = (Math.min(tune.to, low.to) - Math.max(tune.from, low.from)) * theme.beatSeconds;
+          if (seconds <= 0) continue;
+          expect(interval, `${theme.id} crosses its tune at beat ${tune.from}`).toBeGreaterThan(0);
+          if (seconds >= 0.6) expect([1, 6, 11], `${theme.id} at beat ${tune.from}`).not.toContain(interval % 12);
+        }
+      }
     }
   });
 
@@ -95,7 +122,47 @@ describe("composed pieces are arranged with form, variation and dynamics", () =>
     expect(sectionEvents(dawn, "intro").some(e => e.instrument === "strings")).toBe(true);
     const theme = sectionEvents(dawn, "theme");
     expect(theme.some(e => e.instrument === "flute")).toBe(true);
-    expect(new Set(theme.filter(e => e.instrument === "strings").map(e => e.midi)).size).toBeGreaterThan(2);
+    expect(new Set(theme.filter(e => e.instrument === "cello").map(e => e.midi)).size).toBeGreaterThan(2);
+  });
+
+  it("lets each melody breathe: phrases start afresh, slur within, and end in a shared silence", () => {
+    for (const id of THEME_IDS) {
+      const piece = composePiece(id, 12, 0.6);
+      const flute = sectionEvents(piece, "return").filter((e) => e.instrument === "flute");
+      const slurred = flute.filter((e) => e.slur).length;
+      expect(slurred, id).toBeGreaterThan(flute.length / 2);
+      expect(flute.length - slurred, id).toBeGreaterThanOrEqual(2);
+      expect(flute.some((e) => (e.swell ?? 0) > 0), id).toBe(true);
+      // Nothing new sounds for at least a second before the bridge and before the return.
+      for (const name of ["bridge", "return"]) {
+        const start = piece.sections.find((s) => s.name === name)!.start;
+        const last = Math.max(...piece.events.filter((e) => e.time < start - 0.02).map((e) => e.time));
+        expect(start - last, `${id} before ${name}`).toBeGreaterThan(1);
+      }
+    }
+  });
+
+  it("answers the returning tune with the cello and varies the players between visits", () => {
+    for (const id of THEME_IDS) {
+      const cello = sectionEvents(composePiece(id, 4, 0.6), "return").filter((e) => e.instrument === "cello");
+      expect(cello.length, id).toBe(THEMES[id].counter.length);
+      const casts = new Set([1, 2, 3, 4, 5, 6, 7, 8].map((seed) => [...new Set(composePiece(id, seed, 0.6).events.map((e) => e.instrument))].sort().join()));
+      const textures = new Set([1, 2, 3, 4, 5, 6, 7, 8].map((seed) => sectionEvents(composePiece(id, seed, 0.6), "variation").map((e) => e.instrument).join()));
+      expect(casts.size + textures.size, id).toBeGreaterThan(4);
+    }
+  });
+
+  it("stays light enough for a tablet: few voices at once, even in the fullest town", () => {
+    for (const id of THEME_IDS) {
+      for (const seed of [1, 2, 3, 4]) {
+        const edges = composePiece(id, seed, 1).events.flatMap((e) => [[e.time, 1], [e.time + noteShape(e, 4.5).end, -1]] as const);
+        edges.sort((x, y) => x[0] - y[0]);
+        let voices = 0;
+        let most = 0;
+        for (const [, change] of edges) most = Math.max(most, (voices += change));
+        expect(most, `${id} ${seed}`).toBeLessThanOrEqual(26);
+      }
+    }
   });
 
   it("is reproducible per seed and varies between seeds", () => {
@@ -168,7 +235,7 @@ describe("composed pieces are arranged with form, variation and dynamics", () =>
   });
 });
 
-/** Mixes a piece offline the way the player does: resampled roots, loops, attack and release. */
+/** Mixes a piece offline the way the player does: resampled roots, loops and each note's shape. */
 function renderPiece(piece: Piece, sr: number): Float32Array {
   const out = new Float32Array(Math.ceil(piece.duration * sr));
   const cache = new Map<string, RenderedSample>();
@@ -181,11 +248,11 @@ function renderPiece(piece: Piece, sr: number): Float32Array {
     const step = (rate * sample.sampleRate) / sr;
     const loopStart = sample.loopStart !== undefined ? sample.loopStart * sample.sampleRate : -1;
     const loopLen = sample.loopEnd !== undefined ? sample.loopEnd * sample.sampleRate - loopStart : 0;
-    const level = e.velocity ** 1.4 * INSTRUMENT_MIX[e.instrument].level * MUSIC_LEVEL;
-    const attack = INSTRUMENT_MIX[e.instrument].attack;
-    const end = e.duration + spec.release;
+    const level = INSTRUMENT_MIX[e.instrument].level * MUSIC_LEVEL;
+    const { offset, points, end } = noteShape(e, loopLen > 0 ? Infinity : sample.data.length / sample.sampleRate / rate);
     const start = Math.round(e.time * sr);
-    let pos = 0;
+    let pos = offset * sample.sampleRate;
+    let corner = 0;
     for (let i = 0; start + i < out.length; i++) {
       const t = i / sr;
       if (t >= end) break;
@@ -194,8 +261,10 @@ function renderPiece(piece: Piece, sr: number): Float32Array {
       if (index + 1 >= sample.data.length) break;
       const frac = pos - index;
       const value = sample.data[index]! * (1 - frac) + sample.data[index + 1]! * frac;
-      const env = t < attack ? t / attack : t < e.duration ? 1 : 1 - (t - e.duration) / spec.release;
-      out[start + i]! += value * level * env;
+      while (corner + 1 < points.length && t >= points[corner + 1]![0]) corner++;
+      const [fromTime, from] = points[corner]!;
+      const [toTime, to] = points[corner + 1] ?? [Infinity, from];
+      out[start + i]! += value * level * (from + ((to - from) * (t - fromTime)) / (toTime - fromTime));
       pos += step;
     }
   }

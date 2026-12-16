@@ -810,9 +810,9 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     vi.advanceTimersByTime(200);
     const before = rendered(ctx).length;
 
-    play(ctx, 13_000);
+    play(ctx, 23_000);
     expect(rendered(ctx).length).toBe(before);
-    play(ctx, 28_000);
+    play(ctx, 40_000);
     expect(rendered(ctx).length).toBeGreaterThan(before);
     sound.dispose();
   });

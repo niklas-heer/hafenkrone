@@ -8,7 +8,7 @@
 import { HarborVoice, type Greeting } from "./harborVoice.ts";
 import type { WarmRequest } from "./warm.worker.ts";
 import { Rng } from "./dsp.ts";
-import { INSTRUMENTS, INSTRUMENT_MIX, renderReverbImpulse, sampleFor, type InstrumentName, type RenderedSample } from "./instruments.ts";
+import { INSTRUMENTS, INSTRUMENT_MIX, noteShape, renderReverbImpulse, sampleFor, type InstrumentName, type RenderedSample } from "./instruments.ts";
 import { composePiece, nextTheme, THEME_IDS, type NoteEvent, type Piece, type ThemeId } from "./music.ts";
 import { SFX_NAMES, SFX_SAMPLE_RATE, renderSfx, selectSfxFor, speedSfxFor, type GameSpeed, type SfxName } from "./sfx.ts";
 
@@ -44,8 +44,8 @@ const MUSIC_TOGGLE_DELAY_MS = 80;
 const MUSIC_TICK_MS = 200;
 const MUSIC_LOOKAHEAD = 0.8;
 /** Silence between pieces, so the score breathes and never becomes wallpaper. */
-const REST_MIN_MS = 14_000;
-const REST_MAX_MS = 38_000;
+const REST_MIN_MS = 24_000;
+const REST_MAX_MS = 60_000;
 
 const MASTER_LEVEL = 0.9;
 // Match the loudest 100 ms of the harbor bell to the full ensemble at the default mix.
@@ -145,6 +145,8 @@ function createSurfNoise(ctx: BaseAudioContext): AudioBuffer {
   return buffer;
 }
 
+type CachedNote = Pick<RenderedSample, "loopStart" | "loopEnd"> & { buffer: AudioBuffer };
+
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private ambienceBus: GainNode | null = null;
@@ -162,7 +164,7 @@ export class SoundEngine {
   private readonly voices = new Set<Voice>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
 
-  private readonly samples = new Map<string, { sample: RenderedSample; buffer: AudioBuffer }>();
+  private readonly samples = new Map<string, CachedNote>();
   private readonly sfxBuffers = new Map<string, AudioBuffer>();
   private readonly sfxCounts = new Map<SfxName, number>();
 
@@ -663,11 +665,12 @@ export class SoundEngine {
     this.timers.delete(id);
   }
 
-  private play(sources: AudioScheduledSourceNode[], nodes: AudioNode[], startAt: number, stopAt: number, music = false): Voice {
+  private play(sources: AudioScheduledSourceNode[], nodes: AudioNode[], startAt: number, stopAt: number, music = false, offset = 0): Voice {
     const voice: Voice = { sources, nodes, music };
     this.voices.add(voice);
     for (const source of sources) {
-      source.start(startAt);
+      if (offset > 0) (source as AudioBufferSourceNode).start(startAt, offset);
+      else source.start(startAt);
       source.stop(stopAt);
     }
     sources[0]!.onended = () => this.release(voice);
@@ -742,7 +745,7 @@ export class SoundEngine {
           } else {
             this.warmNotes.shift();
             if (!this.samples.has(job.note)) {
-              this.samples.set(job.note, { sample, buffer: this.toBuffer(ctx, sample.data, sample.sampleRate) });
+              this.samples.set(job.note, this.cacheNote(ctx, sample));
             }
           }
           step();
@@ -918,54 +921,50 @@ export class SoundEngine {
     return `${event.instrument}:${sampleFor(event.instrument, event.midi).root}`;
   }
 
-  private sampleByKey(ctx: AudioContext, key: string): { sample: RenderedSample; buffer: AudioBuffer } {
+  // The AudioBuffer owns the PCM after upload. Retain the loop markers
+  // without keeping another entire orchestra of Float32Arrays on iPad.
+  private cacheNote(ctx: AudioContext, { data, sampleRate, loopStart, loopEnd }: RenderedSample): CachedNote {
+    return { buffer: this.toBuffer(ctx, data, sampleRate), loopStart, loopEnd };
+  }
+
+  private sampleByKey(ctx: AudioContext, key: string): CachedNote {
     let entry = this.samples.get(key);
     if (!entry) {
       const [instrument, root] = key.split(":") as [InstrumentName, string];
       const spec = INSTRUMENTS[instrument];
       const sample = spec.render(Number(root), spec.sampleRate, 1);
-      entry = { sample, buffer: this.toBuffer(ctx, sample.data, sample.sampleRate) };
+      entry = this.cacheNote(ctx, sample);
       this.samples.set(key, entry);
     }
     return entry;
   }
 
-  private sample(ctx: AudioContext, event: NoteEvent): { sample: RenderedSample; buffer: AudioBuffer } {
+  private sample(ctx: AudioContext, event: NoteEvent): CachedNote {
     return this.sampleByKey(ctx, this.sampleKey(event));
   }
 
   private playNote(ctx: AudioContext, event: NoteEvent, when: number): void {
     const channel = this.channels.get(event.instrument);
     if (!channel) return;
-    const spec = INSTRUMENTS[event.instrument];
     const { rate } = sampleFor(event.instrument, event.midi);
-    const { sample, buffer } = this.sample(ctx, event);
+    const { loopStart, loopEnd, buffer } = this.sample(ctx, event);
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.playbackRate.value = rate;
-    if (sample.loopStart !== undefined && sample.loopEnd !== undefined) {
+    if (loopStart !== undefined && loopEnd !== undefined) {
       source.loop = true;
-      source.loopStart = sample.loopStart;
-      source.loopEnd = sample.loopEnd;
+      source.loopStart = loopStart;
+      source.loopEnd = loopEnd;
     }
 
-    const level = event.velocity ** 1.4;
-    const attack = INSTRUMENT_MIX[event.instrument].attack;
-    const held = Math.max(event.duration, attack + 0.01);
-    const naturalEnd = source.loop ? Infinity : buffer.duration / rate;
-    const end = Math.min(held + spec.release, naturalEnd);
+    const { offset, points, end } = noteShape(event, source.loop ? Infinity : buffer.duration / rate);
     const gain = ctx.createGain();
-    const g = gain.gain;
-    g.setValueAtTime(0, when);
-    g.linearRampToValueAtTime(level, when + attack);
-    if (held < end) {
-      g.setValueAtTime(level, when + held);
-      g.linearRampToValueAtTime(0.0001, when + end);
-    }
+    gain.gain.setValueAtTime(0, when);
+    for (const [time, level] of points.slice(1)) gain.gain.linearRampToValueAtTime(level, when + time);
     source.connect(gain);
     gain.connect(channel);
-    this.play([source], [source, gain], when, when + end + 0.02, true);
+    this.play([source], [source, gain], when, when + end + 0.02, true, offset);
   }
 
   // ----- Ambience ----------------------------------------------------------------
