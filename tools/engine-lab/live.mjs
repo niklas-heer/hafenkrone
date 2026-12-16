@@ -404,6 +404,10 @@ export async function install(host, options = {}) {
   stats.walkers = 0;
   stats.carts = 0;
   stats.uploadBytes = 0;
+  const flags = new URLSearchParams(location.search);
+  const ocean = streets && flags.get("sea") !== "classic"
+    ? (await import("./wgpu/ocean.mjs")).coastalWater(viewer, r, stats)
+    : null;
   window.engineLab = stats;
   const render = r.render.bind(r);
   let islandTicks = 0;
@@ -437,6 +441,7 @@ export async function install(host, options = {}) {
       items.push(x, y, z, m.material.color.g > m.material.color.r ? 3 : 4);
     }
     fillLiveFrame(frame, r, state, seconds, textureLayer);
+    ocean?.(state, frame, seconds);
     const walkerData = walkers.view();
     const cartData = carts.view();
     viewer.draw_live_crowd(frame, new Float32Array(items), walkerData, cartData);

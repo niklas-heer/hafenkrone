@@ -235,7 +235,7 @@ struct WorldOut {
     return out;
 }
 
-@vertex fn vs_instanced(v: WorldIn, inst: InstanceIn) -> WorldOut {
+fn pose_instance(v: WorldIn, inst: InstanceIn) -> WorldOut {
     let model = mat4x4f(inst.col0, inst.col1, inst.col2, inst.col3);
     var wp = (model * vec4f(v.pos, 1.0)).xyz;
     let sway = inst.tint.w;
@@ -257,6 +257,10 @@ struct WorldOut {
     out.color = v.color * inst.tint.rgb;
     out.packed = v.packed;
     return out;
+}
+
+@vertex fn vs_instanced(v: WorldIn, inst: InstanceIn) -> WorldOut {
+    return pose_instance(v, inst);
 }
 
 @fragment fn fs_world(i: WorldOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {

@@ -1,0 +1,348 @@
+//! Optional coastal pass for the street renderer. The replay and legacy live
+//! renderer don't allocate these textures or compile the extra pipelines.
+use super::*;
+
+pub(super) struct Ocean {
+    pub sky: RenderPipeline,
+    pub water: RenderPipeline,
+    pub group: BindGroup,
+    masonry: RenderPipeline,
+    ship: RenderPipeline,
+    reflection: TextureView,
+    depth: TextureView,
+    coast: Texture,
+    clock: Buffer,
+    refresh: bool,
+}
+
+const TILE: u32 = 128;
+const MIRROR: u32 = 512;
+const UNIFORMS: usize = 36;
+
+fn extent(w: u32, h: u32) -> Extent3d {
+    Extent3d {
+        width: w,
+        height: h,
+        depth_or_array_layers: 1,
+    }
+}
+
+fn image(
+    device: &Device,
+    label: &str,
+    size: Extent3d,
+    format: TextureFormat,
+    mips: u32,
+    usage: TextureUsages,
+) -> Texture {
+    device.create_texture(&TextureDescriptor {
+        label: Some(label),
+        size,
+        dimension: TextureDimension::D2,
+        mip_level_count: mips,
+        sample_count: 1,
+        format,
+        usage: usage | TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    })
+}
+
+fn upload(queue: &Queue, texture: &Texture, level: u32, data: &[u8]) {
+    let width = texture.width() >> level;
+    queue.write_texture(
+        TexelCopyTextureInfo {
+            texture,
+            mip_level: level,
+            origin: Origin3d::ZERO,
+            aspect: TextureAspect::All,
+        },
+        data,
+        TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width * 4),
+            rows_per_image: None,
+        },
+        extent(width, texture.height() >> level),
+    );
+}
+
+// The source stores slopes, height and noise, so averaging uses linear values.
+fn tile(viewer: &Viewer, bytes: &[u8]) -> TextureView {
+    let tex = image(
+        &viewer.device,
+        "swell",
+        extent(TILE, TILE),
+        TextureFormat::Rgba8Unorm,
+        TILE.ilog2() + 1,
+        TextureUsages::COPY_DST,
+    );
+    let mut level = bytes.to_vec();
+    for mip in 0..=TILE.ilog2() {
+        upload(&viewer.queue, &tex, mip, &level);
+        let width = (TILE >> mip) as usize;
+        for y in 0..width / 2 {
+            for x in 0..width / 2 {
+                for c in 0..4 {
+                    let i = 8 * (y * width + x) + c;
+                    let j = i + 4 * width;
+                    let sum = level[i] as u16
+                        + level[i + 4] as u16
+                        + level[j] as u16
+                        + level[j + 4] as u16;
+                    level[(y * width / 2 + x) * 4 + c] = ((sum + 2) / 4) as u8;
+                }
+            }
+        }
+        level.truncate(width * width);
+    }
+    tex.create_view(&Default::default())
+}
+
+#[wasm_bindgen]
+impl Viewer {
+    // All four textures are independent of display resolution. The mirror
+    // uses normalized screen coordinates, so a resize only invalidates its pose.
+    pub fn init_ocean(
+        &mut self,
+        width: u32,
+        height: u32,
+        waves: &[u8],
+        pattern: &[u8],
+    ) -> Result<(), JsValue> {
+        if width == 0
+            || height == 0
+            || width > 4096
+            || height > 4096
+            || waves.len() != (TILE * TILE * 4) as usize
+            || pattern.len() != waves.len()
+        {
+            return Err("invalid sea maps".into());
+        }
+        let device = &self.device;
+        let waves = tile(self, waves);
+        let pattern = tile(self, pattern);
+        let coast = image(
+            device,
+            "coast distance",
+            extent(width, height),
+            TextureFormat::Rg16Float,
+            1,
+            TextureUsages::COPY_DST,
+        );
+        let coast_view = coast.create_view(&Default::default());
+        let reflection = image(
+            device,
+            "quay reflection",
+            extent(MIRROR, MIRROR),
+            self.config.format,
+            1,
+            TextureUsages::RENDER_ATTACHMENT,
+        )
+        .create_view(&Default::default());
+        let depth = make_depth(device, MIRROR, MIRROR, 1);
+        let clock = device.create_buffer(&BufferDescriptor {
+            label: Some("ocean clock"),
+            size: (UNIFORMS * 4) as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let entry = |binding, ty| BindGroupLayoutEntry {
+            binding,
+            ty,
+            visibility: ShaderStages::FRAGMENT,
+            count: None,
+        };
+        let texture = BindingType::Texture {
+            sample_type: TextureSampleType::Float { filterable: true },
+            view_dimension: TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("ocean layout"),
+            entries: &[
+                entry(
+                    0,
+                    BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(1, texture),
+                entry(2, texture),
+                entry(3, texture),
+                entry(4, texture),
+            ],
+        });
+        let group = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("ocean maps"),
+            layout: &layout,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: clock.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(&waves),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::TextureView(&pattern),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: BindingResource::TextureView(&coast_view),
+                },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: BindingResource::TextureView(&reflection),
+                },
+            ],
+        });
+        let shader = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("coastal water"),
+            source: ShaderSource::Wgsl(
+                concat!(include_str!("live.wgsl"), "\n", include_str!("ocean.wgsl")).into(),
+            ),
+        });
+        let pipe =
+            |vs: &str, fs: &str, buffers: &[Option<VertexBufferLayout<'_>>], mirror: bool| {
+                let layouts = [Some(&self.live_layout), Some(&layout)];
+                let pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+                    label: Some(fs),
+                    bind_group_layouts: if mirror { &layouts[..1] } else { &layouts },
+                    immediate_size: 0,
+                });
+                let is_water = fs == "fs_ocean";
+                device.create_render_pipeline(&RenderPipelineDescriptor {
+                    label: Some(fs),
+                    layout: Some(&pl),
+                    vertex: VertexState {
+                        module: &shader,
+                        entry_point: Some(vs),
+                        buffers,
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(FragmentState {
+                        module: &shader,
+                        entry_point: Some(fs),
+                        compilation_options: Default::default(),
+                        targets: &[Some(ColorTargetState {
+                            format: self.config.format,
+                            blend: is_water.then_some(BlendState::ALPHA_BLENDING),
+                            write_mask: ColorWrites::ALL,
+                        })],
+                    }),
+                    primitive: PrimitiveState {
+                        cull_mode: is_water.then_some(Face::Back),
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(DepthStencilState {
+                        format: TextureFormat::Depth24Plus,
+                        depth_write_enabled: Some(!buffers.is_empty()),
+                        depth_compare: Some(CompareFunction::LessEqual),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: MultisampleState {
+                        count: if mirror { 1 } else { LIVE_MSAA },
+                        ..Default::default()
+                    },
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
+        let world = [Some(world_vertex_layout())];
+        let sky = pipe("vs_sky", "fs_clouds", &[], false);
+        let water = pipe("vs_water", "fs_ocean", &world, false);
+        let masonry = pipe("vs_quay", "fs_mirror", &world, true);
+        let ship = pipe(
+            "vs_ship",
+            "fs_mirror",
+            &[Some(world_vertex_layout()), Some(instance_vertex_layout())],
+            true,
+        );
+        self.ocean = Some(Ocean {
+            sky,
+            water,
+            group,
+            masonry,
+            ship,
+            reflection,
+            depth,
+            coast,
+            clock,
+            refresh: false,
+        });
+        Ok(())
+    }
+
+    pub fn upload_coast(&self, data: &[u16]) -> Result<(), JsValue> {
+        let sea = self.ocean.as_ref().ok_or("sea not initialized")?;
+        if data.len() != (sea.coast.width() * sea.coast.height() * 2) as usize {
+            return Err("invalid coastline".into());
+        }
+        upload(&self.queue, &sea.coast, 0, bytemuck::cast_slice(data));
+        Ok(())
+    }
+
+    pub fn ocean_frame(&mut self, params: &[f32], refresh: bool) -> Result<(), JsValue> {
+        let sea = self.ocean.as_mut().ok_or("sea not initialized")?;
+        if params.len() != UNIFORMS {
+            return Err("invalid ocean frame".into());
+        }
+        self.queue
+            .write_buffer(&sea.clock, 0, bytemuck::cast_slice(params));
+        sea.refresh = refresh;
+        Ok(())
+    }
+}
+
+impl Ocean {
+    pub fn reflect(&self, viewer: &Viewer, cmd: &mut CommandEncoder) {
+        if !self.refresh {
+            return;
+        }
+        let mut pass = cmd.begin_render_pass(&RenderPassDescriptor {
+            label: Some("quay and merchant"),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: &self.reflection,
+                depth_slice: None,
+                resolve_target: None,
+                ops: Operations {
+                    load: LoadOp::Clear(Color::TRANSPARENT),
+                    store: StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                view: &self.depth,
+                depth_ops: Some(Operations {
+                    load: LoadOp::Clear(1.),
+                    store: StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_bind_group(0, &viewer.live_group, &[]);
+        pass.set_pipeline(&self.masonry);
+        for chunk in viewer
+            .world_chunks
+            .values()
+            .filter(|c| c.role == ROLE_OPAQUE)
+        {
+            pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+            pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+            pass.draw_indexed(0..chunk.count, 0, 0..1);
+        }
+        // Only the moving merchant needs an instanced reflection.
+        if let Some(chunk) = viewer.instanced_chunks.get(&900) {
+            pass.set_pipeline(&self.ship);
+            pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+            pass.set_vertex_buffer(1, chunk.instances.slice(..));
+            pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+            pass.draw_indexed(0..chunk.index_count, 0, 0..chunk.instance_count);
+        }
+    }
+}

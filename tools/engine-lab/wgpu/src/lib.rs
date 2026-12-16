@@ -1,5 +1,6 @@
 #[cfg(any(target_arch = "wasm32", test))]
 mod figures;
+mod ocean;
 
 use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
@@ -53,6 +54,7 @@ pub struct Viewer {
     chunks: BTreeMap<u32, (Buffer, Buffer, u32)>,
 
     // Live textured + shadowed + animated-water path
+    ocean: Option<ocean::Ocean>,
     live_frame: Buffer,
     live_layout: BindGroupLayout,
     live_group: BindGroup,
@@ -310,7 +312,6 @@ fn make_live_bind_group(
     })
 }
 
-#[cfg(target_arch = "wasm32")]
 fn world_vertex_layout() -> VertexBufferLayout<'static> {
     VertexBufferLayout {
         array_stride: (WORLD_VERTEX_FLOATS * 4) as u64,
@@ -327,7 +328,6 @@ fn world_vertex_layout() -> VertexBufferLayout<'static> {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
 fn instance_vertex_layout() -> VertexBufferLayout<'static> {
     VertexBufferLayout {
         array_stride: (INSTANCE_FLOATS * 4) as u64,
@@ -921,6 +921,7 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
         camera,
         group,
         chunks: BTreeMap::new(),
+        ocean: None,
         live_frame,
         live_layout,
         live_group,
@@ -1295,6 +1296,10 @@ impl Viewer {
             }
         }
 
+        if let Some(sea) = &self.ocean {
+            sea.reflect(self, &mut cmd);
+        }
+
         // 2. Main 4x MSAA Color Pass
         {
             let mut pass = cmd.begin_render_pass(&RenderPassDescriptor {
@@ -1387,11 +1392,20 @@ impl Viewer {
             }
 
             // Sky dome (fills only uncovered background pixels at depth == 1.0)
-            pass.set_pipeline(&self.sky_pipeline);
+            if let Some(sea) = &self.ocean {
+                pass.set_pipeline(&sea.sky);
+                pass.set_bind_group(1, &sea.group, &[]);
+            } else {
+                pass.set_pipeline(&self.sky_pipeline);
+            }
             pass.draw(0..3, 0..1);
 
             // Animated coastal ocean (alpha-blended, depth-tested against terrain)
-            pass.set_pipeline(&self.water_pipeline);
+            pass.set_pipeline(
+                self.ocean
+                    .as_ref()
+                    .map_or(&self.water_pipeline, |sea| &sea.water),
+            );
             for chunk in self.world_chunks.values() {
                 if chunk.role != ROLE_WATER {
                     continue;
@@ -1402,14 +1416,16 @@ impl Viewer {
             }
 
             // Coastal surf foam & ripple ribbons (alpha-blended, depth write off)
-            pass.set_pipeline(&self.foam_pipeline);
-            for chunk in self.world_chunks.values() {
-                if chunk.role != ROLE_FOAM {
-                    continue;
+            if self.ocean.is_none() {
+                pass.set_pipeline(&self.foam_pipeline);
+                for chunk in self.world_chunks.values() {
+                    if chunk.role != ROLE_FOAM {
+                        continue;
+                    }
+                    pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+                    pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                    pass.draw_indexed(0..chunk.count, 0, 0..1);
                 }
-                pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-                pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                pass.draw_indexed(0..chunk.count, 0, 0..1);
             }
         }
 

@@ -28,7 +28,7 @@ function texture(size, fill) {
 
 /** Tileable wind waves. RG stores the slope, B the height. Whole wave numbers
  * make the tile seamless, the spread of directions hides its repeats. */
-export function waveTexture() {
+export function waveTexture(size = 256) {
   const rand = random(8117), waves = [];
   for (let i = 0; i < 44; i++) {
     const k = 2 + Math.floor(Math.pow(rand(), 1.7) * 17), angle = .65 + (rand() + rand() - 1) * 1.75;
@@ -36,7 +36,7 @@ export function waveTexture() {
     const length = Math.hypot(x, y);
     if (length) waves.push([x, y, rand() * Math.PI * 2, Math.pow(length, -1.12)]);
   }
-  const size = 256, fields = new Float32Array(size * size * 3), peak = [0, 0, 0];
+  const fields = new Float32Array(size * size * 3), peak = [0, 0, 0];
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const i = (y * size + x) * 3;
     for (const [kx, ky, phase, amp] of waves) {
@@ -55,7 +55,7 @@ export function waveTexture() {
 }
 
 /** R: cloud noise. G: thin cell walls for foam lace and caustics. */
-export function patternTexture() {
+export function patternTexture(size = 256) {
   const rand = random(40961), table = Float32Array.from({length: 4096}, rand);
   const at = (x, y, n, salt) => table[(((x % n + n) % n) * 157 + ((y % n + n) % n) * 311 + salt * 733) & 4095];
   const smooth = t => t * t * (3 - 2 * t);
@@ -73,7 +73,7 @@ export function patternTexture() {
     }
     return 1 - Math.min(1, (second - near) * 1.9);
   };
-  return texture(256, (u, v) => {
+  return texture(size, (u, v) => {
     let fbm = 0;
     for (let i = 0, n = 4, a = .5; i < 5; i++, n *= 2, a /= 2) fbm += noise(u, v, n, i + 1) * a;
     const wu = u + (noise(u, v, 8, 7) - .5) * .05, wv = v + (noise(u, v, 8, 8) - .5) * .05;
