@@ -1,5 +1,5 @@
 import { uploadActive } from "./instanceUpdates.ts";
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 
 /** Sheep share four shapes. The original skeletons still drive grazing,
  * footsteps and picking, with one instance per moving part. */

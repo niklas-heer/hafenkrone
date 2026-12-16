@@ -18,7 +18,9 @@ The migration branch implements this choice. [The 1.1 decision](2026-12-16_03412
 
 ## Why keep two paths?
 
-The Rust renderer can draw the island without opening a WebGL context. It still uses Three.js to construct the scene. The WebGL path lets players continue on older devices and gives us a reference for testing. Offline installation must cache both paths.
+WebGL 2 lets players continue on older devices. Build separate Wasm modules for WebGPU and WebGL 2. Browsers with WebGPU can start without compiling the larger fallback module. Cache both for offline recovery.
+
+Keep one [TypeScript scene](../src/render/native/) for both backends. Compare its geometry with the Three.js reference in development. Reject Three.js imports in every packaged chunk, including the recovery path. This adds scene code we maintain ourselves. The [artwork tests](../tools/engine-lab/native.test.mjs) catch changes to model bounds, triangle counts and surface area.
 
 The simulation can run independently of either renderer. Rust handles route searches, cart conflicts and economic summaries. TypeScript still owns the island clock, the rest of the rules and the save format. A graphics failure must never reset the simulation.
 

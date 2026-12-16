@@ -1,5 +1,5 @@
 import { sampleWaveY } from "./threeWaves.ts";
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import { buildingCenter, getTile, isWaterTile } from "../engine/pathfinding.ts";
 import type { Building, GameState } from "../engine/types.ts";
 import { KONTOR_BEACON_CANDIDATES, kontorBeaconOffset } from "./coastLayout.ts";

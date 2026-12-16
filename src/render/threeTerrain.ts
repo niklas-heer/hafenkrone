@@ -1,6 +1,6 @@
 import type { Ocean } from "./threeOcean.ts";
 import { sampleWaveY, waveGrid } from "./threeWaves.ts";
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import type { GameState } from "../engine/types.ts";
 import { buildingCenter } from "../engine/pathfinding.ts";
 import { SpatialIndexChunks, type SpatialIndexChunk } from "./threeBatch.ts";
@@ -757,8 +757,8 @@ export function buildThreeTerrain(state: GameState, paving?: THREE.Texture | nul
 
   const terrainMap = createPainterlyTerrainMap(seed);
   terrainMap.repeat.set(mw / 11, mh / 11);
-  const terrainBumpTexture = createTerrainBumpMap(seed);
-  terrainBumpTexture.repeat.set(mw / 7.5, mh / 7.5);
+  const terrainBumpTexture = THREE.nativeScene ? null : createTerrainBumpMap(seed);
+  terrainBumpTexture?.repeat.set(mw / 7.5, mh / 7.5);
 
   const terrainMat = new THREE.MeshStandardMaterial({
     map: terrainMap,
@@ -773,7 +773,7 @@ export function buildThreeTerrain(state: GameState, paving?: THREE.Texture | nul
   const groundWear = new THREE.DataTexture(new Uint8Array(mw * mh), mw, mh, THREE.RedFormat);
   groundWear.magFilter = groundWear.minFilter = THREE.LinearFilter;
   updateGroundWear(groundWear, state);
-  applyTerrainSurfaceShader(terrainMat, seed, groundWear, paving ?? terrainMap);
+  if (!THREE.nativeScene) applyTerrainSurfaceShader(terrainMat, seed, groundWear, paving ?? terrainMap);
   const terrainMesh = new THREE.Mesh(geo, terrainMat);
   terrainMesh.receiveShadow = true;
   terrainMesh.frustumCulled = false;
@@ -836,6 +836,7 @@ export function buildThreeTerrain(state: GameState, paving?: THREE.Texture | nul
 
     // Consistent world-space UVs so water ripples never stretch at the horizon
     wUv.setXY(i, gx / 14, gz / 14);
+    if (THREE.nativeScene) continue;
 
     const dist = Math.hypot(ox, oz);
     const inMap = gx >= 0 && gx <= mw - 1 && gz >= 0 && gz <= mh - 1;
@@ -908,12 +909,18 @@ export function buildThreeTerrain(state: GameState, paving?: THREE.Texture | nul
   const updateWaves = waveGrid(finalAnim);
 
   const harbourLight = new THREE.Vector3(-1000, -1000, 0);
-  if (surface) {
-    const waterMesh = new THREE.Mesh(waterGeo, surface.water);
+  // Both wgpu backends generate wave heights, foam and colour in the ocean
+  // shader. Keep the shared radial grid and glints, skip the legacy ribbons,
+  // canvas textures, GLSL hooks and CPU wave tables.
+  if (THREE.nativeScene || surface) {
+    const waterMesh = new THREE.Mesh(waterGeo, surface?.water ?? new THREE.MeshStandardMaterial());
     waterMesh.receiveShadow = true;
     waterMesh.renderOrder = 1;
     group.add(waterMesh);
+    const sparkles = THREE.nativeScene ? buildWaterSparkles(mw, mh, seed, sampleHeight) : null;
+    if (sparkles) group.add(sparkles.mesh);
     return {
+      sparkleMesh: sparkles?.mesh, sparkleSpecs: sparkles?.specs, sparkleTexture: sparkles?.texture,
       group, terrainMesh, terrainChunks, skyMesh: sky.mesh, starsMesh, terrainBumpTexture,
       groundWear, harbourLight, waterMesh, waterBaseY, waterAnimatedIndices, updateWaves, sampleHeight,
     };

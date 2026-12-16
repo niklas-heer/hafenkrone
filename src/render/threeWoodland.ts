@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import { BUILDING_DEFS } from "../engine/buildings.ts";
 import type { GameState } from "../engine/types.ts";
 import {

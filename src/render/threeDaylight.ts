@@ -1,5 +1,5 @@
 import { phaseForHour, type DayPhase } from "../engine/calendar.ts";
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import { HORIZON_FOG_COLOR, type TerrainRig } from "./threeTerrain.ts";
 
 /** Baseline 10:00 key light offset (matches the original Hafenkrone daylight angle). */

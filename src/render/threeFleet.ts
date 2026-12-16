@@ -1,5 +1,5 @@
 import { uploadActive } from "./instanceUpdates.ts";
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import { StaticMeshBuilder } from "./threeIndustryGeo.ts";
 import { buildCarrier3D, type Carrier3D } from "./threeModels.ts";
 import type { PaintedMaterialBank } from "./threeTextures.ts";

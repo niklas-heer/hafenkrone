@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 
 /** A light-space box only matters if its shadow can reach the picture.
  * Test the most favourable corner against each camera plane, allowing for

@@ -4,6 +4,20 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { preview } from "vite";
 import { frames, launch, sizes } from "../../browser-kit.mjs";
 
+// Read the composited view, since the browser may already have discarded
+// the previous frame on the game canvas. Downsample to tolerate MSAA edges.
+async function sample(page, capture) {
+  return page.evaluate(async base64 => {
+    const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], {type:"image/png"}));
+    const ctx = new OffscreenCanvas(160, 112).getContext("2d");
+    ctx.drawImage(image, 0, 0, 160, 112);
+    image.close();
+    return Array.from(ctx.getImageData(20, 20, 120, 72).data).filter((_, i) => i % 4 !== 3);
+  }, capture.toString("base64"));
+}
+
+const views = new Map();
 const origin = process.argv[2];
 const outDir = ".lab/rust-preview";
 const captures = ".lab/ipad/" + (origin ? "live" : "local");
@@ -22,9 +36,9 @@ try {
     ["harbour","?lang=en&island=harbour"], ["town","?lang=de&island=town"],
     ["rush","?lang=en&island=rush"], ["title","?lang=en"],
     ["manual","?lang=en&island=harbour&engine=webgl"], ["unsupported","?island=town"],
-    ["loss","?lang=en&island=harbour"],
+    ["fallback-rush","?lang=en&island=rush&engine=webgl"], ["loss","?lang=en&island=harbour"],
   ]) {
-    const [width,height] = sizes[name==="town" ? "portrait" : "landscape"];
+    const [width,height] = sizes[name==="town" || name==="unsupported" ? "portrait" : "landscape"];
     const page = await browser.newPage({viewport:{width,height}, hasTouch:true, isMobile:true, deviceScaleFactor:name === "town" ? 2 : 1});
     const errors = [];
     await page.addInitScript(() => {
@@ -39,7 +53,7 @@ try {
     page.on("console", m => {
       if (/error|warning/.test(m.type())) console.log(name,m.type(),m.text().slice(0,600));
       if (name==="title" && /net::ERR_INTERNET_DISCONNECTED/.test(m.text())) return;
-      if (m.type()==="error" || /validation error|invalid shader/i.test(m.text())) errors.push(m.text());
+      if (m.type()==="error" || /validation error|invalid shader|WebGL: INVALID_/i.test(m.text())) errors.push(m.text());
     });
     page.on("response", r => { if (r.status()>=400) errors.push(r.status()+" "+r.url()); });
     if (!origin) await page.route("**/api/access", route => route.fulfill({json:{
@@ -58,16 +72,27 @@ try {
     await page.locator("#launch").waitFor({state:"detached"});
     await frames(page,10);
     const engine = () => page.evaluate(() => document.documentElement.dataset.renderer);
-    const rust = !["manual","unsupported"].includes(name);
-    assert.equal(await engine(),rust ? "Rust · WebGPU":"WebGL",name);
+    const webgpu = !["manual","unsupported","fallback-rush"].includes(name);
+    assert.equal(await engine(),webgpu ? "Rust · WebGPU":"WebGL",name);
     assert.equal(await page.evaluate(() => document.documentElement.dataset.simulation), "rust", name+" simulation");
-    assert.equal(await page.locator("#wgpu-view").count(),Number(rust));
-    assert.equal(await page.evaluate(() => window.webglContexts > 0), !rust, name+" WebGL context");
-    const webglLoaded = () => page.evaluate(() => performance.getEntriesByType("resource")
-      .some(e => e.initiatorType === "script" && /\/three-webgl-/.test(e.name)));
-    if (rust) assert.equal(await webglLoaded(),false,"WebGL driver loaded at Rust startup");
+    assert.equal(await page.locator("#wgpu-view").count(),Number(webgpu));
+    assert.equal(await page.evaluate(() => window.webglContexts > 0), !webgpu, name+" WebGL context");
+    const backends = await page.evaluate(() => performance.getEntriesByType("resource")
+      .flatMap(e => /\/harbor_(gl|probe)_bg-[\w-]+\.wasm$/.exec(e.name)?.slice(1) ?? []));
+    assert.deepEqual(backends, [webgpu ? "probe" : "gl"], name+" only initialises the selected renderer");
+    const legacy = await page.evaluate(() => performance.getEntriesByType("resource")
+      .filter(e => /\/(three-(core|webgl)|webgl-backend)-/.test(e.name)).map(e => e.name));
+    assert.deepEqual(legacy, [], "Reference renderer in a shipped island");
     assert.equal(await page.evaluate(()=>"engineLab" in window || "__hk" in window),false);
-    await page.screenshot({path:captures+"/"+name+".png"});
+    const capture = await page.screenshot({path:captures+"/"+name+".png"});
+    if (name === "harbour" || name === "rush") views.set(name, await sample(page, capture));
+    if (name === "manual" || name === "fallback-rush") {
+      const expected = views.get(name === "manual" ? "harbour" : "rush");
+      const actual = await sample(page, capture);
+      const delta = actual.reduce((sum, value, i) => sum + Math.abs(value - expected[i]), 0) / actual.length;
+      console.log(name, "mean RGB difference", delta.toFixed(2), "of 255");
+      assert.ok(delta < 16, name + " matches paused WebGPU view");
+    }
     if (name==="title") {
       await page.waitForFunction(()=>navigator.serviceWorker.controller !== null);
       await page.context().setOffline(true);
@@ -96,14 +121,36 @@ try {
       await page.evaluate(()=>window.testDevice.destroy());
       await page.waitForFunction(()=>document.documentElement.dataset.renderer==="WebGL",null,{timeout:6000});
       assert.equal(await page.evaluate(() => document.documentElement.dataset.simulation), "rust", name+" simulation");
-    assert.equal(await page.locator("#wgpu-view").count(),0);
+      assert.equal(await page.locator("#wgpu-view").count(),0);
       assert.deepEqual(await backing("#game-canvas"),portrait);
       assert.ok(await page.evaluate(() => window.webglContexts > 0));
       await page.setViewportSize({width,height});
       await frames(page,4);
     }
+    if (name === "manual") {
+      // A WebGL context can disappear while Safari keeps the island paused.
+      await page.evaluate(() => {
+        const canvas = document.querySelector("#game-canvas");
+        const ext = canvas.getContext("webgl2").getExtension("WEBGL_lose_context");
+        window.beforeRestore = window.webglContexts;
+        canvas.addEventListener("webglcontextlost", () => setTimeout(() => ext.restoreContext(), 150), {once:true});
+        ext.loseContext();
+      });
+      await page.waitForFunction(() => window.webglContexts > window.beforeRestore);
+      await frames(page, 8);
+      assert.equal(await engine(), "WebGL");
+    }
     if (name!=="title") {
       assert.equal(await paused.getAttribute("aria-pressed"),"true");
+      if (name === "harbour" || name === "manual" || name === "loss") {
+        // The clock gable is above the jetty in this fixed landscape view.
+        await page.touchscreen.tap(Math.round(width * .53), Math.round(height * .34));
+        const inspector = page.locator(".inspector");
+        await inspector.waitFor({timeout:5000});
+        assert.match(await inspector.innerText(), /Trading Post/i);
+        await inspector.locator('[data-action="close-inspector"]').tap();
+        await inspector.waitFor({ state:"detached" });
+      }
       await page.locator('[data-action="speed"][data-speed="1"]').tap();
       await page.locator('[data-speed="1"][aria-pressed="true"]').waitFor();
       const clip = {x:Math.floor(width/2)-150, y:Math.floor(height/2)-110,width:300,height:220};
@@ -118,9 +165,9 @@ try {
         await page.screenshot({path:captures+"/"+name+"-switch.png"});
         assert.equal(await dialog.locator(".sample-islands a").count(),3);
         assert.match(await dialog.locator("[data-measure]").getAttribute("href"), /measure=1/);
-        assert.equal((await dialog.locator(".row a").first().getAttribute("href")).includes("engine=webgl"),rust);
+        assert.equal((await dialog.locator(".row a").first().getAttribute("href")).includes("engine=webgl"),webgpu);
       }
-      assert.equal(await engine(),rust && name!=="loss" ? "Rust · WebGPU":"WebGL");
+      assert.equal(await engine(),webgpu && name!=="loss" ? "Rust · WebGPU":"WebGL");
       assert.deepEqual(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith("hafenkrone.voyage."))),[]);
     }
     assert.deepEqual(errors,[]);

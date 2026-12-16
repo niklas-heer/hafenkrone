@@ -1,12 +1,12 @@
 {
   "name": "hafenkrone",
-  "version": "1.1.0-rust.3",
+  "version": "1.1.0-rust.4",
   "private": false,
   "type": "module",
   "description": "Hafenkrone — ein friedliches, isometrisches Insel-Aufbauspiel für Browser und iPad.",
   "license": "MIT",
   "scripts": {
-    "dev": "vite --host",
+    "dev": "node tools/engine-lab/wgpu/build.mjs && vite --host",
     "build": "node tools/locales.mjs && node tools/versions.mjs && node tools/engine-lab/wgpu/build.mjs && vite build",
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
@@ -17,6 +17,7 @@
     "@cloudflare/workers-types": "^5.20261210.1",
     "@types/three": "^0.187.0",
     "playwright": "^1.66.0",
+    "three": "^0.187.0",
     "typescript": "^5.8.2",
     "vite": "^6.2.2",
     "vitest": "^3.0.9",
@@ -24,7 +25,13 @@
   },
   "dependencies": {
     "@simplewebauthn/browser": "^14.2.0",
-    "@simplewebauthn/server": "^14.2.0",
-    "three": "^0.187.0"
+    "@simplewebauthn/server": "^14.2.0"
+  },
+  "imports": {
+    "#island-scene": {
+      "island-reference": "./src/render/reference.ts",
+      "node": "./src/render/reference.ts",
+      "default": "./src/render/native/index.ts"
+    }
   }
 }

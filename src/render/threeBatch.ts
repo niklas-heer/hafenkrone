@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import { StaticMeshBuilder } from "./threeIndustryGeo.ts";
 import { uploadActive } from "./instanceUpdates.ts";
 import { LimbPool } from "./threeLimbPool.ts";
@@ -899,7 +899,7 @@ interface BuildingVillagerRecord {
 export class VillagerBatch {
   readonly group = new THREE.Group();
   private readonly material: THREE.MeshStandardMaterial;
-  private batchedMesh: THREE.BatchedMesh | null = null;
+  private batchedMesh: import("three").BatchedMesh | null = null;
   private pool: LimbPool | null = null;
   private records = new Map<number, BuildingVillagerRecord>();
   private dirty = false;
@@ -957,7 +957,7 @@ export class VillagerBatch {
     this.dirty = false;
     this.releaseMeshes();
 
-    if (!this.multiDraw) {
+    if (!this.multiDraw || !THREE.BatchedMesh) {
       this.buildPool();
       return;
     }

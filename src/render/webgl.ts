@@ -2,6 +2,7 @@
 import { ACESFilmicToneMapping, PCFShadowMap, WebGLRenderer } from "three";
 import { installSunFilter } from "./threeSunFilter.ts";
 
+export { Raycaster } from "three";
 export { createOcean } from "./threeOcean.ts";
 
 export function createWebGL(canvas: HTMLCanvasElement) {

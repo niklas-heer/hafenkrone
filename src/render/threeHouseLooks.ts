@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import type { CitizenTier } from "../engine/types.ts";
 import { createFramedWindow, makeMesh } from "./threeModelParts.ts";
 import type { PaintedMaterialBank } from "./threeTextures.ts";

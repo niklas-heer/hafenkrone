@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 
 /** Fast deterministic integer hash in [0, 1) for seamless tileable procedural textures. */
 function periodicHash(ix: number, iy: number, px: number, py: number, seed: number): number {

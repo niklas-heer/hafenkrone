@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import { hash2D } from "./threeTerrain.ts";
 import type { GameState } from "../engine/types.ts";
 

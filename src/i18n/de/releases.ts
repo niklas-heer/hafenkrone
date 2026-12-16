@@ -11,6 +11,17 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.1.0-rust.4",
+    date: "2026-12-16",
+    title: "Eine Insel, zwei Ansichten",
+    art: "kontor",
+    changes: [
+      ["island", "Ein neuer Motor für die Insel", "Hafenkrone baut die Inselkulisse jetzt selbst auf. Dreh die Kamera und schau dir die Uhr am Kontor, die Mühlenflügel und die Dachziegel aus der Nähe an."],
+      ["anchor", "Derselbe Hafen auf älteren Geräten", "Braucht dein Browser WebGL, zeichnet Rust dieselben Schiffe, Wellen und Spiegelungen wie mit WebGPU. Fürs Offline-Spiel lädt dein Gerät beide Varianten herunter."],
+      ["compass", "Ansichten vergleichen", "Öffne eine Testinsel und starte sie mit WebGL neu. So kannst du dieselbe Ansicht vergleichen. Deine gespeicherten Städte bleiben unberührt."],
+    ],
+  },
+  {
     version: "1.1.0-rust.3",
     date: "2026-12-16",
     title: "Vom Schiff zum Markt",

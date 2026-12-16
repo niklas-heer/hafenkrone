@@ -2,7 +2,7 @@ import { sampleWaveY } from "./threeWaves.ts";
 import { START_HOUR } from "../engine/calendar.ts";
 import { merchantMooring, quayGeometry, quayLanding } from "./threeQuay.ts";
 import { harborModel } from "./threeHarbor.ts";
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import type { BuildingType, CitizenTier, Facing, GoodType } from "../engine/types.ts";
 import { buildGarden3D } from "./threeGardens.ts";
 import { buildDiscovery3D } from "./threeDiscoveries.ts";

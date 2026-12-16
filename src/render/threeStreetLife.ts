@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import { buildingById } from "../engine/pathfinding.ts";
 import type { GameState } from "../engine/types.ts";
 import type { StreetFrame } from "../mobility/types.ts";

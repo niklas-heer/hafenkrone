@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 
 export interface CanopyWindClock {
   value: number;

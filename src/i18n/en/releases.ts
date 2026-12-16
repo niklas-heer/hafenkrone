@@ -4,6 +4,17 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.1.0-rust.4",
+    date: "2026-12-16",
+    title: "One island, two ways to draw it",
+    art: "kontor",
+    changes: [
+      ["island", "The island has a new engine", "Hafenkrone now builds its own scenery. Take a close look at the harbour clock, the mill sails and the roof tiles as you turn the camera."],
+      ["anchor", "The same harbour on older devices", "If your browser needs WebGL, Rust draws the same ships, waves and reflections you see with WebGPU. The offline download includes both versions."],
+      ["compass", "Compare the views", "Open a test island and restart it with WebGL. You can compare the same view without changing your saved towns."],
+    ],
+  },
+  {
     version: "1.1.0-rust.3",
     date: "2026-12-16",
     title: "From ship to market",

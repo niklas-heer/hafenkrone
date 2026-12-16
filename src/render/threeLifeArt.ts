@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 
 const oak = 0x784226,
   ivory = 0xfff0cc,

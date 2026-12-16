@@ -211,7 +211,7 @@ For a quick test, open the [merchant harbour](https://hafenkrone-rust.heer.famil
 
 To compare frame pacing, open the [72-second market rush](https://hafenkrone-rust.heer.family/?island=rush&measure=1&lang=en). Keep the iPad in one orientation. The camera turns and zooms three times. Tap **Restart with WebGL** to compare both runs side by side in the same tab. The test stops if you switch tabs, change the window size or lose the graphics device. Results stay on screen until you close them. The test measures browser frame intervals, including work outside the game.
 
-Run `mise run rust-preview` with the Rust toolchain from the [renderer lab](tools/engine-lab/README.md). The build puts the WebAssembly renderer and sample archives in `.lab/rust-preview/`. Both builds on this branch try WebGPU first. Only the preview includes the sample islands. Add `?engine=webgl` to start with WebGL. Each renderer can use the same Rust simulation. The browser check exercises touch controls, guest save isolation, WebGL fallback and loss of a running WebGPU device.
+Run `mise run rust-preview` with the Rust toolchain from the [renderer lab](tools/engine-lab/README.md). The build puts the WebAssembly renderer and sample archives in `.lab/rust-preview/`. Both builds on this branch try WebGPU first. Only the preview includes the sample islands. Add `?engine=webgl` to start with WebGL. Both options use Rust to draw the [same scene](src/render/native/). Only the developer lab and reference tests use Three.js. The browser check exercises touch controls, guest save isolation, WebGL fallback and loss of a running WebGPU device.
 
 ```sh
 mise exec -- node tools/engine-lab/wgpu/check-preview.mjs

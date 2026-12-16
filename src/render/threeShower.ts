@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import { getTile } from "../engine/pathfinding.ts";
 import { nextRandom } from "../engine/rng.ts";
 import type { GameState } from "../engine/types.ts";

@@ -1,5 +1,5 @@
 import { uploadActive } from "./instanceUpdates.ts";
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import type { AnimatedModel } from "./threeModels.ts";
 
 // Project a soft amber pool on the paving without adding lights to every shader.

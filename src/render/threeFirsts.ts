@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import { BUILDING_DEFS } from "../engine/buildings.ts";
 import { islandTime } from "../engine/calendar.ts";
 import type { Building, BuildingType, GameState } from "../engine/types.ts";

@@ -24,9 +24,11 @@ mise exec -- node tools/engine-lab/simulation/build.mjs --check
 
 ### What still depends on Three.js?
 
-The game still builds the scene, model geometry and camera with Three.js. It also uses Three.js for WebGL recovery. The [WebGPU entry](live.mjs) takes that scene as input. The [bundle test](renderer.test.mjs) builds the entry and its lazy modules separately and rejects imports of Three.js. Passing this check does not mean the whole game can run without the package.
+The developer lab and Node tests keep Three.js as a reference. Vite resolves `#island-scene` to [the island scene](../../src/render/native/) in regular development and packaged builds. TypeScript builds the models, camera and lighting. Rust poses walkers and carts, picks objects and draws the island through wgpu. JavaScript still chooses gestures and packs the frame.
 
-Rust computes the coastline, checks whether reflections are visible and poses nearby walkers and handcarts. JavaScript chooses gestures and packs the frame using camera and light data from the host. Both renderers read the same resident artwork. Only WebGL allocates its crowd instance buffers. The [character tests](characters.test.mjs) compare real Wasm poses with the original rigs. Rebuild Wasm first and check that no tests skipped.
+The [artwork test](native.test.mjs) builds the same harbour, buildings and ships with each scene implementation and compares the geometry sent to Rust. The [character tests](characters.test.mjs) compare real Wasm poses with the original rigs. Rebuild Wasm first and check that no tests skipped.
+
+The [build](build.mjs) compiles the renderer twice. WebGPU uses `harbor_probe` and WebGL 2 uses `harbor_gl`. The browser starts one backend and the offline installer caches both. The [build check](../../vite.config.ts) rejects Three.js in any packaged chunk, including lazy imports. Run `mise run rust-preview` and then `mise exec -- node tools/engine-lab/wgpu/check-preview.mjs` to test both backends and recovery after device loss.
 
 ### Trace a pause when the first shoppers appear
 

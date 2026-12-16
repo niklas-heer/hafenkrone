@@ -1,5 +1,8 @@
-import * as THREE from "three";
-import lightsFragment from "three/src/renderers/shaders/ShaderChunk/lights_fragment_begin.glsl.js";
+import * as THREE from "#island-scene";
+// Only the reference renderer compiles GLSL material hooks.
+const lightsFragment = import.meta.env?.DEV && !THREE.nativeScene
+  ? (await import("three/src/renderers/shaders/ShaderChunk/lights_fragment_begin.glsl.js")).default
+  : "";
 
 export interface ShaderTimeHandle {
   value: number;

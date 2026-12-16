@@ -1,5 +1,4 @@
-import * as THREE from "three";
-import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
+import * as THREE from "#island-scene";
 import cog from "./art/cog.obj?raw";
 import kontor from "./art/kontor.obj?raw";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
@@ -42,7 +41,7 @@ function projectPaint(geometry: THREE.BufferGeometry, glass: boolean) {
 /** The OBJ is bundled locally. Every island owns its geometry and uses the
  * renderer's material bank, so picking, batching and disposal work as usual. */
 export function harborModel(name: keyof typeof models, mats: PaintedMaterialBank) {
-  const group = new OBJLoader().parse(models[name]);
+  const group = new THREE.OBJLoader().parse(models[name]);
   group.name = name;
   for (const mesh of group.children) {
     if (!(mesh instanceof THREE.Mesh) || !Object.hasOwn(mats, mesh.name)) {

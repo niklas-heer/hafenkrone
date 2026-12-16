@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
 import { RESIDENT_RIG } from "./residentAppearance.ts";
 export * from "./residentAppearance.ts";

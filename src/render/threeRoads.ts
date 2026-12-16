@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import { getTile } from "../engine/pathfinding.ts";
 import type { Building, GameState, RoadKind } from "../engine/types.ts";
 import { SpatialIndexChunks, type SpatialIndexChunk } from "./threeBatch.ts";

@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 
 /** Limb matrices per texture row. One row is one upload call, so wide rows keep the calls few. */
 const LIMBS_PER_ROW = 256;

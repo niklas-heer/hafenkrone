@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import { createLocalRng, StaticMeshBuilder } from "./threeIndustryGeo.ts";
 import type { AnimatedModel } from "./threeModels.ts";
 import type { PaintedMaterialBank } from "./threeTextures.ts";

@@ -1,3 +1,4 @@
+import { nativeScene } from "#island-scene";
 import { LANGUAGE } from "./i18n/language.ts";
 import { language } from "./i18n/locale.ts";
 import { switchLanguage } from "./ui/language.ts";
@@ -2021,20 +2022,21 @@ window.addEventListener("storage", (event) => {
   refreshHud(true);
 });
 
-if (import.meta.env.PROD) {
+if (nativeScene) {
   const label = (name: string) => {
     document.documentElement.dataset.renderer = name;
     document.querySelectorAll(".news-version [data-renderer]").forEach(node => { node.textContent = name; });
   };
+  const { install } = await import("../tools/engine-lab/live.mjs");
+  const host = { renderer, state: () => state, invalidateScene };
   const useWebGL = async () => {
-    await renderer.useWebGL();
+    await install(host, { streets: true, webgl: true });
     label("WebGL");
     invalidateScene();
   };
   if ("gpu" in navigator && navigator.gpu && new URLSearchParams(location.search).get("engine") !== "webgl") {
     try {
-      const { install } = await import("../tools/engine-lab/live.mjs");
-      await install({ renderer, state: () => state, invalidateScene }, {
+      await install(host, {
         streets: true, fallback: useWebGL,
       });
       label("Rust · WebGPU");

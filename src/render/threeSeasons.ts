@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import { DAYS_PER_SEASON, SEASONS_PER_YEAR, START_HOUR, TICKS_PER_DAY, TICKS_PER_HOUR } from "../engine/calendar.ts";
 import type { InstancedForestLayer } from "./threeNature.ts";
 import type { TerrainRig } from "./threeTerrain.ts";

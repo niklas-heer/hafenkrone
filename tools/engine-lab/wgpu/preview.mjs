@@ -35,4 +35,5 @@ for (const path of readdirSync(outDir,{recursive:true}).filter(p=>p.endsWith(".j
 }
 const sw = readFileSync(outDir+"/sw.js","utf8");
 assert.match(sw,/harbor_probe_bg-[\w-]+\.wasm/);
+assert.match(sw,/harbor_gl_bg-[\w-]+\.wasm/);
 for (const name of ["harbour","town","rush"]) assert.ok(sw.includes("islands/"+name+".json"));

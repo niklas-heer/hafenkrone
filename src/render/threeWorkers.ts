@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
 
 export type VillagerRole =

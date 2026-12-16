@@ -1,8 +1,7 @@
-import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { defineConfig, type Plugin, type ResolvedConfig } from "vite";
+import { defaultClientConditions, defineConfig, type Plugin, type ResolvedConfig } from "vite";
 import { ENTRANCE } from "./src/i18n/de/entrance.ts";
 import { launchImages } from "./src/pwa/ipad.ts";
 import {
@@ -67,14 +66,26 @@ function hafenkronePwaPlugin(): Plugin {
 export default defineConfig({
   plugins: [
     {
-      // The public "three" entry also evaluates the WebGL driver. Only the
-      // fallback modules need that entry. Both paths use the same scene classes.
-      name: "island-three-core",
+      name: "island-reference",
+      apply: "serve",
+      config(_, { mode }) {
+        if (mode === "lab" || mode === "test") {
+          return { resolve: { conditions: ["island-reference", ...defaultClientConditions] } };
+        }
+      },
+    },
+    {
+      name: "island-runtime-boundary",
       apply: "build",
-      enforce: "pre",
-      resolveId(source, importer) {
-        if (source !== "three" || !importer || /\/render\/(webgl|threeOcean|threeSunFilter)\.ts$/.test(importer)) return;
-        return path.resolve(path.dirname(createRequire(import.meta.url).resolve("three")), "three.core.js");
+      generateBundle(_, bundle) {
+        for (const chunk of Object.values(bundle)) {
+          if (chunk.type !== "chunk") continue;
+          for (const id of Object.keys(chunk.modules)) {
+            if (id.includes("/node_modules/three/") || id.endsWith("/render/reference.ts")) {
+              this.error(`Development renderer in ${chunk.fileName}: ${id}`);
+            }
+          }
+        }
       },
     },
     {
@@ -103,25 +114,23 @@ export default defineConfig({
       output: {
         chunkFileNames: (chunk) => chunk.facadeModuleId?.endsWith("/src/main.ts")
           ? "play/main-[hash].js" : "assets/[name]-[hash].js",
-        // Cache the score, geometry and WebGL modules separately from game updates.
+        // Cache the score, geometry and scene modules separately from game updates.
         manualChunks(id) {
           // Separate language data from the runtime and keep the pre-login
           // vocabulary independent of the much larger game catalogues.
           const pack = id.match(/\/src\/i18n\/([^/]+)\/([^/]+)\.ts$/);
           if (pack && !["language", "entrance", "recording"].includes(pack[2]!)) return "messages-" + pack[1];
           if (id.includes("/src/audio/")) return "coastal-audio";
-          if (id.includes("/render/art/") || id.endsWith("/loaders/OBJLoader.js")) return "harbor";
+          if (id.includes("/render/art/")) return "harbor";
           if (/\/src\/render\/three(Industries|IndustryGeo|Discoveries)\.ts$/.test(id)) return "civic-models";
           if (id.includes("/src/simulation/generated/")) return "simulation-wasm";
           if (id.includes("/src/engine/")) return "simulation";
           // Terrain and models share the batcher and texture library. Keep those
           // below both chunks to avoid a cycle when one of the two changes.
-          if (/\/src\/render\/(webgl|threeOcean|threeOceanShaders|threeSunFilter)\.ts$/.test(id)) return "webgl-backend";
           if (/\/src\/render\/(instanceUpdates|three(Batch|Textures|LimbPool))\.ts$/.test(id)) return "render-base";
           if (/\/src\/render\/three(Terrain|Woodland|CanopyWind|Ocean|Bay|Seasons|Daylight|Waves)/.test(id)) return "landscape";
+          if (id.includes("/src/render/native/")) return "scene";
           if (id.includes("/src/render/three")) return "island";
-          if (id.endsWith("/three/build/three.core.js")) return "three-core";
-          if (id.endsWith("/three/build/three.module.js")) return "three-webgl";
         },
       },
     },

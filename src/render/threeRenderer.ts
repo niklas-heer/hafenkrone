@@ -51,7 +51,7 @@ import { surveySites } from "../engine/sites.ts";
 import type { RoadPlan } from "../engine/roads.ts";
 import { deliveryTrail, gardenPins, siteMarkers, previewRoad, FacingMarker } from "./threePlanning.ts";
 import { buildIndustry3D } from "./threeIndustries.ts";
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import { IslandLife } from "./threeIslandLife.ts";
 import { Machinery } from "./threeMachinery.ts";
 import { Flock } from "./threeFlock.ts";
@@ -399,7 +399,7 @@ function findBuildingIdOnHierarchy(obj: THREE.Object3D | null): number | null {
   return null;
 }
 
-const devWebGL = import.meta.env?.DEV ? await import("./webgl.ts") : undefined;
+const devWebGL = import.meta.env?.DEV && !THREE.nativeScene ? await import("./webgl.ts") : undefined;
 
 interface Presenter {
   pickBuilding?: ThreeIslandRenderer["screenToBuildingId"];
@@ -413,7 +413,7 @@ interface Presenter {
 }
 
 export class ThreeIslandRenderer {
-  private renderer?: THREE.WebGLRenderer;
+  private renderer?: import("three").WebGLRenderer;
   private ocean?: Ocean;
   private presenter?: Presenter;
   public readonly canvas: HTMLCanvasElement;
@@ -423,20 +423,6 @@ export class ThreeIslandRenderer {
     this.presenter = presenter;
   }
 
-  // Also runs after a device loss. Keep the current island, controls and clock.
-  public async useWebGL(): Promise<void> {
-    if (this.renderer) return;
-    const backend = await import("./webgl.ts");
-    this.renderer = backend.createWebGL(this.canvas);
-    this.crowd.enableWebGL();
-    this.orderSceneTransparency();
-    this.createSea(backend);
-    if (this.viewportWidth) {
-      this.renderer.setDrawingBufferSize(this.viewportWidth, this.viewportHeight, this.resolution.ratio);
-    }
-    this.terrainTiles = null;
-    this.invalidateShadows();
-  }
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private mats: PaintedMaterialBank;
@@ -545,16 +531,16 @@ export class ThreeIslandRenderer {
     this.street = frame;
     this.showFootways = showFootways;
   }
-  /** Rust preview and lab only: skip Three.js-only culling, particles and GPU matrices when an external renderer draws the scene. */
+  /** The Rust presenter handles its own culling, particles and GPU matrices. */
   public setExternalRender(enabled: boolean, effects = false): void {
-    if (!import.meta.env.PROD && import.meta.env.MODE !== "lab") return;
+    if (!THREE.nativeScene && import.meta.env.MODE !== "lab") return;
     if (this.externalRender && !enabled) {
       this.externalViewport = undefined;
-      // Rebuild WebGL batches and poses after a lost WebGPU device.
+      // A replacement presenter owns fresh GPU resources. Rebuild the island on its first draw.
       this.terrainTiles = null;
       this.invalidateShadows();
     }
-    if (enabled && import.meta.env.PROD) {
+    if (enabled && THREE.nativeScene) {
       this.externalViewport = { width: 0, height: 0, ratio: 1 };
       this.syncExternalViewport();
     }
@@ -622,7 +608,7 @@ export class ThreeIslandRenderer {
   private lastOverlaySig = "";
 
   private readonly groundElevation = LAND_ELEVATION;
-  private raycaster?: THREE.Raycaster;
+  private raycaster?: import("three").Raycaster;
   private ndcVec?: THREE.Vector2;
   private groundPlane?: THREE.Plane;
   private camFrustum = new THREE.Frustum();
@@ -895,6 +881,7 @@ export class ThreeIslandRenderer {
     if (this.presenter?.frameFacing) {
       return this.presenter.frameFacing(pos, footprint, cam, width, height, panel, sidePanel);
     }
+    if (!devWebGL) return null;
     this.syncCamera(cam);
     const offset = (footprint - 1) / 2;
     const center = new THREE.Vector3(pos.x + offset, 0.6, pos.y + offset);
@@ -922,6 +909,7 @@ export class ThreeIslandRenderer {
     if (this.presenter?.framePoint) {
       return this.presenter.framePoint(pos, cam, width, height, aimX, aimY);
     }
+    if (!devWebGL) return null;
     this.syncCamera(cam);
     const center = new THREE.Vector3(pos.x, 0.6, pos.y);
     // Unproject on the same horizontal plane. The result accounts for zoom, pitch and yaw.
@@ -938,6 +926,7 @@ export class ThreeIslandRenderer {
     if (this.presenter?.screenToGrid) {
       return this.presenter.screenToGrid(clientX, clientY, viewportW, viewportH, cam);
     }
+    if (!devWebGL) return { x: -1, y: -1 };
     this.syncCamera(cam);
     const raycaster = this.setRayFromScreen(clientX, clientY, viewportW, viewportH);
     const groundPlane = (this.groundPlane ??= new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.groundElevation));
@@ -995,6 +984,7 @@ export class ThreeIslandRenderer {
     if (this.presenter?.pickBuilding) {
       return this.presenter.pickBuilding(clientX, clientY, viewportW, viewportH, cam);
     }
+    if (!devWebGL) return null;
     this.syncCamera(cam);
     const raycaster = this.setRayFromScreen(clientX, clientY, viewportW, viewportH);
     const raySphere = (this.raySphere ??= new THREE.Sphere());
@@ -1042,6 +1032,7 @@ export class ThreeIslandRenderer {
     if (this.presenter?.pickLandmark) {
       return this.presenter.pickLandmark(x, y, w, h, cam);
     }
+    if (!devWebGL) return null;
     this.syncCamera(cam);
     const raycaster = this.setRayFromScreen(x, y, w, h);
     let distance = Infinity;
@@ -1106,6 +1097,7 @@ export class ThreeIslandRenderer {
     if (this.presenter?.screenHitsTrader) {
       return this.presenter.screenHitsTrader(clientX, clientY, viewportW, viewportH, cam);
     }
+    if (!devWebGL) return false;
     this.syncCamera(cam);
     this.traderShip.group.updateMatrixWorld(true);
     const raycaster = this.setRayFromScreen(clientX, clientY, viewportW, viewportH);
@@ -1600,15 +1592,16 @@ export class ThreeIslandRenderer {
     }
   }
 
-  private getRaycaster(): THREE.Raycaster {
+  private getRaycaster(): import("three").Raycaster {
     if (!this.raycaster) {
-      this.raycaster = new THREE.Raycaster();
+      if (!devWebGL) throw new Error("Picking requires an active island renderer");
+      this.raycaster = new devWebGL.Raycaster();
       this.raycaster.layers.enable(1);
     }
     return this.raycaster;
   }
 
-  private setRayFromScreen(clientX: number, clientY: number, viewportW: number, viewportH: number): THREE.Raycaster {
+  private setRayFromScreen(clientX: number, clientY: number, viewportW: number, viewportH: number): import("three").Raycaster {
     const aspect = Math.max(0.1, viewportW / Math.max(1, viewportH));
     if (Math.abs(this.camera.aspect - aspect) > 1e-4) {
       this.camera.aspect = aspect;

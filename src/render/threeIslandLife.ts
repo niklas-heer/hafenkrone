@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import { WORKS } from "../engine/story.ts";
 import { workSite } from "../engine/works.ts";
 import { buildingCenter } from "../engine/pathfinding.ts";

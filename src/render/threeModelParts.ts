@@ -1,5 +1,4 @@
-import * as THREE from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import * as THREE from "#island-scene";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
 
 /**
@@ -902,7 +901,7 @@ export function createBracedCrate(
       trim.push(brace.rotateZ(sign * 0.68).translate(0, size * 0.4525, sign * size / 2).rotateY(yaw));
     }
   }
-  g.add(makeMesh(mergeGeometries(trim), trimMat, false, true));
+  g.add(makeMesh(THREE.mergeGeometries(trim), trimMat, false, true));
   for (const part of trim) part.dispose();
   return g;
 }

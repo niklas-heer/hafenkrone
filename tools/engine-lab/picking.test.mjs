@@ -363,7 +363,7 @@ before(async () => {
         enforce: "pre",
         load(id) {
           if (id.endsWith("/src/render/webgl.ts")) {
-            return "export function createWebGL() { return undefined; }\nexport function createOcean() { return undefined; }\n";
+            return "export { Raycaster } from 'three';\nexport function createWebGL() { return undefined; }\nexport function createOcean() { return undefined; }\n";
           }
         },
       },

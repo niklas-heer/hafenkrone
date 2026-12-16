@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 import { isGarden } from "../engine/gardens.ts";
 import { BUILDING_DEFS } from "../engine/buildings.ts";
 import type { RoadPlan } from "../engine/roads.ts";

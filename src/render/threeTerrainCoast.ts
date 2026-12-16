@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "#island-scene";
 
 export interface CoastalFields {
   /** Coastal exposure in [0, 1]: 0 in sheltered coves/inland, 1 on exposed headlands/capes. */

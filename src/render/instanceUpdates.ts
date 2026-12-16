@@ -1,4 +1,4 @@
-import type { BufferAttribute } from "three";
+import type { BufferAttribute } from "#island-scene";
 
 /** Only the first count instances participate in this draw, even when the pool has spare capacity. */
 export function uploadActive(attribute: BufferAttribute, count: number) {

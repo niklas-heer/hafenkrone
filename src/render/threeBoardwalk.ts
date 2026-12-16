@@ -1,4 +1,4 @@
-import type { Group } from "three";
+import type { Group } from "#island-scene";
 import { getTile, isLandTile } from "../engine/pathfinding.ts";
 import { chapter, THREADS, type Thread } from "../engine/neighborhood.ts";
 import type { GameState } from "../engine/types.ts";
