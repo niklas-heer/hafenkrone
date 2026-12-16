@@ -10,7 +10,6 @@ import {
 } from "./threeIndustryGeo.ts";
 import {
   createArchedPortal,
-  createBracedCrate,
   createCurvedBoatHull,
   createDrapedAwning,
   createSwallowtailFlag,
@@ -648,6 +647,16 @@ function buildWaterLanternFloatGroup(
   return g;
 }
 
+// The miniature exhibition cargo has a solid lid and a binding strap. Keep
+// each parcel at 36 triangles, including those aboard the two model ships.
+function addParcel(b: StaticMeshBuilder, mats: PaintedMaterialBank,
+  size: number, x: number, y: number, z: number, yaw: number) {
+  const rot: [number, number, number] = [0, yaw, 0];
+  b.addBox(size, size * .76, size, mats.woodPlank, { pos: [x, y + size * .38, z], rot });
+  b.addBox(size * 1.06, size * .1, size * 1.06, mats.woodDark, { pos: [x, y + size * .81, z], rot });
+  b.addBox(size * .12, size * .86, size * 1.1, mats.gold, { pos: [x, y + size * .45, z], rot });
+}
+
 /**
  * Builds a pre-batched sculpted moored boat/barge resting at waterline y=0,
  * oriented along local Z (bow at +Z, stern at -Z) so it moors parallel to the raft edges.
@@ -691,8 +700,7 @@ function buildMooredBoat(
     pos: [0.04, opts.depth * 0.24, -opts.length * 0.18],
   });
 
-  const crate = createBracedCrate(mats.woodPlank, mats.woodDark, 0.18);
-  bakeGroupIntoBuilder(b, crate, [-0.04, opts.depth * 0.22, opts.length * 0.16], [0, 0.28, 0]);
+  addParcel(b, mats, .18, -.04, opts.depth * .22, opts.length * .16, .28);
 
   // Bow lantern perched on stempost
   b.addCylinder(0.032, 0.026, 0.075, 6, mats.windowGlow, {
@@ -2104,8 +2112,7 @@ function buildChapterThemeDetails(
 
     case "merchants": {
       // Hanseatic spice & silk trade crates, gold merchant counter & gently rocking brass balance scales
-      const crate1 = createBracedCrate(mats.woodPlank, mats.gold, 0.26);
-      bakeGroupIntoBuilder(raftB, crate1, [sideX - 0.06, sideY, sideZ], [0, 0.24, 0]);
+      addParcel(raftB, mats, .26, sideX - .06, sideY, sideZ, .24);
       raftB.add(createBarrelGeo(0.095, 0.125, 0.26, 6), mats.timberLog, { pos: [sideX + 0.16, sideY, sideZ + 0.08] });
       // Stone trade pedestal + vertical brass standard
       raftB.addBox(0.32, 0.34, 0.26, mats.stoneMasonry, { pos: [exhibitX, exhibitY + 0.17, exhibitZ] });

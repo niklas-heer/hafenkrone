@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
 
 /**
@@ -872,17 +873,35 @@ export function createBracedCrate(
   size = 0.34,
 ): THREE.Group {
   const g = new THREE.Group();
-  const core = makeMesh(new THREE.BoxGeometry(size, size * 0.88, size), woodMat, true, true);
-  core.position.y = size * 0.44;
+  // The old solid top band ended at the same height as the lid. At quay
+  // coordinates the depth test alternated between their two colours.
+  const core = makeMesh(new THREE.BoxGeometry(size, size * 0.81, size), woodMat, true, true);
+  core.position.y = size * 0.405;
   g.add(core);
 
-  const rimH = size * 0.12;
-  const rimGeo = new THREE.BoxGeometry(size + 0.025, rimH, size + 0.025);
-  const topRim = makeMesh(rimGeo, trimMat, false, false);
-  topRim.position.y = size * 0.82;
-  const botRim = makeMesh(rimGeo, trimMat, false, false);
-  botRim.position.y = size * 0.08;
-  g.add(topRim, botRim);
+  const span = size + 0.025;
+  const rail = size * 0.11;
+  const edge = (span - rail) / 2;
+  const trim = [new THREE.BoxGeometry(span, rail, span).translate(0, size * 0.08, 0)];
+  for (const sign of [-1, 1]) {
+    const y = size * 0.88 - rail / 2;
+    trim.push(
+      new THREE.BoxGeometry(span, rail, rail).translate(0, y, sign * edge),
+      new THREE.BoxGeometry(rail, rail, span - 2 * rail).translate(sign * edge, y, 0),
+    );
+    // Both ends tuck inside the rails. Only the broad outer face and the
+    // two long edges are visible. BoxGeometry groups run +X, -X, +Y, -Y, +Z, -Z.
+    for (const yaw of [0, Math.PI / 2]) {
+      const brace = new THREE.BoxGeometry(size * 1.125, size * 0.09, 0.018);
+      const indices = Array.from(brace.index!.array);
+      const front = sign > 0 ? 24 : 30;
+      brace.setIndex(indices.slice(12, 24).concat(indices.slice(front, front + 6)));
+      brace.clearGroups();
+      trim.push(brace.rotateZ(sign * 0.68).translate(0, size * 0.4525, sign * size / 2).rotateY(yaw));
+    }
+  }
+  g.add(makeMesh(mergeGeometries(trim), trimMat, false, true));
+  for (const part of trim) part.dispose();
   return g;
 }
 

@@ -111,13 +111,11 @@ describe("buildExhibition", () => {
         expect(norm!.count).toBe(pos!.count);
         expect(uv!.count).toBe(pos!.count);
 
-        for (let i = 0; i < pos!.count; i++) {
-          expect(Number.isFinite(pos!.getX(i))).toBe(true);
-          expect(Number.isFinite(pos!.getY(i))).toBe(true);
-          expect(Number.isFinite(pos!.getZ(i))).toBe(true);
-          expect(Number.isFinite(norm!.getX(i))).toBe(true);
-          expect(Number.isFinite(norm!.getY(i))).toBe(true);
-          expect(Number.isFinite(norm!.getZ(i))).toBe(true);
+        // Check every component, with one assertion per buffer across the
+        // hundreds of thousands of vertices in the exhibition variants.
+        for (const [name, attribute, size] of [["position", pos!, 3], ["normal", norm!, 3], ["uv", uv!, 2]] as const) {
+          expect(attribute.itemSize).toBe(size);
+          expect(attribute.array.findIndex(n => !Number.isFinite(n)), `${label}:${mesh.name} invalid ${name} index`).toBe(-1);
         }
 
         expect(mesh.matrixWorld.determinant(), `${label}:${mesh.name} positive det`).toBeGreaterThan(0);

@@ -6,6 +6,14 @@ import type { BuildingType, CitizenTier, Facing, GoodType } from "../engine/type
 import { buildGarden3D } from "./threeGardens.ts";
 import { buildDiscovery3D } from "./threeDiscoveries.ts";
 import { StaticMeshBuilder } from "./threeIndustryGeo.ts";
+import {
+  createDoorFittings,
+  createFanRosette,
+  createFlowerBox,
+  createGuildSign,
+  createKontorCraft,
+  trimShutters,
+} from "./threeCraft.ts";
 import { createShowGable, houseLook, mirrorPlan, tint } from "./threeHouseLooks.ts";
 import {
   createArchedPortal,
@@ -71,7 +79,8 @@ function createSmokeEmitter(
     kind: "house",
   };
   const puffs: THREE.Mesh[] = [];
-  const geo = new THREE.DodecahedronGeometry(0.095, 1);
+  // The renderer releases these puffs and draws its shared smoke pool instead.
+  const geo = new THREE.IcosahedronGeometry(0.095, 0);
   for (let i = 0; i < 4; i++) {
     const mat = new THREE.MeshStandardMaterial({
       color: 0xf7f2e6,
@@ -256,7 +265,7 @@ const KONTOR_QUAY_LAYOUTS: Record<Facing, KontorQuayLayout> = {
   3: {
     pivot: [-0.02, -0.22],
     crane: [1.04, 0.8],
-    crate: [-0.96, 0.72],
+    crate: [-0.97, 0.72],
     barrels: [
       [-0.52, 0.96],
       [0.54, 0.96],
@@ -322,7 +331,7 @@ function buildKontor3D(mats: PaintedMaterialBank, shoreTurn: Facing = 0): Animat
     new THREE.Vector2(0.001, 0.24),
   ];
   const bollardGeo = new THREE.LatheGeometry(bollardPts, 8);
-  const coilGeo = new THREE.TorusGeometry(0.095, 0.022, 5, 10);
+  const coilGeo = new THREE.TorusGeometry(0.095, 0.022, 4, 8);
   coilGeo.rotateX(Math.PI / 2);
   for (const [bx, bz] of [
     [-1.2, 1.24],
@@ -348,6 +357,7 @@ function buildKontor3D(mats: PaintedMaterialBank, shoreTurn: Facing = 0): Animat
   const kontorHouse = harborModel("kontor", mats);
   kontorHouse.position.set(-wx, 0, -wz);
   arch.add(kontorHouse);
+  arch.add(createKontorCraft(mats));
   const hand = (length: number, width: number, depth: number) => {
     const geometry = new THREE.BoxGeometry(width, length, 0.015);
     geometry.translate(0, length / 2, 0);
@@ -478,7 +488,7 @@ function buildKontor3D(mats: PaintedMaterialBank, shoreTurn: Facing = 0): Animat
   const pole = makeMesh(new THREE.CylinderGeometry(0.026, 0.032, 0.92, 6), mats.woodDark, true, false);
   pole.position.set(0, 3.16, 0);
   arch.add(pole);
-  const poleOrb = makeMesh(new THREE.SphereGeometry(0.045, 7, 6), mats.gold, false, false);
+  const poleOrb = makeMesh(new THREE.SphereGeometry(0.045, 6, 4), mats.gold, false, false);
   poleOrb.position.set(0, 3.64, 0);
   arch.add(poleOrb);
   const flag = createSwallowtailFlag(0.58, 0.25, mats.gold);
@@ -892,6 +902,18 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
   const bloomMat = mats[look.bloom];
   // Cream woodwork takes any paint, so all shutters and doors share one material.
   const paint = mats.pennantCream;
+  const addFlowers = (win: THREE.Group, w: number, h: number): void => {
+    const box = createFlowerBox(w + 0.06, mats, bloomMat);
+    box.position.set(0, -h / 2 - 0.072, 0.036);
+    win.add(box);
+  };
+  const addRosette = (x: number, y: number, z: number, radius: number, yaw = 0): void => {
+    const fan = createFanRosette(radius, paint);
+    tint(fan, paint, look.door);
+    fan.position.set(x, y, z);
+    fan.rotation.y = yaw;
+    houseBody.add(fan);
+  };
   const doorstep = new THREE.Vector3(0, 0.095, 0.84);
   const houseBody = new THREE.Group();
   g.add(houseBody);
@@ -931,6 +953,7 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     door.name = "house-door";
     tint(door, paint, look.door);
     door.position.set(doorX, 0.22, hz + 0.58);
+    door.add(createDoorFittings(0.28, 0.46, mats));
     houseBody.add(door);
 
     // Little pioneer stoop step & warm stepping-stone entrance walk toward the street (+Z)
@@ -951,9 +974,10 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     // Sunlit shuttered windows
     const frontWin = createFramedWindow(0.26, 0.26, mats.woodDark, mats.windowGlow, {
       shutterMat: paint,
-      flowerBox: { boxMat: mats.woodDark, foliageMat: mats.foliageOak, bloomMat },
     });
     tint(frontWin, paint, look.shutter);
+    trimShutters(frontWin, 0.26, 0.26, paint);
+    addFlowers(frontWin, 0.26, 0.26);
     frontWin.position.set(hx + 0.28, 0.56, hz + 0.585);
     houseBody.add(frontWin);
 
@@ -1012,6 +1036,7 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
       crown.add(roof);
       const loft = createFramedWindow(0.22, 0.24, mats.woodDark, mats.windowGlow, { shutterMat: paint });
       tint(loft, paint, look.shutter);
+      trimShutters(loft, 0.22, 0.24, paint);
       loft.position.set(hx, 1.13, hz + 0.595);
       crown.add(loft);
       crown.add(
@@ -1082,6 +1107,7 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     door.name = "house-door";
     tint(door, paint, look.door);
     door.position.set(-0.32, 0.0, 0.63);
+    door.add(createDoorFittings(0.32, 0.44, mats));
     doorstep.x = door.position.x;
     houseBody.add(door);
 
@@ -1099,6 +1125,7 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
       shutterMat: paint,
     });
     tint(groundWin, paint, look.shutter);
+    trimShutters(groundWin, 0.28, 0.24, paint);
     groundWin.position.set(0.32, 0.28, 0.635);
     houseBody.add(groundWin);
 
@@ -1115,9 +1142,10 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     for (const wx of [-0.42, 0.42]) {
       const win = createFramedWindow(0.26, 0.3, mats.woodDark, mats.windowGlow, {
         shutterMat: paint,
-        flowerBox: { boxMat: mats.woodDark, foliageMat: mats.foliageOak, bloomMat },
       });
       tint(win, paint, look.shutter);
+      trimShutters(win, 0.26, 0.3, paint);
+      addFlowers(win, 0.26, 0.3);
       win.position.set(wx, 0.89, 0.705);
       houseBody.add(win);
 
@@ -1131,10 +1159,14 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
         shutterMat: paint,
       });
       tint(sWin, paint, look.shutter);
+      trimShutters(sWin, 0.26, 0.3, paint, false);
       sWin.position.set(sx * 0.815, 0.89, -0.04);
       sWin.rotation.y = sx * (Math.PI / 2);
       houseBody.add(sWin);
+      addRosette(sx * 0.81, 0.525, -0.04, 0.115, sx * (Math.PI / 2));
     }
+    // Carved fans fill the panels between the sill beam and the windows
+    for (const x of [-0.42, 0, 0.42]) addRosette(x, 0.525, 0.7, x === 0 ? 0.135 : 0.1);
 
     if (form === 0) {
       // Sweeping terracotta curved gable roof + charming dormer
@@ -1217,7 +1249,11 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
       const crate = createBracedCrate(mats.woodPlank, mats.woodDark, 0.18);
       crate.position.set(0.44, 0, 0.78);
       crate.rotation.y = 0.2;
-      houseBody.add(barrel, crate);
+      // The household trades from its front room
+      const sign = createGuildSign("fish", 0.085, mats.pennantCream, mats);
+      tint(sign, mats.pennantCream, look.shutter);
+      sign.position.set(-0.8, 1.1, 0.725);
+      houseBody.add(barrel, crate, sign);
     } else {
       const trough = makeMesh(new THREE.BoxGeometry(0.48, 0.1, 0.15), mats.woodDark, true, true);
       trough.position.set(0.32, 0.05, 0.78);
@@ -1248,6 +1284,7 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     portal.name = "house-door";
     tint(portal, paint, look.door);
     portal.position.set(0, 0.0, 0.71);
+    portal.add(createDoorFittings(0.4, 0.54, mats));
     houseBody.add(portal);
 
     // Stately dressed-stone entrance walk & flanking coping edging toward the street (+Z)
@@ -1281,12 +1318,11 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
     for (const wx of [-0.48, 0.0, 0.48]) {
       const fWin = createFramedWindow(0.26, 0.38, mats.woodDark, mats.windowGlow, {
         shutterMat: paint,
-        flowerBox:
-          wx !== 0
-            ? { boxMat: mats.woodDark, foliageMat: mats.foliageOakSun, bloomMat }
-            : undefined,
       });
       tint(fWin, paint, look.shutter);
+      trimShutters(fWin, 0.26, 0.38, paint, wx !== 0);
+      if (wx !== 0) addFlowers(fWin, 0.26, 0.38);
+      addRosette(wx, 0.685, 0.78, wx === 0 ? 0.15 : 0.12);
       fWin.position.set(wx, 1.16, 0.785);
       houseBody.add(fWin);
     }
