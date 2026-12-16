@@ -6,11 +6,12 @@
 
 <p align="center">
   <a href="https://hafenkrone.heer.family/"><strong>Jetzt spielen</strong></a> ·
+  <a href="https://hafenkrone-next.heer.family/?lang=en">Play the English preview</a> ·
   <a href="HANDBUCH.md">Handbuch</a> ·
   <a href="SPIELTEST.md">Ein Abend auf der Insel</a>
 </p>
 
-Hafenkrone ist ein ruhiges Aufbauspiel auf Deutsch. Du spielst direkt im Browser am Rechner oder auf dem iPad, auch ohne Konto.
+Hafenkrone ist ein ruhiges Aufbauspiel. Du spielst direkt im Browser am Rechner oder auf dem iPad, auch ohne Konto.
 
 Der Händler hat angelegt und möchte Holz kaufen. Gibst du ihm die Ladung oder brauchst du das Holz für deine erste Mühle? Lass dir Zeit. Der Händler kommt wieder.
 

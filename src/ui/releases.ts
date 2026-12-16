@@ -1,10 +1,11 @@
+import { region } from "../i18n/locale.ts";
 import { NEWS, releases, type Release } from "../i18n/releases.ts";
 import { escapeHtml } from "./format.ts";
 import { icon } from "./icons.ts";
 
 const current = releases[0].version;
 const storageKey = "hafenkrone.releases.read";
-const date = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+const date = new Intl.DateTimeFormat(region, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 // A first visit highlights just the current issue. After a gap, expand every
 // release since the last one read, even if several updates arrived overnight.

@@ -1,0 +1,60 @@
+import type { IconName } from "../../ui/icons.ts";
+
+export interface Release {
+  version: string;
+  date?: string;
+  title: string;
+  art: string;
+  changes: readonly (readonly [IconName, string, string])[];
+}
+
+// Newest first. The original package version predates dated release notes.
+export const releases = [
+  {
+    version: "1.0.0-next.1",
+    date: "2026-12-16",
+    title: "Ein Hafen, zwei Sprachen",
+    art: "trader_ship",
+    changes: [
+      ["book", "Deutsch oder Englisch", "Wähle die Sprache im Startmenü. Auch Briefe, Aufträge, Tipps und diese Neuigkeiten kannst du jetzt auf Englisch lesen."],
+      ["anchor", "Der Hafenmeister spricht mit", "Begrüßungen und Meldungen hörst du in deiner Sprache, auch ohne Internet. Unter „Musik & Ton“ kannst du die Stimme probehören."],
+      ["save", "Deine Insel bleibt", "Beim Sprachwechsel bleiben deine Spielstände erhalten. Die Sprache merkt sich jedes Gerät für sich."],
+    ],
+  },
+  {
+    version: "0.2.0-next.1",
+    date: "2026-12-16",
+    title: "Inselwege",
+    art: "market",
+    changes: [
+      ["people", "Mit den Nachbarn unterwegs", "Öffne die Inselkarte und wähle „Inselwege entdecken“. Begleite jemanden zur Arbeit, zum Markt und wieder nach Hause."],
+      ["house", "Was kommt heute auf den Tisch?", "Tippe auf ein Wohnhaus. Unter „Einkauf heute“ siehst du, was noch unterwegs ist und wie viele Mahlzeiten im Vorrat liegen."],
+      ["handcart", "Eine eigene Spur für Karren", "Die Leute gehen am Straßenrand, die Karren fahren in der Mitte. Mit „Mitfahren“ siehst du, wo sich der Verkehr staut und welche Umwege die Fahrer finden."],
+      ["clock", "Wenn Lieferungen länger dauern", "An vollen Kreuzungen müssen die Karren warten. Deshalb erreichst du das Leuchtfeuer oder dein erstes Fest manchmal etwas später."],
+    ],
+  },
+  {
+    version: "0.1.0",
+    title: "Vom Kontor zur Hafenstadt",
+    art: "kontor",
+    changes: [
+      ["island", "Deine erste Insel", "Baue am Kontor die ersten Häuser und Werkstätten. Das Hafenbuch zeigt dir den Weg zum Leuchtfeuer."],
+      ["ship", "Handel über See", "Verkaufe Waren am Kai und schicke später eigene Schiffe zu anderen Häfen."],
+      ["book", "Briefe aus der Nachbarschaft", "Lies die Briefe deiner Nachbarn und sieh im Familienalbum nach, was aus deinen Entscheidungen geworden ist."],
+    ],
+  },
+] as const satisfies readonly Release[];
+
+export const NEWS = {
+  title: "Was ist neu?",
+  current: "Deine Version",
+  preview: "Vorschau",
+  badge: "Neu",
+  earlier: "Frühere Versionen",
+  updates: "Wie kommen Updates auf meine Insel?",
+  steps: [
+    ["download", "Beim Öffnen und bei der Rückkehr ins Spiel sucht Hafenkrone online nach Updates. Während des Downloads kannst du weiterbauen."],
+    ["save", "Kehre über „Menü“ ins Startmenü zurück. Lass nur ein Hafenkrone-Fenster offen. Sobald das Spiel speichern kann, lädt es die neue Version."],
+    ["anchor", "Ohne Internet spielst du mit der Version weiter, die auf diesem Gerät liegt. Auch diese Liste bleibt verfügbar."],
+  ],
+} as const;

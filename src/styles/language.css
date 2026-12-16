@@ -1,0 +1,65 @@
+.language-picker {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font: 600 14px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #fff5d8;
+}
+.language-choice {
+  display: flex;
+  position: relative;
+  align-items: center;
+  flex: none;
+}
+.language-choice svg {
+  color: #f0d091;
+  pointer-events: none;
+  width: 20px;
+  height: 20px;
+  position: absolute;
+  left: 12px;
+}
+.language-choice::after {
+  content: "";
+  position: absolute;
+  right: 15px;
+  top: 17px;
+  width: 7px;
+  height: 7px;
+  border: solid #f0d091;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.language-choice select {
+  appearance: none;
+  -webkit-appearance: none;
+  font: inherit;
+  font-size: 16px;
+  color: #fff5d8;
+  cursor: pointer;
+  min-height: 46px;
+  max-width: 100%;
+  border-radius: 12px;
+  padding: 5px 35px 5px 40px;
+  background: linear-gradient(110deg, #173f46f5, #0d2a30f5);
+  border: 1px solid #d6ae62;
+  box-shadow: inset 0 0 0 2px #09282c44, 0 3px 8px #04191b42;
+}
+.language-choice option { background: #0d2a30; }
+.language-choice select:focus-visible { outline: 3px solid #ffdc97; outline-offset: 2px; }
+.title-screen > .language-picker {
+  position: absolute;
+  right: max(14px, env(safe-area-inset-right));
+  top: max(14px, env(safe-area-inset-top));
+}
+.title-screen > .language-picker > span:first-child { display: none; }
+.entry .language-picker { justify-content: center; margin-top: 16px; }
+.language-settings { color: var(--ink); margin-bottom: 14px; justify-content: space-between; }
+.language-settings small { display: block; color: var(--ink-soft); font-weight: 400; }
+@media (max-width: 430px) {
+  .language-settings { flex-wrap: wrap; gap: 6px; }
+}
+@media (orientation: portrait) and (max-height: 720px) {
+  .title-screen .title-column { max-height: calc(100% - 58px); margin-top: 58px; }
+}

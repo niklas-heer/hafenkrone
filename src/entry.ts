@@ -1,6 +1,20 @@
+import "./styles/language.css";
+import { isLanguage, language, languageKey } from "./i18n/locale.ts";
+import { LANGUAGE } from "./i18n/language.ts";
 import { ENTRANCE } from "./i18n/entrance.ts";
 import { startAuthentication } from "@simplewebauthn/browser";
 import { checkAccess, offlineAccess } from "./account/admission.ts";
+
+document.documentElement.lang = language;
+document.title = LANGUAGE.title;
+if (language !== "de") {
+  document.querySelector<HTMLLinkElement>('link[rel="manifest"]')!.href = `/manifest.${language}.webmanifest`;
+}
+document.getElementById("game-canvas")!.setAttribute("aria-label", LANGUAGE.canvas);
+document.querySelector("#launch .launch-name span")!.textContent = ENTRANCE.loading;
+if (isLanguage(new URLSearchParams(location.search).get("lang"))) {
+  try { localStorage.setItem(languageKey, language); } catch { /* The link still selects a language. */ }
+}
 
 // On a cold connection the small ship can arrive before the sea beneath it.
 const harbor = document.querySelector<HTMLImageElement>("#launch picture img")!;

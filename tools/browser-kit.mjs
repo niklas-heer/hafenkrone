@@ -55,9 +55,12 @@ export async function frames(page, n = 3) {
     n,
   );
 }
-export async function start(page, url, scene = "fresh", panel = false) {
-  await page.goto(url + "?panel=" + Number(panel) + "&scenario=" + scene);
+export async function start(page, url, scene = "fresh", panel = false, lang) {
+  const query = new URLSearchParams({panel: String(Number(panel)), scenario: scene});
+  if (lang) query.set("lang", lang);
+  await page.goto(url + "?" + query);
   await page.waitForFunction(() => window.__hk?.ready || window.__hk?.error, null, { timeout: 60000 });
   assert.equal(await page.evaluate(() => window.__hk.error), "");
+  if (lang) assert.equal(await page.locator("html").getAttribute("lang"), lang);
   await frames(page);
 }

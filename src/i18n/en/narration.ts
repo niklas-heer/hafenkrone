@@ -1,0 +1,33 @@
+/** Harbour master. Clip numbers follow the order within each event. */
+export const NARRATION = {
+  welcome: ["Welcome ashore, Captain. Here's where we'll build our harbour."],
+  return: ["There you are, Captain. Even the gulls were asking after you."],
+  voyage: ["Land ho! There's our jetty, just ahead."],
+  harbor_1: ["Timber for the houses, fish for the pan. A fine start."],
+  harbor_2: ["Twelve at the table! Time we put a second pot on."],
+  harbor_3: ["Feel how soft that cloth is, Captain. Woven right here."],
+  harbor_4: ["Our first citizens! And I remember when there was nothing here but the wind."],
+  harbor_5: ["Look, Captain! Our lighthouse is shining. They'll all find their way home now."],
+  upgrade_settlers: ["New settlers are unpacking their trunks.", "Another family has decided to stay."],
+  upgrade_citizens: ["We've a few more citizens in town.", "Just look at those houses. We're doing rather well."],
+  trader_arrived: ["A merchant's just docked. Let's see what's in the hold.",
+    "All tied up. The merchant's waiting on the quay.", "Look, a sail in the bay! The merchant's here."],
+  order: ["Cargo aboard, coins in the till.", "All stowed away, Captain. A good day's trade."],
+  festival: ["Hear those fiddles? They're dancing outside the tavern!",
+    "They've tapped the barrels. Come on, let's join in!"],
+  fire_started: ["Fire in town! Form a bucket line!", "Fire! Quick, fetch water!"],
+  fire_extinguished: ["The fire's out. Well done, everyone."],
+  fire_rebuilding: ["The fire's out. The carpenters are already at work."],
+  illness_started: ["Some of our folk have fallen ill. We need a healer."],
+  drought_started: ["The ground's drying out. Our farmers could use some rain."],
+  drought_ended: ["Rain at last. The fields are coming back to life."],
+  low_treasury: ["I can see the bottom of the town's money chest, Captain."],
+  fish_shortage: ["No fish left, Captain. Let's check on the fishing boats."],
+  cloth_shortage: ["We're out of cloth. Has the weaver got enough wool?"],
+  unreachable: ["The storehouse is full, but our carts can't get through."],
+  discovery: ["Clever idea, Captain. Let's give it a try.", "Well, I've learnt something in my old age."],
+  new_year: ["A new year, Captain. Here's to fair winds!"],
+  sunset: ["Day's nearly done. Light the lanterns.", "Look at the last of the light dancing on the water."],
+} as const;
+
+export type NarrationEvent = keyof typeof NARRATION;

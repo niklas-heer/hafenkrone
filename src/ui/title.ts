@@ -1,3 +1,4 @@
+import { languagePicker } from "./language.ts";
 import { newsLink } from "./releases.ts";
 import { recordingLink } from "./recording.ts";
 /**
@@ -29,7 +30,7 @@ interface NavEntry {
   readonly primary: boolean;
 }
 
-/** Resolves the player-facing German name for the active island seed. */
+/** Resolves the localised name for the active island seed. */
 function currentIslandTitle(seed: number): string {
   const mission = missionIndex(seed);
   if (mission !== null) return C.name(mission);
@@ -296,5 +297,6 @@ export function renderTitle(
       </div>
       ${newsLink(unread)}
     </div>
+    ${languagePicker()}
   </div>`;
 }

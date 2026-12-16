@@ -10,7 +10,7 @@ import {
   FRONTIER_NUMBER_MAX as MAX_FRONTIER_NUMBER,
   type FrontierSettings
 } from "../engine/frontiers.ts";
-import { DE } from "../i18n/de.ts";
+import { DE, formatNumber } from "../i18n/de.ts";
 import {
   FRONTIER_DE,
   FRONTIER_SHAPES,
@@ -196,7 +196,7 @@ function renderNumberControls(number: number): string {
     <section class="frontier-group" aria-labelledby="frontier-number-heading">
       <div class="frontier-group-head">
         <h3 id="frontier-number-heading" class="frontier-group-title">${escapeHtml(FRONTIER_DE.numberHeading)}</h3>
-        <span class="frontier-range-tag num">1–999.999</span>
+        <span class="frontier-range-tag num">1–${formatNumber(MAX_FRONTIER_NUMBER)}</span>
       </div>
       <p class="frontier-group-hint">${escapeHtml(FRONTIER_DE.numberHint)}</p>
       <div class="frontier-seed-row">

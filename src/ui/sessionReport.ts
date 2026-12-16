@@ -1,3 +1,4 @@
+import { region } from "../i18n/locale.ts";
 /** Recorded play sessions for the Hafenamt. Pure HTML: the caller owns loading, downloads and all button actions. */
 import "../styles/sessionReport.css";
 import { islandTime } from "../engine/calendar.ts";
@@ -18,10 +19,10 @@ const SEGMENT = 60;
 /** Camera and app bookkeeping happen in nearly every session and say little about what people use. */
 const BACKGROUND = new Set<Action>(["pan", "zoom", "turn", "hidden", "return", "start", "end", "close", "preview", "repeat", "undo"]);
 
-const dateTime = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
-const shortDate = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", timeZone: "UTC" });
-const time = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
-const relative = new Intl.RelativeTimeFormat("de-DE", { numeric: "auto" });
+const dateTime = new Intl.DateTimeFormat(region, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+const shortDate = new Intl.DateTimeFormat(region, { day: "numeric", month: "short", timeZone: "UTC" });
+const time = new Intl.DateTimeFormat(region, { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+const relative = new Intl.RelativeTimeFormat(region, { numeric: "auto" });
 const stamp = (ms: number) => `${dateTime.format(ms)} UTC`;
 
 export interface Participant {

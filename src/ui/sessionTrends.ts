@@ -1,3 +1,4 @@
+import { region } from "../i18n/locale.ts";
 /** Interactive daily trends and group comparison for recorded play sessions. Works as plain HTML until bound. */
 import "../styles/sessionTrends.css";
 import { formatNumber } from "../i18n/de.ts";
@@ -29,14 +30,14 @@ import {
 export type SessionList = (rows: SessionRow[]) => string;
 type Metric = "players" | "active";
 
-const longDate = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
-const shortDate = new Intl.DateTimeFormat("de-DE", {
+const longDate = new Intl.DateTimeFormat(region, { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+const shortDate = new Intl.DateTimeFormat(region, {
   weekday: "short",
   day: "numeric",
   month: "short",
   timeZone: "UTC",
 });
-const axisDate = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "numeric", timeZone: "UTC" });
+const axisDate = new Intl.DateTimeFormat(region, { day: "numeric", month: "numeric", timeZone: "UTC" });
 const MAX_GROUPS = 4;
 
 /** Survives opening a session and coming back. */

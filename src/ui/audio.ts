@@ -1,4 +1,5 @@
 import type { AudioChannel, AudioMix } from "../audio/sound.ts";
+import { DE } from "../i18n/de.ts";
 import { AUDIO } from "../i18n/audio.ts";
 import { icon, type IconName } from "./icons.ts";
 
@@ -48,7 +49,7 @@ export function syncMixer(root: HTMLElement, mix: AudioMix): void {
     const level = mix[channel];
     const slider = row.querySelector("input")!;
     if (slider.valueAsNumber !== level) slider.valueAsNumber = level;
-    const value = `${level} %`;
+    const value = DE.percent(level);
     const percent = row.querySelector(".mix-percent")!;
     if (percent.textContent !== value) {
       percent.textContent = value;

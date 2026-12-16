@@ -6,6 +6,12 @@
 
 Baue aus einem kleinen Kontor am Meer eine Hafenstadt. Folge den Karren durch die Gassen, schau den Schafen auf der Weide zu und erfülle Aufträge für den freien Händler. Am Markt tragen die Bewohner Körbe, auf dem Heimweg durch die Nacht leuchten ihre Laternen. Du bestimmst das Tempo.
 
+## Sprache wechseln
+
+Wähle oben rechts im Startmenü **Deutsch** oder **English**. Auf der Insel findest du die Auswahl im Spielmenü. Beim Wechsel speichert Hafenkrone deine Insel und öffnet das Startmenü. Mit **Weiterbauen** oder **Keep building** spielst du weiter. Die Sprache gilt für dieses Gerät.
+
+Unter **Musik & Ton** oder **Music & sound** kannst du dir den Hafenmeister anhören. Nach dem ersten vollständigen Download kannst du auch ohne Internet die Sprache wechseln.
+
 ## Welche Insel passt zu dir?
 
 Unter **Neues Spiel** wählst du zuerst die Küste, dann die Spielweise.
@@ -265,7 +271,7 @@ Mit `mise run campaign` läuft auf jeder der 100 Karten mindestens eine simulier
 
 - [Simulation](src/engine/) berechnet Insel, Produktion, Handel und Bevölkerungsentwicklung mit einem reproduzierbaren Zufallsgenerator.
 - [3D-Ansicht](src/render/threeRenderer.ts) stellt die Insel mit Three.js und WebGL dar.
-- [Bedienoberfläche](src/ui/) und [deutsche Texte](src/i18n/de.ts) bilden das Baumenü, das Hafenbuch und den Handel ab.
+- [Bedienoberfläche](src/ui/) und [Spieltexte](src/i18n/) bilden das Baumenü, das Hafenbuch und den Handel ab.
 - [Ton](src/audio/) erzeugt Musik, Hafengeräusche und Baueffekte mit Web Audio.
 - [Entscheidungen](decisions/) dokumentieren die technischen und gestalterischen Grundlagen im [vrdx](https://github.com/niklas-heer/vrdx)-Format.
 

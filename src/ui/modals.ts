@@ -1,3 +1,4 @@
+import { languagePicker } from "./language.ts";
 import { NEWS } from "../i18n/releases.ts";
 import { newsLink, newsBody } from "./releases.ts";
 import { recordingLink } from "./recording.ts";
@@ -297,6 +298,7 @@ function renderMenu(ui: ModalUiState): string {
     .join("");
   const body = `
     ${newsLink(ui.unreadReleases ?? 0)}
+    ${ui.trial ? "" : languagePicker(true)}
     <section class="light-choice" aria-label="${CAL.daylightTitle}">
       <strong>${CAL.daylightTitle}</strong>
       <div>${[true,false].map(fixed => `<button class="btn ${ui.daylightOnly===fixed ? "btn-teal" : "btn-ghost"}" data-action="set-daylight" data-id="${fixed}" aria-pressed="${ui.daylightOnly===fixed}">${ui.daylightOnly===fixed ? icon("check") : ""}${fixed ? CAL.steady : CAL.changing}</button>`).join("")}</div>

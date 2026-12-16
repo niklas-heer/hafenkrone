@@ -73,6 +73,14 @@ pnpm exec wrangler d1 migrations apply hafenkrone --remote
 pnpm exec wrangler deploy
 """
 
+[tasks.deploy-next]
+description = "Deploy to the isolated iPad preview with its own accounts and saves"
+depends = ["check"]
+run = """
+pnpm exec wrangler d1 migrations apply DB --env next --remote
+pnpm exec wrangler deploy --env next
+"""
+
 [tasks.lab]
 description = "Open isolated game lab on localhost:5187 (try ?scenario=town)"
 run = "pnpm exec vite --mode lab --host 127.0.0.1 --port 5187 --strictPort"
@@ -117,9 +125,17 @@ run = "node tools/island-dreams.mjs"
 description = "Simulate the campaign, optionally by shard with --snapshots"
 run = "node tools/campaign.mjs"
 
+[tasks.locales]
+description = "Regenerate the per-feature language imports and check every translation"
+run = ["node tools/locales.mjs --write", "node tools/locales.mjs"]
+
+[tasks.voice]
+description = "Record new local voice clips through OpenRouter for a language"
+run = "node tools/voice.mjs"
+
 [tasks.release-prepare]
-description = "Validate the German release notes and sync the package version locally"
-run = "node tools/versions.mjs --write"
+description = "Validate all language packs and release notes and sync the package version locally"
+run = ["node tools/locales.mjs", "node tools/versions.mjs --write"]
 
 [tasks.release-check]
 description = "Check local production build, migration, worker transition and offline play"

@@ -1,3 +1,4 @@
+import { region } from "../i18n/locale.ts";
 import { recordingLink } from "./recording.ts";
 import { PLAY } from "../i18n/playtest.ts";
 import { missionIndex } from "../engine/destinations.ts";
@@ -61,12 +62,12 @@ export function renderAccount(view: AccountView, progress: Progress, confirm: Co
           : button("sync", T.save, "save", "btn-teal");
     content = `<div class="account-id">${icon("anchor")}<div><h3>${escapeHtml(user.name)}</h3>
       <span>${rankName(rankFor(progress))} · ${T.xp(xpFor(progress))}</span></div></div>
-      <p class="account-status">${T.status[status]}${updatedAt ? `<br><small>${T.online(new Date(updatedAt).toLocaleString("de-DE"))}</small>` : ""}</p>
+      <p class="account-status">${T.status[status]}${updatedAt ? `<br><small>${T.online(new Date(updatedAt).toLocaleString(region))}</small>` : ""}</p>
       ${status==="tooLarge" ? "" : `<p>${status === "conflict" ? T.conflict : status === "expired" ? T.expired : T.syncNote}</p>`}
       ${status==="expired" ? "" : (user.admin ? button("admin", PLAY.office, "compass", "btn-teal") : "") + button("playtest",PLAY.share,"book")}
       ${controls}${button("logout", T.logout, "ship")}
       ${status !== "expired" ? button("delete", T.remove, "trash", "btn-ghost btn-danger-text") : ""}`;
-  } else if (location.origin !== home && location.hostname !== "localhost") {
+  } else if (location.origin !== home && location.origin !== "https://hafenkrone-next.heer.family" && location.hostname !== "localhost") {
     content = `<p>${T.canonical}</p><a class="btn btn-teal" href="${home}">hafenkrone.heer.family</a>`;
   } else if (!browserSupportsWebAuthn()) {
     content = `<p>${T.unsupported}</p>`;

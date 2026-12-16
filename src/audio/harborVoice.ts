@@ -1,10 +1,11 @@
+import { language, type Language } from "../i18n/locale.ts";
 import { NarrationDirector, type NarrationPick } from "./narration.ts";
 
 export type Greeting = "welcome" | "return" | "voyage";
 
 /** The same paths are precached by the service worker for an offline island. */
-export function clipPath({ event, index }: NarrationPick): string {
-  return `voice/de/${event}-${index}.mp3`;
+export function clipPath({ event, index }: NarrationPick, locale: Language = language): string {
+  return `voice/${locale}/${event}-${index}.mp3`;
 }
 
 /** One short, dry voice over a gently lowered island mix. Never queue decoded audio. */

@@ -46,13 +46,13 @@ export function browseRecordings(body: HTMLElement, user: User, denied: (error: 
           // Verify the grant again before exporting, including after a withdrawal.
           if (d.worldExport) {
             const world = await get<{ archive: string }>("world?id=" + encodeURIComponent(d.worldExport));
-            if (panel.isConnected) save("insel-" + d.worldExport, world.archive);
+            if (panel.isConnected) save(R.files.island + "-" + d.worldExport, world.archive);
           } else if (d.sessionExport || "reportExport" in d) {
             const path = d.sessionExport ? "sessions?id=" + encodeURIComponent(d.sessionExport) : "sessions";
             const result = await get<SessionDetail | SessionReport>(path);
             if (panel.isConnected)
               save(
-                d.sessionExport ? "sitzung-" + d.sessionExport : "spieltests-" + Date.now(),
+                d.sessionExport ? R.files.session + "-" + d.sessionExport : R.files.playtests + "-" + Date.now(),
                 JSON.stringify(result, null, 2),
               );
           }

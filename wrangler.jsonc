@@ -18,6 +18,23 @@
       "database_id": "474d3313-035b-4385-91f2-2b12c60947ad"
     }
   ],
+  "env": {
+    "next": {
+      "name": "hafenkrone-next",
+      "workers_dev": false,
+      "routes": [
+        { "pattern": "hafenkrone-next.heer.family", "custom_domain": true }
+      ],
+      "vars": { "APP_ORIGIN": "https://hafenkrone-next.heer.family" },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "hafenkrone-next",
+          "database_id": "4d264bb4-61f4-47dd-b851-228af8946b4a"
+        }
+      ]
+    }
+  },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",

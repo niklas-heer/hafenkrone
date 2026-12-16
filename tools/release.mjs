@@ -8,6 +8,40 @@ import { ARCHIVE_VERSION } from "../src/account/rules.ts";
 import { releases } from "../src/i18n/releases.ts";
 import { launchImages } from "../src/pwa/ipad.ts";
 
+async function checkLanguages(page) {
+  // An Island Routes tour starts the clock even if the player had paused.
+  await page.locator('[data-action="speed"][data-speed="0"]').click();
+  await page.locator('[data-speed="0"][aria-pressed="true"]').waitFor();
+  const population = await page.locator(".res-pop").innerText();
+  const picker = page.locator("select[data-language]");
+  const resume = page.locator('[data-action="title"][data-id="continue"]');
+  await page.locator('[data-modal="menu"]').click();
+  await picker.selectOption("en");
+  await page.locator('html[lang="en"] .title-screen').waitFor();
+  await page.locator("#launch").waitFor({ state: "detached" });
+  assert.match(await resume.innerText(), /Keep building/i);
+  assert.ok((await picker.boundingBox()).height >= 44);
+  await page.screenshot({path: ".lab/releases/english.png"});
+  await page.locator(".news-link").click();
+  assert.match(await page.locator(".modal-news").innerText(), /One harbour, two languages/i);
+  await page.locator(".modal-news .icon-btn").click();
+  await page.locator('[data-action="title"][data-id="audio"]').click();
+  const sample = page.waitForResponse(r => r.url().endsWith("/voice/en/welcome-0.mp3"));
+  await page.locator('[data-action="mix"][data-id="preview"]').click();
+  assert.ok((await sample).fromServiceWorker());
+  // Open the bare URL to verify the preference survives without a query string.
+  await page.goto(new URL("/", page.url()).href);
+  await page.locator('html[lang="en"] .title-screen').waitFor();
+  await resume.click();
+  await page.locator('[data-speed="0"][aria-pressed="true"]').waitFor();
+  assert.equal(await page.locator(".res-pop").innerText(), population);
+  await page.locator('[data-modal="menu"]').click();
+  await picker.selectOption("de");
+  await page.locator('html[lang="de"] .title-screen').waitFor();
+  assert.equal(await picker.inputValue(), "de");
+  console.log("Offline language switch, English narration and saved town passed");
+}
+
 async function checkNotes(page) {
   const size = page.viewportSize();
   const link = page.locator(".title-screen .news-link");
@@ -84,6 +118,14 @@ async function checkLaunch(browser, target) {
     await route.fulfill({ json: { allowed: false, closed: true, until: 0 } });
     await p.locator("[data-entry-login]").waitFor();
     assert.equal(await scene.isVisible(), false);
+    const code = "123456789012345678901234";
+    await p.locator("[data-invite-code]").fill(code);
+    await p.route("**/api/access", route => route.fulfill({ json: { allowed: false, closed: true, until: 0 } }));
+    await p.locator("[data-language]").selectOption("en");
+    await p.locator('html[lang="en"] [data-entry-login]').waitFor();
+    assert.equal(await p.locator("[data-invite-code]").inputValue(), code);
+    assert.equal(new URL(p.url()).hash, "");
+    assert.equal(await p.locator('link[rel="manifest"]').getAttribute("href"), "/manifest.en.webmanifest");
   } finally {
     await p.close();
   }
@@ -309,6 +351,7 @@ try {
         const cache = await caches.open((await caches.keys()).find(k=>k.startsWith("hafenkrone-precache-")));
         return (await cache.keys()).some(r=>r.url.includes("/planner.worker-"));
       }), "the planner worker is available offline");
+      await checkLanguages(p);
     }
     assert.deepEqual(errors, []);
     console.log(

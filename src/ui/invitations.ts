@@ -1,3 +1,4 @@
+import { region } from "../i18n/locale.ts";
 /** Invitation management, lifecycle conversion stats and 28-day activity graph for the Hafenamt. */
 import "../styles/invitations.css";
 import type { InvitationReport } from "../account/invitations.ts";
@@ -75,18 +76,18 @@ export interface InvitationStats {
   totals28: { created: number; redeemed: number; registered: number };
 }
 
-const longDate = new Intl.DateTimeFormat("de-DE", {
+const longDate = new Intl.DateTimeFormat(region, {
   day: "numeric",
   month: "short",
   year: "numeric",
   timeZone: "UTC",
 });
-const shortDate = new Intl.DateTimeFormat("de-DE", {
+const shortDate = new Intl.DateTimeFormat(region, {
   day: "numeric",
   month: "short",
   timeZone: "UTC",
 });
-const pctFormat = new Intl.NumberFormat("de-DE", {
+const pctFormat = new Intl.NumberFormat(region, {
   style: "percent",
   maximumFractionDigits: 0,
 });
@@ -344,7 +345,7 @@ function renderOverview(stats: InvitationStats): string {
     {
       key: "issued",
       value: stats.issued,
-      text: stats.issued ? `${formatNumber(stats.issued)} (100 %)` : "0",
+      text: stats.issued ? `${formatNumber(stats.issued)} (${pct(1)})` : "0",
     },
     {
       key: "redeemed",

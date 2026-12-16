@@ -5,6 +5,7 @@
 import { generateIsland, type GeneratedIsland } from "../engine/mapgen.ts";
 import { nextRandom } from "../engine/rng.ts";
 import type { TerrainType } from "../engine/types.ts";
+import { ATLAS_DE } from "../i18n/atlas.ts";
 import { escapeHtml } from "./format.ts";
 
 const VIEW_W = 260;
@@ -467,7 +468,7 @@ function renderScaleBar(pxPerTile: number): string {
       <rect x="0" y="0" width="${r1(third)}" height="3.2" fill="#4e381f"/>
       <rect x="${r1(third)}" y="0" width="${r1(third)}" height="3.2" fill="#f8efdc" stroke="#4e381f" stroke-width="0.55"/>
       <rect x="${r1(2 * third)}" y="0" width="${r1(third)}" height="3.2" fill="#4e381f"/>
-      <text x="${r1(length / 2)}" y="-2.2" text-anchor="middle" font-family="Georgia, serif" font-size="5.6" fill="#4e381f">${miles} sm</text>
+      <text x="${r1(length / 2)}" y="-2.2" text-anchor="middle" font-family="Georgia, serif" font-size="5.6" fill="#4e381f">${ATLAS_DE.nauticalMiles(miles)}</text>
     </g>`;
 }
 

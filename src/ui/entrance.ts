@@ -1,3 +1,4 @@
+import { languagePicker, switchLanguage } from "./language.ts";
 import "../styles/entrance.css";
 import { ENTRANCE as T } from "../i18n/entrance.ts";
 
@@ -82,10 +83,17 @@ export function showEntrance(root: HTMLElement, options: EntranceOptions): void 
           <img class="entry-ship" src="/sprites/trader_ship.webp" alt="" width="320" height="320">
         </div>
         <div class="entry-name"><h1>${T.game}</h1><p>${T.tagline}</p></div>
+        ${languagePicker()}
       </header>
       <div class="entry-card">${SEAL}${options.offline ? OFFLINE : invitation(parseInvite(options.code) !== null, !!options.open)}</div>
     </div>
   </main>`;
+
+  const picker = root.querySelector<HTMLSelectElement>("[data-language]")!;
+  picker.onchange = () => {
+    const input = root.querySelector<HTMLInputElement>("[data-invite-code]");
+    switchLanguage(picker.value, parseInvite(input?.value ?? options.code));
+  };
 
   // Revoking admission must not strand a guest who wants to erase a playtest.
   const key = storageKey(null);
@@ -138,6 +146,7 @@ export function showEntrance(root: HTMLElement, options: EntranceOptions): void 
   // aria-disabled keeps keyboard focus on the pressed button while the request runs.
   const setBusy = (value: boolean) => {
     busy = value;
+    picker.disabled = value;
     input.readOnly = value;
     for (const button of [redeem, login]) button.setAttribute("aria-disabled", String(value));
   };

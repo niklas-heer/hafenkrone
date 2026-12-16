@@ -1,3 +1,4 @@
+import { region } from "../i18n/locale.ts";
 /** Read-only playtest report. The caller owns the dialog, loading, network and the two button actions. */
 import "../styles/admin.css";
 import { examples, type AdminReport, type CaptainReport, type Example, type PlayDay } from "../account/insights.ts";
@@ -35,9 +36,9 @@ const PATTERN_ICONS: Record<Pattern, IconName> = {
 };
 
 // The server counts calendar days in UTC, so every date here does too.
-const longDate = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-const shortDate = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", timeZone: "UTC" });
-const relative = new Intl.RelativeTimeFormat("de-DE", { numeric: "auto" });
+const longDate = new Intl.DateTimeFormat(region, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const shortDate = new Intl.DateTimeFormat(region, { day: "numeric", month: "short", timeZone: "UTC" });
+const relative = new Intl.RelativeTimeFormat(region, { numeric: "auto" });
 const dayOf = (ms: number) => Math.floor(ms / DAY_MS);
 const dayNumber = (day: string) => dayOf(Date.parse(day));
 const dayText = (day: number) => shortDate.format(day * DAY_MS);

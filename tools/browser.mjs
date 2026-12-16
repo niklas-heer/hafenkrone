@@ -3,14 +3,14 @@ import { runFolder, json } from "./runs.mjs";
 import { parseArgs } from "node:util";
 import { readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
-const { values } = parseArgs({ options: { layout: { type: "string" }, against: { type: "string" } } });
+const { values } = parseArgs({ options: { layout: { type: "string" }, against: { type: "string" }, lang: { type: "string" } } });
 const folder = runFolder("browser");
 async function panelSmoke(browser, url) {
   const page = await browser.newPage();
   const clean = watch(page);
   page.setDefaultTimeout(5000);
   try {
-    await start(page, url, "town", true);
+    await start(page, url, "town", true, values.lang);
     await page.locator("#routes").click();
     await page.locator("aside canvas").waitFor();
     await page.locator("#inspect").selectOption("residents");
@@ -162,7 +162,7 @@ async function play(browser, url, layout) {
     report.push(row);
   }
   try {
-    await start(page, url, "fresh");
+    await start(page, url, "fresh", false, values.lang);
     await tap('[data-speed="1"]');
     assert.equal((await data()).speed, 1);
     await page.waitForFunction(() => __hk.state().tick > 0);

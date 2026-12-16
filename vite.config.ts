@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { defineConfig, type Plugin, type ResolvedConfig } from "vite";
-import { ENTRANCE } from "./src/i18n/entrance.ts";
+import { ENTRANCE } from "./src/i18n/de/entrance.ts";
 import { launchImages } from "./src/pwa/ipad.ts";
 import {
   normalizePrecachePaths,
@@ -69,7 +69,7 @@ export default defineConfig({
       name: "hafenkrone-launch",
       transformIndexHtml(html) {
         return {
-          html: html.replace("{{launchTitle}}", ENTRANCE.game).replace("{{launchStatus}}", ENTRANCE.loading),
+          html: html.replace("{{launchTitle}}", ENTRANCE.game),
           tags: launchImages.map(({ href, media }) => ({
             tag: "link",
             injectTo: "head" as const,
@@ -93,7 +93,10 @@ export default defineConfig({
           ? "play/main-[hash].js" : "assets/[name]-[hash].js",
         // Cache the score, geometry and WebGL modules separately from game updates.
         manualChunks(id) {
-          if (id.endsWith("/src/i18n/releases.ts")) return "release-notes";
+          // Separate language data from the runtime and keep the pre-login
+          // vocabulary independent of the much larger game catalogues.
+          const pack = id.match(/\/src\/i18n\/([^/]+)\/([^/]+)\.ts$/);
+          if (pack && !["language", "entrance", "recording"].includes(pack[2]!)) return "messages-" + pack[1];
           if (id.includes("/src/audio/")) return "coastal-audio";
           if (id.includes("/render/art/") || id.endsWith("/loaders/OBJLoader.js")) return "harbor";
           if (/\/src\/render\/three(Industries|IndustryGeo|Discoveries)\.ts$/.test(id)) return "civic-models";

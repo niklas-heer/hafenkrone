@@ -1,3 +1,4 @@
+import { region } from "../i18n/locale.ts";
 /** Shared view helpers: escaping, resource chips, thumbnails and advice wording. */
 import { BUILDING_DEFS, TICK_MS } from "../engine/buildings.ts";
 import type { BuildingType, CitizenTier, GoodType } from "../engine/types.ts";
@@ -82,7 +83,7 @@ function goodName(value: number | string | undefined): string {
   return DE.goods[good] ?? "";
 }
 
-const PER_MINUTE = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
+const PER_MINUTE = new Intl.NumberFormat(region, { maximumFractionDigits: 1 });
 
 /** Units a workshop makes per real minute at 1× speed and the given efficiency. */
 export function unitsPerMinute(type: BuildingType, efficiency: number): number {

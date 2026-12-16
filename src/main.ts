@@ -1,3 +1,6 @@
+import { LANGUAGE } from "./i18n/language.ts";
+import { language } from "./i18n/locale.ts";
+import { switchLanguage } from "./ui/language.ts";
 import { checkAccess, forgetAccess, offlineAccess } from "./account/admission.ts";
 import { revealIsland } from "./ui/launch.ts";
 import { registerServiceWorker } from "./pwa/register.ts";
@@ -73,7 +76,7 @@ import { activeTown, recordVictory, canVisit, decodeArchive, encodeArchive, sele
 import { ApiError, authenticate, guestArchive, Profile, lastPlayer, resumeUser } from "./account/profile.ts";
 import { ISLANDS, rankFor, updateProgress, xpFor } from "./engine/voyages.ts";
 import { ACCOUNT } from "./i18n/account.ts";
-import { achievementName, islandName, rankName } from "./i18n/atlas.ts";
+import { ATLAS_DE, achievementName, islandName, rankName } from "./i18n/atlas.ts";
 import type { AccountAction } from "./ui/account.ts";
 import { SoundEngine } from "./audio/sound.ts";
 import {isMode} from "./engine/economyMode.ts";
@@ -770,6 +773,20 @@ function setTutorial(value: boolean) {
   }
 }
 
+hudRoot.addEventListener("change", (event) => {
+  const picker = event.target;
+  if (!(picker instanceof HTMLSelectElement) || !picker.hasAttribute("data-language")) return;
+  const next = picker.value;
+  picker.value = language;
+  if (accountBusy || trial || updating || next === language) return;
+  if (["conflict", "expired", "saving"].includes(profile.status)) {
+    showToast(LANGUAGE.blocked, "error");
+    return;
+  }
+  if (!lab && !atTitle && !persist()) return;
+  switchLanguage(next);
+});
+
 function closeScreen() {
   if (libraryView.prompt) {
     libraryView.prompt = undefined;
@@ -1369,7 +1386,7 @@ const hud = new HudController(hudRoot, {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "hafenkrone-inselatlas.json";
+    a.download = ATLAS_DE.fileName;
     a.click();
     URL.revokeObjectURL(url);
     showToast(DE.toasts.exported, "success");

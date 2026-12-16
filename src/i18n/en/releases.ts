@@ -1,0 +1,53 @@
+import type { Release } from "../de/releases.ts";
+export type { Release };
+
+// Newest first. Keep version, date, illustration and icons aligned across languages.
+export const releases = [
+  {
+    version: "1.0.0-next.1",
+    date: "2026-12-16",
+    title: "One harbour, two languages",
+    art: "trader_ship",
+    changes: [
+      ["book", "English or German", "Pick your language on the start screen. You can now read every letter, order and tip in English, right down to these notes."],
+      ["anchor", "A familiar voice", "The harbour master greets you and calls out news in your language, even offline. Listen to a sample in Music & sound."],
+      ["save", "Same island, same crew", "Your saved games stay with you when you change languages. Each device remembers its own choice."],
+    ],
+  },
+  {
+    version: "0.2.0-next.1",
+    date: "2026-12-16",
+    title: "Island Routes",
+    art: "market",
+    changes: [
+      ["people", "Walk with a neighbour", "Open the Island Map and choose “Explore the Island Routes”. Follow someone to work, on to the market and back home."],
+      ["house", "What's for dinner?", "Tap a house. Today's shopping shows what's on the way and how many meals are already in the pantry."],
+      ["handcart", "A lane for carts", "People walk along the edges of the street, leaving the middle free for carts. Ride along to see where traffic builds up and which shortcuts drivers take."],
+      ["clock", "When deliveries take longer", "Carts have to wait at busy junctions. You may light your Lighthouse or hold your first festival a little later."],
+    ],
+  },
+  {
+    version: "0.1.0",
+    title: "From trading post to harbour town",
+    art: "kontor",
+    changes: [
+      ["island", "Your first island", "Build houses and workshops around your Trading Post. The Harbour Book guides you towards your Lighthouse."],
+      ["ship", "Trade across the sea", "Sell goods on the quay and send your own ships to distant ports as the town grows."],
+      ["book", "Letters from the neighbourhood", "Read letters from your neighbours and open the family album to see how your choices shaped their lives."],
+    ],
+  },
+] as const satisfies readonly Release[];
+
+export const NEWS = {
+  title: "What's new?",
+  current: "Your version",
+  preview: "Preview",
+  badge: "New",
+  earlier: "Earlier versions",
+  updates: "How do updates reach my island?",
+  steps: [
+    ["download", "When you open the game or come back to it, Hafenkrone checks for updates online. Keep building while the download runs."],
+    ["save", "Choose “Start menu” from the game menu. Leave just one Hafenkrone window open. As soon as the game can save, it loads the new version."],
+    ["anchor", "Offline, you can keep playing the version on this device. These notes are always available too."],
+  ],
+} as const;

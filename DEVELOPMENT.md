@@ -132,14 +132,26 @@ Open `report.html` in the printed directory. Each result includes the seed, play
 
 The five specialist profiles are `study`, `garden`, `trade`, `craft` and `island`. They follow the Hafenbuch to the festival and then pursue different objectives. The campaign command takes a zero-based shard and shard count. Omit both to play all 100 maps. The dreams run exports the final island. Both commands check progress across archive reloads.
 
+## Add or update a language
+
+Open `/?lang=en` or `/?lang=de` to choose a language. The device remembers your choice. German is the default. Changing the language during play saves the island and returns to the start menu. The simulation and save format stay the same.
+
+Edit the [German](src/i18n/de/) and [English](src/i18n/en/) files together. Keep the same keys, formatter arguments, event IDs and order of spoken variants. Leave personal names, ship names and island names intact. Use the region from [the language registry](src/i18n/locale.ts) for shared number and date formatters.
+
+1. To add a language, register its code, name in that language and region. Create a matching folder under `src/i18n/` using the German files as a template. Translate the copy, including dates, plural forms, narration and earlier release notes.
+2. Put one MP3 per spoken line in `public/voice/<code>/`, for example `welcome-0.mp3`. To generate missing lines with OpenRouter, install FFmpeg with ffprobe, set `OPENROUTER_API_KEY` for the process and run `mise run voice -- en`. To replace a single recording, run `mise run voice -- en welcome-0`. Other languages require voice direction via `--style`. Use `--voice` to choose a speaker. Generation costs credits. Listen to the result before committing it. Players hear the bundled files offline.
+3. Run `mise run locales` to regenerate the shared imports and translated app manifests. Import the shared modules from game code. The build compares keys, variants, release metadata and audio filenames for every registered language.
+4. Run `mise run verify`. The offline check switches a saved town to English, plays the English sample and switches back. Use `mise run browser -- --layout=landscape --lang=en` to check the iPad layout. Substitute the new language code to review its screenshots.
+
 ## Prepare a release
 
 Players open **Was ist neu?** from the title screen or the game menu. The badge marks changes since they last opened the notes in that browser. The notes ship with the game, so someone offline sees the features they can actually use.
 
-1. Add an entry at the top of [the German release notes](src/i18n/releases.ts). Use a version such as `0.2.0-next.2` for a preview or `0.2.0` for the final release. Give it a calendar date, a title and an illustration from `public/sprites/`. Describe what changed and where to find it. Mention changes to timing, costs or saves. Keep earlier entries, including previews that players received.
+1. Add an entry at the top of the release notes in each language, including [German](src/i18n/de/releases.ts) and [English](src/i18n/en/releases.ts). Use a version such as `1.0.0-next.2` for a preview or `1.0.0` for the final release. Give it a calendar date, a title and an illustration from `public/sprites/`. Describe what changed and where to find it. Mention changes to timing, costs or saves. Keep earlier entries, including previews that players received.
 2. Run `mise run release-prepare`. It validates the entries and copies the first version to `package.json`. Check the diff. The command stays local. The production build also checks that the versions match.
 3. Run `mise run verify`. Inspect the title and notes captures in `.lab/releases/`. The offline test opens earlier notes, checks the update instructions and reloads to confirm that the badge cleared. Commit the notes and package version with the changes they describe.
-4. When publishing the checked revision, `mise run deploy` applies remote database migrations and deploys the Worker and game. Then run `mise run deployment-check https://hafenkrone.heer.family/`. On an admitted device, return to the start menu and confirm the installed version under **Was ist neu?**.
+4. For the [iPad preview](https://hafenkrone-next.heer.family/), run `mise run deploy-next` from the checked `next` revision. It uses a separate Worker, database, accounts and saves. Run `mise run deployment-check https://hafenkrone-next.heer.family/`.
+5. For production, `mise run deploy` applies remote database migrations and deploys the Worker and game. Then run `mise run deployment-check https://hafenkrone.heer.family/`. On an admitted device, return to the start menu and confirm the installed version under **Was ist neu?**.
 
 The [update policy](decisions/2026-12-15_172551317_activate-updates-at-the-start-menu-after-saving-the-island.md) still applies. Keep the player-facing version separate from the archive format, playtest build identifier and service worker cache hash.
 

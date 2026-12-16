@@ -79,7 +79,7 @@ function houseBody(state: GameState, b: Building): string {
   const head = `
     <div class="stats">
       ${stat(DE.inspector.residents, `${b.residents} / ${cfg.maxResidents}`)}
-      ${stat(DE.inspector.satisfaction, `${Math.round(b.satisfaction)} %${b.sick ? ` · ${DE.inspector.sick}` : ""}`)}
+      ${stat(DE.inspector.satisfaction, `${DE.percent(Math.round(b.satisfaction))}${b.sick ? ` · ${DE.inspector.sick}` : ""}`)}
     </div>
     ${householdLink(state,b)}
     ${householdShopping(state, b)}
@@ -108,7 +108,7 @@ function houseBody(state: GameState, b: Building): string {
     <div class="upgrade-row">
       <span class="small">${DE.inspector.upgradeProgress}</span>
       ${meter(list.progress, list.ready ? "meter-good" : "meter-brass")}
-      <span class="num small">${Math.round(list.progress * 100)} %</span>
+      <span class="num small">${DE.percent(Math.round(list.progress * 100))}</span>
     </div>
     ${mats ? `<div class="mats"><span class="small muted">${DE.inspector.materials}</span>${mats}</div>` : ""}`;
 }
@@ -120,7 +120,7 @@ function productionBody(state: GameState, b: Building, includeStatus = true): st
   const out = def.produces;
   const stats: string[] = [];
   if (out) stats.push(stat(DE.inspector.produces, `${goodIcon(out)} ${escapeHtml(DE.goods[out])}`));
-  stats.push(stat(DE.inspector.efficiency, `${Math.round(b.efficiency * 100)} %`));
+  stats.push(stat(DE.inspector.efficiency, DE.percent(Math.round(b.efficiency * 100))));
   if (out) stats.push(stat(DE.inspector.output, `${b.outputBuffer} / ${def.maxOutputBuffer ?? 4}`));
   if (def.consumes) {
     const input = DE.inspector.inputValue(Math.min(b.inputBuffer, INPUT_BUFFER_CAPACITY), INPUT_BUFFER_CAPACITY);
@@ -132,7 +132,7 @@ function productionBody(state: GameState, b: Building, includeStatus = true): st
     stats.push(stat(DE.inspector.rate, DE.inspector.rateValue(formatPerMinute(unitsPerMinute(b.type, b.efficiency)))));
   }
   if (b.type === "woodcutter") {
-    stats.push(stat(DE.inspector.forestYield, `${Math.round(woodcutterEfficiency(state, b.x, b.y) * 100)} %`));
+    stats.push(stat(DE.inspector.forestYield, DE.percent(Math.round(woodcutterEfficiency(state, b.x, b.y) * 100))));
   }
   stats.push(stat(DE.inspector.upkeep, DE.inspector.upkeepValue(b.paused ? 0 : upkeepShare(state.mode,def.upkeep))));
   const statusLine = includeStatus
@@ -179,7 +179,7 @@ function prosperityBody(state: GameState): string {
     <div class="section-label">${DE.inspector.prosperityTitle}</div>
     <div class="cov-row">${chips}</div>
     <div class="stats">${stat(DE.inspector.prosperityBonus, p.bonus > 0 ? `<span class="tone-good">+${p.bonus} ${DE.ui.gold}</span>` : DE.economy.prosperityNone)}</div>
-    <p class="muted small">${escapeHtml(missing.length === PROSPERITY_GOODS.length ? DE.inspector.prosperityMissing(missing.join(" und ")) : DE.inspector.prosperityNote)}</p>
+    <p class="muted small">${escapeHtml(missing.length === PROSPERITY_GOODS.length ? DE.inspector.prosperityMissing(missing) : DE.inspector.prosperityNote)}</p>
     <button class="btn btn-sm" data-action="open-modal" data-modal="economy">${icon("warehouse")}<span>${DE.inspector.openEconomy}</span></button>`;
 }
 
@@ -200,7 +200,7 @@ export function renderInspector(state: GameState, b: Building, confirmingDemolis
       <div class="upgrade-row">
         <span class="small">${DE.inspector.constructionProgress}</span>
         ${meter(b.buildProgress / 100, "meter-brass")}
-        <span class="num small">${Math.round(b.buildProgress)} %</span>
+        <span class="num small">${DE.percent(Math.round(b.buildProgress))}</span>
       </div>
       <p class="muted small">${DE.inspector.carriersOnTheWay}</p>`;
   } else if (b.type === "house") {
