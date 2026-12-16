@@ -11,6 +11,16 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.0.0-next.6",
+    date: "2026-12-16",
+    title: "Vorräte für wachsende Städte",
+    art: "woodcutter",
+    changes: [
+      ["fish", "Familien zuerst", "Vor dem Ausbau der Brot- oder Mostproduktion prüft der Ratgeber, ob noch Material für eine Fischerhütte, Schaffarm oder Weberei bleibt. Du entscheidest, was du baust."],
+      ["wood", "Rechtzeitig für Nachschub sorgen", "Drohen Holz oder Werkzeug knapp zu werden, zeigt die Zielkarte, wie du für Nachschub sorgst. Sie zählt Baustellen mit und weist auf pausierte Betriebe hin, die du wieder starten kannst."],
+    ],
+  },
+  {
     version: "1.0.0-next.5",
     date: "2026-12-16",
     title: "Vom Korn zum Brot",

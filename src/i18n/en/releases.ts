@@ -4,6 +4,16 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.0.0-next.6",
+    date: "2026-12-16",
+    title: "Supplies for growing towns",
+    art: "woodcutter",
+    changes: [
+      ["fish", "Families first", "Before suggesting more workshops for bread or cider, the adviser checks whether your town can also afford a Fishing Hut, Sheep Farm or Weaver. You still decide what to build."],
+      ["wood", "A head start on materials", "If wood or tools would run short, the goal card suggests how to get them in time. It counts workshops under construction and points out paused suppliers you can restart."],
+    ],
+  },
+  {
     version: "1.0.0-next.5",
     date: "2026-12-16",
     title: "From grain to bread",
