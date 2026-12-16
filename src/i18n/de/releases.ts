@@ -11,6 +11,16 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.1.0-next.1",
+    date: "2026-12-16",
+    title: "Wind in der Bucht",
+    art: "trader_ship",
+    changes: [
+      ["ship", "Wellen am Kai", "Schau vom Kai zum Strand, wo sich die Wellen brechen. In der Dämmerung spiegeln sich das Schiff und die Lichter der Häuser in der Bucht."],
+      ["people", "Ein Gang durch die Stadt", "Zoome über einer belebten Straße heraus. Selbst aus der Ferne siehst du die Arme der Fußgänger beim Gehen schwingen. Windböen ziehen durch die Baumkronen."],
+    ],
+  },
+  {
     version: "1.0.0",
     date: "2026-12-16",
     title: "Ein Tag im Hafen",

@@ -2,7 +2,6 @@ import * as THREE from "three";
 import { buildingById } from "../engine/pathfinding.ts";
 import type { GameState } from "../engine/types.ts";
 import type { StreetFrame } from "../mobility/types.ts";
-import { uploadActive } from "./instanceUpdates.ts";
 import { generateResidentAppearance, type ResidentAppearance } from "./threeResidentsGeo.ts";
 import { MAX_RESIDENTS, ResidentSimulation, type ResidentAgent } from "./threeResidentsSim.ts";
 
@@ -157,68 +156,248 @@ export class StreetLife {
   }
 }
 
-// A tunic, face and hat share a single draw at street-map scale. This pool
-// grows with the busiest visible crowd, independently of the detailed rigs.
+/** Floats packed per distant walker instance (48 bytes). */
+export const DISTANT_WALKER_STRIDE = 12;
+
+const DISTANT_WALKER_INITIAL_CAPACITY = 128;
+
+const WALKER_VERTEX_PRELUDE = /* glsl */ `
+attribute vec3 joint;
+attribute vec4 originYaw;
+attribute vec4 shapePhase;
+attribute vec4 wardrobe;
+varying vec3 vWalkerCloth;
+vec3 walkerDye(float value) {
+  uint word = uint(value);
+  vec3 srgb = vec3((uvec3(word) >> uvec3(16u, 8u, 0u)) & uvec3(255u)) / 255.0;
+  return mix(srgb / 12.92, pow((srgb + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), srgb));
+}
+`;
+
+const WALKER_POSE_CHUNK = /* glsl */ `
+  float walkerPhase = shapePhase.z;
+  float walkerStride = shapePhase.w;
+  float walkerAngle = joint.y * sin(walkerPhase) * 0.55 * walkerStride;
+  float walkerCos = cos(walkerAngle);
+  float walkerSin = sin(walkerAngle);
+  vec3 transformed = position;
+  transformed.y -= joint.x;
+  transformed.yz = mat2(walkerCos, walkerSin, -walkerSin, walkerCos) * transformed.yz;
+  transformed.y += joint.x;
+  if (joint.x > 0.15) transformed.y += 0.008 * abs(cos(walkerPhase)) * walkerStride;
+  transformed *= shapePhase.xyx;
+  float walkerYawSin = sin(originYaw.w);
+  float walkerYawCos = cos(originYaw.w);
+  transformed.xz = mat2(walkerYawCos, -walkerYawSin, walkerYawSin, walkerYawCos) * transformed.xz;
+  transformed += originYaw.xyz;
+  vWalkerCloth = walkerDye(wardrobe[clamp(int(joint.z + 0.5), 0, 3)]);
+`;
+
+// One low-poly articulated figure per instance. Each vertex carries its local
+// pivot height, limb swing direction and wardrobe swatch in the `joint` attribute.
+function buildDistantWalkerGeometry(): THREE.InstancedBufferGeometry {
+  const geo = new THREE.InstancedBufferGeometry();
+  const positions: number[] = [];
+  const tags: number[] = [];
+  const faces: number[] = [];
+
+  const part = (
+    x: number,
+    y: number,
+    height: number,
+    width: number,
+    depth: number,
+    taper: number,
+    sides: number,
+    swatch: number,
+    swing = 0,
+  ) => {
+    const start = positions.length / 3;
+    for (let ring = 0; ring < 2; ring++) {
+      const k = (ring ? taper : 1) / Math.cos(Math.PI / sides);
+      for (let i = 0; i < sides; i++) {
+        const theta = ((i + 0.5) * 2 * Math.PI) / sides;
+        positions.push(
+          x + Math.cos(theta) * width * k,
+          y + height * ring,
+          Math.sin(theta) * depth * k,
+        );
+        tags.push(y + height, swing, swatch);
+      }
+    }
+    for (let i = 0; i < sides; i++) {
+      const a = start + i;
+      const b = start + ((i + 1) % sides);
+      faces.push(a, a + sides, b, b, a + sides, b + sides);
+    }
+    for (let i = 1; i < sides - 1; i++) {
+      faces.push(start, start + i, start + i + 1);
+      faces.push(start + sides, start + sides + i + 1, start + sides + i);
+    }
+  };
+
+  for (const side of [-1, 1] as const) {
+    part(0.031 * side, 0.006, 0.123, 0.023, 0.032, 1.1, 4, 3, side);
+    part(0.073 * side, 0.133, 0.124, 0.02, 0.025, 1.18, 4, 0, -side);
+  }
+  part(0, 0.095, 0.169, 0.069, 0.057, 0.89, 6, 0);
+  part(0, 0.259, 0.083, 0.049, 0.05, 1.05, 6, 1);
+  part(0, 0.329, 0.049, 0.072, 0.071, 0.67, 6, 2);
+
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("joint", new THREE.Float32BufferAttribute(tags, 3));
+  geo.setIndex(faces);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createDistantWalkerMaterial(): THREE.MeshLambertMaterial {
+  const mat = new THREE.MeshLambertMaterial({ flatShading: true });
+  mat.customProgramCacheKey = () => "hafenkrone-distant-walkers-v1";
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.includes("#include <common>")
+      ? shader.vertexShader.replace("#include <common>", `#include <common>\n${WALKER_VERTEX_PRELUDE}`)
+      : `${WALKER_VERTEX_PRELUDE}\n${shader.vertexShader}`;
+    shader.vertexShader = shader.vertexShader.replace("#include <begin_vertex>", WALKER_POSE_CHUNK);
+    shader.fragmentShader = shader.fragmentShader.includes("#include <common>")
+      ? shader.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vWalkerCloth;")
+      : `varying vec3 vWalkerCloth;\n${shader.fragmentShader}`;
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <color_fragment>",
+      "#include <color_fragment>\ndiffuseColor.rgb *= vWalkerCloth;",
+    );
+  };
+  return mat;
+}
+
+// One GPU-animated instanced draw for distant and overflow commuters. Full
+// articulated rigs stay active close up and for the followed traveller.
 export class DistantWalkers {
-  private readonly geo = new THREE.CylinderGeometry(.76,1,1,5);
-  private readonly mat = new THREE.MeshLambertMaterial({flatShading:true});
-  private readonly matrix = new THREE.Matrix4();
-  private readonly tint = new THREE.Color();
-  private mesh?: THREE.InstancedMesh;
+  private readonly mat = createDistantWalkerMaterial();
+  private mesh?: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshLambertMaterial>;
+  private buffer?: THREE.InstancedInterleavedBuffer;
+  private used = 0;
+  private uploadedCount = 0;
+  private dirty = false;
 
   constructor(private readonly group: THREE.Group) {}
 
-  begin() {
-    if (this.mesh) this.mesh.count = 0;
+  get count(): number {
+    return this.used;
   }
 
-  add(person: ResidentAgent, ground: number) {
-    const previous = this.mesh;
-    if (!previous || previous.count+3 > previous.instanceMatrix.count) {
-      const mesh = new THREE.InstancedMesh(this.geo, this.mat, previous ? previous.instanceMatrix.count*2 : 384);
-      mesh.name = "street-walkers";
-      mesh.frustumCulled = false;
-      mesh.receiveShadow = true;
-      mesh.count = previous?.count ?? 0;
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      mesh.setColorAt(0, this.tint);
-      mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
-      if (previous) {
-        mesh.instanceMatrix.array.set(previous.instanceMatrix.array);
-        mesh.instanceColor!.array.set(previous.instanceColor!.array);
-        this.group.remove(previous);
-        previous.dispose();
-      }
-      this.mesh = mesh;
-      this.group.add(mesh);
+  private allocate(capacity: number): void {
+    const geometry = buildDistantWalkerGeometry();
+    const next = new THREE.InstancedInterleavedBuffer(
+      new Float32Array(capacity * DISTANT_WALKER_STRIDE),
+      DISTANT_WALKER_STRIDE,
+    );
+    next.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute("originYaw", new THREE.InterleavedBufferAttribute(next, 4, 0));
+    geometry.setAttribute("shapePhase", new THREE.InterleavedBufferAttribute(next, 4, 4));
+    geometry.setAttribute("wardrobe", new THREE.InterleavedBufferAttribute(next, 4, 8));
+    geometry.instanceCount = 0;
+
+    if (this.mesh && this.buffer) {
+      next.array.set(this.buffer.array);
+      this.group.remove(this.mesh);
+      this.mesh.geometry.dispose();
     }
-    const { x,z,appearance:a } = person;
-    const h = a.heightScale, w = a.buildScale;
-    const bob = Math.sin(person.gaitPhase*2)*.007;
-    this.part(x,ground+.125*h,z,.102*w,.24*h,.084*w,a.garmentColor);
-    this.part(x,ground+.284*h+bob,z,.064*w,.09*h,.063*w,a.skinColor);
-    this.part(x,ground+.349*h+bob,z,(a.hatStyle===0 ? .12 : .079)*w,.068*h,.077*w,
-      a.hatStyle===null ? a.hairColor : a.hatColor);
+
+    const mesh = new THREE.Mesh(geometry, this.mat);
+    mesh.name = "street-walkers";
+    // The resident loop already culls walkers against the active camera and shadow frusta.
+    mesh.frustumCulled = false;
+    mesh.receiveShadow = true;
+    mesh.visible = false;
+    this.buffer = next;
+    this.mesh = mesh;
+    this.uploadedCount = 0;
+    this.dirty = true;
+    this.group.add(mesh);
   }
 
-  private part(x:number, y:number, z:number, w:number, h:number, d:number, color:number) {
-    const mesh = this.mesh!;
-    const i = mesh.count++;
-    mesh.setMatrixAt(i,this.matrix.makeScale(w,h,d).setPosition(x,y,z));
-    mesh.setColorAt(i,this.tint.setHex(color));
+  begin(): void {
+    this.used = 0;
+    this.dirty = false;
   }
 
-  end() {
+  add(person: ResidentAgent, ground: number): void {
+    if (!this.buffer || this.used === this.buffer.count) {
+      this.allocate(this.buffer ? this.buffer.count * 2 : DISTANT_WALKER_INITIAL_CAPACITY);
+    }
+    const a = person.appearance;
+    const data = this.buffer!.array as Float32Array;
+    const base = this.used++ * DISTANT_WALKER_STRIDE;
+
+    const v0 = Math.fround(person.x);
+    const v1 = Math.fround(ground);
+    const v2 = Math.fround(person.z);
+    const v3 = Math.fround(person.yaw);
+    const v4 = Math.fround(a.buildScale);
+    const v5 = Math.fround(a.heightScale);
+    const v6 = Math.fround(person.gaitPhase);
+    const v7 = Math.fround(Math.min(1, Math.max(0, person.speed * 0.75)));
+    const v8 = a.garmentColor & 0xffffff;
+    const v9 = a.skinColor & 0xffffff;
+    const v10 = (a.hatStyle === null ? a.hairColor : a.hatColor) & 0xffffff;
+    const v11 = a.legColor & 0xffffff;
+
+    if (
+      !this.dirty &&
+      (data[base] !== v0 ||
+        data[base + 1] !== v1 ||
+        data[base + 2] !== v2 ||
+        data[base + 3] !== v3 ||
+        data[base + 4] !== v4 ||
+        data[base + 5] !== v5 ||
+        data[base + 6] !== v6 ||
+        data[base + 7] !== v7 ||
+        data[base + 8] !== v8 ||
+        data[base + 9] !== v9 ||
+        data[base + 10] !== v10 ||
+        data[base + 11] !== v11)
+    ) {
+      this.dirty = true;
+    }
+
+    data[base] = v0;
+    data[base + 1] = v1;
+    data[base + 2] = v2;
+    data[base + 3] = v3;
+    data[base + 4] = v4;
+    data[base + 5] = v5;
+    data[base + 6] = v6;
+    data[base + 7] = v7;
+    data[base + 8] = v8;
+    data[base + 9] = v9;
+    data[base + 10] = v10;
+    data[base + 11] = v11;
+  }
+
+  end(): void {
     const mesh = this.mesh;
     if (!mesh) return;
-    mesh.visible = mesh.count > 0;
-    uploadActive(mesh.instanceMatrix,mesh.count);
-    uploadActive(mesh.instanceColor!,mesh.count);
+    mesh.visible = this.used > 0;
+    mesh.geometry.instanceCount = this.used;
+    if (this.used > 0 && this.buffer && (this.dirty || this.used > this.uploadedCount)) {
+      this.buffer.clearUpdateRanges();
+      this.buffer.addUpdateRange(0, this.used * DISTANT_WALKER_STRIDE);
+      this.buffer.needsUpdate = true;
+      this.uploadedCount = this.used;
+    }
   }
 
-  dispose() {
-    this.mesh?.dispose();
-    this.geo.dispose();
+  dispose(): void {
+    if (this.mesh) {
+      this.group.remove(this.mesh);
+      this.mesh.geometry.dispose();
+      this.mesh = undefined;
+    }
+    this.buffer = undefined;
+    this.used = 0;
+    this.uploadedCount = 0;
+    this.dirty = false;
     this.mat.dispose();
   }
 }

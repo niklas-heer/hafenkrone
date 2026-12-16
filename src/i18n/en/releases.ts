@@ -4,6 +4,16 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.1.0-next.1",
+    date: "2026-12-16",
+    title: "Wind in the bay",
+    art: "trader_ship",
+    changes: [
+      ["ship", "A changing sea", "Look down from the quay to see waves break along the beach. At dusk, the ship and the lights from the waterfront ripple across the bay."],
+      ["people", "A walk through town", "Zoom out over a busy street. You can still see people swing their arms as they walk, and gusts of wind pass through the treetops."],
+    ],
+  },
+  {
     version: "1.0.0",
     date: "2026-12-16",
     title: "A day in the harbour",

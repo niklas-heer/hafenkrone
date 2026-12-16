@@ -111,9 +111,7 @@ function snapshotAllAnimations(renderer: ThreeIslandRenderer) {
     foamOpacity: rig.foamMesh ? (rig.foamMesh.material as THREE.MeshBasicMaterial).opacity : null,
     foamTexOffset: rig.foamTexture?.offset.toArray(),
     sparkles: rig.sparkleMesh ? snapshotInstancedMatrices(rig.sparkleMesh) : null,
-    forestCanopy: r.forestLayer
-      ? [r.forestLayer.canopyGroup.position.x, r.forestLayer.canopyGroup.position.z]
-      : null,
+    forestCanopy: r.forestLayer?.windTime ?? null,
     natureSway: r.natureLayer ? r.natureLayer.swayMeshes.map((m) => m.position.x) : null,
     beacon: snapshotObjectTree(beacon),
     windmill: snapshotObjectTree(windmill),

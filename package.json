@@ -1,6 +1,6 @@
 {
   "name": "hafenkrone",
-  "version": "1.0.0",
+  "version": "1.1.0-next.1",
   "private": false,
   "type": "module",
   "description": "Hafenkrone — ein friedliches, isometrisches Insel-Aufbauspiel für Browser und iPad.",

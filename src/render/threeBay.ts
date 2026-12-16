@@ -616,6 +616,7 @@ export class LivingBay {
     lightHour: number,
     trader: THREE.Object3D | null,
     reset: boolean,
+    surfaceGlints = false,
   ): void {
     if (this.disposed) return;
 
@@ -669,7 +670,8 @@ export class LivingBay {
     // Update each living bay layer deterministically from simulation timeSec
     this.updatePorpoisesAndSplashes(safeTime, d);
     this.updateTraderFoamAndWake(state, safeTime, dt, trader, hardReset, d);
-    this.updateWaterGlimmer(safeTime, d);
+    if (surfaceGlints) this.glimmerMesh.visible = false;
+    else this.updateWaterGlimmer(safeTime, d);
     this.updateChannelBuoys(safeTime);
   }
 

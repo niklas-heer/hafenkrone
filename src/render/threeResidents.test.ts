@@ -5,6 +5,7 @@ import { buildingById, getTile, isLandTile } from "../engine/pathfinding.ts";
 import { createInitialState, pushNotice, stepSimulation } from "../engine/simulation.ts";
 import type { Building, BuildingType, Cart, CitizenTier, GameState, RoadKind } from "../engine/types.ts";
 import { createResidents } from "./threeResidents.ts";
+import { DISTANT_WALKER_STRIDE, DistantWalkers } from "./threeStreetLife.ts";
 import {
   buildTownNavGrid,
   computeResidentPose,
@@ -181,19 +182,26 @@ describe("threeResidents — instanced Hanseatic population", () => {
     }
     const frame = {walkers, fraction:.5, cartFraction:0, carts:[]};
     const camera = new THREE.Vector3(14,8,14);
+    const getDistant = () => {
+      const found = crowd.group.getObjectByName("street-walkers");
+      expect(found).toBeInstanceOf(THREE.Mesh);
+      const mesh = found as THREE.Mesh;
+      expect(mesh.geometry).toBeInstanceOf(THREE.InstancedBufferGeometry);
+      return mesh as THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshLambertMaterial>;
+    };
     crowd.update(state,5,()=>0,11,undefined,true,frame,camera);
     const heads = getPool(crowd.group,"residents-heads");
-    const distant = getPool(crowd.group,"street-walkers");
+    let distant = getDistant();
     expect(heads.count).toBe(MAX_RESIDENTS);
-    expect(heads.count+distant.count/3).toBe(400);
-    // The last commuter would otherwise be reduced to the map silhouette.
+    expect(heads.count+distant.geometry.instanceCount).toBe(400);
+    // The last commuter would otherwise be reduced to the GPU distant walker draw.
     crowd.update(state,5,()=>0,11,undefined,true,{...frame,focus:{x:24.125,z:24,walkerId:399}},camera);
     const pose = new THREE.Matrix4();
     heads.getMatrixAt(0,pose);
     expect(pose.elements[12]).toBeCloseTo(24.125,1);
     expect(pose.elements[14]).toBeCloseTo(24,1);
     expect(heads.count).toBe(MAX_RESIDENTS);
-    expect(heads.count+distant.count/3).toBe(400);
+    expect(heads.count+distant.geometry.instanceCount).toBe(400);
     // At street level the far end of an avenue can fill the background.
     // Only the followed person should keep a full pose beyond 14 tiles.
     const avenue = {...frame, walkers:new Float32Array([0,14,14,14,14, 1,29,14,29,14, 2,30,14,30,14])};
@@ -201,17 +209,154 @@ describe("threeResidents — instanced Hanseatic population", () => {
     expect(heads.count).toBe(3);
     crowd.update(state,5,()=>0,11,undefined,true,{...avenue,focus:{x:30,z:14,walkerId:2}},camera);
     expect(heads.count).toBe(2);
-    expect(distant.count).toBe(3);
+    expect(distant.geometry.instanceCount).toBe(1);
     camera.y = 42;
     crowd.update(state,6,()=>0,11,undefined,true,frame,camera);
+    distant = getDistant();
     expect(heads.count).toBe(0);
-    expect(distant.count).toBe(400*3);
+    expect(distant.geometry.instanceCount).toBe(400);
+    // A paused repeat frame at the exact same simulation time freezes buffer data and skips redundant GPU upload.
+    const originAttr = distant.geometry.getAttribute("originYaw") as THREE.InterleavedBufferAttribute;
+    const buffer = originAttr.data as THREE.InstancedInterleavedBuffer;
+    const versionAfterMove = buffer.version;
+    const frozenSnapshot = new Float32Array((buffer.array as Float32Array).subarray(0, 400 * DISTANT_WALKER_STRIDE));
+    crowd.update(state,6,()=>0,11,undefined,true,frame,camera);
+    expect(buffer.version).toBe(versionAfterMove);
+    expect((buffer.array as Float32Array).subarray(0, 400 * DISTANT_WALKER_STRIDE)).toEqual(frozenSnapshot);
     crowd.update(state,7,()=>0,11,(x)=>x<10,true,frame,camera);
-    expect(distant.count).toBe(100*3);
+    expect(distant.geometry.instanceCount).toBe(100);
+    expect(buffer.updateRanges).toEqual([{start:0, count:100 * DISTANT_WALKER_STRIDE}]);
     crowd.update(state,8,()=>0,11);
     expect(distant.visible).toBe(false);
+    expect(distant.geometry.instanceCount).toBe(0);
     crowd.dispose();
     disposePaintedMaterialBank(mats);
+  });
+
+  it("packs GPU distant walkers with yaw, gait, wardrobe tint, dynamic growth, shader hooks, and clean disposal", () => {
+    const group = new THREE.Group();
+    const walkers = new DistantWalkers(group);
+
+    const makePerson = (id: number, x: number, z: number, yaw: number, speed: number, hatStyle: 0 | null) => {
+      const a = ResidentSimulation.createBlankAgent(id);
+      a.x = x;
+      a.z = z;
+      a.yaw = yaw;
+      a.speed = speed;
+      a.gaitPhase = 1.25 + id * 0.3;
+      a.appearance = {
+        ...a.appearance,
+        buildScale: 0.94,
+        heightScale: 1.07,
+        garmentColor: 0x3b6e8c,
+        skinColor: 0xf2ccb0,
+        hairColor: 0x4b3322,
+        hatColor: 0xc89b52,
+        hatStyle,
+        legColor: 0x3a2d24,
+      };
+      return a;
+    };
+
+    const hatted = makePerson(0, 14.3, 9.7, Math.PI * 0.5, 2, 0);
+    const bareheaded = makePerson(1, 18.1, 11.4, -0.75, 0.4, null);
+
+    walkers.begin();
+    walkers.add(hatted, 0.52);
+    walkers.add(bareheaded, 0.64);
+    walkers.end();
+
+    expect(walkers.count).toBe(2);
+    const mesh = group.getObjectByName("street-walkers") as THREE.Mesh<
+      THREE.InstancedBufferGeometry,
+      THREE.MeshLambertMaterial
+    >;
+    expect(mesh).toBeInstanceOf(THREE.Mesh);
+    expect(mesh.visible).toBe(true);
+    expect(mesh.frustumCulled).toBe(false);
+    expect(mesh.receiveShadow).toBe(true);
+    expect(mesh.geometry.instanceCount).toBe(2);
+
+    // Validate outward-wound geometry, normals, and joint metadata.
+    const pos = mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const norm = mesh.geometry.getAttribute("normal") as THREE.BufferAttribute;
+    const joint = mesh.geometry.getAttribute("joint") as THREE.BufferAttribute;
+    const index = mesh.geometry.getIndex()!;
+    expect(pos.count).toBeGreaterThan(20);
+    expect(norm.count).toBe(pos.count);
+    expect(joint.count).toBe(pos.count);
+    expect(index.count % 3).toBe(0);
+    for (let i = 0; i < joint.count; i++) {
+      expect(joint.getX(i)).toBeGreaterThan(0.1);
+      expect(Math.abs(joint.getY(i))).toBeLessThanOrEqual(1);
+      expect([0, 1, 2, 3]).toContain(joint.getZ(i));
+    }
+
+    // Validate packed 12-float (48-byte) attributes for both walkers.
+    const originYaw = mesh.geometry.getAttribute("originYaw") as THREE.InterleavedBufferAttribute;
+    const shapePhase = mesh.geometry.getAttribute("shapePhase") as THREE.InterleavedBufferAttribute;
+    const wardrobe = mesh.geometry.getAttribute("wardrobe") as THREE.InterleavedBufferAttribute;
+    const buffer = originYaw.data as THREE.InstancedInterleavedBuffer;
+    expect(buffer.stride).toBe(DISTANT_WALKER_STRIDE);
+    expect(buffer.usage).toBe(THREE.DynamicDrawUsage);
+    expect(buffer.updateRanges).toEqual([{ start: 0, count: 2 * DISTANT_WALKER_STRIDE }]);
+
+    expect(originYaw.getX(0)).toBeCloseTo(14.3, 5);
+    expect(originYaw.getY(0)).toBeCloseTo(0.52, 5);
+    expect(originYaw.getZ(0)).toBeCloseTo(9.7, 5);
+    expect(originYaw.getW(0)).toBeCloseTo(Math.PI * 0.5, 5);
+    expect(shapePhase.getX(0)).toBeCloseTo(0.94, 5);
+    expect(shapePhase.getY(0)).toBeCloseTo(1.07, 5);
+    expect(shapePhase.getZ(0)).toBeCloseTo(hatted.gaitPhase, 5);
+    expect(shapePhase.getW(0)).toBeCloseTo(1, 5);
+    expect(wardrobe.getX(0)).toBe(0x3b6e8c);
+    expect(wardrobe.getY(0)).toBe(0xf2ccb0);
+    expect(wardrobe.getZ(0)).toBe(0xc89b52); // hatColor when hatted
+    expect(wardrobe.getW(0)).toBe(0x3a2d24);
+
+    expect(shapePhase.getW(1)).toBeCloseTo(0.3, 5);
+    expect(wardrobe.getZ(1)).toBe(0x4b3322); // hairColor when bareheaded
+
+    // Verify shader compile hook injects pose, yaw, and cloth color cleanly into Three's Lambert shader.
+    expect(mesh.material.flatShading).toBe(true);
+    expect(mesh.material.customProgramCacheKey()).toBe("hafenkrone-distant-walkers-v1");
+    const lambertShader = {
+      vertexShader: THREE.ShaderLib.lambert.vertexShader,
+      fragmentShader: THREE.ShaderLib.lambert.fragmentShader,
+      uniforms: THREE.UniformsUtils.clone(THREE.ShaderLib.lambert.uniforms),
+    } as THREE.WebGLProgramParametersWithUniforms;
+    mesh.material.onBeforeCompile(lambertShader, {} as THREE.WebGLRenderer);
+    expect(lambertShader.vertexShader).toContain("attribute vec4 originYaw;");
+    expect(lambertShader.vertexShader).toContain("vWalkerCloth = walkerDye(");
+    expect(lambertShader.fragmentShader).toContain("diffuseColor.rgb *= vWalkerCloth;");
+
+    // Growth beyond initial 128 capacity preserves prior data and disposes replaced geometry.
+    const oldGeoDisposed = vi.fn();
+    mesh.geometry.addEventListener("dispose", oldGeoDisposed);
+    walkers.begin();
+    for (let i = 0; i < 140; i++) {
+      walkers.add(makePerson(i, i * 0.5, i * 0.25, i * 0.1, 1.5, i % 2 === 0 ? 0 : null), 0.5);
+    }
+    walkers.end();
+    expect(oldGeoDisposed).toHaveBeenCalledTimes(1);
+    const grownMesh = group.getObjectByName("street-walkers") as THREE.Mesh<
+      THREE.InstancedBufferGeometry,
+      THREE.MeshLambertMaterial
+    >;
+    expect(grownMesh.geometry.instanceCount).toBe(140);
+    const grownOrigin = grownMesh.geometry.getAttribute("originYaw") as THREE.InterleavedBufferAttribute;
+    expect(grownOrigin.getX(0)).toBeCloseTo(0, 5);
+    expect(grownOrigin.getX(139)).toBeCloseTo(69.5, 5);
+
+    // Clean disposal releases geometry and material and removes mesh from group.
+    const geoDisposed = vi.fn();
+    const matDisposed = vi.fn();
+    grownMesh.geometry.addEventListener("dispose", geoDisposed);
+    grownMesh.material.addEventListener("dispose", matDisposed);
+    walkers.dispose();
+    expect(group.getObjectByName("street-walkers")).toBeUndefined();
+    expect(geoDisposed).toHaveBeenCalledTimes(1);
+    expect(matDisposed).toHaveBeenCalledTimes(1);
   });
 
   it("builds valid bounded instanced geometry with diverse silhouettes and disposes cleanly without harming shared materials", () => {

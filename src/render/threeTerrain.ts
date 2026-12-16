@@ -1,3 +1,4 @@
+import type { Ocean } from "./threeOcean.ts";
 import { sampleWaveY, waveGrid } from "./threeWaves.ts";
 import * as THREE from "three";
 import type { GameState } from "../engine/types.ts";
@@ -334,7 +335,7 @@ export function updateGroundWear(texture: THREE.DataTexture, state: GameState) {
  * turquoise coastal reef shallows, seamless circular horizon ocean, dual-layer tide foam
  * and coastal ripples, and shimmering sunlit water sparkles.
  */
-export function buildThreeTerrain(state: GameState, paving?: THREE.Texture | null): TerrainRig {
+export function buildThreeTerrain(state: GameState, paving?: THREE.Texture | null, ocean?: Ocean): TerrainRig {
   const mw = state.mapWidth;
   const mh = state.mapHeight;
   const seed = state.seed;
@@ -412,7 +413,14 @@ export function buildThreeTerrain(state: GameState, paving?: THREE.Texture | nul
   const group = new THREE.Group();
 
   // Sunlit sky dome & subtle nocturnal stars matching horizon fog seamlessly
-  const sky = buildSkyDome(centerX, centerZ);
+  const surface = ocean?.surface(state, sampleHeight);
+  const sky = surface
+    ? {mesh: new THREE.Mesh(new THREE.SphereGeometry(OCEAN_OUTER_RADIUS+8,28,16),surface.sky), dirs: undefined}
+    : buildSkyDome(centerX, centerZ);
+  if (surface) {
+    sky.mesh.position.set(centerX,0,centerZ);
+    sky.mesh.renderOrder = 2;
+  }
   group.add(sky.mesh);
   const starsMesh = buildNightStars(centerX, centerZ, seed);
   group.add(starsMesh);
@@ -844,6 +852,7 @@ export function buildThreeTerrain(state: GameState, paving?: THREE.Texture | nul
       }
     }
 
+    if (surface) continue;
     const currentVar = (smoothNoise2D(gx * 0.11, gz * 0.11, seed + 53) - 0.5) * 0.08;
     const reefPatch = smoothNoise2D(gx * 0.26, gz * 0.26, seed + 173);
     const coastExp = inMap ? sampleExposure(gx, gz) : 0.7;
@@ -898,6 +907,20 @@ export function buildThreeTerrain(state: GameState, paving?: THREE.Texture | nul
   const waterAnimatedIndices = Uint32Array.from(finalAnim, item => item.idx);
   const updateWaves = waveGrid(finalAnim);
 
+  const harbourLight = new THREE.Vector3(-1000, -1000, 0);
+  if (surface) {
+    const waterMesh = new THREE.Mesh(waterGeo, surface.water);
+    waterMesh.receiveShadow = true;
+    waterMesh.renderOrder = 1;
+    group.add(waterMesh);
+    return {
+      group, terrainMesh, terrainChunks, skyMesh: sky.mesh, starsMesh, terrainBumpTexture,
+      groundWear, harbourLight, waterMesh, waterBaseY, waterAnimatedIndices, updateWaves, sampleHeight,
+    };
+  }
+
+  // The simplified surface remains available for the geometry replay and
+  // alternative renderers that read the original vertex colours and maps.
   waterGeo.setAttribute("color", new THREE.BufferAttribute(wColors, 3));
   waterGeo.computeVertexNormals();
 
@@ -918,7 +941,6 @@ export function buildThreeTerrain(state: GameState, paving?: THREE.Texture | nul
   });
   // Resolve rotated anti-tiled crests up close and fade cleanly to painted bathymetry at chart scale.
   const port = state.buildings.find(b => b.type === "kontor");
-  const harbourLight = new THREE.Vector3(-1000, -1000, 0);
   const waterTimeUniform = applyWaterSurfaceShader(waterMat, harbourLight, port && buildingCenter(port));
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.receiveShadow = true;
