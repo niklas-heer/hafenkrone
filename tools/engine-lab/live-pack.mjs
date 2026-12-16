@@ -66,6 +66,8 @@ export class FigureBuffer {
     hasHat,
     headYaw,
     propTint,
+    torsoStyle = 0,
+    hatStyle = 0,
   ) {
     if (this.count >= this.capacity) this.grow(this.count + 1);
     const o = this.count++ * FIGURE_STRIDE;
@@ -78,12 +80,17 @@ export class FigureBuffer {
     f32[o + 5] = heightScale;
     f32[o + 6] = gaitPhase;
     f32[o + 7] = strideAmp;
-    // Clamp top bytes to <= 0x7e so packed u32 values never produce NaN patterns when passed via Float32Array.
+    // Clamp top bytes to <= 0x7e (bit 30 = 0 on RGB+flags words) so packed u32 values never produce NaN patterns via Float32Array.
     const headU7 = Math.max(0, Math.min(126, Math.round((headYaw / 0.9 + 0.5) * 126)));
     const tintU7 = propTint & 0x7e;
-    u32[o + 8] = ((garmentRgb & 0xffffff) | ((propCode & 7) << 24) | ((hasHat & 1) << 27)) >>> 0;
+    u32[o + 8] = (
+      (garmentRgb & 0xffffff) |
+      ((propCode & 7) << 24) |
+      ((hasHat & 1) << 27) |
+      ((torsoStyle & 3) << 28)
+    ) >>> 0;
     u32[o + 9] = ((skinRgb & 0xffffff) | (headU7 << 24)) >>> 0;
-    u32[o + 10] = (hatRgb & 0xffffff) >>> 0;
+    u32[o + 10] = ((hatRgb & 0xffffff) | ((hatStyle & 3) << 24)) >>> 0;
     u32[o + 11] = ((legRgb & 0xffffff) | (tintU7 << 24)) >>> 0;
   }
 
@@ -199,7 +206,7 @@ function sphereInPlanes(planes, x, y, z, negRadius) {
   return true;
 }
 
-export function packLiveWalkers(r, walkers, heightCache = null) {
+export function packLiveWalkers(r, walkers, heightCache = null, detail = null, trader = undefined) {
   if (r.crowd?.group && !r.crowd.group.visible) return;
   const agents = r.pedestrians;
   const inView = r.walkerInView;
@@ -213,7 +220,22 @@ export function packLiveWalkers(r, walkers, heightCache = null) {
     czArr = heightCache.z;
     cyArr = heightCache.y;
   }
-  for (let i = 0; i < agents.length; i++) {
+  const camPos = detail ? r.camera?.position ?? null : null;
+  const detailRangeSq = detail ? detail.walkerRangeSq(r) : 0;
+  const focusWalkerId = detail ? r.street?.focus?.walkerId : undefined;
+  const focusSlot = focusWalkerId !== undefined ? MAX_LOCAL_RESIDENTS + focusWalkerId : -1;
+  let focusIndex = -1;
+  if (focusSlot >= 0) {
+    for (let i = MAX_LOCAL_RESIDENTS; i < agents.length; i++) {
+      if (agents[i].slot === focusSlot) {
+        focusIndex = i;
+        break;
+      }
+    }
+  }
+  for (let order = focusIndex < 0 ? 0 : -1; order < agents.length; order++) {
+    if (order === focusIndex && order >= 0) continue;
+    const i = order < 0 ? focusIndex : order;
     const p = agents[i];
     if (!p.active || p.activity === "indoors") continue;
     const scheduled = i >= MAX_LOCAL_RESIDENTS;
@@ -240,12 +262,25 @@ export function packLiveWalkers(r, walkers, heightCache = null) {
     } else if (inView && !inView(px, y, pz)) {
       continue;
     }
+    if (detail && detail.canAddWalker()) {
+      const isFocused = i === focusIndex;
+      let near = isFocused;
+      if (!near && camPos) {
+        const dx = camPos.x - px;
+        const dy = camPos.y - y;
+        const dz = camPos.z - pz;
+        near = dx * dx + dy * dy + dz * dz <= detailRangeSq;
+      }
+      if (near && detail.addWalker(p, y, scheduled, trader)) {
+        continue;
+      }
+    }
     const app = p.appearance;
     const widthScale = app.buildScale * (scheduled ? 0.62 : 1.0);
     const heightScale = app.heightScale * (scheduled ? 0.64 : 1.0);
     const strideAmp = p.activity === "walking" ? Math.min(1.0, p.speed * 0.65) : 0.0;
     const propCode = PROP_CODE[p.prop] ?? 0;
-    const hasHat = app.hatStyle !== null ? 1 : 0;
+    const hasHat = app.hatStyle !== null && app.hatStyle !== undefined ? 1 : 0;
     const hatRgb = hasHat ? app.hatColor : app.hairColor;
     walkers.pushWalker(
       px,
@@ -264,13 +299,41 @@ export function packLiveWalkers(r, walkers, heightCache = null) {
       hasHat,
       p.headYaw ?? 0,
       p.seed & 0x7e,
+      app.torsoStyle ?? 0,
+      hasHat ? (app.hatStyle ?? 0) : 0,
     );
   }
 }
 
-export function packLiveCarts(r, state, seconds, carts, cartMeta) {
+export function packLiveCarts(r, state, seconds, carts, cartMeta, detail = null) {
   const street = r.street;
   const entries = r.carrierEntries;
+  const camPos = detail ? r.camera?.position ?? null : null;
+  const detailRangeSq = detail ? detail.cartRangeSq(r) : 0;
+  const camPlanes = detail ? r.camFrustum?.planes : null;
+  const shdPlanes = detail ? r.shadowFrustum?.planes : null;
+  const useInlineFrustum = Boolean(camPlanes && shdPlanes && camPlanes.length === 6 && shdPlanes.length === 6);
+
+  const emitCart = (x, y, z, yaw, scale, wheelPhase, moving, cargoGood, radius) => {
+    if (detail && camPos && detail.canAddCart()) {
+      const dx = camPos.x - x;
+      const dy = camPos.y - y;
+      const dz = camPos.z - z;
+      if (dx * dx + dy * dy + dz * dz <= detailRangeSq) {
+        const cy = y + 0.24;
+        const visible =
+          !useInlineFrustum ||
+          sphereInPlanes(camPlanes, x, cy, z, -radius) ||
+          sphereInPlanes(shdPlanes, x, cy, z, -radius);
+        if (!visible) return;
+        if (detail.addCart(x, y, z, yaw, cargoGood, wheelPhase, scale, moving)) {
+          return;
+        }
+      }
+    }
+    carts.pushCart(x, y, z, yaw, scale, wheelPhase, moving ? 1.0 : 0.0, cargoGood);
+  };
+
   if (street) {
     const streetCarts = street.carts;
     if (streetCarts) {
@@ -284,16 +347,7 @@ export function packLiveCarts(r, state, seconds, carts, cartMeta) {
         const x = entry.displayX + Math.sin(yaw) * 0.075;
         const z = entry.displayZ + Math.cos(yaw) * 0.075;
         const y = r.sampleOverlayY ? r.sampleOverlayY(x, z, 0.058) : r.walkingHeight(x, z);
-        carts.pushCart(
-          x,
-          y,
-          z,
-          yaw,
-          0.78,
-          entry.moveElapsed,
-          c.stationary ? 0.0 : 1.0,
-          c.cargo ?? null,
-        );
+        emitCart(x, y, z, yaw, 0.78, entry.moveElapsed, !c.stationary, c.cargo ?? null, 0.76);
       }
       return;
     }
@@ -309,16 +363,7 @@ export function packLiveCarts(r, state, seconds, carts, cartMeta) {
       const x = entry.displayX + Math.sin(yaw) * 0.075;
       const z = entry.displayZ + Math.cos(yaw) * 0.075;
       const y = r.sampleOverlayY ? r.sampleOverlayY(x, z, 0.058) : r.walkingHeight(x, z);
-      carts.pushCart(
-        x,
-        y,
-        z,
-        yaw,
-        0.78,
-        entry.moveElapsed,
-        0.0,
-        c && c.amount > 0 ? c.good : null,
-      );
+      emitCart(x, y, z, yaw, 0.78, entry.moveElapsed, false, c && c.amount > 0 ? c.good : null, 0.76);
     }
     return;
   }
@@ -338,7 +383,7 @@ export function packLiveCarts(r, state, seconds, carts, cartMeta) {
     const x = entry.displayX;
     const z = entry.displayZ;
     const y = r.sampleOverlayY ? r.sampleOverlayY(x, z, 0.05) : r.walkingHeight(x, z);
-    carts.pushCart(x, y, z, entry.displayYaw, 1.0, seconds + id, 1.0, carrying ? c.good : null);
+    emitCart(x, y, z, entry.displayYaw, 1.0, seconds + id, true, carrying ? c.good : null, 1.4);
   }
 }
 

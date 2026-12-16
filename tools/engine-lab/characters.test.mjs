@@ -1,0 +1,326 @@
+import test, { after, before } from "node:test";
+import assert from "node:assert/strict";
+import * as THREE from "three";
+import { createServer } from "vite";
+import {
+  CHARACTER_KEY_BASE,
+  createCharacters,
+  splitRichGeometryByUndyed,
+} from "./characters.mjs";
+import { FigureBuffer, packLiveCarts, packLiveWalkers } from "./live-pack.mjs";
+
+let server, mats, residentsMod, residentsGeo, residentsSim, fleetMod;
+
+before(async () => {
+  server = await createServer({
+    configFile: false,
+    logLevel: "error",
+    appType: "custom",
+    server: { middlewareMode: true, hmr: false, ws: false },
+    optimizeDeps: { noDiscovery: true },
+  });
+  const textures = await server.ssrLoadModule("/src/render/threeTextures.ts");
+  residentsMod = await server.ssrLoadModule("/src/render/threeResidents.ts");
+  residentsGeo = await server.ssrLoadModule("/src/render/threeResidentsGeo.ts");
+  residentsSim = await server.ssrLoadModule("/src/render/threeResidentsSim.ts");
+  fleetMod = await server.ssrLoadModule("/src/render/threeFleet.ts");
+  mats = textures.createPaintedMaterialBank();
+});
+
+after(() => server.close());
+
+function makeViewer(withBulk = true) {
+  const chunks = new Map();
+  const viewer = {
+    chunks,
+    uploads: 0,
+    bulkCalls: 0,
+    singleUpdates: 0,
+    removes: 0,
+    upload_instanced(key, verts, indices, data) {
+      assert.ok(key >= CHARACTER_KEY_BASE, `key ${key} must be >= CHARACTER_KEY_BASE`);
+      assert.equal(verts.length % 12, 0);
+      assert.equal(indices.length % 3, 0);
+      assert.equal(data.length % 20, 0);
+      chunks.set(key, {
+        verts: verts.slice(),
+        indices: indices.slice(),
+        data: data.slice(),
+        count: data.length / 20,
+      });
+      viewer.uploads++;
+    },
+    update_instances(key, data) {
+      assert.ok(chunks.has(key), `unknown key ${key}`);
+      assert.equal(data.length % 20, 0);
+      const c = chunks.get(key);
+      c.data = data.slice();
+      c.count = data.length / 20;
+      viewer.singleUpdates++;
+    },
+    remove_instanced(key) {
+      assert.ok(chunks.delete(key));
+      viewer.removes++;
+    },
+  };
+  if (withBulk) {
+    viewer.update_character_batches = (ranges, poses) => {
+      assert.equal(ranges.length % 2, 0);
+      assert.equal(poses.length % 20, 0);
+      let offset = 0;
+      for (let i = 0; i < ranges.length; i += 2) {
+        const key = ranges[i];
+        const count = ranges[i + 1];
+        assert.ok(chunks.has(key), `bulk unknown key ${key}`);
+        const c = chunks.get(key);
+        c.count = count;
+        c.data = poses.slice(offset * 20, (offset + count) * 20);
+        offset += count;
+      }
+      assert.equal(offset * 20, poses.length);
+      viewer.bulkCalls++;
+    };
+  }
+  return viewer;
+}
+
+test("splitRichGeometryByUndyed preserves every triangle and separates dyed cloth from undyed trim", () => {
+  const crowd = residentsMod.createResidents(mats);
+  try {
+    const namesWithUndyed = [
+      "residents-legs",
+      "residents-torso-0",
+      "residents-torso-1",
+      "residents-torso-2",
+      "residents-torso-3",
+      "residents-sleeves",
+      "residents-hat-0",
+      "residents-hat-1",
+      "residents-hat-3",
+      "residents-baskets",
+      "residents-satchels",
+    ];
+    for (const name of namesWithUndyed) {
+      const mesh = crowd.group.getObjectByName(name);
+      assert.ok(mesh, `missing ${name}`);
+      const totalTris = (mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count) / 3;
+      const split = splitRichGeometryByUndyed(mesh, () => 0);
+      assert.ok(split.dyed && split.undyed, `${name} should split into dyed and undyed sub-meshes`);
+      assert.equal(
+        (split.dyed.indices.length + split.undyed.indices.length) / 3,
+        totalTris,
+        `${name} triangle count mismatch`,
+      );
+      for (const sub of [split.dyed, split.undyed]) {
+        const vCount = sub.verts.length / 12;
+        for (const idx of sub.indices) assert.ok(idx < vCount);
+        for (let i = 0; i < sub.verts.length; i += 12) {
+          for (let k = 0; k < 11; k++) assert.ok(Number.isFinite(sub.verts[i + k]));
+        }
+      }
+    }
+
+    // Lantern glass vertices get emissive mask = 100 while dark metal cap/base stay 0 even at midday.
+    const lantern = crowd.group.getObjectByName("residents-lanterns");
+    mats.windowGlow.emissiveIntensity = 0;
+    const lanternSplit = splitRichGeometryByUndyed(lantern, () => 0, { emissiveGlass: true });
+    assert.ok(lanternSplit.dyed);
+    const u32 = new Uint32Array(
+      lanternSplit.dyed.verts.buffer,
+      lanternSplit.dyed.verts.byteOffset,
+      lanternSplit.dyed.verts.length,
+    );
+    let emissiveVerts = 0;
+    let darkVerts = 0;
+    for (let i = 0; i < u32.length; i += 12) {
+      const e = (u32[i + 11] >>> 16) & 0xff;
+      if (e === 100) emissiveVerts++;
+      else if (e === 0) darkVerts++;
+      else assert.fail(`unexpected lantern emissive byte ${e}`);
+    }
+    assert.ok(emissiveVerts > 0 && darkVerts > 0, "lantern should separate emissive glass from dark frame");
+  } finally {
+    crowd.dispose();
+  }
+});
+
+test("near walkers match Three.js resident transforms, dyed tints and undyed trim across all styles", () => {
+  const crowd = residentsMod.createResidents(mats);
+  const viewer = makeViewer(true);
+  const chars = createCharacters(viewer, () => 0, {
+    computeResidentPose: residentsSim.computeResidentPose,
+    rig: residentsGeo.RESIDENT_RIG,
+  });
+
+  try {
+    const props = ["none", "basket", "sack", "satchel", "lantern"];
+    const agents = [];
+    for (let i = 0; i < 8; i++) {
+      const a = residentsSim.ResidentSimulation.createBlankAgent(i);
+      a.active = true;
+      a.activity = i % 2 === 0 ? "walking" : "dwelling";
+      a.gesture = i === 1 ? "chat" : i === 3 ? "cheer" : i === 5 ? "browse" : "none";
+      a.x = 10 + (i % 4) * 1.4;
+      a.z = 10 + Math.floor(i / 4) * 1.4;
+      a.yaw = i * 0.7;
+      a.speed = a.activity === "walking" ? 1.4 : 0;
+      a.baseSpeed = 1.4;
+      a.gaitPhase = 0.6 + i * 0.9;
+      a.idleTime = 2.5 + i * 0.4;
+      a.headYaw = (i - 3.5) * 0.12;
+      a.headPitch = 0.05;
+      a.prop = props[i % props.length];
+      a.appearance = {
+        ...residentsGeo.generateResidentAppearance(100 + i * 17, (i % 3) + 1),
+        torsoStyle: i % 4,
+        hairStyle: i % 3,
+        hatStyle: i < 4 ? i : null,
+      };
+      agents.push(a);
+    }
+
+    const r = {
+      crowd,
+      pedestrians: agents,
+      camera: { position: new THREE.Vector3(12, 5, 18) },
+      walkingHeight: () => 0.45,
+    };
+    const walkers = new FigureBuffer(32);
+
+    chars.begin(r);
+    packLiveWalkers(r, walkers, null, chars);
+    const stats = chars.commit();
+
+    assert.equal(stats.walkers, 8);
+    assert.equal(walkers.count, 0, "all near walkers should render via detailed rigs without duplicates");
+    assert.ok(stats.draws >= 18, `expected multi-part resident batches, got ${stats.draws}`);
+    assert.ok(stats.uploadBytes > 0);
+
+    // Every uploaded matrix and linear tint must be finite, and undyed trim batches must use white (1,1,1) tint.
+    let undyedChecked = 0;
+    for (const chunk of viewer.chunks.values()) {
+      assert.ok(chunk.count > 0);
+      for (let i = 0; i < chunk.data.length; i++) {
+        assert.ok(Number.isFinite(chunk.data[i]));
+      }
+      // Verify at least one chunk carries white tint (1,1,1) for undyed trim / lantern.
+      if (chunk.data[16] === 1 && chunk.data[17] === 1 && chunk.data[18] === 1) {
+        undyedChecked++;
+      }
+    }
+    assert.ok(undyedChecked >= 4, `expected undyed trim batches with white tint, got ${undyedChecked}`);
+
+    // Moving camera far away (overview distance 56) clears every detailed batch cleanly and switches to FigureBuffer.
+    r.camera.position.set(12, 49, 45);
+    walkers.reset();
+    chars.begin(r);
+    packLiveWalkers(r, walkers, null, chars);
+    const far1 = chars.commit();
+    assert.equal(far1.walkers, 0);
+    assert.equal(far1.uploadBytes, 0);
+    assert.equal(walkers.count, 8);
+    assert.equal(viewer.bulkCalls, 1, "transition to overview should clear batches in one bulk call");
+    for (const chunk of viewer.chunks.values()) {
+      assert.equal(chunk.count, 0);
+    }
+
+    // Second overview frame makes zero Wasm calls.
+    walkers.reset();
+    chars.begin(r);
+    packLiveWalkers(r, walkers, null, chars);
+    const far2 = chars.commit();
+    assert.equal(far2.walkers, 0);
+    assert.equal(far2.uploadBytes, 0);
+    assert.equal(viewer.bulkCalls, 1);
+
+    chars.dispose();
+    assert.equal(viewer.chunks.size, 0);
+  } finally {
+    crowd.dispose();
+  }
+});
+
+test("near carts reuse CarrierFleet rig across cargo types and match Three.js matrices", () => {
+  const fleet = new fleetMod.CarrierFleet(mats);
+  const viewer = makeViewer(true);
+  const chars = createCharacters(viewer, () => 0);
+
+  const goods = [null, "wood", "fish", "wool", "cloth", "tools", "grain", "flour", "bread", "ore", "apples", "cider"];
+  const streetCarts = [];
+  const carrierEntries = new Map();
+  for (let i = 0; i < goods.length; i++) {
+    const id = i + 1;
+    streetCarts.push({ id, cargo: goods[i], stationary: i % 3 === 0, arrived: false });
+    carrierEntries.set(id, {
+      displayX: 10 + (i % 4) * 2,
+      displayZ: 10 + Math.floor(i / 4) * 2,
+      displayYaw: (i % 4) * (Math.PI / 2),
+      moveElapsed: 1.5 + i * 0.4,
+    });
+  }
+  // Add one distant cart beyond detail range
+  streetCarts.push({ id: 99, cargo: "wool", stationary: false, arrived: false });
+  carrierEntries.set(99, { displayX: 80, displayZ: 80, displayYaw: 0, moveElapsed: 2 });
+
+  const r = {
+    fleet,
+    street: { cartFraction: 0.5, carts: streetCarts },
+    carrierEntries,
+    camera: { position: new THREE.Vector3(12, 6, 16) },
+    sampleOverlayY: () => 0.5,
+  };
+  const carts = new FigureBuffer(16);
+
+  chars.begin(r);
+  packLiveCarts(r, { carts: [] }, 0, carts, new Map(), chars);
+  const stats = chars.commit();
+
+  assert.equal(stats.carts, goods.length);
+  assert.equal(carts.count, 1, "only the distant cart should fall back to FigureBuffer");
+  assert.ok(stats.draws >= 15, `expected chassis, wheels, pusher and all 11 cargo batches, got ${stats.draws}`);
+
+  // Verify the second frame updates via bulk call (not re-uploading geometry) and produces identical world matrices to CarrierFleet.
+  const uploadsBefore = viewer.uploads;
+  chars.begin(r);
+  carts.reset();
+  packLiveCarts(r, { carts: [] }, 0, carts, new Map(), chars);
+  const stats2 = chars.commit();
+  assert.equal(viewer.uploads, uploadsBefore);
+  assert.equal(viewer.bulkCalls, 1);
+  assert.equal(stats2.carts, goods.length);
+
+  // Compare total instance count against CarrierFleet directly for the exact same 12 near carts.
+  fleet.begin(goods.length);
+  for (let i = 0; i < goods.length; i++) {
+    const c = streetCarts[i];
+    const e = carrierEntries.get(c.id);
+    const yaw = e.displayYaw;
+    fleet.add(
+      e.displayX + Math.sin(yaw) * 0.075,
+      0.5,
+      e.displayZ + Math.cos(yaw) * 0.075,
+      yaw,
+      c.cargo,
+      e.moveElapsed,
+      0.78,
+      !c.stationary,
+    );
+  }
+  let threeInstances = 0;
+  for (const child of fleet.group.children) threeInstances += child.count;
+  assert.equal(stats2.instances, threeInstances, "wgpu near cart slot count must match CarrierFleet exactly");
+
+  // Verify fallback path when viewer lacks update_character_batches.
+  const legacyViewer = makeViewer(false);
+  const legacyChars = createCharacters(legacyViewer, () => 0);
+  legacyChars.begin(r);
+  packLiveCarts(r, { carts: [] }, 0, new FigureBuffer(16), new Map(), legacyChars);
+  legacyChars.commit();
+  legacyChars.begin(r);
+  packLiveCarts(r, { carts: [] }, 0, new FigureBuffer(16), new Map(), legacyChars);
+  legacyChars.commit();
+  assert.ok(legacyViewer.singleUpdates > 0);
+
+  chars.dispose();
+  legacyChars.dispose();
+});

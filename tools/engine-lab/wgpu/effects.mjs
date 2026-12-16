@@ -16,6 +16,8 @@ export function coveragePixels(data) {
 
 const noIndices = new Uint32Array(0), noVertices = new Float32Array(0);
 const STRIDE = 24, COMMAND = 6;
+// The low two bits of a command kind select its pipeline. These flags match effects.rs.
+const CASTS = 4, OFFSCREEN = 8;
 function grow(buffer, need) {
   if (need <= buffer.length) return buffer;
   const next = new buffer.constructor(Math.max(need,buffer.length*2));
@@ -23,9 +25,13 @@ function grow(buffer, need) {
   return next;
 }
 
-export function packVertices(g, buffer) {
+// WebGPU points are always one pixel wide. Give each point four vertices whose
+// normals hold the corner, and let the shader expand them in screen space.
+export function packVertices(g, buffer, points=false) {
   const {position:p, normal:n, uv, color:c} = g.attributes;
-  for (let i=0, j=0; i<p.count; i++,j+=12) {
+  const copies = points ? 4 : 1;
+  for (let v=0, j=0; v<p.count*copies; v++,j+=12) {
+    const i = Math.floor(v/copies);
     buffer[j] = p.getX(i);
     buffer[j+1] = p.getY(i);
     buffer[j+2] = p.getZ(i);
@@ -38,19 +44,32 @@ export function packVertices(g, buffer) {
     buffer[j+9] = c?.getY(i) ?? 1;
     buffer[j+10] = c?.getZ(i) ?? 1;
     buffer[j+11] = c?.itemSize === 4 ? c.getW(i) : 1;
+    if (points) {
+      buffer[j+6] = v & 1;
+      buffer[j+7] = (v >> 1) & 1;
+      buffer[j+3] = buffer[j+6]*2-1;
+      buffer[j+4] = buffer[j+7]*2-1;
+      buffer[j+5] = 0;
+    }
   }
   return buffer;
 }
 
+function pointIndices(count) {
+  const indices = new Uint32Array(count*6);
+  for (let i=0; i<count; i++) indices.set([4*i,4*i+1,4*i+2, 4*i+2,4*i+1,4*i+3],6*i);
+  return indices;
+}
+
 export function islandEffects(viewer, r, stats, textureLayer) {
   viewer.init_effects();
-  const meshes = new Map(), masks = new WeakMap();
+  const meshes = new Map(), masks = new WeakMap(), sprites = new WeakMap();
   const matrix = new Matrix4(), sphere = new Sphere();
   let poses = new Float32Array(512*STRIDE), draws = new Uint32Array(128*COMMAND);
   let count, commands;
-  const objects = [];
+  const objects = [], casts = new Set(), offscreen = new Set();
   const lamp = new Float32Array(4);
-  const info = stats.effects = {uploads:0, draws:0, instances:0, bytes:0, groups:{}};
+  const info = stats.effects = {uploads:0, draws:0, shadows:0, instances:0, bytes:0, groups:{}};
 
   const fires = new InstancedMesh(new ConeGeometry(.42,1.1,7),r.fireMat,32);
   fires.name = "burning-buildings";
@@ -70,19 +89,33 @@ export function islandEffects(viewer, r, stats, textureLayer) {
     return masks.get(map);
   }
 
-  function upload(g) {
+  // Point markers keep their own colours and alpha, unlike a coverage mask.
+  function sprite(map) {
+    if (!map?.isDataTexture) return textureLayer(map);
+    if (!sprites.has(map)) {
+      const {width,height,data} = map.image;
+      const image = document.createElement("canvas");
+      image.width = width;
+      image.height = height;
+      image.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(data),width,height),0,0);
+      sprites.set(map,textureLayer({image}));
+    }
+    return sprites.get(map);
+  }
+
+  function upload(g, points) {
     const {position, normal, color, uv} = g.attributes;
     const stamp = position.version + (normal?.version ?? 0) + (color?.version ?? 0) + (uv?.version ?? 0);
     let mesh = meshes.get(g);
     if (!mesh || mesh.index !== g.index || mesh.version !== g.index?.version || mesh.positions !== position) {
-      const indices = g.index ? new Uint32Array(g.index.array) : Uint32Array.from({length:position.count},(_,i)=>i);
+      const indices = points ? pointIndices(position.count) : g.index ? new Uint32Array(g.index.array) : Uint32Array.from({length:position.count},(_,i)=>i);
       mesh = {positions:position, index:g.index, version:g.index?.version, stamp,
-        vertices:new Float32Array(position.count*12), size:indices.length};
+        vertices:new Float32Array(position.count*(points ? 48 : 12)), size:indices.length};
       meshes.set(g,mesh);
-      viewer.effect_mesh(g.id,packVertices(g,mesh.vertices),indices);
+      viewer.effect_mesh(g.id,packVertices(g,mesh.vertices,points),indices);
       info.uploads++;
     } else if (mesh.stamp !== stamp) {
-      viewer.effect_mesh(g.id,packVertices(g,mesh.vertices),noIndices);
+      viewer.effect_mesh(g.id,packVertices(g,mesh.vertices,points),noIndices);
       mesh.stamp = stamp;
       info.uploads++;
     }
@@ -94,11 +127,18 @@ export function islandEffects(viewer, r, stats, textureLayer) {
     const g = obj.geometry, m = obj.material;
     if (!g?.attributes.position || !m?.visible || m.opacity <= 0 ||
         !(obj.isMesh || obj.isLineSegments || obj.isPoints) || (obj.isInstancedMesh && !obj.count)) return;
+    let cast = Boolean(obj.isMesh && obj.castShadow);
     if (obj.frustumCulled && !obj.isInstancedMesh && !obj.isLineSegments) {
       if (!g.boundingSphere) g.computeBoundingSphere();
       sphere.copy(g.boundingSphere).applyMatrix4(obj.matrixWorld);
-      if (!r.camFrustum.intersectsSphere(sphere)) return;
+      // A ship or tower outside the view can still shade something inside it.
+      cast &&= r.castsIntoView(sphere);
+      if (!r.camFrustum.intersectsSphere(sphere)) {
+        if (!cast) return;
+        offscreen.add(obj);
+      }
     }
+    if (cast) casts.add(obj);
     objects.push(obj);
   }
   function collect(root, filter=add) {
@@ -110,22 +150,25 @@ export function islandEffects(viewer, r, stats, textureLayer) {
   const order = (a,b) => a.renderOrder-b.renderOrder || a.id-b.id;
   function submit(obj) {
     const g = obj.geometry, m = obj.material;
-    const start = g.drawRange.start;
-    const len = Math.min(g.drawRange.count,upload(g)-start);
+    const points = Boolean(obj.isPoints);
+    const corners = points ? 6 : 1;
+    const start = g.drawRange.start*corners;
+    const len = Math.min(g.drawRange.count*corners,upload(g,points)-start);
     if (len <= 0) return;
     const size = obj.isInstancedMesh ? obj.count : 1;
     const colors = obj.instanceColor?.array;
     const opacity = g.attributes.aSmokeOpacity?.array;
     const lit = Number(Boolean(m.isMeshStandardMaterial || m.isMeshPhongMaterial));
     const additive = Number(m.blending === AdditiveBlending);
-    const tex = layer(m.map,m.transparent);
+    const tex = points ? m.map ? sprite(m.map) : 0 : layer(m.map,m.transparent);
     const name = obj.renderOrder === 4.7 ? "lighthouse-beam" :
       obj === r.terrainRig?.sparkleMesh ? "water-sparkles" : obj.name || obj.parent?.name || "details";
     info.groups[name] = (info.groups[name] ?? 0)+size;
     draws = grow(draws,(commands+1)*COMMAND);
     const j = commands++*COMMAND;
     draws[j] = g.id;
-    draws[j+1] = obj.isPoints ? 3 : obj.isLineSegments ? 2 : m.transparent ? 1 : 0;
+    draws[j+1] = (points ? 3 : obj.isLineSegments ? 2 : m.transparent ? 1 : 0) |
+      (casts.has(obj) ? CASTS : 0) | (offscreen.has(obj) ? OFFSCREEN : 0);
     draws[j+2] = count;
     draws[j+3] = size;
     draws[j+4] = start;
@@ -146,12 +189,22 @@ export function islandEffects(viewer, r, stats, textureLayer) {
       poses[k+21] = lit;
       poses[k+22] = opacity ? 1 : m.side === FrontSide && obj.isMesh ? -1 : 0;
       poses[k+23] = additive;
+      if (points) {
+        // Three.js sizes these points in CSS pixels. The shader needs clip units.
+        const {width,height} = r.renderer.domElement;
+        const size = m.size*r.renderer.getPixelRatio();
+        // A negative width marks overlays that should stay visible through roofs.
+        poses[k+21] = (m.depthTest ? size : -size)/width;
+        poses[k+22] = size/height;
+      }
     }
   }
 
   return (state,time) => {
     count = commands = objects.length = 0;
     info.groups = {};
+    casts.clear();
+    offscreen.clear();
     collect(r.bay.group);
     for (const bird of r.seagulls) collect(bird.model.group);
     collect(r.kontorBeacon?.wrapper,beacon);
@@ -192,6 +245,7 @@ export function islandEffects(viewer, r, stats, textureLayer) {
       }
     }
     info.draws = commands;
+    info.shadows = casts.size;
     info.instances = count;
     info.bytes = 4*(count*STRIDE+commands*COMMAND);
     const light = r.kontorBeacon?.nightRig.light;

@@ -70,6 +70,7 @@ async function runMode(browser, url, engine) {
     return { x: cart.x, z: cart.y, good: cart.good, amount: cart.amount };
   });
   await frames(page, 6);
+  const freight = await page.evaluate(() => window.engineLab?.characters);
   const freightShot = await page.screenshot({ path: `${outDir}parity-${engine}-freight.png` });
 
   // 2. Afternoon shopping rush (tick 390): matches render-lab district view.
@@ -93,6 +94,8 @@ async function runMode(browser, url, engine) {
   });
   await frames(page, 6);
   await page.screenshot({ path: `${outDir}parity-${engine}-closeup.png` });
+
+  const closeup = await page.evaluate(() => window.engineLab?.characters);
 
   // 3. Deterministic advance (40 more ticks to tick 430).
   await page.evaluate(() => {
@@ -131,11 +134,11 @@ async function runMode(browser, url, engine) {
     assert.equal(tick390.lab?.mode, "wgpu-streets");
     assert.ok(tick200.lab.carts > 0, `wgpu-streets expected visible carts at tick 200, got ${tick200.lab.carts}`);
     assert.ok(tick390.lab.walkers > 0, `wgpu-streets expected visible walkers at tick 390, got ${tick390.lab.walkers}`);
-    assert.equal(
-      tick390.lab.uploadBytes,
-      (tick390.lab.walkers + tick390.lab.carts) * 48,
-      "wgpu-streets uploadBytes mismatch",
-    );
+    assert.ok(freight?.carts > 0, "loaded cart should use the close-up rig");
+    assert.ok(closeup?.walkers > 0, "close shoppers should use the resident models");
+    const { walkers, carts, characters, uploadBytes } = tick390.lab;
+    assert.equal(uploadBytes, (walkers + carts - characters.walkers - characters.carts) * 48
+      + characters.uploadBytes, "wgpu-streets uploadBytes mismatch");
     assert.ok(freightShot.length > 5000, "freight screenshot unexpectedly small");
   }
 
@@ -146,6 +149,7 @@ async function runMode(browser, url, engine) {
   return {
     engine,
     cartFocus,
+    freight, closeup,
     tick200,
     tick390,
     tick430,
@@ -193,6 +197,7 @@ await withLab(async (browser, url) => {
     browser: browser.version(),
     viewport,
     parity: "exact",
+    detailed: { freight: wgpu.freight, closeup: wgpu.closeup },
     tick200: {
       traffic: stripPlanMs(wgpu.tick200.traffic),
       wgpuDrawn: { walkers: wgpu.tick200.lab.walkers, carts: wgpu.tick200.lab.carts },

@@ -6,6 +6,11 @@ const VERTEX: usize = 12;
 const INSTANCE: usize = 24;
 const DRAW: usize = 6;
 
+// The low two bits select a pipeline. Only triangle meshes may cast shadows.
+const PIPELINE: u32 = 3;
+const CASTS: u32 = 4;
+const OFFSCREEN: u32 = 8;
+
 struct Mesh {
     vertices: Buffer,
     indices: Buffer,
@@ -17,6 +22,8 @@ pub(super) struct Effects {
     poses: Buffer,
     draws: Vec<u32>,
     pipelines: [RenderPipeline; 4],
+    shadow: RenderPipeline,
+    mirror: RenderPipeline,
 }
 
 fn stream_buffer(device: &Device, size: u64) -> Buffer {
@@ -48,41 +55,122 @@ impl Viewer {
             bind_group_layouts: &[Some(&self.live_layout)],
             immediate_size: 0,
         });
-        let pipeline = |topology, opaque| {
+        let mesh = vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32x4];
+        let pose = vertex_attr_array![4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4,8=>Float32x4,9=>Float32x4];
+        let buffers = [
+            Some(VertexBufferLayout {
+                array_stride: VERTEX as u64 * 4,
+                step_mode: VertexStepMode::Vertex,
+                attributes: &mesh,
+            }),
+            Some(VertexBufferLayout {
+                array_stride: INSTANCE as u64 * 4,
+                step_mode: VertexStepMode::Instance,
+                attributes: &pose,
+            }),
+        ];
+        let pipeline = |vs, fs, topology, opaque, samples| {
             device.create_render_pipeline(&RenderPipelineDescriptor {
-                label: Some("island effects"), layout: Some(&layout),
+                label: Some(fs),
+                layout: Some(&layout),
                 vertex: VertexState {
-                    module: &module, entry_point: Some("vs_effect"), compilation_options: Default::default(),
-                    buffers: &[
-                        Some(VertexBufferLayout { array_stride: VERTEX as u64 * 4, step_mode: VertexStepMode::Vertex,
-                            attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32x4] }),
-                        Some(VertexBufferLayout { array_stride: INSTANCE as u64 * 4, step_mode: VertexStepMode::Instance,
-                            attributes: &vertex_attr_array![4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4,8=>Float32x4,9=>Float32x4] })
-                    ],
+                    module: &module,
+                    entry_point: Some(vs),
+                    compilation_options: Default::default(),
+                    buffers: &buffers,
                 },
-                fragment: Some(FragmentState { module: &module, entry_point: Some("fs_effect"), compilation_options: Default::default(),
-                    targets: &[Some(ColorTargetState { format:self.config.format,
-                        blend: if opaque {None} else {Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING)}, write_mask:ColorWrites::ALL })],
+                fragment: Some(FragmentState {
+                    module: &module,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &[Some(ColorTargetState {
+                        format: self.config.format,
+                        blend: if opaque {
+                            None
+                        } else {
+                            Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING)
+                        },
+                        write_mask: ColorWrites::ALL,
+                    })],
                 }),
                 depth_stencil: Some(DepthStencilState {
-                    format: TextureFormat::Depth24Plus, depth_write_enabled: Some(opaque),
-                    depth_compare: Some(CompareFunction::LessEqual), stencil:Default::default(), bias:Default::default(),
+                    format: TextureFormat::Depth24Plus,
+                    depth_write_enabled: Some(opaque),
+                    depth_compare: Some(CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
                 }),
-                primitive:PrimitiveState { topology, cull_mode:None, ..Default::default() },
-                multisample:MultisampleState { count:LIVE_MSAA, ..Default::default() },
-                multiview_mask:None, cache:None,
+                primitive: PrimitiveState {
+                    topology,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                multisample: MultisampleState {
+                    count: samples,
+                    ..Default::default()
+                },
+                multiview_mask: None,
+                cache: None,
             })
         };
+        let surface =
+            |topology, opaque| pipeline("vs_effect", "fs_effect", topology, opaque, LIVE_MSAA);
+        // Match the other casters, including their bind group and depth bias.
+        let shadow_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("effect shadow layout"),
+            bind_group_layouts: &[Some(&self.shadow_world_pipeline.get_bind_group_layout(0))],
+            immediate_size: 0,
+        });
+        let shadow = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("effect shadows"),
+            layout: Some(&shadow_layout),
+            vertex: VertexState {
+                module: &module,
+                entry_point: Some("vs_shadow_effect"),
+                compilation_options: Default::default(),
+                buffers: &buffers,
+            },
+            fragment: None,
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: DepthBiasState {
+                    constant: 2,
+                    slope_scale: 2.0,
+                    clamp: 0.0,
+                },
+            }),
+            primitive: Default::default(),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         self.effects = Some(Effects {
             meshes: BTreeMap::new(),
             poses: stream_buffer(device, 4096),
             draws: Vec::new(),
             pipelines: [
-                pipeline(PrimitiveTopology::TriangleList, true),
-                pipeline(PrimitiveTopology::TriangleList, false),
-                pipeline(PrimitiveTopology::LineList, false),
-                pipeline(PrimitiveTopology::PointList, false),
+                surface(PrimitiveTopology::TriangleList, true),
+                surface(PrimitiveTopology::TriangleList, false),
+                surface(PrimitiveTopology::LineList, false),
+                pipeline(
+                    "vs_point",
+                    "fs_point",
+                    PrimitiveTopology::TriangleList,
+                    false,
+                    LIVE_MSAA,
+                ),
             ],
+            shadow,
+            mirror: pipeline(
+                "vs_effect_mirror",
+                "fs_effect_mirror",
+                PrimitiveTopology::TriangleList,
+                true,
+                1,
+            ),
         });
     }
 
@@ -184,7 +272,8 @@ fn valid_draw(
     poses: usize,
     indices: u32,
 ) -> bool {
-    kind < 4
+    (kind < CASTS
+        || kind <= (PIPELINE | CASTS | OFFSCREEN) && kind & CASTS != 0 && kind & PIPELINE < 2)
         && base
             .checked_add(count)
             .is_some_and(|end| end as usize <= poses)
@@ -193,16 +282,40 @@ fn valid_draw(
 
 impl Effects {
     pub(super) fn draw(&self, pass: &mut RenderPass<'_>, opaque: bool) {
+        self.submit(pass, |kind| {
+            let pipeline = kind & PIPELINE;
+            (kind & OFFSCREEN == 0 && opaque == (pipeline == 0))
+                .then(|| &self.pipelines[pipeline as usize])
+        });
+    }
+
+    /// Like Three.js, a translucent mesh with castShadow throws a solid shadow.
+    pub(super) fn draw_shadows(&self, pass: &mut RenderPass<'_>) {
+        self.submit(pass, |kind| (kind & CASTS != 0).then_some(&self.shadow));
+    }
+
+    /// Draw opaque effects into a single-sampled mirror with a Depth24Plus buffer.
+    /// The caller binds `live_group` at group zero. Offscreen shadow casters are
+    /// included because their reflections may be visible.
+    pub(super) fn draw_mirror(&self, pass: &mut RenderPass<'_>) {
+        self.submit(pass, |kind| (kind & PIPELINE == 0).then_some(&self.mirror));
+    }
+
+    fn submit<'a>(
+        &'a self,
+        pass: &mut RenderPass<'_>,
+        choose: impl Fn(u32) -> Option<&'a RenderPipeline>,
+    ) {
         let mut last = None;
         for draw in self.draws.chunks_exact(DRAW) {
             let [id, kind, base, count, start, len]: [u32; DRAW] = draw.try_into().unwrap();
-            if opaque != (kind == 0) {
+            let Some(pipeline) = choose(kind) else {
                 continue;
-            }
-            if last != Some(kind) {
-                pass.set_pipeline(&self.pipelines[kind as usize]);
+            };
+            if last != Some(pipeline) {
+                pass.set_pipeline(pipeline);
                 pass.set_vertex_buffer(1, self.poses.slice(..));
-                last = Some(kind);
+                last = Some(pipeline);
             }
             let mesh = &self.meshes[&id];
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
@@ -218,7 +331,11 @@ mod tests {
     #[test]
     fn rejects_stale_effect_ranges_and_overflows() {
         assert!(valid_draw(2, 1, 3, 10, 4, 4, 14));
-        assert!(!valid_draw(4, 0, 1, 0, 3, 1, 3));
+        assert!(valid_draw(CASTS, 0, 1, 0, 3, 1, 3));
+        assert!(valid_draw(1 | CASTS | OFFSCREEN, 0, 1, 0, 3, 1, 3));
+        assert!(!valid_draw(OFFSCREEN, 0, 1, 0, 3, 1, 3));
+        assert!(!valid_draw(3 | CASTS, 0, 1, 0, 3, 1, 3));
+        assert!(!valid_draw(16 | CASTS, 0, 1, 0, 3, 1, 3));
         assert!(!valid_draw(0, 1, 2, 0, 3, 2, 3));
         assert!(!valid_draw(1, 0, 1, u32::MAX, 2, 1, 6));
     }

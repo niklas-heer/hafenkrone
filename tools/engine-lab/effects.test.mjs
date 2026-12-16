@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Group, Mesh, MeshBasicMaterial, PlaneGeometry, Float32BufferAttribute } from "three";
+import { BufferGeometry, Frustum, Group, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, Points, PointsMaterial, Float32BufferAttribute } from "three";
 import { coveragePixels, islandEffects } from "./wgpu/effects.mjs";
 
 test("wake masks preserve linear coverage through the sRGB artwork atlas", () => {
@@ -48,4 +48,70 @@ test("effects keep blend order and release geometry when an island goes away", (
   frame(240);
   assert.equal(uploads[2].vertices.length,0);
   assert.equal(uploads[2].indices,0);
+});
+
+function scene() {
+  const seen = {uploads:[]};
+  const viewer = {
+    init_effects(){},
+    effect_mesh(id, vertices, indices){ seen.uploads.push({vertices:vertices.slice(), indices:[...indices]}); },
+    effect_frame(p,d){ seen.poses = p.slice(); seen.commands = d.slice(); },
+  };
+  const group = new Group();
+  const r = {bay:{group}, seagulls:[], fleetShips:{}, festival:{}, honors:{}, landmarks:new Map(),
+    smokePool:{group:new Group()}, fireMat:new MeshBasicMaterial(),
+    camFrustum:new Frustum().setFromProjectionMatrix(new Matrix4()), castsIntoView:s => s.center.x < 9};
+  const stats = {draws:1};
+  const draw = islandEffects(viewer,r,stats,()=>0);
+  return {seen, group, r, stats, draw:() => draw({buildings:[]},1)};
+}
+
+test("a caster outside the view keeps its shadow and leaves the visible passes", () => {
+  const {seen, group, stats, draw} = scene();
+  const g = new PlaneGeometry();
+  const put = (x, castShadow, transparent=false) => {
+    const mesh = new Mesh(g,new MeshBasicMaterial({transparent}));
+    mesh.position.x = x;
+    mesh.castShadow = castShadow;
+    group.add(mesh);
+  };
+  put(0,false);       // visible only
+  put(0,true);        // visible caster
+  put(0,true,true);   // blended caster
+  put(5,true);        // offscreen, shadow reaches the view
+  put(5,false);       // offscreen, no shadow
+  put(12,true);       // offscreen, shadow misses the view
+  draw();
+  const kinds = [...seen.commands].filter((_,i) => i%6 === 1);
+  assert.deepEqual(kinds,[0,4,5,12]);
+  assert.equal(stats.effects.shadows,3);
+  group.children[1].castShadow = false;
+  draw();
+  assert.deepEqual([...seen.commands].filter((_,i) => i%6 === 1),[0,0,5,12]);
+});
+
+test("stars keep their CSS pixel size at every display scale", () => {
+  const {seen, group, r, draw} = scene();
+  const g = new BufferGeometry();
+  g.setAttribute("position",new Float32BufferAttribute([0,0,0, .5,.5,0],3));
+  const stars = new Points(g,new PointsMaterial({size:2.1,sizeAttenuation:false,transparent:true}));
+  stars.castShadow = true;
+  group.add(stars);
+  let ratio = 2;
+  r.renderer = {domElement:{width:2000,height:1000}, getPixelRatio:() => ratio};
+  draw();
+  assert.deepEqual([...seen.commands],[g.id,3,0,1,0,12]);
+  const [{vertices, indices}] = seen.uploads;
+  assert.equal(vertices.length,2*4*12);
+  assert.deepEqual(indices,[0,1,2,2,1,3, 4,5,6,6,5,7]);
+  const corners = [0,1,2,3].map(v => [...vertices.slice(v*12+3,v*12+8)]);
+  assert.deepEqual(corners,[[-1,-1,0,0,0],[1,-1,0,1,0],[-1,1,0,0,1],[1,1,0,1,1]]);
+  assert.deepEqual([...seen.poses.slice(21,23)],[Math.fround(4.2/2000),Math.fround(4.2/1000)]);
+  ratio = 1;
+  draw();
+  assert.deepEqual([...seen.poses.slice(21,23)],[Math.fround(2.1/2000),Math.fround(2.1/1000)]);
+  assert.equal(seen.uploads.length,1);
+  stars.material.depthTest = false;
+  draw();
+  assert.equal(seen.poses[21],Math.fround(-2.1/2000));
 });

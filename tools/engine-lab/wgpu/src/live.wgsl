@@ -840,7 +840,7 @@ struct FigureVertIn {
 struct WalkerInstIn {
     @location(3) origin_yaw: vec4f, // xyz = world pos, w = yaw
     @location(4) pose: vec4f,       // x = width_scale, y = height_scale, z = gait_phase, w = stride_amp
-    @location(5) wardrobe: vec4u,   // x = garment|(prop<<24)|(hat<<27), y = skin|(headYaw<<24), z = hat, w = leg|(tint<<24)
+    @location(5) wardrobe: vec4u,   // x = garment|(prop<<24)|(hat<<27)|(torsoStyle<<28), y = skin|(headYaw<<24), z = hat|(hatStyle<<24), w = leg|(tint<<24)
 };
 
 struct CartInstIn {
@@ -862,9 +862,11 @@ fn deform_walker(v: FigureVertIn, inst: WalkerInstIn) -> FigureGeom {
     let swatch = u32(v.joint.w + 0.5);
     let prop_kind = (inst.wardrobe.x >> 24u) & 0x7u;
     let has_hat = (inst.wardrobe.x >> 27u) & 0x1u;
+    let torso_style = (inst.wardrobe.x >> 28u) & 0x3u;
+    let hat_style = (inst.wardrobe.z >> 24u) & 0x3u;
 
     // Cull optional parts cleanly (hat brim, hand prop, shoulder sack) in both main & shadow passes
-    if part == 5u && has_hat == 0u {
+    if part == 5u && (has_hat == 0u || (hat_style != 0u && hat_style != 1u)) {
         return FigureGeom(inst.origin_yaw.xyz, vec3f(0.0, 1.0, 0.0), vec3f(0.0), 0.0, 0.0);
     }
     if part == 6u && prop_kind != 1u && prop_kind != 3u && prop_kind != 4u {
@@ -878,6 +880,59 @@ fn deform_walker(v: FigureVertIn, inst: WalkerInstIn) -> FigureGeom {
     var n = v.normal;
     let phase = inst.pose.z;
     let stride = clamp(inst.pose.w, 0.0, 1.25);
+
+    // Shape distant torso silhouettes (0=tunic, 1=dress, 2=coat, 3=cape) so mid-range crowds match near rigs
+    if part == 1u && swatch == 0u {
+        if torso_style == 1u && p.y < 0.24 {
+            // Ankle-length flared dress skirt
+            let hem = clamp((0.24 - p.y) / 0.085, 0.0, 1.0);
+            p.y = mix(p.y, 0.042, hem * 0.86);
+            p.x *= 1.0 + hem * 0.36;
+            p.z *= 1.0 + hem * 0.38;
+        } else if torso_style == 2u {
+            // Longer merchant overcoat with broader shoulders
+            if p.y < 0.24 {
+                let hem = clamp((0.24 - p.y) / 0.085, 0.0, 1.0);
+                p.y = mix(p.y, 0.095, hem * 0.72);
+                p.x *= 1.0 + hem * 0.16;
+                p.z *= 1.0 + hem * 0.14;
+            } else {
+                p.x *= 1.07;
+                p.z *= 1.04;
+            }
+        } else if torso_style == 3u && p.y > 0.28 {
+            // Draped shoulder capelet
+            let cape = clamp((p.y - 0.28) / 0.14, 0.0, 1.0);
+            p.x *= 1.0 + cape * 0.16;
+            p.z *= 1.0 + cape * 0.14;
+        }
+    }
+
+    // Shape headgear variants (0=straw sunhat, 1=hanseatic beret, 2=linen coif, 3=mariner cap)
+    if has_hat != 0u {
+        if part == 5u {
+            if hat_style == 0u {
+                p.x *= 1.18;
+                p.z *= 1.18;
+            } else if hat_style == 1u {
+                // Compact tilted beret puff
+                p.x = p.x * 0.86 + 0.012;
+                p.z *= 0.86;
+                p.y += 0.032 + p.x * 0.12;
+            }
+        } else if part == 4u {
+            if hat_style == 0u {
+                p.x *= 0.86;
+                p.z *= 0.86;
+            } else if hat_style == 1u {
+                p.x = p.x * 1.08 + 0.01;
+                p.y = 0.532 + (p.y - 0.532) * 0.72;
+            } else if hat_style == 2u {
+                p.z -= 0.016;
+                p.y -= 0.012;
+            }
+        }
+    }
 
     // Shape lantern & satchel slightly differently from market basket
     if part == 6u {
@@ -894,7 +949,15 @@ fn deform_walker(v: FigureVertIn, inst: WalkerInstIn) -> FigureGeom {
     // Articulated limb swing (legs + counter-swinging arms & hand props)
     if part == 0u || part == 2u || part == 6u {
         let amp = select(0.56, 0.48, part == 2u || part == 6u);
-        let angle = v.joint.y * sin(phase) * amp * stride;
+        var angle = v.joint.y * sin(phase) * amp * stride;
+        // Hold right arm steadily forward when carrying lantern or basket
+        if (part == 2u && v.joint.y < 0.0) || part == 6u {
+            if prop_kind == 4u {
+                angle = -0.68 + cos(phase) * 0.06 * stride;
+            } else if prop_kind == 1u {
+                angle = -0.36 + cos(phase) * 0.08 * stride;
+            }
+        }
         let ca = cos(angle);
         let sa = sin(angle);
         let pivot = vec3f(0.0, v.joint.x, 0.0);
@@ -966,6 +1029,8 @@ fn deform_walker(v: FigureVertIn, inst: WalkerInstIn) -> FigureGeom {
         color = prop_col;
     } else if swatch == 6u {
         color = boot;
+    } else if swatch == 7u {
+        color = vec3f(0.10, 0.052, 0.026);
     }
 
     return FigureGeom(wp, wn, color, emissive, 1.0);
@@ -1017,14 +1082,15 @@ fn deform_cart(v: FigureVertIn, inst: CartInstIn) -> FigureGeom {
     let wp = inst.origin_yaw.xyz + rot_y(p, cy, sy);
     let wn = safe_normalize(rot_y(n, cy, sy));
 
-    let wood_light = vec3f(0.39, 0.23, 0.11);
-    let wood_dark = vec3f(0.18, 0.095, 0.045);
-    let wheel_col = vec3f(0.10, 0.055, 0.028);
+    let wood_light = vec3f(0.42, 0.25, 0.12);
+    let wood_dark = vec3f(0.19, 0.10, 0.048);
+    let wheel_col = vec3f(0.11, 0.06, 0.030);
     let cargo_main = srgb_u24_to_linear(inst.colors.x & 0xffffffu);
     let cargo_accent = srgb_u24_to_linear(inst.colors.y & 0xffffffu);
     let coat = srgb_u24_to_linear(inst.colors.z & 0xffffffu);
     let skin = srgb_u24_to_linear(inst.colors.w & 0xffffffu);
     let trousers = vec3f(0.11, 0.08, 0.055);
+    let apron = vec3f(0.84, 0.79, 0.68);
 
     var color = wood_light;
     if swatch == 1u {
@@ -1041,6 +1107,8 @@ fn deform_cart(v: FigureVertIn, inst: CartInstIn) -> FigureGeom {
         color = skin;
     } else if swatch == 7u {
         color = trousers;
+    } else if swatch == 8u {
+        color = apron;
     }
 
     return FigureGeom(wp, wn, color, 0.0, 1.0);

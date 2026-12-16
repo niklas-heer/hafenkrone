@@ -8,6 +8,8 @@ pub(super) struct Ocean {
     pub group: BindGroup,
     masonry: RenderPipeline,
     ship: RenderPipeline,
+    walkers: RenderPipeline,
+    carts: RenderPipeline,
     reflection: TextureView,
     depth: TextureView,
     coast: Texture,
@@ -264,7 +266,12 @@ impl Viewer {
             &[Some(world_vertex_layout()), Some(instance_vertex_layout())],
             true,
         );
+        let figures = [Some(figure_vertex_layout()), Some(figure_instance_layout())];
+        let walkers = pipe("vs_mirror_walker", "fs_figure", &figures, true);
+        let carts = pipe("vs_mirror_cart", "fs_figure", &figures, true);
         self.ocean = Some(Ocean {
+            walkers,
+            carts,
             sky,
             water,
             group,
@@ -316,7 +323,7 @@ impl Viewer {
 }
 
 impl Ocean {
-    pub fn reflect(&self, viewer: &Viewer, cmd: &mut CommandEncoder) {
+    pub fn reflect(&self, viewer: &Viewer, cmd: &mut CommandEncoder, walkers: u32, carts: u32) {
         if !self.refresh {
             return;
         }
@@ -352,17 +359,56 @@ impl Ocean {
             pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
             pass.draw_indexed(0..chunk.count, 0, 0..1);
         }
-        // Only the moving merchant needs an instanced reflection.
-        if let Some(chunk) = viewer
-            .instanced_chunks
-            .get(&900)
-            .filter(|c| self.frustum.intersects_aabb(c.world_bounds))
-        {
-            pass.set_pipeline(&self.ship);
+        // A quay can reflect a crane or a yard worker outside the ordinary camera.
+        // Match the camera and shadow passes' offsets into the shared pose stream.
+        pass.set_pipeline(&self.ship);
+        for (&key, chunk) in &viewer.instanced_chunks {
+            if (key != 900 && key < 0x4000_0000)
+                || chunk.instance_count == 0
+                || !self.frustum.intersects_aabb(chunk.world_bounds)
+            {
+                continue;
+            }
+            let start = chunk.motion_start.unwrap_or(0);
+            let instances = if chunk.motion_start.is_some() {
+                viewer.motion.as_ref().unwrap()
+            } else {
+                &chunk.instances
+            };
             pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-            pass.set_vertex_buffer(1, chunk.instances.slice(..));
+            pass.set_vertex_buffer(1, instances.slice(..));
             pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-            pass.draw_indexed(0..chunk.index_count, 0, 0..chunk.instance_count);
+            pass.draw_indexed(0..chunk.index_count, 0, start..start + chunk.instance_count);
+        }
+        for (pipeline, vertices, instances, indices, count, size) in [
+            (
+                &self.walkers,
+                &viewer.walker_vertices,
+                &viewer.walker_instances,
+                &viewer.walker_indices,
+                walkers,
+                viewer.walker_index_count,
+            ),
+            (
+                &self.carts,
+                &viewer.cart_vertices,
+                &viewer.cart_instances,
+                &viewer.cart_indices,
+                carts,
+                viewer.cart_index_count,
+            ),
+        ] {
+            if count == 0 {
+                continue;
+            }
+            pass.set_pipeline(pipeline);
+            pass.set_vertex_buffer(0, vertices.slice(..));
+            pass.set_vertex_buffer(1, instances.slice(..));
+            pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
+            pass.draw_indexed(0..size, 0, 0..count);
+        }
+        if let Some(fx) = &viewer.effects {
+            fx.draw_mirror(&mut pass);
         }
     }
 }

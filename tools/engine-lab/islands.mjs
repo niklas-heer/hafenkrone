@@ -86,9 +86,9 @@ async function measure(page, url, mode, scene) {
     }
     const samples = __hk.samples.slice();
     const {seed, tick, buildings} = __hk.state();
-    const {backend,adapter,walkers,carts,trees,uploadBytes,textures,mirrors,mirrorSize} = window.engineLab ?? {};
+    const {backend,adapter,walkers,carts,trees,characters,uploadBytes,textures,mirrors,mirrorSize} = window.engineLab ?? {};
     return {startTick,tick,seed,buildings:buildings.length,pose,samples,backend,adapter,walkers,carts,trees,
-      uploadBytes,textures,mirrors,mirrorSize,
+      characters,uploadBytes,textures,mirrors,mirrorSize,
       draws:draws()-before, traffic:__hk.streetStats()};
   }, count);
   clean();
@@ -105,7 +105,9 @@ async function measure(page, url, mode, scene) {
   }
   if (mode === "wgpu-streets" && scene === "district") {
     assert.ok(raw.walkers > 0 && raw.traffic.assigned >= 10000, "wgpu-streets missing district shoppers");
-    assert.equal(raw.uploadBytes, (raw.walkers + (raw.carts ?? 0)) * 48);
+    const detail = raw.characters ?? {walkers:0, carts:0, uploadBytes:0};
+    const compact = raw.walkers + raw.carts - detail.walkers - detail.carts;
+    assert.equal(raw.uploadBytes, compact * 48 + detail.uploadBytes);
   }
   if (scene === "merchant") {
     for (const hour of [18.5,22]) {

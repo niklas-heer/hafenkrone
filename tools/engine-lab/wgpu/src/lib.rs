@@ -1,10 +1,15 @@
+mod characters;
 mod culling;
 mod effects;
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 mod figures;
 mod ocean;
 
 use std::collections::BTreeMap;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use wasm_bindgen::prelude::*;
 use wgpu::{util::DeviceExt, *};
 
@@ -46,6 +51,7 @@ struct InstancedChunk {
 #[wasm_bindgen]
 pub struct Viewer {
     surface: Surface<'static>,
+    failed: Arc<AtomicBool>,
     device: Device,
     queue: Queue,
     config: SurfaceConfiguration,
@@ -363,7 +369,6 @@ fn actor_instance_layout() -> VertexBufferLayout<'static> {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
 fn figure_vertex_layout() -> VertexBufferLayout<'static> {
     VertexBufferLayout {
         array_stride: std::mem::size_of::<figures::FigureVertex>() as u64,
@@ -378,7 +383,6 @@ fn figure_vertex_layout() -> VertexBufferLayout<'static> {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
 fn figure_instance_layout() -> VertexBufferLayout<'static> {
     VertexBufferLayout {
         array_stride: (FIGURE_INSTANCE_FLOATS * 4) as u64,
@@ -412,6 +416,14 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
         .request_device(&DeviceDescriptor::default())
         .await
         .map_err(|e| e.to_string())?;
+    let failed = Arc::new(AtomicBool::new(false));
+    let lost = failed.clone();
+    device.set_device_lost_callback(move |_, _| lost.store(true, Ordering::Relaxed));
+    let invalid = failed.clone();
+    device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+        web_sys::console::error_1(&error.to_string().into());
+        invalid.store(true, Ordering::Relaxed);
+    }));
     let mut config = surface
         .get_default_config(&adapter, width, height)
         .ok_or("no config")?;
@@ -921,6 +933,7 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
     let msaa_depth = make_depth(&device, width, height, LIVE_MSAA);
 
     Ok(Viewer {
+        failed,
         surface,
         device,
         queue,
@@ -981,6 +994,10 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
 
 #[wasm_bindgen]
 impl Viewer {
+    pub fn gpu_failed(&self) -> bool {
+        self.failed.load(Ordering::Relaxed)
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
         let width = width.max(1);
         let height = height.max(1);
@@ -1411,10 +1428,14 @@ impl Viewer {
                 sp.set_index_buffer(self.cart_indices.slice(..), IndexFormat::Uint32);
                 sp.draw_indexed(0..self.cart_index_count, 0, 0..cart_count);
             }
+
+            if let Some(fx) = &self.effects {
+                fx.draw_shadows(&mut sp);
+            }
         }
 
         if let Some(sea) = &self.ocean {
-            sea.reflect(self, &mut cmd);
+            sea.reflect(self, &mut cmd, walker_count, cart_count);
         }
 
         // 2. Main 4x MSAA Color Pass

@@ -9,6 +9,10 @@ struct EffectOut {
     @location(4) @interpolate(flat) style: vec4f,
 }
 
+fn effect_normal(a: vec4f, b: vec4f, c: vec4f, normal: vec3f) -> vec3f {
+    return safe_normalize(mat3x3f(cross(b.xyz,c.xyz),cross(c.xyz,a.xyz),cross(a.xyz,b.xyz)) * normal);
+}
+
 @vertex fn vs_effect(
     @location(0) position: vec3f, @location(1) normal: vec3f,
     @location(2) uv: vec2f, @location(3) color: vec4f,
@@ -17,8 +21,62 @@ struct EffectOut {
     @location(8) tint: vec4f, @location(9) style: vec4f,
 ) -> EffectOut {
     let p = (mat4x4f(a,b,c,d) * vec4f(position,1.)).xyz;
-    let n = mat3x3f(cross(b.xyz,c.xyz),cross(c.xyz,a.xyz),cross(a.xyz,b.xyz)) * normal;
-    return EffectOut(to_clip(live.vp,p),p,safe_normalize(n),uv,color*tint,style);
+    return EffectOut(to_clip(live.vp,p),p,effect_normal(a,b,c,normal),uv,color*tint,style);
+}
+
+// Three.js points have a fixed screen size. Each vertex normal holds its corner,
+// and style.yz holds the half extent in clip units.
+@vertex fn vs_point(
+    @location(0) position: vec3f, @location(1) corner: vec3f,
+    @location(2) uv: vec2f, @location(3) color: vec4f,
+    @location(4) a: vec4f, @location(5) b: vec4f,
+    @location(6) c: vec4f, @location(7) d: vec4f,
+    @location(8) tint: vec4f, @location(9) style: vec4f,
+) -> EffectOut {
+    let p = (mat4x4f(a,b,c,d) * vec4f(position,1.)).xyz;
+    var clip = to_clip(live.vp,p);
+    clip = vec4f(clip.xy + corner.xy*abs(style.yz)*clip.w,clip.zw);
+    if style.y < 0. && clip.z >= 0. && clip.z <= clip.w { clip.z = 0.; }
+    return EffectOut(clip,p,vec3f(0.,1.,0.),uv,color*tint,style);
+}
+@fragment fn fs_point(i: EffectOut) -> @location(0) vec4f {
+    let map = textureSample(tex_array,tex_sampler,i.uv,i32(i.style.x));
+    let alpha = i.color.a*map.a;
+    let rgb = pow(max(i.color.rgb*map.rgb,vec3f(0.)),vec3f(1./2.2));
+    return vec4f(rgb*alpha,alpha*(1.-i.style.w));
+}
+
+// Uses the shadow pass's uniform-only bind group.
+@vertex fn vs_shadow_effect(
+    @location(0) position: vec3f,
+    @location(4) a: vec4f, @location(5) b: vec4f,
+    @location(6) c: vec4f, @location(7) d: vec4f,
+) -> @builtin(position) vec4f {
+    return to_clip(live.light_vp,(mat4x4f(a,b,c,d) * vec4f(position,1.)).xyz);
+}
+
+// Reflect across sea level with the same inexpensive light as the quay.
+@vertex fn vs_effect_mirror(
+    @location(0) position: vec3f, @location(1) normal: vec3f,
+    @location(2) uv: vec2f, @location(3) color: vec4f,
+    @location(4) a: vec4f, @location(5) b: vec4f,
+    @location(6) c: vec4f, @location(7) d: vec4f,
+    @location(8) tint: vec4f, @location(9) style: vec4f,
+) -> EffectOut {
+    let p = (mat4x4f(a,b,c,d) * vec4f(position,1.)).xyz;
+    return EffectOut(to_clip(live.vp,p*vec3f(1.,-1.,1.)),p,effect_normal(a,b,c,normal),uv,color*tint,style);
+}
+@fragment fn fs_effect_mirror(i: EffectOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    let map = textureSample(tex_array,tex_sampler,i.uv,i32(abs(i.style.x))).rgb;
+    // Reflection reverses the winding.
+    if i.world.y < .015 || (i.style.z < 0. && front) { discard; }
+    let rgb = i.color.rgb*map;
+    if i.style.y < .5 { return vec4f(pow(max(rgb,vec3f(0.)),vec3f(1./2.2)),1.); }
+    let normal = safe_normalize(i.normal);
+    let n = select(normal,-normal,front);
+    let sunlight = live.key_color.rgb*max(0.,dot(n,live.sun_dir.xyz))*live.sun_dir.w*.38;
+    let ambient = live.hemi_sky.rgb*live.hemi_sky.w*.26;
+    return vec4f(aces_srgb(apply_fog(rgb*(ambient+sunlight),i.world)),1.);
 }
 
 @fragment fn fs_effect(i: EffectOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {

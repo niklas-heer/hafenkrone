@@ -17,6 +17,17 @@ struct Weather {
 fn reflected_clip(p: vec3f) -> vec4f {
     return to_clip(live.vp, p * vec3f(1,-1,1));
 }
+// Use the very same joint transforms for the reflected gait and rolling wheels.
+fn reflected_figure(g: FigureGeom) -> FigureOut {
+    let clip = select(vec4f(2.,2.,2.,1.), reflected_clip(g.world_pos), g.visible >= .5);
+    return FigureOut(clip, g.world_pos, g.normal, g.color, g.emissive);
+}
+@vertex fn vs_mirror_walker(v: FigureVertIn, inst: WalkerInstIn) -> FigureOut {
+    return reflected_figure(deform_walker(v, inst));
+}
+@vertex fn vs_mirror_cart(v: FigureVertIn, inst: CartInstIn) -> FigureOut {
+    return reflected_figure(deform_cart(v, inst));
+}
 @vertex fn vs_quay(v: WorldIn) -> WorldOut {
     return WorldOut(reflected_clip(v.pos), v.pos, v.normal, v.uv, v.color, v.packed);
 }

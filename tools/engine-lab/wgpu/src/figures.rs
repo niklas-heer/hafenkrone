@@ -39,6 +39,7 @@ pub const WALKER_SWATCH_LEG: f32 = 3.0;
 pub const WALKER_SWATCH_COLLAR: f32 = 4.0;
 pub const WALKER_SWATCH_PROP: f32 = 5.0;
 pub const WALKER_SWATCH_BOOT: f32 = 6.0;
+pub const WALKER_SWATCH_BELT: f32 = 7.0;
 
 // Cart part IDs (matched in live.wgsl)
 pub const CART_PART_CHASSIS: f32 = 0.0;
@@ -56,6 +57,7 @@ pub const CART_SWATCH_CARGO_ACCENT: f32 = 4.0;
 pub const CART_SWATCH_COAT: f32 = 5.0;
 pub const CART_SWATCH_SKIN: f32 = 6.0;
 pub const CART_SWATCH_TROUSERS: f32 = 7.0;
+pub const CART_SWATCH_APRON: f32 = 8.0;
 
 /// Cart wheel axle center in local cart space (matches `buildCarrier3D` in threeModels.ts).
 pub const CART_WHEEL_Y: f32 = 0.15;
@@ -188,37 +190,82 @@ impl MeshBuilder {
         self.push_quad(p[0], p[1], p[5], p[4], joint); // -Y
     }
 
-    /// Flat-shaded wheel along the X axis (hub at `(cx, cy, cz)`, radius `r`, thickness `w`).
+    /// Flat-shaded open spoked wheel along the X axis (hub at `(cx, cy, cz)`, outer radius `r`,
+    /// rim radial thickness `rim_t`, axial width `width`) matching `createSpokedWheel`.
     #[allow(clippy::too_many_arguments)]
-    fn add_wheel_x(
+    fn add_spoked_wheel_x(
         &mut self,
         cx: f32,
         cy: f32,
         cz: f32,
-        radius: f32,
+        outer_r: f32,
+        rim_t: f32,
         width: f32,
         sides: usize,
-        joint: [f32; 4],
+        rim_joint: [f32; 4],
+        spoke_joint: [f32; 4],
     ) {
         let hw = width * 0.5;
-        let mut left = Vec::with_capacity(sides);
-        let mut right = Vec::with_capacity(sides);
+        let inner_r = (outer_r - rim_t).max(0.02);
+        let mut out_l = Vec::with_capacity(sides);
+        let mut out_r = Vec::with_capacity(sides);
+        let mut in_l = Vec::with_capacity(sides);
+        let mut in_r = Vec::with_capacity(sides);
         for i in 0..sides {
             let theta = i as f32 * std::f32::consts::TAU / sides as f32;
-            let y = cy + theta.cos() * radius;
-            let z = cz + theta.sin() * radius;
-            left.push([cx - hw, y, z]);
-            right.push([cx + hw, y, z]);
+            let ct = theta.cos();
+            let st = theta.sin();
+            out_l.push([cx - hw, cy + ct * outer_r, cz + st * outer_r]);
+            out_r.push([cx + hw, cy + ct * outer_r, cz + st * outer_r]);
+            in_l.push([cx - hw, cy + ct * inner_r, cz + st * inner_r]);
+            in_r.push([cx + hw, cy + ct * inner_r, cz + st * inner_r]);
         }
-        // Outer tread
         for i in 0..sides {
             let next = (i + 1) % sides;
-            self.push_quad(left[i], left[next], right[next], right[i], joint);
+            // Outer tread
+            self.push_quad(out_l[i], out_l[next], out_r[next], out_r[i], rim_joint);
+            // Inner rim face (faces toward hub)
+            self.push_quad(in_r[i], in_r[next], in_l[next], in_l[i], rim_joint);
+            // Left (-X) ring face
+            self.push_quad(out_l[i], in_l[i], in_l[next], out_l[next], rim_joint);
+            // Right (+X) ring face
+            self.push_quad(out_r[i], out_r[next], in_r[next], in_r[i], rim_joint);
         }
-        // Left (-X) and right (+X) caps
-        for i in 1..(sides - 1) {
-            self.push_tri(left[0], left[i + 1], left[i], joint);
-            self.push_tri(right[0], right[i], right[i + 1], joint);
+        // Central hub cylinder
+        let hub_r = 0.032;
+        let hub_hw = width * 0.65;
+        let hub_sides = 6;
+        let mut hl = Vec::with_capacity(hub_sides);
+        let mut hr = Vec::with_capacity(hub_sides);
+        for i in 0..hub_sides {
+            let theta = i as f32 * std::f32::consts::TAU / hub_sides as f32;
+            let y = cy + theta.cos() * hub_r;
+            let z = cz + theta.sin() * hub_r;
+            hl.push([cx - hub_hw, y, z]);
+            hr.push([cx + hub_hw, y, z]);
+        }
+        for i in 0..hub_sides {
+            let next = (i + 1) % hub_sides;
+            self.push_quad(hl[i], hl[next], hr[next], hr[i], spoke_joint);
+        }
+        for i in 1..(hub_sides - 1) {
+            self.push_tri(hl[0], hl[i + 1], hl[i], spoke_joint);
+            self.push_tri(hr[0], hr[i], hr[i + 1], spoke_joint);
+        }
+        // Four slender crossing wooden spokes (0, 45, 90, 135 deg)
+        let spoke_len = inner_r * 2.0 + 0.01;
+        for i in 0..4 {
+            let pitch = i as f32 * std::f32::consts::FRAC_PI_4;
+            self.add_box_pitched(
+                cx,
+                cy,
+                cz,
+                width * 0.55,
+                spoke_len,
+                0.018,
+                pitch,
+                spoke_joint,
+            );
         }
     }
 
@@ -280,6 +327,19 @@ pub fn build_walker_mesh() -> FigureMesh {
         0.072,
         6,
         [hip_y, 0.0, WALKER_PART_TORSO, WALKER_SWATCH_GARMENT],
+    );
+    // Leather waist belt band matching resident silhouettes
+    b.add_prism(
+        0.0,
+        0.238,
+        0.0,
+        0.028,
+        0.106,
+        0.084,
+        0.105,
+        0.083,
+        6,
+        [hip_y, 0.0, WALKER_PART_TORSO, WALKER_SWATCH_BELT],
     );
     // Crisp linen collar / kerchief accent at the neckline
     b.add_prism(
@@ -428,7 +488,7 @@ pub fn build_cart_mesh() -> FigureMesh {
         chassis_dark,
     );
 
-    // Octagonal spoked-silhouette wheels + visible cross-bar spokes so wheel rotation reads clearly
+    // Hollow spoked medieval wooden wheels matching `createSpokedWheel`
     let wheel_joint = [
         CART_WHEEL_Y,
         CART_WHEEL_Z,
@@ -443,26 +503,15 @@ pub fn build_cart_mesh() -> FigureMesh {
     ];
     for side in [-1.0_f32, 1.0] {
         let wx = 0.225 * side;
-        b.add_wheel_x(wx, CART_WHEEL_Y, CART_WHEEL_Z, 0.15, 0.042, 8, wheel_joint);
-        // Raised hub + spoke bars on outer face so rolling motion is crisp in motion & shadow
-        b.add_box_pitched(
-            wx + 0.014 * side,
+        b.add_spoked_wheel_x(
+            wx,
             CART_WHEEL_Y,
             CART_WHEEL_Z,
-            0.026,
-            0.26,
-            0.036,
-            0.0,
-            spoke_joint,
-        );
-        b.add_box_pitched(
-            wx + 0.014 * side,
-            CART_WHEEL_Y,
-            CART_WHEEL_Z,
-            0.026,
-            0.036,
-            0.26,
-            0.0,
+            0.15,
+            0.032,
+            0.038,
+            8,
+            wheel_joint,
             spoke_joint,
         );
     }
@@ -490,15 +539,29 @@ pub fn build_cart_mesh() -> FigureMesh {
     let pz = -0.44;
     let pusher_hip_y = 0.19;
     for side in [-1.0_f32, 1.0] {
+        // Dark leather boot
         b.add_prism(
-            0.052 * side,
+            0.050 * side,
             0.0,
+            pz + 0.006,
+            0.068,
+            0.030,
+            0.042,
+            0.028,
+            0.035,
+            4,
+            [pusher_hip_y, side, CART_PART_PUSHER_LEG, CART_SWATCH_WHEEL],
+        );
+        // Trouser leg
+        b.add_prism(
+            0.050 * side,
+            0.064,
             pz,
-            0.195,
-            0.032,
-            0.038,
-            0.038,
-            0.044,
+            0.132,
+            0.030,
+            0.036,
+            0.036,
+            0.042,
             4,
             [
                 pusher_hip_y,
@@ -508,28 +571,48 @@ pub fn build_cart_mesh() -> FigureMesh {
             ],
         );
     }
-    // Forward-leaning carrier tunic torso
+    // Forward-leaning carrier tunic torso + crisp linen shirt/apron front matching createVillager3D
     b.add_box_pitched(
         0.0,
         0.31,
         pz + 0.035,
-        0.19,
-        0.24,
-        0.14,
+        0.185,
+        0.235,
+        0.135,
         0.18,
         [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, CART_SWATCH_COAT],
     );
-    // Reaching arms gripping the twin push handles
+    b.add_box_pitched(
+        0.0,
+        0.30,
+        pz + 0.095,
+        0.132,
+        0.215,
+        0.036,
+        0.18,
+        [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, CART_SWATCH_APRON],
+    );
+    // Reaching arms & hands gripping the twin push handles
     for side in [-1.0_f32, 1.0] {
         b.add_box_pitched(
-            0.125 * side,
+            0.118 * side,
             0.34,
-            pz + 0.14,
-            0.055,
-            0.055,
-            0.22,
+            pz + 0.135,
+            0.048,
+            0.048,
+            0.205,
             0.25,
             [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, CART_SWATCH_COAT],
+        );
+        b.add_box_pitched(
+            0.125 * side,
+            0.312,
+            pz + 0.245,
+            0.040,
+            0.040,
+            0.042,
+            0.25,
+            [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, CART_SWATCH_SKIN],
         );
     }
     // Carrier head & cap
