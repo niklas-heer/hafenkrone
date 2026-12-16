@@ -256,6 +256,21 @@ export async function install(host, options = {}) {
     };
     r.setPresenter({dispose: detach,
       pickBuilding: picking ? (...args) => picking.screenToBuildingId(r, ...args) : undefined,
+      screenToGrid: picking && typeof viewer.pick_plane === "function"
+        ? (...args) => picking.screenToGrid(r, ...args)
+        : undefined,
+      framePoint: picking && typeof viewer.pick_plane === "function"
+        ? (...args) => picking.framePoint(r, ...args)
+        : undefined,
+      frameFacing: picking && typeof viewer.project_world_point === "function" && typeof viewer.pick_plane === "function"
+        ? (...args) => picking.frameFacing(r, ...args)
+        : undefined,
+      pickLandmark: picking && typeof viewer.pick_landmark === "function"
+        ? (...args) => picking.pickLandmark(r, ...args)
+        : undefined,
+      screenHitsTrader: picking && typeof viewer.pick_trader === "function"
+        ? (...args) => picking.screenHitsTrader(r, ...args)
+        : undefined,
       draw: preview ? (timeMs, start) => {
       try {
         if (viewer.gpu_failed()) throw Error("WebGPU device lost");

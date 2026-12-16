@@ -9,6 +9,7 @@ Run these commands from the repository root. Rebuild before testing any change t
 ```sh
 mise exec -- node tools/engine-lab/wgpu/build.mjs
 mise exec -- node --test tools/engine-lab/*.test.mjs
+mise exec -- node tools/engine-lab/wgpu/input.mjs
 mise exec -- node tools/engine-lab/wgpu/sightline.mjs
 mise exec -- node tools/engine-lab/wgpu/coast.mjs
 mise exec -- node tools/engine-lab/wgpu/animation.mjs
@@ -16,6 +17,7 @@ mise exec -- node tools/engine-lab/wgpu/parity.mjs
 mise exec -- node tools/engine-lab/simulation/build.mjs --check
 ```
 
+- **Touch input.** The input check compares taps and camera framing in landscape and portrait. It uses a merchant ship and a completed council landmark on the same paused island. The Rust presenter must handle the taps without creating a WebGL raycaster.
 - **Street view.** The sightline check pauses a tour and looks at the same person from 16 angles. Only buildings inside the focus circle should change. Settle the camera before taking screenshots. Pausing the island alone leaves the camera moving.
 - **Scenery.** The coast check compares Rust and JavaScript spatial partitions, then repeats the views with culling disabled. A shadow cast into view by an offscreen building must survive both comparisons.
 - **Simulation.** The parity check runs the same district with WebGL and TypeScript, then WebGPU and Rust. It compares goods, purchases, deliveries and traffic at ticks 200, 390 and 430. Use `&simulation=ts` in the lab or preview to isolate the simulation from the choice of renderer. Regenerate the checked-in simulation module with `mise exec -- node tools/engine-lab/simulation/build.mjs` after editing its Rust sources. Run `mise run simulation-bench` for three paired runs on each island. Headless tools use the TypeScript rules until they call `initSimulation()`.

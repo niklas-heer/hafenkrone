@@ -403,6 +403,11 @@ const devWebGL = import.meta.env?.DEV ? await import("./webgl.ts") : undefined;
 
 interface Presenter {
   pickBuilding?: ThreeIslandRenderer["screenToBuildingId"];
+  screenToGrid?: ThreeIslandRenderer["screenToGrid"];
+  framePoint?: ThreeIslandRenderer["framePoint"];
+  frameFacing?: ThreeIslandRenderer["frameFacing"];
+  pickLandmark?: ThreeIslandRenderer["pickLandmark"];
+  screenHitsTrader?: ThreeIslandRenderer["screenHitsTrader"];
   draw(islandMs: number, startMs: number): void;
   dispose(): void;
 }
@@ -612,14 +617,15 @@ export class ThreeIslandRenderer {
   private resolution = new IslandResolution(1);
   private lastOverlaySig = "";
 
-  private raycaster = new THREE.Raycaster();
-  private ndcVec = new THREE.Vector2();
-  private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -LAND_ELEVATION);
+  private readonly groundElevation = LAND_ELEVATION;
+  private raycaster?: THREE.Raycaster;
+  private ndcVec?: THREE.Vector2;
+  private groundPlane?: THREE.Plane;
   private camFrustum = new THREE.Frustum();
   private shadowFrustum = new IslandShadowFrustum(this.camFrustum, this.sunOffset);
   private frustumMat = new THREE.Matrix4();
   private cullSphere = new THREE.Sphere();
-  private raySphere = new THREE.Sphere();
+  private raySphere?: THREE.Sphere;
 
   constructor(canvas: HTMLCanvasElement, { classicSea = false } = {}) {
     this.canvas = canvas;
@@ -710,7 +716,6 @@ export class ThreeIslandRenderer {
       this.flock, this.life,
       this.lanterns,
     );
-    this.raycaster.layers.enable(1);
     this.bay = new LivingBay(this.mats);
     this.followRing.rotation.x = -Math.PI / 2;
     this.followRing.name = "traveller-ring";
@@ -883,6 +888,9 @@ export class ThreeIslandRenderer {
     panel: Pick<DOMRect, "left" | "right" | "top">,
     sidePanel: boolean,
   ): GridPos | null {
+    if (this.presenter?.frameFacing) {
+      return this.presenter.frameFacing(pos, footprint, cam, width, height, panel, sidePanel);
+    }
     this.syncCamera(cam);
     const offset = (footprint - 1) / 2;
     const center = new THREE.Vector3(pos.x + offset, 0.6, pos.y + offset);
@@ -899,13 +907,23 @@ export class ThreeIslandRenderer {
   }
 
   /** Put a ground point in the unobstructed part of the screen. */
-  public framePoint(pos: GridPos, cam: Camera3D, width: number, height: number, aimX: number, aimY: number) {
+  public framePoint(
+    pos: GridPos,
+    cam: Camera3D,
+    width: number,
+    height: number,
+    aimX: number,
+    aimY: number,
+  ): GridPos | null {
+    if (this.presenter?.framePoint) {
+      return this.presenter.framePoint(pos, cam, width, height, aimX, aimY);
+    }
     this.syncCamera(cam);
     const center = new THREE.Vector3(pos.x, 0.6, pos.y);
     // Unproject on the same horizontal plane. The result accounts for zoom, pitch and yaw.
-    this.setRayFromScreen(aimX, aimY, width, height);
+    const raycaster = this.setRayFromScreen(aimX, aimY, width, height);
     const markerPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -center.y);
-    const hit = this.raycaster.ray.intersectPlane(markerPlane, new THREE.Vector3());
+    const hit = raycaster.ray.intersectPlane(markerPlane, new THREE.Vector3());
     return hit && { x: cam.targetX + center.x - hit.x, y: cam.targetZ + center.z - hit.z };
   }
 
@@ -913,10 +931,14 @@ export class ThreeIslandRenderer {
     if (viewportW <= 0 || viewportH <= 0) {
       return { x: -1, y: -1 };
     }
+    if (this.presenter?.screenToGrid) {
+      return this.presenter.screenToGrid(clientX, clientY, viewportW, viewportH, cam);
+    }
     this.syncCamera(cam);
-    this.setRayFromScreen(clientX, clientY, viewportW, viewportH);
+    const raycaster = this.setRayFromScreen(clientX, clientY, viewportW, viewportH);
+    const groundPlane = (this.groundPlane ??= new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.groundElevation));
     const hit = new THREE.Vector3();
-    if (this.raycaster.ray.intersectPlane(this.groundPlane, hit)) {
+    if (raycaster.ray.intersectPlane(groundPlane, hit)) {
       return { x: Math.round(hit.x), y: Math.round(hit.z) };
     }
     return { x: -1, y: -1 };
@@ -970,14 +992,15 @@ export class ThreeIslandRenderer {
       return this.presenter.pickBuilding(clientX, clientY, viewportW, viewportH, cam);
     }
     this.syncCamera(cam);
-    this.setRayFromScreen(clientX, clientY, viewportW, viewportH);
+    const raycaster = this.setRayFromScreen(clientX, clientY, viewportW, viewportH);
+    const raySphere = (this.raySphere ??= new THREE.Sphere());
 
     const candidates: THREE.Object3D[] = [];
     const restored: Array<{ obj: THREE.Object3D; prev: boolean }> = [];
     for (const entry of this.buildingEntries.values()) {
-      this.raySphere.center.set(entry.cx, entry.groundY + 1.4, entry.cz);
-      this.raySphere.radius = entry.boundRadius + 1.2;
-      if (!this.raycaster.ray.intersectsSphere(this.raySphere)) continue;
+      raySphere.center.set(entry.cx, entry.groundY + 1.4, entry.cz);
+      raySphere.radius = entry.boundRadius + 1.2;
+      if (!raycaster.ray.intersectsSphere(raySphere)) continue;
       const g = entry.model.group;
       if (!g.visible) {
         restored.push({ obj: g, prev: g.visible });
@@ -993,7 +1016,7 @@ export class ThreeIslandRenderer {
 
     let picked: number | null = null;
     if (candidates.length > 0) {
-      const hits = this.raycaster.intersectObjects(candidates, true);
+      const hits = raycaster.intersectObjects(candidates, true);
       for (let i = 0; i < hits.length; i++) {
         const hitObj = hits[i]!.object;
         if (!hitObj.visible || hitObj.userData?.ignorePick) continue;
@@ -1012,12 +1035,15 @@ export class ThreeIslandRenderer {
 
   public pickLandmark(x: number, y: number, w: number, h: number, cam: Camera3D): Thread | null {
     if (!this.landmarks.size || w <= 0 || h <= 0) return null;
+    if (this.presenter?.pickLandmark) {
+      return this.presenter.pickLandmark(x, y, w, h, cam);
+    }
     this.syncCamera(cam);
-    this.setRayFromScreen(x, y, w, h);
+    const raycaster = this.setRayFromScreen(x, y, w, h);
     let distance = Infinity;
     let hit: Thread | null = null;
     for (const [thread, {model}] of this.landmarks) {
-      const first = this.raycaster.intersectObject(model.group, true)[0];
+      const first = raycaster.intersectObject(model.group, true)[0];
       if (first && first.distance < distance) {
         hit = thread;
         distance = first.distance;
@@ -1073,11 +1099,14 @@ export class ThreeIslandRenderer {
     if (!this.traderShip.group.visible || viewportW <= 0 || viewportH <= 0) {
       return false;
     }
+    if (this.presenter?.screenHitsTrader) {
+      return this.presenter.screenHitsTrader(clientX, clientY, viewportW, viewportH, cam);
+    }
     this.syncCamera(cam);
     this.traderShip.group.updateMatrixWorld(true);
-    this.setRayFromScreen(clientX, clientY, viewportW, viewportH);
+    const raycaster = this.setRayFromScreen(clientX, clientY, viewportW, viewportH);
 
-    const hits = this.raycaster.intersectObject(this.traderShip.group, true);
+    const hits = raycaster.intersectObject(this.traderShip.group, true);
     // Raycaster visits hidden children too. The stowed gangplank and
     // mooring lines must not turn open water into a trade button.
     return hits.some(({ object }) => {
@@ -1567,7 +1596,15 @@ export class ThreeIslandRenderer {
     }
   }
 
-  private setRayFromScreen(clientX: number, clientY: number, viewportW: number, viewportH: number): void {
+  private getRaycaster(): THREE.Raycaster {
+    if (!this.raycaster) {
+      this.raycaster = new THREE.Raycaster();
+      this.raycaster.layers.enable(1);
+    }
+    return this.raycaster;
+  }
+
+  private setRayFromScreen(clientX: number, clientY: number, viewportW: number, viewportH: number): THREE.Raycaster {
     const aspect = Math.max(0.1, viewportW / Math.max(1, viewportH));
     if (Math.abs(this.camera.aspect - aspect) > 1e-4) {
       this.camera.aspect = aspect;
@@ -1575,8 +1612,11 @@ export class ThreeIslandRenderer {
     }
     const ndcX = (clientX / viewportW) * 2 - 1;
     const ndcY = -(clientY / viewportH) * 2 + 1;
-    this.ndcVec.set(ndcX, ndcY);
-    this.raycaster.setFromCamera(this.ndcVec, this.camera);
+    const ndc = (this.ndcVec ??= new THREE.Vector2());
+    ndc.set(ndcX, ndcY);
+    const raycaster = this.getRaycaster();
+    raycaster.setFromCamera(ndc, this.camera);
+    return raycaster;
   }
 
   private sampleOverlayY(wx: number, wz: number, lift: number): number {

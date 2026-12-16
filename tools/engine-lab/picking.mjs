@@ -1,9 +1,13 @@
-// Rust-backed 3D building picking for wgpu-streets and preview.
-// Reuses the placed building, construction site, and Kontor beacon geometries
-// in Rust without Three.js raycasting.
+import { product } from "./transforms.mjs";
+
+// Rust-backed 3D picking and screen projection for wgpu-streets and preview.
+// Reuses placed building, construction site, Kontor beacon, council landmark,
+// and trader ship geometries in Rust without Three.js raycasting.
 
 export const BEACON_PICK_KEY = 0xffff_fffe;
 
+const LAND_ELEVATION_DEFAULT = 0.52;
+const MARKER_PLANE_Y = 0.6;
 const THREE_BACK_SIDE = 1;
 const THREE_DOUBLE_SIDE = 2;
 
@@ -30,18 +34,6 @@ function matrixDet3x3(m) {
   return m0 * (m5 * m10 - m6 * m9) - m4 * (m1 * m10 - m2 * m9) + m8 * (m1 * m6 - m2 * m5);
 }
 
-function mulMat4(a, b, out) {
-  for (let col = 0; col < 4; col++) {
-    const o = col * 4;
-    const b0 = b[o], b1 = b[o + 1], b2 = b[o + 2], b3 = b[o + 3];
-    out[o] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
-    out[o + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
-    out[o + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
-    out[o + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
-  }
-  return out;
-}
-
 export function createPickScratch() {
   return {
     positions: new Float32Array(1024 * 3),
@@ -51,18 +43,38 @@ export function createPickScratch() {
     instMat: new Float32Array(16),
     projInv: new Float32Array(16),
     camWorld: new Float32Array(16),
+    proj64: new Float64Array(16),
+    projInv64: new Float64Array(16),
+    camWorld64: new Float64Array(16),
+    camWorldInv64: new Float64Array(16),
+    traderSphere: new Float32Array(4),
   };
 }
 
 /**
- * Extracts world-space triangulated pick geometry from a building or beacon root,
- * matching ThreeIslandRenderer.screenToBuildingId filtering:
- * - Traverses all descendants (even when root or an intermediate group is hidden)
- * - Keeps meshes with visible === true, !userData.ignorePick, and layers 0 or 1
- * - Respects drawRange, material.side (FrontSide/BackSide/DoubleSide), and negative-scale winding
+ * Extracts world-space triangulated pick geometry from a scene subtree:
+ * - `visibility: "mesh"` (default, buildings/beacon): traverses all descendants even when
+ *   root/intermediate groups are hidden; keeps meshes with `(obj === root || obj.visible)`.
+ * - `visibility: "all"` (landmarks): traverses all descendants and keeps all meshes.
+ * - `visibility: "ancestors"` (trader): requires every node from root down (and ancestors)
+ *   to have `visible === true`.
+ * - Respects `respectIgnorePick`, layers 0/1, drawRange, material.side, and negative-scale winding.
  */
-export function extractPickGeometry(root, scratch = createPickScratch()) {
-  root.updateMatrixWorld(true);
+export function extractPickGeometry(root, scratch = createPickScratch(), options = {}) {
+  const visibility = options.visibility ?? "mesh";
+  const respectIgnorePick = options.respectIgnorePick ?? true;
+  if (visibility === "ancestors") {
+    for (let p = root; p; p = p.parent) {
+      if (!p.visible) {
+        return {
+          positions: scratch.positions.subarray(0, 0),
+          indices: scratch.indices.subarray(0, 0),
+          frontIndexCount: 0,
+        };
+      }
+    }
+  }
+  if (!options.skipMatrixUpdate) root.updateMatrixWorld(true);
   let vertCount = 0;
   let frontLen = 0;
   let doubleLen = 0;
@@ -173,10 +185,12 @@ export function extractPickGeometry(root, scratch = createPickScratch()) {
   };
 
   const walk = obj => {
+    if (visibility === "ancestors" && !obj.visible) return;
+    const meshVisible = visibility === "all" || visibility === "ancestors" || obj === root || obj.visible;
     if (
       obj.isMesh &&
-      (obj === root || obj.visible) &&
-      !obj.userData?.ignorePick &&
+      meshVisible &&
+      (!respectIgnorePick || !obj.userData?.ignorePick) &&
       obj.material &&
       obj.geometry &&
       (((obj.layers?.mask ?? 1) & 3) !== 0)
@@ -187,8 +201,7 @@ export function extractPickGeometry(root, scratch = createPickScratch()) {
         if (instAttr?.array && instCount > 0) {
           const wm = obj.matrixWorld.elements;
           for (let i = 0; i < instCount; i++) {
-            const sub = instAttr.array.subarray(i * 16, i * 16 + 16);
-            appendMeshWithMatrix(obj, mulMat4(wm, sub, scratch.instMat));
+            appendMeshWithMatrix(obj, product(scratch.instMat, wm, instAttr.array, 0, i * 16));
           }
         }
       } else {
@@ -232,8 +245,125 @@ function siteScaleSignature(group) {
   return sig;
 }
 
+/**
+ * Computes a conservative world-space bounding sphere `[cx, cy, cz, radius]` for
+ * a pickable group from its meshes' cached `geometry.boundingSphere`s without
+ * touching vertex buffers.
+ */
+function computeGroupSphere(root, visibility) {
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  let unknown = false;
+  const walk = obj => {
+    if (unknown) return;
+    if (visibility === "ancestors" && !obj.visible) return;
+    const meshVisible = visibility === "all" || visibility === "ancestors" || obj === root || obj.visible;
+    if (obj.isMesh && meshVisible && obj.material && obj.geometry && (((obj.layers?.mask ?? 1) & 3) !== 0)) {
+      if (obj.isInstancedMesh) {
+        unknown = true;
+        return;
+      }
+      const geom = obj.geometry;
+      if (!geom.boundingSphere && typeof geom.computeBoundingSphere === "function") {
+        geom.computeBoundingSphere();
+      }
+      const bs = geom.boundingSphere;
+      if (bs && Number.isFinite(bs.radius)) {
+        const m = obj.matrixWorld.elements;
+        const cx = bs.center.x, cy = bs.center.y, cz = bs.center.z;
+        const wx = m[0] * cx + m[4] * cy + m[8] * cz + m[12];
+        const wy = m[1] * cx + m[5] * cy + m[9] * cz + m[13];
+        const wz = m[2] * cx + m[6] * cy + m[10] * cz + m[14];
+        const sx = Math.hypot(m[0], m[1], m[2]);
+        const sy = Math.hypot(m[4], m[5], m[6]);
+        const sz = Math.hypot(m[8], m[9], m[10]);
+        const r = bs.radius * Math.max(sx, sy, sz);
+        if (Number.isFinite(wx) && Number.isFinite(wy) && Number.isFinite(wz) && Number.isFinite(r)) {
+          if (wx - r < minX) minX = wx - r;
+          if (wy - r < minY) minY = wy - r;
+          if (wz - r < minZ) minZ = wz - r;
+          if (wx + r > maxX) maxX = wx + r;
+          if (wy + r > maxY) maxY = wy + r;
+          if (wz + r > maxZ) maxZ = wz + r;
+        }
+      } else {
+        unknown = true;
+        return;
+      }
+    }
+    const children = obj.children;
+    if (children) {
+      for (let i = 0; i < children.length; i++) walk(children[i]);
+    }
+  };
+  walk(root);
+  if (unknown) return [Number.NaN, 0, 0, 1];
+  if (minX === Infinity) return null;
+  const cx = 0.5 * (minX + maxX);
+  const cy = 0.5 * (minY + maxY);
+  const cz = 0.5 * (minZ + maxZ);
+  const radius = 0.5 * Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) + 0.05;
+  return [cx, cy, cz, radius];
+}
+
+/**
+ * Lightweight signature over a pickable subtree's world transforms, visibility,
+ * and geometry attribute versions (catches sail trimming, mooring, bobbing, and
+ * animated landmark parts without scanning vertex arrays).
+ */
+function geometryStateSignature(root, visibility) {
+  let h = 2166136261;
+  let meshCount = 0;
+  const mixInt = iv => {
+    h = Math.imul(h ^ (iv | 0), 16777619) | 0;
+  };
+  const walk = obj => {
+    if (visibility === "ancestors" && !obj.visible) {
+      mixInt(0x55aa);
+      return;
+    }
+    const meshVisible = visibility === "all" || visibility === "ancestors" || obj === root || obj.visible;
+    mixInt(meshVisible ? 1 : 0);
+    if (obj.isMesh && meshVisible && obj.material && obj.geometry && (((obj.layers?.mask ?? 1) & 3) !== 0)) {
+      meshCount++;
+      const m = obj.matrixWorld.elements;
+      for (let i = 0; i < 16; i++) mixInt(Math.round(m[i] * 1e4));
+      const pos = obj.geometry.attributes?.position;
+      if (pos) {
+        mixInt(pos.version ?? 0);
+        mixInt(pos.count ?? 0);
+      }
+      const dr = obj.geometry.drawRange;
+      if (dr) {
+        mixInt(dr.start ?? 0);
+        mixInt(Number.isFinite(dr.count) ? dr.count : -1);
+      }
+    }
+    const children = obj.children;
+    if (children) {
+      for (let i = 0; i < children.length; i++) walk(children[i]);
+    }
+  };
+  walk(root);
+  return `${meshCount}:${h >>> 0}`;
+}
+
+function syncCameraViewport(r, viewportW, viewportH, cam) {
+  r.syncCamera(cam);
+  const aspect = Math.max(0.1, viewportW / Math.max(1, viewportH));
+  if (Math.abs(r.camera.aspect - aspect) > 1e-4) {
+    r.camera.aspect = aspect;
+    r.camera.updateProjectionMatrix();
+  }
+}
+
 export function createBuildingPicker(viewer) {
   const synced = new Map();
+  const landmarkSynced = new Map();
+  const landmarkIds = new Map();
+  const idToLandmark = new Map();
+  let nextLandmarkId = 1;
+  let traderSynced = null;
   const scratch = createPickScratch();
   let beaconSynced = null;
   let lastTerrainRig = null;
@@ -243,8 +373,20 @@ export function createBuildingPicker(viewer) {
   function reset() {
     viewer.pick_clear();
     synced.clear();
+    landmarkSynced.clear();
+    landmarkIds.clear();
+    idToLandmark.clear();
+    nextLandmarkId = 1;
+    traderSynced = null;
     beaconSynced = null;
     lastTerrainRig = null;
+  }
+
+  function ensureTerrainEpoch(r) {
+    if (r.terrainRig !== lastTerrainRig) {
+      if (lastTerrainRig !== null) reset();
+      lastTerrainRig = r.terrainRig ?? null;
+    }
   }
 
   /** Cheap per-frame hook to drop stale geometry immediately on island reload. */
@@ -255,11 +397,9 @@ export function createBuildingPicker(viewer) {
   }
 
   let spheres = new Float32Array(0);
+  let landmarkSpheres = new Float32Array(0);
   function sync(r, candidates) {
-    if (r.terrainRig !== lastTerrainRig) {
-      if (lastTerrainRig !== null) reset();
-      lastTerrainRig = r.terrainRig ?? null;
-    }
+    ensureTerrainEpoch(r);
 
     const entries = r.buildingEntries;
     if (entries) {
@@ -357,12 +497,7 @@ export function createBuildingPicker(viewer) {
     ) {
       return null;
     }
-    r.syncCamera(cam);
-    const aspect = Math.max(0.1, viewportW / Math.max(1, viewportH));
-    if (Math.abs(r.camera.aspect - aspect) > 1e-4) {
-      r.camera.aspect = aspect;
-      r.camera.updateProjectionMatrix();
-    }
+    syncCameraViewport(r, viewportW, viewportH, cam);
     const ndcX = (clientX / viewportW) * 2 - 1;
     const ndcY = -(clientY / viewportH) * 2 + 1;
     scratch.projInv.set(r.camera.projectionMatrixInverse.elements);
@@ -385,6 +520,232 @@ export function createBuildingPicker(viewer) {
     return hit === undefined || hit === null ? null : hit;
   }
 
+  function pickHorizontalPlane(r, clientX, clientY, viewportW, viewportH, cam, planeY) {
+    if (
+      viewportW <= 0 ||
+      viewportH <= 0 ||
+      !Number.isFinite(clientX) ||
+      !Number.isFinite(clientY) ||
+      !Number.isFinite(viewportW) ||
+      !Number.isFinite(viewportH) ||
+      !Number.isFinite(planeY)
+    ) {
+      return null;
+    }
+    syncCameraViewport(r, viewportW, viewportH, cam);
+    const ndcX = (clientX / viewportW) * 2 - 1;
+    const ndcY = -(clientY / viewportH) * 2 + 1;
+    scratch.projInv64.set(r.camera.projectionMatrixInverse.elements);
+    scratch.camWorld64.set(r.camera.matrixWorld.elements);
+    const hit = viewer.pick_plane(ndcX, ndcY, scratch.projInv64, scratch.camWorld64, planeY);
+    return hit && hit.length >= 2 ? hit : null;
+  }
+
+  function screenToGrid(r, clientX, clientY, viewportW, viewportH, cam) {
+    const planeY = typeof r.groundElevation === "number" ? r.groundElevation : LAND_ELEVATION_DEFAULT;
+    const hit = pickHorizontalPlane(r, clientX, clientY, viewportW, viewportH, cam, planeY);
+    return hit ? { x: Math.round(hit[0]), y: Math.round(hit[1]) } : { x: -1, y: -1 };
+  }
+
+  function framePoint(r, pos, cam, width, height, aimX, aimY) {
+    const hit = pickHorizontalPlane(r, aimX, aimY, width, height, cam, MARKER_PLANE_Y);
+    return hit ? { x: cam.targetX + pos.x - hit[0], y: cam.targetZ + pos.y - hit[1] } : null;
+  }
+
+  function frameFacing(r, pos, footprint, cam, width, height, panel, sidePanel) {
+    if (width <= 0 || height <= 0 || !Number.isFinite(width) || !Number.isFinite(height)) {
+      return null;
+    }
+    r.syncCamera(cam);
+    const offset = (footprint - 1) / 2;
+    const cx = pos.x + offset;
+    const cz = pos.y + offset;
+    scratch.proj64.set(r.camera.projectionMatrix.elements);
+    scratch.projInv64.set(r.camera.projectionMatrixInverse.elements);
+    scratch.camWorld64.set(r.camera.matrixWorld.elements);
+    scratch.camWorldInv64.set(r.camera.matrixWorldInverse.elements);
+    const projected = viewer.project_world_point(
+      cx,
+      MARKER_PLANE_Y,
+      cz,
+      scratch.proj64,
+      scratch.projInv64,
+      scratch.camWorld64,
+      scratch.camWorldInv64,
+    );
+    if (!projected || projected.length < 4) return null;
+    const x = ((1 + projected[0]) * width) / 2;
+    const y = ((1 - projected[1]) * height) / 2;
+    const viewY = projected[3];
+    const radius = ((footprint / 2 + 0.65) * height) / viewY + 32;
+    if (x + radius < panel.left || x - radius > panel.right || y + radius < panel.top) return null;
+    const aimX = sidePanel ? Math.max(panel.left / 2, panel.left - radius) : x;
+    const aimY = sidePanel ? y : Math.max(panel.top / 2, panel.top - radius);
+    if (aimX >= x && aimY >= y) return null;
+    return framePoint(r, { x: cx, y: cz }, cam, width, height, aimX, aimY);
+  }
+
+  function pickLandmark(r, x, y, w, h, cam) {
+    const landmarks = r.landmarks;
+    if (
+      !landmarks?.size ||
+      w <= 0 ||
+      h <= 0 ||
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      !Number.isFinite(w) ||
+      !Number.isFinite(h)
+    ) {
+      return null;
+    }
+    ensureTerrainEpoch(r);
+
+    // Drop stale landmarks whose thread was removed or whose stage model was replaced.
+    for (const [thread, rec] of landmarkSynced) {
+      const entry = landmarks.get(thread);
+      if (!entry || entry.model?.group !== rec.group || entry.stage !== rec.stage || entry.neighbor !== rec.neighbor) {
+        viewer.pick_landmark_remove(rec.id);
+        landmarkSynced.delete(thread);
+      }
+    }
+
+    syncCameraViewport(r, w, h, cam);
+    const ndcX = (x / w) * 2 - 1;
+    const ndcY = -(y / h) * 2 + 1;
+    scratch.projInv.set(r.camera.projectionMatrixInverse.elements);
+    scratch.camWorld.set(r.camera.matrixWorld.elements);
+
+    const active = [];
+    if (landmarkSpheres.length < landmarks.size * 4) {
+      landmarkSpheres = growFloat32(landmarkSpheres, landmarks.size * 4);
+    }
+    let sphereLen = 0;
+    for (const [thread, entry] of landmarks) {
+      const g = entry.model?.group;
+      if (!g) continue;
+      g.updateMatrixWorld(true);
+      const s = computeGroupSphere(g, "all");
+      if (!s) continue;
+      active.push([thread, entry, g]);
+      landmarkSpheres[sphereLen++] = s[0];
+      landmarkSpheres[sphereLen++] = s[1];
+      landmarkSpheres[sphereLen++] = s[2];
+      landmarkSpheres[sphereLen++] = s[3];
+    }
+    if (active.length === 0) return null;
+
+    let candidates = null;
+    if (viewer.pick_candidates) {
+      candidates = viewer.pick_candidates(
+        ndcX,
+        ndcY,
+        scratch.projInv,
+        scratch.camWorld,
+        landmarkSpheres.subarray(0, sphereLen),
+      );
+      let anyHit = false;
+      for (let i = 0; i < candidates.length; i++) {
+        if (candidates[i]) {
+          anyHit = true;
+          break;
+        }
+      }
+      if (!anyHit) return null;
+    }
+
+    for (let i = 0; i < active.length; i++) {
+      const [thread, entry, g] = active[i];
+      const rec = landmarkSynced.get(thread);
+      if (candidates && !candidates[i]) {
+        // Ensure a moved landmark whose new sphere was missed cannot leave stale triangles behind.
+        if (rec && rec.sig !== geometryStateSignature(g, "all")) {
+          viewer.pick_landmark_remove(rec.id);
+          landmarkSynced.delete(thread);
+        }
+        continue;
+      }
+      let id = landmarkIds.get(thread);
+      if (id === undefined) {
+        id = nextLandmarkId++;
+        landmarkIds.set(thread, id);
+        idToLandmark.set(id, thread);
+      }
+      const sig = geometryStateSignature(g, "all");
+      if (rec && rec.group === g && rec.stage === entry.stage && rec.neighbor === entry.neighbor && rec.sig === sig) {
+        continue;
+      }
+      const { positions, indices, frontIndexCount } = extractPickGeometry(g, scratch, {
+        visibility: "all",
+        respectIgnorePick: false,
+        skipMatrixUpdate: true,
+      });
+      if (indices.length > 0) {
+        viewer.pick_landmark_upsert(id, id, positions, indices, frontIndexCount);
+      } else {
+        viewer.pick_landmark_remove(id);
+      }
+      syncUploads += 1;
+      landmarkSynced.set(thread, { id, group: g, stage: entry.stage, neighbor: entry.neighbor, sig });
+    }
+
+    const hitId = viewer.pick_landmark(ndcX, ndcY, scratch.projInv, scratch.camWorld);
+    return hitId === undefined || hitId === null ? null : (idToLandmark.get(hitId) ?? null);
+  }
+
+  function screenHitsTrader(r, clientX, clientY, viewportW, viewportH, cam) {
+    const g = r.traderShip?.group;
+    if (
+      !g?.visible ||
+      viewportW <= 0 ||
+      viewportH <= 0 ||
+      !Number.isFinite(clientX) ||
+      !Number.isFinite(clientY) ||
+      !Number.isFinite(viewportW) ||
+      !Number.isFinite(viewportH)
+    ) {
+      return false;
+    }
+    for (let p = g; p; p = p.parent) {
+      if (!p.visible) return false;
+    }
+    ensureTerrainEpoch(r);
+
+    syncCameraViewport(r, viewportW, viewportH, cam);
+    g.updateMatrixWorld(true);
+    const ndcX = (clientX / viewportW) * 2 - 1;
+    const ndcY = -(clientY / viewportH) * 2 + 1;
+    scratch.projInv.set(r.camera.projectionMatrixInverse.elements);
+    scratch.camWorld.set(r.camera.matrixWorld.elements);
+
+    const sphere = computeGroupSphere(g, "ancestors");
+    if (!sphere) return false;
+    if (viewer.pick_candidates) {
+      scratch.traderSphere[0] = sphere[0];
+      scratch.traderSphere[1] = sphere[1];
+      scratch.traderSphere[2] = sphere[2];
+      scratch.traderSphere[3] = sphere[3];
+      const hit = viewer.pick_candidates(ndcX, ndcY, scratch.projInv, scratch.camWorld, scratch.traderSphere);
+      if (!hit[0]) return false;
+    }
+
+    const sig = geometryStateSignature(g, "ancestors");
+    if (!traderSynced || traderSynced.group !== g || traderSynced.sig !== sig) {
+      const { positions, indices, frontIndexCount } = extractPickGeometry(g, scratch, {
+        visibility: "ancestors",
+        respectIgnorePick: false,
+        skipMatrixUpdate: true,
+      });
+      if (indices.length > 0) {
+        viewer.pick_trader_set(positions, indices, frontIndexCount);
+      } else {
+        viewer.pick_trader_clear();
+      }
+      syncUploads += 1;
+      traderSynced = { group: g, sig };
+    }
+    return Boolean(viewer.pick_trader(ndcX, ndcY, scratch.projInv, scratch.camWorld));
+  }
+
   function stats() {
     const [targets = 0, triangles = 0, bvhNodes = 0, queries = 0, hits = 0, bvhRebuilds = 0] =
       typeof viewer.pick_stats === "function" ? viewer.pick_stats() : [];
@@ -393,6 +754,10 @@ export function createBuildingPicker(viewer) {
 
   function dispose() {
     synced.clear();
+    landmarkSynced.clear();
+    landmarkIds.clear();
+    idToLandmark.clear();
+    traderSynced = null;
     beaconSynced = null;
     lastTerrainRig = null;
   }
@@ -402,6 +767,11 @@ export function createBuildingPicker(viewer) {
     sync,
     reset,
     screenToBuildingId,
+    screenToGrid,
+    framePoint,
+    frameFacing,
+    pickLandmark,
+    screenHitsTrader,
     stats,
     dispose,
   };

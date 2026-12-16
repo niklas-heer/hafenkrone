@@ -1,10 +1,10 @@
-//! CPU-side 3D building ray picking backed by a lazily rebuilt top-level BVH.
+//! CPU-side 3D picking and screen projection backed by lazily rebuilt BVHs.
 //!
-//! Stores each pickable building's actual triangulated world geometry (reused
-//! from the building models, construction sites, and Kontor coastal beacon)
-//! partitioned into front-facing (`0..front_index_count`) and double-sided
-//! (`front_index_count..`) triangles so raycasts match Three.js `Mesh.raycast`
-//! without invoking `THREE.Raycaster`.
+//! Stores pickable world geometry for buildings (reused from building models,
+//! construction sites, and Kontor coastal beacon), council landmarks, and the
+//! visiting trader ship partitioned into front-facing (`0..front_index_count`)
+//! and double-sided (`front_index_count..`) triangles so raycasts, plane hits,
+//! and world-to-screen projections match Three.js without invoking `THREE.Raycaster`.
 
 use super::*;
 use culling::Aabb;
@@ -40,7 +40,7 @@ struct BvhNode {
 }
 
 #[derive(Default)]
-pub(super) struct BuildingPicker {
+struct MeshPicker {
     targets: BTreeMap<u32, PickTarget>,
     bvh_nodes: Vec<BvhNode>,
     bvh_order: Vec<u32>,
@@ -51,8 +51,114 @@ pub(super) struct BuildingPicker {
     bvh_rebuilds: u32,
 }
 
+#[derive(Default)]
+pub(super) struct BuildingPicker {
+    buildings: MeshPicker,
+    landmarks: MeshPicker,
+    trader: MeshPicker,
+}
+
 impl BuildingPicker {
     pub(super) fn clear(&mut self) {
+        self.buildings.clear();
+        self.landmarks.clear();
+        self.trader.clear();
+    }
+
+    pub(super) fn remove(&mut self, key: u32) {
+        self.buildings.remove(key);
+    }
+
+    pub(super) fn upsert(
+        &mut self,
+        key: u32,
+        building_id: u32,
+        positions: &[f32],
+        indices: &[u32],
+        front_index_count: u32,
+    ) -> Result<(), &'static str> {
+        self.buildings
+            .upsert(key, building_id, positions, indices, front_index_count)
+    }
+
+    pub(super) fn pick_ndc(
+        &mut self,
+        ndc_x: f32,
+        ndc_y: f32,
+        proj_inv: &[f32],
+        cam_world: &[f32],
+    ) -> Option<u32> {
+        self.buildings.pick_ndc(ndc_x, ndc_y, proj_inv, cam_world)
+    }
+
+    #[cfg(test)]
+    fn pick_ray(&mut self, ray: &Ray) -> Option<u32> {
+        self.buildings.pick_ray(ray)
+    }
+
+    pub(super) fn stats(&self) -> Vec<u32> {
+        self.buildings.stats()
+    }
+
+    pub(super) fn clear_landmarks(&mut self) {
+        self.landmarks.clear();
+    }
+
+    pub(super) fn remove_landmark(&mut self, key: u32) {
+        self.landmarks.remove(key);
+    }
+
+    pub(super) fn upsert_landmark(
+        &mut self,
+        key: u32,
+        landmark_id: u32,
+        positions: &[f32],
+        indices: &[u32],
+        front_index_count: u32,
+    ) -> Result<(), &'static str> {
+        self.landmarks
+            .upsert(key, landmark_id, positions, indices, front_index_count)
+    }
+
+    pub(super) fn pick_landmark_ndc(
+        &mut self,
+        ndc_x: f32,
+        ndc_y: f32,
+        proj_inv: &[f32],
+        cam_world: &[f32],
+    ) -> Option<u32> {
+        self.landmarks.pick_ndc(ndc_x, ndc_y, proj_inv, cam_world)
+    }
+
+    pub(super) fn clear_trader(&mut self) {
+        self.trader.clear();
+    }
+
+    pub(super) fn set_trader(
+        &mut self,
+        positions: &[f32],
+        indices: &[u32],
+        front_index_count: u32,
+    ) -> Result<(), &'static str> {
+        self.trader
+            .upsert(0, 1, positions, indices, front_index_count)
+    }
+
+    pub(super) fn pick_trader_ndc(
+        &mut self,
+        ndc_x: f32,
+        ndc_y: f32,
+        proj_inv: &[f32],
+        cam_world: &[f32],
+    ) -> bool {
+        self.trader
+            .pick_ndc(ndc_x, ndc_y, proj_inv, cam_world)
+            .is_some()
+    }
+}
+
+impl MeshPicker {
+    fn clear(&mut self) {
         self.targets.clear();
         self.bvh_nodes.clear();
         self.bvh_order.clear();
@@ -60,7 +166,7 @@ impl BuildingPicker {
         self.total_triangles = 0;
     }
 
-    pub(super) fn remove(&mut self, key: u32) {
+    fn remove(&mut self, key: u32) {
         if let Some(old) = self.targets.remove(&key) {
             let tris = (old.indices.len() / 3) as u32;
             self.total_triangles = self.total_triangles.saturating_sub(tris);
@@ -68,7 +174,7 @@ impl BuildingPicker {
         }
     }
 
-    pub(super) fn upsert(
+    fn upsert(
         &mut self,
         key: u32,
         building_id: u32,
@@ -137,7 +243,7 @@ impl BuildingPicker {
         Ok(())
     }
 
-    pub(super) fn pick_ndc(
+    fn pick_ndc(
         &mut self,
         ndc_x: f32,
         ndc_y: f32,
@@ -261,7 +367,7 @@ impl BuildingPicker {
         self.bvh_rebuilds = self.bvh_rebuilds.saturating_add(1);
     }
 
-    pub(super) fn stats(&self) -> Vec<u32> {
+    fn stats(&self) -> Vec<u32> {
         vec![
             self.targets.len() as u32,
             self.total_triangles,
@@ -390,6 +496,139 @@ fn mul_mat4_point(m: &[f32], p: [f64; 3]) -> Option<[f64; 3]> {
         return None;
     }
     Some([ox, oy, oz])
+}
+
+fn mul_mat4_point_f64(m: &[f64], p: [f64; 3]) -> Option<[f64; 3]> {
+    let x = p[0];
+    let y = p[1];
+    let z = p[2];
+    let w = m[3] * x + m[7] * y + m[11] * z + m[15];
+    if !w.is_finite() || w.abs() < DIR_EPS {
+        return None;
+    }
+    let inv_w = 1.0 / w;
+    let ox = (m[0] * x + m[4] * y + m[8] * z + m[12]) * inv_w;
+    let oy = (m[1] * x + m[5] * y + m[9] * z + m[13]) * inv_w;
+    let oz = (m[2] * x + m[6] * y + m[10] * z + m[14]) * inv_w;
+    if !ox.is_finite() || !oy.is_finite() || !oz.is_finite() {
+        return None;
+    }
+    Some([ox, oy, oz])
+}
+
+fn ray_from_ndc_f64(ndc_x: f64, ndc_y: f64, proj_inv: &[f64], cam_world: &[f64]) -> Option<Ray> {
+    if proj_inv.len() != 16
+        || cam_world.len() != 16
+        || !ndc_x.is_finite()
+        || !ndc_y.is_finite()
+        || proj_inv.iter().any(|v| !v.is_finite())
+        || cam_world.iter().any(|v| !v.is_finite())
+    {
+        return None;
+    }
+
+    let origin = [cam_world[12], cam_world[13], cam_world[14]];
+    let view = mul_mat4_point_f64(proj_inv, [ndc_x, ndc_y, 0.5])?;
+    let world = mul_mat4_point_f64(cam_world, view)?;
+
+    let dx = world[0] - origin[0];
+    let dy = world[1] - origin[1];
+    let dz = world[2] - origin[2];
+    let len = (dx * dx + dy * dy + dz * dz).sqrt();
+    if !len.is_finite() || len < DIR_EPS {
+        return None;
+    }
+    Some(Ray {
+        origin,
+        dir: [dx / len, dy / len, dz / len],
+    })
+}
+
+/// Intersects a screen-space pick ray with horizontal plane `y = plane_y`,
+/// matching Three.js `Ray.intersectPlane(new Plane(Vector3(0, 1, 0), -plane_y))`.
+fn pick_horizontal_plane(
+    ndc_x: f64,
+    ndc_y: f64,
+    proj_inv: &[f64],
+    cam_world: &[f64],
+    plane_y: f64,
+) -> Option<[f64; 2]> {
+    if !plane_y.is_finite() {
+        return None;
+    }
+    let ray = ray_from_ndc_f64(ndc_x, ndc_y, proj_inv, cam_world)?;
+    let denom = ray.dir[1];
+    let t = if denom == 0.0 {
+        if ray.origin[1] == plane_y {
+            0.0
+        } else {
+            return None;
+        }
+    } else {
+        let t = (plane_y - ray.origin[1]) / denom;
+        if !t.is_finite() || t < 0.0 {
+            return None;
+        }
+        t
+    };
+    let x = ray.origin[0] + ray.dir[0] * t;
+    let z = ray.origin[2] + ray.dir[2] * t;
+    if !x.is_finite() || !z.is_finite() {
+        return None;
+    }
+    Some([x, z])
+}
+
+/// Projects a world point to NDC `[ndc_x, ndc_y, ndc_z]` and computes
+/// Three.js `PerspectiveCamera.getViewSize(distance).y` at the point's distance
+/// from the camera eye.
+fn project_world_point_f64(
+    wx: f64,
+    wy: f64,
+    wz: f64,
+    proj: &[f64],
+    proj_inv: &[f64],
+    cam_world: &[f64],
+    cam_world_inv: &[f64],
+) -> Option<[f64; 4]> {
+    if proj.len() != 16
+        || proj_inv.len() != 16
+        || cam_world.len() != 16
+        || cam_world_inv.len() != 16
+        || !wx.is_finite()
+        || !wy.is_finite()
+        || !wz.is_finite()
+        || proj.iter().any(|v| !v.is_finite())
+        || proj_inv.iter().any(|v| !v.is_finite())
+        || cam_world.iter().any(|v| !v.is_finite())
+        || cam_world_inv.iter().any(|v| !v.is_finite())
+    {
+        return None;
+    }
+
+    let view = mul_mat4_point_f64(cam_world_inv, [wx, wy, wz])?;
+    let ndc = mul_mat4_point_f64(proj, view)?;
+
+    let dx = wx - cam_world[12];
+    let dy = wy - cam_world[13];
+    let dz = wz - cam_world[14];
+    let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+    if !dist.is_finite() {
+        return None;
+    }
+
+    let min_v = mul_mat4_point_f64(proj_inv, [-1.0, -1.0, 0.5])?;
+    let max_v = mul_mat4_point_f64(proj_inv, [1.0, 1.0, 0.5])?;
+    if min_v[2].abs() < DIR_EPS || max_v[2].abs() < DIR_EPS {
+        return None;
+    }
+    let min_y = min_v[1] * (-dist / min_v[2]);
+    let max_y = max_v[1] * (-dist / max_v[2]);
+    let view_height = max_y - min_y;
+    if !view_height.is_finite() {
+        return None;
+    }
+    Some([ndc[0], ndc[1], ndc[2], view_height])
 }
 
 fn ray_aabb_near(ray: &Ray, bounds: Aabb, max_t: f64) -> Option<f64> {
@@ -557,7 +796,9 @@ impl Viewer {
             return vec![];
         };
         spheres
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|s| u8::from(intersects_sphere(&ray, s)))
             .collect()
     }
@@ -595,6 +836,95 @@ impl Viewer {
 
     pub fn pick_stats(&self) -> Vec<u32> {
         self.picking.stats()
+    }
+
+    pub fn pick_plane(
+        &self,
+        ndc_x: f64,
+        ndc_y: f64,
+        proj_inv: &[f64],
+        cam_world: &[f64],
+        plane_y: f64,
+    ) -> Vec<f64> {
+        match pick_horizontal_plane(ndc_x, ndc_y, proj_inv, cam_world, plane_y) {
+            Some([x, z]) => vec![x, z],
+            None => vec![],
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn project_world_point(
+        &self,
+        wx: f64,
+        wy: f64,
+        wz: f64,
+        proj: &[f64],
+        proj_inv: &[f64],
+        cam_world: &[f64],
+        cam_world_inv: &[f64],
+    ) -> Vec<f64> {
+        match project_world_point_f64(wx, wy, wz, proj, proj_inv, cam_world, cam_world_inv) {
+            Some(out) => out.to_vec(),
+            None => vec![],
+        }
+    }
+
+    pub fn pick_landmark_clear(&mut self) {
+        self.picking.clear_landmarks();
+    }
+
+    pub fn pick_landmark_remove(&mut self, key: u32) {
+        self.picking.remove_landmark(key);
+    }
+
+    pub fn pick_landmark_upsert(
+        &mut self,
+        key: u32,
+        landmark_id: u32,
+        positions: &[f32],
+        indices: &[u32],
+        front_index_count: u32,
+    ) -> Result<(), JsValue> {
+        self.picking
+            .upsert_landmark(key, landmark_id, positions, indices, front_index_count)
+            .map_err(JsValue::from_str)
+    }
+
+    pub fn pick_landmark(
+        &mut self,
+        ndc_x: f32,
+        ndc_y: f32,
+        proj_inv: &[f32],
+        cam_world: &[f32],
+    ) -> Option<u32> {
+        self.picking
+            .pick_landmark_ndc(ndc_x, ndc_y, proj_inv, cam_world)
+    }
+
+    pub fn pick_trader_clear(&mut self) {
+        self.picking.clear_trader();
+    }
+
+    pub fn pick_trader_set(
+        &mut self,
+        positions: &[f32],
+        indices: &[u32],
+        front_index_count: u32,
+    ) -> Result<(), JsValue> {
+        self.picking
+            .set_trader(positions, indices, front_index_count)
+            .map_err(JsValue::from_str)
+    }
+
+    pub fn pick_trader(
+        &mut self,
+        ndc_x: f32,
+        ndc_y: f32,
+        proj_inv: &[f32],
+        cam_world: &[f32],
+    ) -> bool {
+        self.picking
+            .pick_trader_ndc(ndc_x, ndc_y, proj_inv, cam_world)
     }
 }
 
@@ -785,7 +1115,7 @@ mod tests {
 
                 let mut brute_t = f64::INFINITY;
                 let mut brute_id = None;
-                for target in picker.targets.values() {
+                for target in picker.buildings.targets.values() {
                     if let Some(t) = intersect_target(&ray, target, brute_t) {
                         brute_t = t;
                         brute_id = Some(target.building_id);
@@ -858,5 +1188,237 @@ mod tests {
         picker.upsert(42, 42, &verts, &[], 0).unwrap();
         assert_eq!(picker.stats()[0], 0);
         assert_eq!(picker.stats()[1], 0);
+    }
+
+    fn perspective_f64(fov_rad: f64, aspect: f64, near: f64, far: f64) -> ([f64; 16], [f64; 16]) {
+        let f = 1.0 / (0.5 * fov_rad).tan();
+        let a = -(far + near) / (far - near);
+        let b = -(2.0 * far * near) / (far - near);
+        let proj = [
+            f / aspect,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            f,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            a,
+            -1.0,
+            0.0,
+            0.0,
+            b,
+            0.0,
+        ];
+        let proj_inv = [
+            aspect / f,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0 / f,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0 / b,
+            0.0,
+            0.0,
+            -1.0,
+            a / b,
+        ];
+        (proj, proj_inv)
+    }
+
+    fn look_at_f64(eye: [f64; 3], target: [f64; 3]) -> ([f64; 16], [f64; 16]) {
+        let mut z = [eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]];
+        let zl = (z[0] * z[0] + z[1] * z[1] + z[2] * z[2]).sqrt();
+        z = [z[0] / zl, z[1] / zl, z[2] / zl];
+        let up = [0.0f64, 1.0, 0.0];
+        let mut x = [
+            up[1] * z[2] - up[2] * z[1],
+            up[2] * z[0] - up[0] * z[2],
+            up[0] * z[1] - up[1] * z[0],
+        ];
+        let xl = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
+        x = [x[0] / xl, x[1] / xl, x[2] / xl];
+        let y = [
+            z[1] * x[2] - z[2] * x[1],
+            z[2] * x[0] - z[0] * x[2],
+            z[0] * x[1] - z[1] * x[0],
+        ];
+        let world = [
+            x[0], x[1], x[2], 0.0, y[0], y[1], y[2], 0.0, z[0], z[1], z[2], 0.0, eye[0], eye[1],
+            eye[2], 1.0,
+        ];
+        let tx = -(x[0] * eye[0] + x[1] * eye[1] + x[2] * eye[2]);
+        let ty = -(y[0] * eye[0] + y[1] * eye[1] + y[2] * eye[2]);
+        let tz = -(z[0] * eye[0] + z[1] * eye[1] + z[2] * eye[2]);
+        let world_inv = [
+            x[0], y[0], z[0], 0.0, x[1], y[1], z[1], 0.0, x[2], y[2], z[2], 0.0, tx, ty, tz, 1.0,
+        ];
+        (world, world_inv)
+    }
+
+    #[test]
+    fn picks_horizontal_planes_and_projects_world_points_with_round_trip_parity() {
+        let fov = 42.0f64.to_radians();
+        let aspect = 1180.0 / 820.0;
+        let (proj, proj_inv) = perspective_f64(fov, aspect, 0.35, 920.0);
+        let eye = [30.4, 11.2, 34.8];
+        let target = [24.0, 0.92, 24.0];
+        let (cam_world, cam_world_inv) = look_at_f64(eye, target);
+
+        // Project points on both LAND_ELEVATION (0.52) and marker plane (0.60) and unproject back.
+        for &(wx, wy, wz) in &[
+            (24.0, 0.52, 24.0),
+            (21.25, 0.52, 26.75),
+            (25.5, 0.6, 22.25),
+            (18.0, 0.6, 19.5),
+        ] {
+            let projected =
+                project_world_point_f64(wx, wy, wz, &proj, &proj_inv, &cam_world, &cam_world_inv)
+                    .expect("projection succeeds");
+            let [ndc_x, ndc_y, _ndc_z, view_h] = projected;
+            let dist =
+                ((wx - eye[0]).powi(2) + (wy - eye[1]).powi(2) + (wz - eye[2]).powi(2)).sqrt();
+            let expected_view_h = 2.0 * (0.5 * fov).tan() * dist;
+            assert!(
+                (view_h - expected_view_h).abs() < 1e-11,
+                "view height mismatch: {view_h} vs {expected_view_h}"
+            );
+
+            let hit = pick_horizontal_plane(ndc_x, ndc_y, &proj_inv, &cam_world, wy)
+                .expect("plane hit succeeds");
+            assert!(
+                (hit[0] - wx).abs() < 1e-10,
+                "x mismatch: {} vs {wx}",
+                hit[0]
+            );
+            assert!(
+                (hit[1] - wz).abs() < 1e-10,
+                "z mismatch: {} vs {wz}",
+                hit[1]
+            );
+        }
+
+        // Camera looking upward above plane must miss (t < 0).
+        let (up_world, _) = look_at_f64([0.0, 4.0, 0.0], [0.0, 10.0, -5.0]);
+        assert_eq!(
+            pick_horizontal_plane(0.0, 0.0, &proj_inv, &up_world, 0.52),
+            None
+        );
+
+        // Horizontal ray parallel to plane: misses when above, returns origin when coplanar.
+        let (flat_above, _) = look_at_f64([2.0, 1.0, 5.0], [2.0, 1.0, 0.0]);
+        assert_eq!(
+            pick_horizontal_plane(0.0, 0.0, &proj_inv, &flat_above, 0.52),
+            None
+        );
+        let coplanar = pick_horizontal_plane(0.0, 0.0, &proj_inv, &flat_above, 1.0)
+            .expect("coplanar origin hits");
+        assert!((coplanar[0] - 2.0).abs() < 1e-12);
+        assert!((coplanar[1] - 5.0).abs() < 1e-12);
+
+        // Malformed inputs return None cleanly.
+        assert_eq!(
+            pick_horizontal_plane(f64::NAN, 0.0, &proj_inv, &cam_world, 0.52),
+            None
+        );
+        assert_eq!(
+            pick_horizontal_plane(0.0, 0.0, &proj_inv, &cam_world, f64::INFINITY),
+            None
+        );
+        assert_eq!(
+            project_world_point_f64(
+                f64::NAN,
+                0.6,
+                0.0,
+                &proj,
+                &proj_inv,
+                &cam_world,
+                &cam_world_inv
+            ),
+            None
+        );
+        assert_eq!(
+            project_world_point_f64(
+                0.0,
+                0.6,
+                0.0,
+                &[0.0; 8],
+                &proj_inv,
+                &cam_world,
+                &cam_world_inv
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn picks_landmarks_and_trader_independently_of_buildings() {
+        let mut picker = BuildingPicker::default();
+        let proj_inv = perspective_inv(45.0f32.to_radians(), 16.0 / 9.0, 0.35, 920.0);
+        let cam_world = look_at_world([0.0, 2.0, 10.0], [0.0, 1.0, 0.0]);
+
+        // Place a building and verify landmarks/trader do not pollute building stats.
+        let (pb, ib) = box_mesh(5.0, 1.0, 0.0, 0.5, 1.0, 0.5);
+        picker.upsert(100, 100, &pb, &ib, ib.len() as u32).unwrap();
+        assert_eq!(picker.stats()[0], 1);
+
+        // Two overlapping landmarks along the ray: closer one (id 2) wins.
+        let (pl1, il1) = box_mesh(0.0, 1.0, -3.0, 0.8, 1.2, 0.8);
+        let (pl2, il2) = box_mesh(0.0, 1.0, 0.5, 0.8, 1.2, 0.8);
+        picker
+            .upsert_landmark(1, 1, &pl1, &il1, il1.len() as u32)
+            .unwrap();
+        picker
+            .upsert_landmark(2, 2, &pl2, &il2, il2.len() as u32)
+            .unwrap();
+        assert_eq!(
+            picker.stats()[0],
+            1,
+            "landmarks do not alter building count"
+        );
+        assert_eq!(
+            picker.pick_landmark_ndc(0.0, 0.0, &proj_inv, &cam_world),
+            Some(2)
+        );
+        picker.remove_landmark(2);
+        assert_eq!(
+            picker.pick_landmark_ndc(0.0, 0.0, &proj_inv, &cam_world),
+            Some(1)
+        );
+        picker.clear_landmarks();
+        assert_eq!(
+            picker.pick_landmark_ndc(0.0, 0.0, &proj_inv, &cam_world),
+            None
+        );
+
+        // Trader ship hit, repositioned miss, and clear.
+        let (pt, it) = box_mesh(0.0, 1.0, 0.0, 1.0, 1.0, 0.5);
+        picker.set_trader(&pt, &it, it.len() as u32).unwrap();
+        assert!(picker.pick_trader_ndc(0.0, 0.0, &proj_inv, &cam_world));
+        let (pt_far, it_far) = box_mesh(8.0, 1.0, 0.0, 1.0, 1.0, 0.5);
+        picker
+            .set_trader(&pt_far, &it_far, it_far.len() as u32)
+            .unwrap();
+        assert!(!picker.pick_trader_ndc(0.0, 0.0, &proj_inv, &cam_world));
+
+        // Full picker clear drops buildings, landmarks, and trader together.
+        picker
+            .upsert_landmark(1, 1, &pl1, &il1, il1.len() as u32)
+            .unwrap();
+        picker.set_trader(&pt, &it, it.len() as u32).unwrap();
+        picker.clear();
+        assert_eq!(picker.stats()[0], 0);
+        assert_eq!(
+            picker.pick_landmark_ndc(0.0, 0.0, &proj_inv, &cam_world),
+            None
+        );
+        assert!(!picker.pick_trader_ndc(0.0, 0.0, &proj_inv, &cam_world));
     }
 }
