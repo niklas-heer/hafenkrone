@@ -8,8 +8,8 @@ const FLOATS = 20;
 // Long and unrelated phases, so slow hoists, pauses and clocks show their movement.
 const PHASES = [0, 0.37, 1.371, 2.9, 5.3, 9.7, 17.1, 31.3, 53.9, 97.7];
 const HOURS = [2.3, 7.15, 12.6, 18.85, 22.4];
-// Matches the overview distance at which the game hides yard residents.
-const RESIDENT_DISTANCE = 36;
+// Yard residents stay crisp up close and give way to street walkers further out.
+const RESIDENT_DISTANCE = 26;
 const RESIDENT_DISTANCE_SQ = RESIDENT_DISTANCE * RESIDENT_DISTANCE;
 // Keep casters just outside the view, because their shadows can reach into it.
 const SHADOW_MARGIN = 4;
@@ -87,14 +87,99 @@ function bake(part, richGeometry, textureLayer) {
 }
 
 export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
+  const CELL_SIZE = 10;
   const records = new Map();
   const batches = new Map();
+  const cells = new Map();
   const freeKeys = [];
   let nextKey = MOTION_KEY_BASE;
   const bulk = typeof viewer.update_motion === "function";
   let ranges = new Uint32Array(512), poses = new Float32Array(512*FLOATS);
   const claimed = new WeakSet();
   const sphere = { center: {x:0, y:0, z:0}, radius:0 };
+  const cellSphere = { center: {x:0, y:0, z:0}, radius:0 };
+
+  function setMemberActive(member, on) {
+    const active = member.batch.active;
+    if (on) {
+      if (member.activeIndex >= 0) return;
+      member.activeIndex = active.length;
+      active.push(member);
+    } else if (member.activeIndex >= 0) {
+      const last = active.pop();
+      if (last !== member) {
+        last.activeIndex = member.activeIndex;
+        active[member.activeIndex] = last;
+      }
+      member.activeIndex = -1;
+    }
+  }
+
+  function syncRecordActive(record) {
+    const parts = record.parts;
+    for (let p = 0; p < parts.length; p++) {
+      const part = parts[p];
+      setMemberActive(part, record.visible && (!part.villager || record.resident));
+      part.batch.dirty = true;
+    }
+  }
+
+  function cellKey(x, z) {
+    return `${Math.floor(x / CELL_SIZE)},${Math.floor(z / CELL_SIZE)}`;
+  }
+
+  function attachCell(record) {
+    const key = cellKey(record.entry.cx, record.entry.cz);
+    let cell = cells.get(key);
+    if (!cell) {
+      cell = { key, records: [], dirtyBounds: true, hadVisible: false, cx: 0, cy: 0, cz: 0, radius: 0 };
+      cells.set(key, cell);
+    }
+    record.cell = cell;
+    record.cellIndex = cell.records.length;
+    cell.records.push(record);
+    cell.dirtyBounds = true;
+  }
+
+  function detachCell(record) {
+    const cell = record.cell;
+    if (!cell) return;
+    const list = cell.records;
+    const last = list.pop();
+    if (last !== record) {
+      last.cellIndex = record.cellIndex;
+      list[record.cellIndex] = last;
+    }
+    record.cell = null;
+    record.cellIndex = -1;
+    if (!list.length) cells.delete(cell.key);
+    else cell.dirtyBounds = true;
+  }
+
+  function refreshCellBounds(cell) {
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    const list = cell.records;
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i].entry;
+      const r = e.boundRadius + SHADOW_MARGIN;
+      const x = e.cx, y = e.groundY + 1.4, z = e.cz;
+      if (x - r < minX) minX = x - r;
+      if (x + r > maxX) maxX = x + r;
+      if (y - r < minY) minY = y - r;
+      if (y + r > maxY) maxY = y + r;
+      if (z - r < minZ) minZ = z - r;
+      if (z + r > maxZ) maxZ = z + r;
+    }
+    cell.cx = (minX + maxX) * 0.5;
+    cell.cy = (minY + maxY) * 0.5;
+    cell.cz = (minZ + maxZ) * 0.5;
+    const hx = (maxX - minX) * 0.5;
+    const hy = (maxY - minY) * 0.5;
+    const hz = (maxZ - minZ) * 0.5;
+    cell.radius = Math.sqrt(hx * hx + hy * hy + hz * hz);
+    cell.dirtyBounds = false;
+  }
 
   function add(id, entry, building) {
     const { model } = entry;
@@ -102,8 +187,8 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
     entry.setProgress?.(building.buildProgress);
     // Paused workshops never animate, so leave them in their resting pose.
     model.animate(entry.lastPose ?? 0);
-    const record = { group: model.group, entry, parts: [], chain: [], visible: false, resident: false,
-      time: undefined, facing: undefined, progress: undefined, seen: true };
+    const record = { id, group: model.group, entry, parts: [], chain: [], visible: false, resident: false,
+      time: undefined, facing: undefined, progress: undefined, seen: true, cell: null, cellIndex: -1 };
     const inChain = new Set([model.group]);
     const chain = [];
     const addAncestors = (node) => {
@@ -117,14 +202,14 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
       for (const [mesh] of part.meshes) claimed.add(mesh);
       const { verts, indices } = bake(part, richGeometry, textureLayer);
       if (!indices.length) continue;
-      const id = hash(verts, indices);
-      let batch = batches.get(id);
+      const batchId = hash(verts, indices);
+      let batch = batches.get(batchId);
       if (!batch) {
-        batch = { id, key: freeKeys.pop() ?? nextKey++, verts, indices, members: [],
+        batch = { id: batchId, key: freeKeys.pop() ?? nextKey++, verts, indices, members: [], active: [],
           data: new Float32Array(FLOATS), count: 0, dirty: true };
-        batches.set(id, batch);
+        batches.set(batchId, batch);
       }
-      const member = { ...part, record, batch, index: batch.members.length };
+      const member = { ...part, record, batch, index: batch.members.length, activeIndex: -1 };
       batch.members.push(member);
       batch.dirty = true;
       record.parts.push(member);
@@ -132,11 +217,14 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
     record.chain = chain;
     record.onlyResidents = record.parts.every(part => part.villager);
     records.set(id, record);
+    if (record.parts.length) attachCell(record);
     return record;
   }
 
   function remove(id, record) {
+    detachCell(record);
     for (const part of record.parts) {
+      setMemberActive(part, false);
       const members = part.batch.members;
       const last = members.pop();
       if (last !== part) {
@@ -173,55 +261,88 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
     const planes = camFrustum.planes;
     const external = Number.isFinite(time);
     let posed = 0;
-    for (const [id, record] of records) {
-      if (!record.parts.length) continue;
-      const { entry, building, group } = record;
-      const x = sphere.center.x = entry.cx;
-      const y = sphere.center.y = entry.groundY + 1.4;
-      const z = sphere.center.z = entry.cz;
-      const radius = sphere.radius = entry.boundRadius + SHADOW_MARGIN;
-      const dx = x - camX, dy = y - camY, dz = z - camZ;
-      const distSq = dx * dx + dy * dy + dz * dz;
-      const isHouse = building.type === "house" && !entry.isSite;
-      const resident = !isHouse || distSq < RESIDENT_DISTANCE_SQ;
-      const visible = distSq < 4900 && (resident || !record.onlyResidents) &&
-        (sphereInPlanes(planes, x, y, z, -radius) || Boolean(r.castsIntoView?.(sphere)));
-      let dirty = visible !== record.visible || resident !== record.resident;
-      const appeared = visible && !record.visible;
-      record.visible = visible;
-      record.resident = resident;
-      if (visible) {
-        const moved = record.facing !== entry.facing || record.progress !== building.buildProgress;
-        // Distant houses share instanced villager batches; step them on a shared clock
-        // so unchanged frames skip rewriting and uploading all shared house batches.
-        const hz = isHouse
-          ? (distSq > 484 ? 10 : distSq > 144 ? 15 : 30)
-          : (distSq > 1024 ? 15 : distSq > 256 ? 30 : 0);
-        const phase = isHouse && distSq > 144 ? 0 : (id * 0.61803398875) % 1;
-        const due = (time === record.time && hour !== record.hour) || time !== record.time && (!hz || entry.isSite || appeared || record.time === undefined ||
-          Math.floor(time * hz + phase) !== Math.floor(record.time * hz + phase));
-        // Without a clock, Three has already posed the model.
-        if (moved || due || appeared) {
-          if (external && due && !building.paused && !building.onFire) entry.model.animate(time, hour);
-          if (moved || appeared || record.time === undefined) group.updateWorldMatrix(false, false);
-          const chain = record.chain;
-          for (let c = 0; c < chain.length; c++) {
-            const node = chain[c];
-            if (node.matrixAutoUpdate) node.updateMatrix();
-            node.matrixWorld.multiplyMatrices(node.parent.matrixWorld, node.matrix);
+    for (const cell of cells.values()) {
+      if (cell.dirtyBounds) refreshCellBounds(cell);
+      const cdx = cell.cx - camX, cdy = cell.cy - camY, cdz = cell.cz - camZ;
+      const maxReach = 70 + cell.radius;
+      cellSphere.center.x = cell.cx;
+      cellSphere.center.y = cell.cy;
+      cellSphere.center.z = cell.cz;
+      cellSphere.radius = cell.radius;
+      const cellVisible = cdx * cdx + cdy * cdy + cdz * cdz < maxReach * maxReach &&
+        (sphereInPlanes(planes, cell.cx, cell.cy, cell.cz, -cell.radius) || Boolean(r.castsIntoView?.(cellSphere)));
+      if (!cellVisible) {
+        if (!cell.hadVisible) continue;
+        const list = cell.records;
+        for (let i = 0; i < list.length; i++) {
+          const record = list[i];
+          if (record.visible) {
+            record.visible = false;
+            record.resident = false;
+            syncRecordActive(record);
           }
-          record.time = external ? time : undefined;
-          record.hour = hour;
-          record.facing = entry.facing;
-          record.progress = building.buildProgress;
-          dirty = true;
-          posed++;
+        }
+        cell.hadVisible = false;
+        continue;
+      }
+      let anyVisible = false;
+      const list = cell.records;
+      for (let i = 0; i < list.length; i++) {
+        const record = list[i];
+        const id = record.id;
+        const { entry, building, group } = record;
+        const x = sphere.center.x = entry.cx;
+        const y = sphere.center.y = entry.groundY + 1.4;
+        const z = sphere.center.z = entry.cz;
+        const radius = sphere.radius = entry.boundRadius + SHADOW_MARGIN;
+        const dx = x - camX, dy = y - camY, dz = z - camZ;
+        const distSq = dx * dx + dy * dy + dz * dz;
+        const isHouse = building.type === "house" && !entry.isSite;
+        const resident = !isHouse || distSq < RESIDENT_DISTANCE_SQ;
+        const visible = distSq < 4900 && (resident || !record.onlyResidents) &&
+          (sphereInPlanes(planes, x, y, z, -radius) || Boolean(r.castsIntoView?.(sphere)));
+        const visChanged = visible !== record.visible || resident !== record.resident;
+        const appeared = visible && !record.visible;
+        record.visible = visible;
+        record.resident = resident;
+        if (visible) anyVisible = true;
+        let dirty = visChanged;
+        if (visible) {
+          const moved = record.facing !== entry.facing || record.progress !== building.buildProgress;
+          // Houses share instanced villager batches; step them on a shared clock
+          // so unchanged frames skip rewriting and uploading all shared house batches.
+          const hz = isHouse
+            ? (distSq > 196 ? 10 : 20)
+            : (distSq > 1024 ? 15 : distSq > 256 ? 30 : 0);
+          const phase = isHouse ? 0 : (id * 0.61803398875) % 1;
+          const due = (time === record.time && hour !== record.hour) || time !== record.time && (!hz || entry.isSite || appeared || record.time === undefined ||
+            Math.floor(time * hz + phase) !== Math.floor(record.time * hz + phase));
+          // Without a clock, Three has already posed the model.
+          if (moved || due || appeared) {
+            if (external && due && !building.paused && !building.onFire) entry.model.animate(time, hour);
+            if (moved || appeared || record.time === undefined) group.updateWorldMatrix(false, false);
+            const chain = record.chain;
+            for (let c = 0; c < chain.length; c++) {
+              const node = chain[c];
+              if (node.matrixAutoUpdate) node.updateMatrix();
+              node.matrixWorld.multiplyMatrices(node.parent.matrixWorld, node.matrix);
+            }
+            record.time = external ? time : undefined;
+            record.hour = hour;
+            record.facing = entry.facing;
+            record.progress = building.buildProgress;
+            dirty = true;
+            posed++;
+          }
+        }
+        if (visChanged) {
+          syncRecordActive(record);
+        } else if (dirty) {
+          const parts = record.parts;
+          for (let p = 0; p < parts.length; p++) parts[p].batch.dirty = true;
         }
       }
-      if (dirty) {
-        const parts = record.parts;
-        for (let p = 0; p < parts.length; p++) parts[p].batch.dirty = true;
-      }
+      cell.hadVisible = anyVisible;
     }
 
     let instances = 0, draws = 0, changed = false;
@@ -254,22 +375,21 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
   function write(batch) {
     batch.dirty = false;
     const members = batch.members;
-    const memberCount = members.length;
-    if (!memberCount) {
+    if (!members.length) {
       if (batch.uploaded) viewer.remove_instanced(batch.key);
       freeKeys.push(batch.key);
       batches.delete(batch.id);
       return;
     }
-    if (batch.data.length < memberCount * FLOATS) {
-      batch.data = new Float32Array(memberCount * 2 * FLOATS);
+    const active = batch.active;
+    const activeCount = active.length;
+    if (batch.data.length < activeCount * FLOATS) {
+      batch.data = new Float32Array(activeCount * 2 * FLOATS);
     }
     let at = 0;
     const buf = batch.data;
-    for (let m = 0; m < memberCount; m++) {
-      const member = members[m];
-      const record = member.record;
-      if (!record.visible || (member.villager && !record.resident)) continue;
+    for (let m = 0; m < activeCount; m++) {
+      const member = active[m];
       const gates = member.gates;
       if (gates.length) {
         let ok = true;

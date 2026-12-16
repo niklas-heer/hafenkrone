@@ -26,6 +26,7 @@ export const DataUtils = {
   },
 };
 const linear = (c: number) => (c < 0.04045 ? c * 0.0773993808 : (c * 0.9478672986 + 0.0521327014) ** 2.4);
+const SRGB_LINEAR_LUT = Float64Array.from({ length: 256 }, (_, byte) => linear(byte / 255));
 export class Color {
   readonly isColor = true;
   r = 1;
@@ -55,7 +56,10 @@ export class Color {
     return (byte(this.r) << 16) | (byte(this.g) << 8) | byte(this.b);
   }
   setHex(n: number) {
-    return this.setRGB(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, "srgb");
+    this.r = SRGB_LINEAR_LUT[(n >> 16) & 255]!;
+    this.g = SRGB_LINEAR_LUT[(n >> 8) & 255]!;
+    this.b = SRGB_LINEAR_LUT[n & 255]!;
+    return this;
   }
   copy(c: Color) {
     return this.setRGB(c.r, c.g, c.b);
@@ -440,10 +444,28 @@ export class Quaternion extends Rotation {
     );
   }
   setFromEuler(e: Euler, notify = true) {
+    const ex = e.x;
+    const ey = e.y;
+    const ez = e.z;
+    if (ex === 0 && ey === 0 && ez === 0) {
+      return this.set(0, 0, 0, 1, notify);
+    }
+    if (ex === 0 && ez === 0) {
+      const hy = ey * 0.5;
+      return this.set(0, Math.sin(hy), 0, Math.cos(hy), notify);
+    }
+    if (ey === 0 && ez === 0) {
+      const hx = ex * 0.5;
+      return this.set(Math.sin(hx), 0, 0, Math.cos(hx), notify);
+    }
+    if (ex === 0 && ey === 0) {
+      const hz = ez * 0.5;
+      return this.set(0, 0, Math.sin(hz), Math.cos(hz), notify);
+    }
     const [i, j, k, p] = orders[e.order];
-    angles[0] = e.x / 2;
-    angles[1] = e.y / 2;
-    angles[2] = e.z / 2;
+    angles[0] = ex * 0.5;
+    angles[1] = ey * 0.5;
+    angles[2] = ez * 0.5;
     const a = angles[i]!,
       b = angles[j]!,
       c = angles[k]!;
@@ -594,13 +616,24 @@ export class Matrix4 {
     return this.multiplyMatrices(m, this);
   }
   multiplyMatrices(a: Matrix4, b: Matrix4) {
-    const x = a.elements,
-      y = b.elements;
-    for (let i = 0; i < 16; i += 4)
-      for (let j = 0; j < 4; j++)
-        scratch[i + j] =
-          x[j]! * y[i]! + x[j + 4]! * y[i + 1]! + x[j + 8]! * y[i + 2]! + x[j + 12]! * y[i + 3]!;
-    return this.fromArray(scratch);
+    const lhs = a.elements;
+    const rhs = b.elements;
+    const out = this.elements;
+    const l0 = lhs[0], l1 = lhs[1], l2 = lhs[2], l3 = lhs[3];
+    const l4 = lhs[4], l5 = lhs[5], l6 = lhs[6], l7 = lhs[7];
+    const l8 = lhs[8], l9 = lhs[9], l10 = lhs[10], l11 = lhs[11];
+    const l12 = lhs[12], l13 = lhs[13], l14 = lhs[14], l15 = lhs[15];
+    for (let col = 0; col < 16; col += 4) {
+      const r0 = rhs[col]!;
+      const r1 = rhs[col + 1]!;
+      const r2 = rhs[col + 2]!;
+      const r3 = rhs[col + 3]!;
+      out[col] = l0 * r0 + l4 * r1 + l8 * r2 + l12 * r3;
+      out[col + 1] = l1 * r0 + l5 * r1 + l9 * r2 + l13 * r3;
+      out[col + 2] = l2 * r0 + l6 * r1 + l10 * r2 + l14 * r3;
+      out[col + 3] = l3 * r0 + l7 * r1 + l11 * r2 + l15 * r3;
+    }
+    return this;
   }
   determinant() {
     const m = this.elements;

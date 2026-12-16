@@ -684,6 +684,9 @@ export interface SmokeEmitterSpec {
   phaseOffset: number;
   kind: "house" | "industry";
   host: THREE.Object3D;
+  cr?: number;
+  cg?: number;
+  cb?: number;
 }
 
 const SMOKE_COLOR = new THREE.Color();
@@ -700,7 +703,7 @@ export class SmokePool {
   constructor(initialCapacity = 512) {
     this.group.name = "instanced-smoke-pool";
     this.capacity = initialCapacity;
-    this.geometry = new THREE.IcosahedronGeometry(1, 1);
+    this.geometry = new THREE.SphereGeometry(1, 6, 4);
     this.material = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       transparent: true,
@@ -794,10 +797,15 @@ export class SmokePool {
     const matArr = this.mesh.instanceMatrix.array as Float32Array;
     const colArr = this.mesh.instanceColor!.array as Float32Array;
     const opArr = this.opacityAttr.array as Float32Array;
-    SMOKE_COLOR.setHex(spec.color);
-    const cr = SMOKE_COLOR.r;
-    const cg = SMOKE_COLOR.g;
-    const cb = SMOKE_COLOR.b;
+    let cr = spec.cr;
+    let cg = spec.cg;
+    let cb = spec.cb;
+    if (cr === undefined || cg === undefined || cb === undefined) {
+      SMOKE_COLOR.setHex(spec.color);
+      cr = spec.cr = SMOKE_COLOR.r;
+      cg = spec.cg = SMOKE_COLOR.g;
+      cb = spec.cb = SMOKE_COLOR.b;
+    }
 
     const count = spec.count;
     const ox = spec.originX;

@@ -172,12 +172,15 @@ function deterministicSeed(kindIndex: number, x: number, z: number, startTime: n
   return ((h ^ (h >>> 16)) >>> 0) % 100000;
 }
 
+let reducedMotionQuery: MediaQueryList | null | undefined;
 function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
+  if (reducedMotionQuery === undefined) {
+    reducedMotionQuery =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
+  }
+  return reducedMotionQuery ? reducedMotionQuery.matches : false;
 }
 
 /** Local roof ridge height above ground for each building type, used to prevent roof clipping. */
@@ -563,6 +566,22 @@ export class TownHonors {
    */
   private hadHonors = true;
   private hadCelebrations = true;
+  private roofCacheState: GameState | null = null;
+  private roofCacheCount = -1;
+  private roofCache = new Map<string, number | null>();
+
+  private cachedRoofHeight(state: GameState, x: number, z: number): number | null {
+    if (this.roofCacheState !== state || this.roofCacheCount !== state.buildings.length) {
+      this.roofCacheState = state;
+      this.roofCacheCount = state.buildings.length;
+      this.roofCache.clear();
+    }
+    const key = `${Math.round(x * 16)},${Math.round(z * 16)}`;
+    if (this.roofCache.has(key)) return this.roofCache.get(key)!;
+    const h = findSiteRoofHeight(state, x, z);
+    this.roofCache.set(key, h);
+    return h;
+  }
 
   public update(
     state: GameState,
@@ -577,6 +596,7 @@ export class TownHonors {
       for (let i = 0; i < this.celebrations.length; i++) {
         this.celebrations[i]!.active = false;
       }
+      this.roofCache.clear();
       this.hadHonors = true;
       this.hadCelebrations = true;
     }
@@ -664,7 +684,7 @@ export class TownHonors {
       const kindIdx = HONOR_KINDS.indexOf(mark.kind);
       const phase = hash2D(Math.round(mark.x * 8), Math.round(mark.z * 8), 31 + kindIdx * 17) * TAU;
 
-      const roof = findSiteRoofHeight(state, mark.x, mark.z);
+      const roof = this.cachedRoofHeight(state, mark.x, mark.z);
       const baseHeight = HONOR_BASE_HEIGHTS[mark.kind];
       const anchorY = roof !== null ? Math.max(baseHeight, LAND_ELEVATION + roof + 0.78) : baseHeight;
 
@@ -832,7 +852,7 @@ export class TownHonors {
       }
       if (age < 0) continue;
 
-      const roof = findSiteRoofHeight(state, slot.x, slot.z);
+      const roof = this.cachedRoofHeight(state, slot.x, slot.z);
       const baseY = LAND_ELEVATION + (roof !== null ? roof : 1.85);
       const u = age / slot.duration;
 

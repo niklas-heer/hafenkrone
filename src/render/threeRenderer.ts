@@ -529,6 +529,19 @@ export class ThreeIslandRenderer {
   private crowdCacheRoutines: Uint32Array | null = null;
   private crowdCacheCarts: StreetFrame["carts"] = undefined;
   private crowdCacheFocusId = -1;
+  private crowdCacheCamX = Number.NaN;
+  private crowdCacheCamY = Number.NaN;
+  private crowdCacheCamZ = Number.NaN;
+  private crowdCacheYaw = Number.NaN;
+  private crowdCachePitch = Number.NaN;
+  private readonly streetCullPlanes = {
+    cam: [] as THREE.Plane[],
+    shd: [] as THREE.Plane[],
+  };
+  private effectCells: Array<{ cx: number; cy: number; cz: number; radius: number; entries: BuildingEntry[] }> = [];
+  private effectCellsLayout = -1;
+  private effectCellsSeed: number | null = null;
+  private effectCellsCount = -1;
   public setStreetFrame(frame: StreetFrame | null, showFootways = !!frame) {
     this.street = frame;
     this.showFootways = showFootways;
@@ -1286,6 +1299,7 @@ export class ThreeIslandRenderer {
     if (external) {
       const st = this.street;
       const focusId = st?.focus?.walkerId ?? -1;
+      const camPos = this.camera.position;
       const crowdSame =
         !worldReset &&
         this.crowdCacheState === state &&
@@ -1294,6 +1308,11 @@ export class ThreeIslandRenderer {
         this.crowdCacheHour === islandHour &&
         this.crowdCacheLayout === layoutHash &&
         this.crowdCacheHasStreet === Boolean(st) &&
+        this.crowdCacheCamX === camPos.x &&
+        this.crowdCacheCamY === camPos.y &&
+        this.crowdCacheCamZ === camPos.z &&
+        this.crowdCacheYaw === cam.yaw &&
+        this.crowdCachePitch === cam.pitchOffset &&
         (!st || (
           this.crowdCacheWalkers === st.walkers &&
           this.crowdCacheFraction === st.fraction &&
@@ -1304,14 +1323,21 @@ export class ThreeIslandRenderer {
         ));
       if (!crowdSame) {
         this.crowd.group.visible = false;
+        this.streetCullPlanes.cam = this.camFrustum.planes;
+        this.streetCullPlanes.shd = this.shadowFrustum.planes;
         this.crowd.update(state, timeSec, this.walkingHeight, islandHour, this.walkerInView, false,
-          st, this.camera.position);
+          st, camPos, this.streetCullPlanes);
         this.crowdCacheState = state;
         this.crowdCacheTick = state.tick;
         this.crowdCacheTimeSec = timeSec;
         this.crowdCacheHour = islandHour;
         this.crowdCacheLayout = layoutHash;
         this.crowdCacheHasStreet = Boolean(st);
+        this.crowdCacheCamX = camPos.x;
+        this.crowdCacheCamY = camPos.y;
+        this.crowdCacheCamZ = camPos.z;
+        this.crowdCacheYaw = cam.yaw;
+        this.crowdCachePitch = cam.pitchOffset;
         this.crowdCacheWalkers = st?.walkers ?? null;
         this.crowdCacheFraction = st ? st.fraction : Number.NaN;
         this.crowdCacheSlot = st?.slot ?? -1;
@@ -1427,22 +1453,91 @@ export class ThreeIslandRenderer {
 
   // The external path can reuse a building snapshot while the camera moves.
   // Emit from visible buildings every frame, independent of geometry rebuilds.
+  private rebuildEffectCells(): void {
+    const CELL = 10;
+    const map = new Map<string, BuildingEntry[]>();
+    for (const e of this.buildingEntries.values()) {
+      if (e.isSite) continue;
+      const key = `${Math.floor(e.cx / CELL)},${Math.floor(e.cz / CELL)}`;
+      let list = map.get(key);
+      if (!list) {
+        list = [];
+        map.set(key, list);
+      }
+      list.push(e);
+    }
+    const cells: Array<{ cx: number; cy: number; cz: number; radius: number; entries: BuildingEntry[] }> = [];
+    for (const entries of map.values()) {
+      let minX = Infinity, minY = Infinity, minZ = Infinity;
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+      for (let i = 0; i < entries.length; i++) {
+        const e = entries[i]!;
+        const r = e.boundRadius;
+        const y = e.groundY + 1.4;
+        if (e.cx - r < minX) minX = e.cx - r;
+        if (e.cx + r > maxX) maxX = e.cx + r;
+        if (y - r < minY) minY = y - r;
+        if (y + r > maxY) maxY = y + r;
+        if (e.cz - r < minZ) minZ = e.cz - r;
+        if (e.cz + r > maxZ) maxZ = e.cz + r;
+      }
+      const hx = (maxX - minX) * 0.5;
+      const hy = (maxY - minY) * 0.5;
+      const hz = (maxZ - minZ) * 0.5;
+      cells.push({
+        cx: (minX + maxX) * 0.5,
+        cy: (minY + maxY) * 0.5,
+        cz: (minZ + maxZ) * 0.5,
+        radius: Math.sqrt(hx * hx + hy * hy + hz * hz),
+        entries,
+      });
+    }
+    this.effectCells = cells;
+    this.effectCellsLayout = this.lastBuildingLayoutHash;
+    this.effectCellsSeed = this.terrainSeed;
+    this.effectCellsCount = this.buildingEntries.size;
+  }
+
   private collectVisibleEffects(time: number, cam: Camera3D) {
     this.smokePool.begin();
+    if (
+      this.effectCellsLayout !== this.lastBuildingLayoutHash ||
+      this.effectCellsSeed !== this.terrainSeed ||
+      this.effectCellsCount !== this.buildingEntries.size
+    ) {
+      this.rebuildEffectCells();
+    }
     const sphere = this.cullSphere;
     const frustum = this.camFrustum;
     const litNight = this.daylight.nightFactor > 0.01;
-    for (const e of this.buildingEntries.values()) {
-      if (e.isSite) continue;
-      sphere.center.set(e.cx, e.groundY + 1.4, e.cz);
-      sphere.radius = e.boundRadius;
+    const camX = this.camera.position.x;
+    const camZ = this.camera.position.z;
+    const cells = this.effectCells;
+    for (let c = 0; c < cells.length; c++) {
+      const cell = cells[c]!;
+      sphere.center.set(cell.cx, cell.cy, cell.cz);
+      sphere.radius = cell.radius;
       if (!frustum.intersectsSphere(sphere)) continue;
-      const b = e.building;
-      if (b.type === "house") this.life.yard(b, e.groundY, e.model.group.rotation.y, cam);
-      if (b.onFire || b.paused) continue;
-      if (litNight) this.lanterns.illuminate(e.model);
-      const emitters = e.smokeEmitters;
-      for (let i = 0; i < emitters.length; i++) this.smokePool.emit(emitters[i]!, time);
+      const entries = cell.entries;
+      for (let j = 0; j < entries.length; j++) {
+        const e = entries[j]!;
+        if (e.isSite) continue;
+        sphere.center.set(e.cx, e.groundY + 1.4, e.cz);
+        sphere.radius = e.boundRadius;
+        if (!frustum.intersectsSphere(sphere)) continue;
+        const b = e.building;
+        if (b.type === "house") this.life.yard(b, e.groundY, e.model.group.rotation.y, cam);
+        if (b.onFire || b.paused) continue;
+        if (litNight) this.lanterns.illuminate(e.model);
+        const emitters = e.smokeEmitters;
+        if (emitters.length > 0) {
+          const dx = e.cx - camX;
+          const dz = e.cz - camZ;
+          if (dx * dx + dz * dz <= 2304) {
+            for (let i = 0; i < emitters.length; i++) this.smokePool.emit(emitters[i]!, time);
+          }
+        }
+      }
     }
     this.smokePool.end();
     this.lanterns.finish();

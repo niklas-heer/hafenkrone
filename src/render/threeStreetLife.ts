@@ -80,6 +80,20 @@ export function travellerRing() {
   }));
 }
 
+export interface StreetCullPlanes {
+  readonly cam: readonly THREE.Plane[];
+  readonly shd: readonly THREE.Plane[];
+}
+
+function pointInPlanes(planes: readonly THREE.Plane[], x: number, y: number, z: number, negRadius: number): boolean {
+  for (let p = 0; p < 6; p++) {
+    const pl = planes[p]!;
+    const n = pl.normal;
+    if (n.x * x + n.y * y + n.z * z + pl.constant < negRadius) return false;
+  }
+  return true;
+}
+
 // The first slots belong to the neighbors and their conversations. The
 // inspector follows a commuter by schedule id even as other people go indoors.
 export class StreetLife {
@@ -108,7 +122,14 @@ export class StreetLife {
     return this.planned;
   }
 
-  update(state: GameState, frame: StreetFrame, time: number, hour: number, locals: ResidentAgent[]) {
+  update(
+    state: GameState,
+    frame: StreetFrame,
+    time: number,
+    hour: number,
+    locals: ResidentAgent[],
+    cullPlanes?: StreetCullPlanes,
+  ) {
     const { walkers, fraction, routines, slot = 0 } = frame;
     this.plannedHomes(frame);
     if (this.tierState !== state || this.tierRoutines !== routines || this.tierCount !== state.buildings.length) {
@@ -139,17 +160,29 @@ export class StreetLife {
         occupied.add(Math.round(c.nx) + width * Math.round(c.nz));
       }
     }
-    const walkerCount = walkers.length / 5;
-    this.active.length = MAX_RESIDENTS + walkerCount;
+    const camPlanes = cullPlanes && cullPlanes.cam.length === 6 ? cullPlanes.cam : null;
+    const shdPlanes = cullPlanes && cullPlanes.shd.length === 6 ? cullPlanes.shd : null;
+    const useCull = Boolean(camPlanes && shdPlanes);
+    let outIdx = MAX_RESIDENTS;
     this.focusIndex = -1;
     const focusId = frame.focus?.walkerId;
     const isNight = hour >= 19 || hour < 6;
-    for (let i = 0, wIdx = 0; i < walkers.length; i += 5, wIdx++) {
-      const id = walkers[i]!, row = id * 10;
+    let poolIdx = 0;
+    for (let i = 0; i < walkers.length; i += 5) {
+      const id = walkers[i]!;
       const x = walkers[i + 1]!, z = walkers[i + 2]!;
       const dx = walkers[i + 3]! - x, dz = walkers[i + 4]! - z;
+      const wx = x + dx * fraction;
+      const wz = z + dz * fraction;
+      if (hasExtras) occupied.add(Math.round(wx) + width * Math.round(wz));
+      if (useCull && id !== focusId &&
+          !pointInPlanes(camPlanes!, wx, 2.0, wz, -5.0) &&
+          !pointInPlanes(shdPlanes!, wx, 2.0, wz, -5.0)) {
+        continue;
+      }
+      const row = id * 10;
       const home = routines?.[row] ?? -1;
-      const a = this.people[wIdx] ??= ResidentSimulation.createBlankAgent(0);
+      const a = this.people[poolIdx++] ??= ResidentSimulation.createBlankAgent(0);
       a.slot = MAX_RESIDENTS + id;
       a.active = true;
       a.activity = "walking";
@@ -166,18 +199,17 @@ export class StreetLife {
       if (isNight) a.prop = "lantern";
       else if (returning) a.prop = market !== home && frame.purchased?.(id) ? "basket" : "none";
       else a.prop = shopping ? "satchel" : a.seed % 3 === 0 ? "sack" : "none";
-      a.x = x + dx * fraction;
-      a.z = z + dz * fraction;
-      const outIdx = MAX_RESIDENTS + wIdx;
+      a.x = wx;
+      a.z = wz;
       if (id === focusId) this.focusIndex = outIdx;
       a.yaw = Math.atan2(dx, dz);
       a.speed = 2;
       a.idleTime = time;
       a.gaitPhase = time * 21 + (a.seed & 255);
       a.headYaw = Math.sin(time * 1.6 + a.slot) * 0.15;
-      if (hasExtras) occupied.add(Math.round(a.x) + width * Math.round(a.z));
-      this.active[outIdx] = a;
+      this.active[outIdx++] = a;
     }
+    this.active.length = outIdx;
     // Preserve festivals, brief conversations and the named visitors in the
     // old tour. Only use ordinary ambient errands for homes without a plan.
     if (!hasExtras) {

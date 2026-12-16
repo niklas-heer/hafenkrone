@@ -205,6 +205,10 @@ export function islandEffects(viewer, r, stats, textureLayer) {
     root.updateWorldMatrix(true,true);
     root.traverseVisible(filter);
   }
+  function collectStatic(root, filter=add) {
+    if (!root?.visible || (root.isGroup && !root.children.length)) return;
+    root.traverseVisible(filter);
+  }
   const beacon = obj => { if (obj.renderOrder > 4.5) add(obj); };
   const order = (a,b) => a.renderOrder-b.renderOrder || a.id-b.id;
   function submit(obj) {
@@ -286,13 +290,13 @@ export function islandEffects(viewer, r, stats, textureLayer) {
     collect(r.fleetShips.group);
     collect(r.festival.mesh);
     collect(r.life);
-    collect(r.honors.group);
+    collectStatic(r.honors.group);
     collect(r.exhibition?.group);
     for (const entry of r.landmarks.values()) collect(entry.model.group);
-    collect(r.lanterns);
+    collectStatic(r.lanterns);
     collect(r.followRing);
-    collect(r.terrainRig?.starsMesh);
-    collect(r.terrainRig?.sparkleMesh);
+    collectStatic(r.terrainRig?.starsMesh);
+    collectStatic(r.terrainRig?.sparkleMesh);
     collect(r.buildGridGroup);
     collect(r.siteGroup);
     collect(r.overlayGroup);
@@ -301,7 +305,7 @@ export function islandEffects(viewer, r, stats, textureLayer) {
     const smoke = r.smokePool.group.children[0];
     if (smoke?.visible) {
       smoke.renderOrder = 4.8;
-      collect(smoke);
+      collectStatic(smoke);
     }
     objects.sort(order);
     for (const obj of objects) submit(obj);

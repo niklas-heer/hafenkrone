@@ -164,33 +164,45 @@ export class ItemsBuffer {
   }
 }
 
-/** Per-slot terrain height cache so stationary/paused walkers skip smoothNoise2D lookups. */
+/** Direct-mapped per-slot terrain height cache so compacted visible walkers stay cache-hot. */
 export class WalkerHeightCache {
   constructor(initialCapacity = 512) {
     this.terrainRef = null;
-    this.capacity = initialCapacity;
-    this.x = new Float64Array(initialCapacity);
-    this.z = new Float64Array(initialCapacity);
-    this.y = new Float64Array(initialCapacity);
-    this.x.fill(Number.NaN);
+    let cap = 1;
+    while (cap < initialCapacity) cap *= 2;
+    this.capacity = cap;
+    this.mask = cap - 1;
+    this.slot = new Int32Array(cap).fill(-1);
+    this.x = new Float64Array(cap);
+    this.z = new Float64Array(cap);
+    this.y = new Float64Array(cap);
   }
 
-  prepare(terrainRef, minLength) {
+  prepare(terrainRef, minLength = 0) {
     if (this.terrainRef !== terrainRef) {
       this.terrainRef = terrainRef;
-      this.x.fill(Number.NaN);
+      this.slot.fill(-1);
     }
     if (minLength > this.capacity) {
       let next = this.capacity;
       while (next < minLength) next *= 2;
+      const nSlot = new Int32Array(next).fill(-1);
       const nx = new Float64Array(next);
       const nz = new Float64Array(next);
       const ny = new Float64Array(next);
-      nx.fill(Number.NaN);
-      nx.set(this.x);
-      nz.set(this.z);
-      ny.set(this.y);
+      const nextMask = next - 1;
+      for (let i = 0; i < this.capacity; i++) {
+        const s = this.slot[i];
+        if (s < 0) continue;
+        const h = s & nextMask;
+        nSlot[h] = s;
+        nx[h] = this.x[i];
+        nz[h] = this.z[i];
+        ny[h] = this.y[i];
+      }
       this.capacity = next;
+      this.mask = nextMask;
+      this.slot = nSlot;
       this.x = nx;
       this.z = nz;
       this.y = ny;
@@ -205,12 +217,14 @@ export function packLiveWalkers(r, walkers, heightCache = null, detail = null, t
   const camPlanes = inView ? r.camFrustum?.planes : null;
   const shdPlanes = inView ? r.shadowFrustum?.planes : null;
   const useInlineFrustum = Boolean(camPlanes && shdPlanes && camPlanes.length === 6 && shdPlanes.length === 6);
-  let cxArr = null, czArr = null, cyArr = null;
+  let cSlot = null, cxArr = null, czArr = null, cyArr = null, cMask = 0;
   if (heightCache) {
     heightCache.prepare(r.terrainRig ?? null, agents.length);
+    cSlot = heightCache.slot;
     cxArr = heightCache.x;
     czArr = heightCache.z;
     cyArr = heightCache.y;
+    cMask = heightCache.mask;
   }
   const camPos = detail ? r.camera?.position ?? null : null;
   const detailRangeSq = detail ? detail.walkerRangeSq(r) : 0;
@@ -240,13 +254,16 @@ export function packLiveWalkers(r, walkers, heightCache = null, detail = null, t
     }
     let y;
     if (cxArr) {
-      if (cxArr[i] === px && czArr[i] === pz) {
-        y = cyArr[i];
+      const key = p.slot ?? i;
+      const h = key & cMask;
+      if (cSlot[h] === key && cxArr[h] === px && czArr[h] === pz) {
+        y = cyArr[h];
       } else {
         y = r.walkingHeight(px, pz) + (scheduled ? 0.028 : 0);
-        cxArr[i] = px;
-        czArr[i] = pz;
-        cyArr[i] = y;
+        cSlot[h] = key;
+        cxArr[h] = px;
+        czArr[h] = pz;
+        cyArr[h] = y;
       }
     } else {
       y = r.walkingHeight(px, pz) + (scheduled ? 0.028 : 0);

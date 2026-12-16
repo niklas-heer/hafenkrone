@@ -15,9 +15,9 @@ import { richGeometry } from "./scene.mjs";
 export const CHARACTER_KEY_BASE = 0x50000000;
 export const MAX_DETAIL_WALKERS = 96;
 export const MAX_DETAIL_CARTS = 32;
-export const WALKER_DETAIL_RANGE = 22;
+export const WALKER_DETAIL_RANGE = 16;
 export const WALKER_FOCUS_DETAIL_RANGE = 14;
-export const CART_DETAIL_RANGE = 26;
+export const CART_DETAIL_RANGE = 20;
 
 const INSTANCE_FLOATS = 20;
 const WHITE_RGB = [1, 1, 1];

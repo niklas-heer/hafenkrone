@@ -2,7 +2,7 @@ import { uploadActive } from "./instanceUpdates.ts";
 import * as THREE from "#island-scene";
 import type { GameState } from "../engine/types.ts";
 import type { StreetFrame } from "../mobility/types.ts";
-import { DistantWalkers, StreetLife } from "./threeStreetLife.ts";
+import { DistantWalkers, StreetLife, type StreetCullPlanes } from "./threeStreetLife.ts";
 import { LAND_ELEVATION } from "./threeTerrain.ts";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
 import {
@@ -50,6 +50,7 @@ export interface ResidentCrowd {
     detailedShadows?: boolean,
     street?: StreetFrame | null,
     camera?: THREE.Vector3,
+    cullPlanes?: StreetCullPlanes,
   ): void;
   /** Disposes all resident-owned geometries, materials, and instanced buffers (leaves `mats` intact). */
   dispose(): void;
@@ -120,12 +121,13 @@ export function createResidents(mats: PaintedMaterialBank, webgl = true): Reside
       detailedShadows = true,
       street?: StreetFrame | null,
       camera?: THREE.Vector3,
+      cullPlanes?: StreetCullPlanes,
     ): void {
       if (disposed) return;
 
       const planned = street ? streetLife.plannedHomes(street) : undefined;
       sim.update(state, timeSec, hour, planned);
-      agents = street ? streetLife.update(state,street,timeSec,hour,sim.agents) : sim.agents;
+      agents = street ? streetLife.update(state, street, timeSec, hour, sim.agents, cullPlanes) : sim.agents;
       if (!group.visible) return;
       pools?.draw(state, agents, sampleHeight, inView, detailedShadows, street, camera);
     },
