@@ -58,6 +58,8 @@ export type { Tool } from "./panels.ts";
 
 export type ToastTone = "info" | "error" | "success";
 
+type CameraAction = "zoom" | "rotate" | "tilt";
+
 export interface HudCallbacks {
   /** `toggle` deselects when the tool is already active (dock); guidance buttons always select. */
   onSelectTool: (tool: Tool, toggle: boolean, guided?: boolean) => void;
@@ -80,8 +82,7 @@ export interface HudCallbacks {
   onOpenModal: (modal: ModalKind) => void;
   onFocusNotice: (noticeId: number) => void;
   onFocusBuilding: (buildingId: number, pos: GridPos) => void;
-  onZoomDelta: (factor: number) => void;
-  onRotateDelta: (radians: number) => void;
+  onAdjustCamera: (action: CameraAction, direction: number, seconds?: number) => void;
   onToggleCloseup: () => void;
   onCenterKontor: () => void;
   onCloseInspector: () => void;
@@ -182,6 +183,8 @@ export class HudController {
   private readonly lastHtml = new Map<RegionKey, string>();
 
   private pointerHeld = false;
+  private cameraPress?: { id: number; button: HTMLElement; start: number; action: CameraAction };
+  private heldButton?: HTMLElement;
   private holdUntil = 0;
   private lastRenderAt = 0;
   private paintedTick = -1;
@@ -321,8 +324,17 @@ export class HudController {
       // Cancelling a native picker may send neither pointerup nor change.
       if (event.target instanceof Element && event.target.closest("select")) return;
       this.pointerHeld = true;
+      if (!event.isPrimary || event.button !== 0 || !(event.target instanceof Element)) return;
+      this.heldButton = undefined;
+      const button = event.target.closest<HTMLElement>(".bar-camera button[data-direction]");
+      const action = button?.dataset.action;
+      if (!button || (action !== "zoom" && action !== "rotate" && action !== "tilt")) return;
+      button.setPointerCapture(event.pointerId);
+      this.cameraPress = { id: event.pointerId, button, start: performance.now(), action };
     });
-    const release = () => {
+    const release = (event: Event) => {
+      if (event instanceof PointerEvent && this.cameraPress && this.cameraPress.id !== event.pointerId) return;
+      this.cameraPress = undefined;
       if (!this.pointerHeld) return;
       this.pointerHeld = false;
       this.holdUntil = performance.now() + RELEASE_HOLD_MS;
@@ -330,6 +342,22 @@ export class HudController {
     window.addEventListener("pointerup", release);
     window.addEventListener("pointercancel", release);
     window.addEventListener("blur", release);
+    root.addEventListener("lostpointercapture", (ev) => {
+      if (this.cameraPress?.id === ev.pointerId) release(ev);
+    });
+    document.addEventListener("visibilitychange", (ev) => {
+      if (document.hidden) release(ev);
+    });
+  }
+
+  /** A short press stays a native click. A hold moves continuously and consumes its trailing click. */
+  public advanceCamera(now: number, dt: number): void {
+    const press = this.cameraPress;
+    if (!press || this.lastView?.account.busy || this.lastView?.activeModal) return;
+    const elapsed = now - press.start - 220;
+    if (elapsed <= 0) return;
+    this.heldButton = press.button;
+    this.cb.onAdjustCamera(press.action, Number(press.button.dataset.direction), Math.min(dt, elapsed) / 1000);
   }
 
   /** Renders the HUD. Routine calls are throttled; `force` renders now unless a press is in progress. */
@@ -912,10 +940,10 @@ export class HudController {
         this.cb.onFocusBuilding(Number(d.id), { x: Number(d.x), y: Number(d.y) });
         return;
       case "zoom":
-        this.cb.onZoomDelta(Number(d.factor) || 1);
-        return;
       case "rotate":
-        this.cb.onRotateDelta(Number(d.delta) || 0);
+      case "tilt":
+        if (ev.detail === 0 || this.heldButton !== el) this.cb.onAdjustCamera(d.action, Number(d.direction));
+        this.heldButton = undefined;
         return;
       case "closeup":
         this.cb.onToggleCloseup();

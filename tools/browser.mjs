@@ -1,3 +1,4 @@
+import { cameraTouch } from "./camera-touch.mjs";
 import { withLab, sizes, frames, start, watch } from "./browser-kit.mjs";
 import { runFolder, json } from "./runs.mjs";
 import { parseArgs } from "node:util";
@@ -212,6 +213,10 @@ async function play(browser, url, layout) {
   }
   try {
     await start(page, url, "fresh", false, values.lang);
+    if (layout === "landscape" || layout === "portrait") {
+      await cameraTouch(page, tap);
+      await load("fresh");
+    }
     await tap('[data-speed="1"]');
     assert.equal((await data()).speed, 1);
     await page.waitForFunction(() => __hk.state().tick > 0);

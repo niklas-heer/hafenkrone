@@ -100,6 +100,7 @@ import {
 } from "./engine/simulation.ts";
 import type { Building, GameState, GridPos } from "./engine/types.ts";
 import { DE } from "./i18n/de.ts";
+import { groundOffset, twistDelta } from "./render/cameraNavigation.ts";
 import { type Camera3D, ThreeIslandRenderer } from "./render/threeRenderer.ts";
 import { anchorForTap, buildingCenterOf } from "./ui/advice.ts";
 import { HudController, type ModalKind, type ToastTone, type Tool } from "./ui/hud.ts";
@@ -1284,12 +1285,16 @@ const hud = new HudController(hudRoot, {
     }
     refreshHud(true);
   },
-  onZoomDelta(factor) {
-    goalCam.distance = clampDistance(goalCam.distance * factor);
-  },
-  onRotateDelta(radians) {
-    sound.playTap();
-    goalCam.yaw += radians;
+  onAdjustCamera(action, direction, seconds) {
+    if (action === "zoom") {
+      goalCam.distance = clampDistance(goalCam.distance * Math.exp(direction * (seconds === undefined ? 0.248 : seconds)));
+    } else if (action === "rotate") {
+      if (seconds === undefined) sound.playTap();
+      goalCam.yaw += direction * (seconds === undefined ? Math.PI / 4 : seconds * 1.6);
+    } else {
+      const tilt = goalCam.pitchOffset + direction * (seconds === undefined ? 0.1 : seconds * 0.4);
+      goalCam.pitchOffset = Math.max(-0.24, Math.min(0.28, tilt));
+    }
   },
   onToggleCloseup() {
     sound.playTap();
@@ -1574,8 +1579,8 @@ function handleMapTap(clientX: number, clientY: number): void {
 
 /** Movement in CSS pixels before a press counts as a drag instead of a tap. */
 const TAP_SLOP_PX = 9;
-/** Twist needed before a pinch also rotates, so plain zooming never spins the view. */
-const TWIST_DEADZONE_RAD = 0.14;
+// Very close fingertips give noisy angles and magnify tiny movements.
+const MIN_SPAN = 32;
 
 interface TrackedPointer {
   x: number;
@@ -1591,8 +1596,7 @@ let tapCandidate = false;
 let pinch: {
   dist: number;
   angle: number;
-  zoom: number;
-  yaw: number;
+  dirty: boolean;
   midX: number;
   midY: number;
   twisting: boolean;
@@ -1608,25 +1612,47 @@ function startPinch(): void {
   if (!pair) return;
   const [a, b] = pair;
   pinch = {
-    dist: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+    dist: Math.max(MIN_SPAN, Math.hypot(b.x - a.x, b.y - a.y)),
     angle: Math.atan2(b.y - a.y, b.x - a.x),
-    zoom: goalCam.distance,
-    yaw: goalCam.yaw,
+    dirty: false,
     midX: (a.x + b.x) / 2,
     midY: (a.y + b.y) / 2,
     twisting: false,
   };
 }
 
-function panBy(dx: number, dy: number): void {
-  const panSpeed = goalCam.distance * 0.0018;
-  const cosY = Math.cos(camera.yaw);
-  const sinY = Math.sin(camera.yaw);
-  const worldDx = (-dx * cosY - dy * sinY) * panSpeed;
-  const worldDz = (dx * sinY - dy * cosY) * panSpeed;
-  const next = clampTarget(goalCam.targetX + worldDx, goalCam.targetZ + worldDz);
+function groundAt(x: number, y: number) {
+  return groundOffset(goalCam, x, y, innerWidth, innerHeight);
+}
+
+function moveGround(from: ReturnType<typeof groundAt>, x: number, y: number, direct: boolean) {
+  const to = groundAt(x, y);
+  const next = clampTarget(goalCam.targetX + from.x - to.x, goalCam.targetZ + from.z - to.z);
   goalCam.targetX = next.x;
   goalCam.targetZ = next.z;
+  // Touch follows the finger on the very next frame. Keep the spring for button and mouse input.
+  if (direct) Object.assign(camera, goalCam);
+}
+
+// Safari reports the two pointers separately. Sample them together so parallel
+// drags don't briefly look like pinches or twists between pointermove events.
+function applyPinch() {
+  if (!pinch?.dirty) return;
+  pinch.dirty = false;
+  const pair = pointerPair();
+  if (!pair) return;
+  if (visit) leaveVisit(false);
+  const [a, b] = pair;
+  const from = groundAt(pinch.midX, pinch.midY);
+  const dist = Math.max(MIN_SPAN, Math.hypot(b.x - a.x, b.y - a.y));
+  goalCam.distance = clampDistance(goalCam.distance * pinch.dist / dist);
+  const angle = Math.atan2(b.y - a.y, b.x - a.x);
+  if (dist === MIN_SPAN || pinch.dist === MIN_SPAN) pinch.angle = angle;
+  else goalCam.yaw += twistDelta(pinch, angle);
+  pinch.dist = dist;
+  pinch.midX = (a.x + b.x) / 2;
+  pinch.midY = (a.y + b.y) / 2;
+  moveGround(from, pinch.midX, pinch.midY, true);
 }
 
 function resetGesture(): void {
@@ -1656,6 +1682,7 @@ canvas.addEventListener("pointerdown", (ev) => {
     // A second finger turns the gesture into pinch/twist and never ends in a tap.
     tapCandidate = false;
     dragMode = null;
+    if (!visit) Object.assign(goalCam, camera);
     startPinch();
   }
 });
@@ -1667,22 +1694,7 @@ canvas.addEventListener("pointermove", (ev) => {
   tracked.y = ev.clientY;
 
   if (activePointers.size >= 2 && pinch) {
-    const pair = pointerPair();
-    if (!pair) return;
-    if (visit) leaveVisit(false);
-    const [a, b] = pair;
-    const dist = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
-    const angle = Math.atan2(b.y - a.y, b.x - a.x);
-    goalCam.distance = clampDistance(pinch.zoom * (pinch.dist / dist));
-    let dAngle = angle - pinch.angle;
-    dAngle = Math.atan2(Math.sin(dAngle), Math.cos(dAngle));
-    if (!pinch.twisting && Math.abs(dAngle) > TWIST_DEADZONE_RAD) pinch.twisting = true;
-    if (pinch.twisting) goalCam.yaw = pinch.yaw - dAngle;
-    const midX = (a.x + b.x) / 2;
-    const midY = (a.y + b.y) / 2;
-    panBy(midX - pinch.midX, midY - pinch.midY);
-    pinch.midX = midX;
-    pinch.midY = midY;
+    pinch.dirty = true;
     return;
   }
 
@@ -1692,23 +1704,26 @@ canvas.addEventListener("pointermove", (ev) => {
   if (!dragging && Math.hypot(ev.clientX - pressStart.x, ev.clientY - pressStart.y) > TAP_SLOP_PX) {
     dragging = true;
     tapCandidate = false;
+    if (!visit && ev.pointerType === "touch") Object.assign(goalCam, camera);
   }
   if (!dragging) return;
   if (visit) leaveVisit(false);
 
-  const dx = ev.clientX - lastPointer.x;
-  const dy = ev.clientY - lastPointer.y;
-  lastPointer = { x: ev.clientX, y: ev.clientY };
   if (dragMode === "orbit") {
+    const dx = ev.clientX - lastPointer.x;
+    const dy = ev.clientY - lastPointer.y;
     goalCam.yaw -= dx * 0.0075;
     goalCam.pitchOffset = Math.max(-0.24, Math.min(0.28, goalCam.pitchOffset + dy * 0.0045));
   } else {
-    panBy(dx, dy);
+    moveGround(groundAt(lastPointer.x, lastPointer.y), ev.clientX, ev.clientY, ev.pointerType === "touch");
   }
+  lastPointer.x = ev.clientX;
+  lastPointer.y = ev.clientY;
 });
 
 function endPointer(ev: PointerEvent, cancelled: boolean): void {
   if (!activePointers.has(ev.pointerId)) return;
+  if (!cancelled) applyPinch();
   const wasTap = !cancelled && tapCandidate && activePointers.size === 1 && !dragging;
   if (!cancelled && pinch && activePointers.size === 2) {
     recorder?.event(pinch.twisting ? "turn" : "zoom", "map");
@@ -2053,6 +2068,8 @@ function loop(nowMs: number): void {
   const islandMs = state.tick * TICK_MS + simAccumulator;
   probe?.simulated(steps);
   const frame = useStreets ? streets.frame(state,simAccumulator/TICK_MS) : null;
+  if (!stopped && !visit) hud.advanceCamera(nowMs, dt);
+  applyPinch();
   if (visit instanceof StreetVisit) visit.update(state,goalCam,frame);
   else if (visit) visit.update(state,renderer,goalCam,(state.tick*TICK_MS+simAccumulator)/1000);
   else applyKeyboardCamera(dt / 1000);

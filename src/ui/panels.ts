@@ -274,13 +274,21 @@ export function renderCameraControls(): string {
   return `
     <div class="bar bar-camera" role="group" aria-label="${DE.hud.cameraGroup}">
       <button class="ctl ctl-icon watch-island" data-action="observe" title="${TOWN.watchHint}" aria-label="${TOWN.watch}">${icon("eye")}<span>${TOWN.back}</span></button>
-      <details class="camera-options"><summary class="ctl ctl-icon" title="${DE.hud.cameraGroup}" aria-label="${DE.hud.cameraGroup}">${icon("compass")}</summary>
-      ${btn("zoom", 'data-factor="0.78"', "plus", DE.hud.zoomIn)}
-      ${btn("zoom", 'data-factor="1.28"', "minus", DE.hud.zoomOut)}
-      ${btn("rotate", 'data-delta="-0.7854"', "rotateLeft", DE.hud.rotateLeft)}
-      ${btn("rotate", 'data-delta="0.7854"', "rotateRight", DE.hud.rotateRight)}
-      ${btn("closeup", "", "eye", DE.hud.closeup)}
-      ${btn("center-kontor", "", "anchor", DE.hud.centerKontor)}</details>
+      <details class="camera-options">
+        <summary class="ctl ctl-icon" title="${DE.hud.cameraGroup}" aria-label="${DE.hud.cameraGroup}">${icon("compass")}</summary>
+        <div class="camera-more bar">
+          ${btn("tilt", 'data-direction="1"', "chevronUp", DE.hud.tiltUp)}
+          ${btn("tilt", 'data-direction="-1"', "chevronDown", DE.hud.tiltDown)}
+          ${btn("closeup", "", "eye", DE.hud.closeup)}
+          ${btn("center-kontor", "", "anchor", DE.hud.centerKontor)}
+        </div>
+      </details>
+      <div class="camera-quick">
+        ${btn("zoom", 'data-direction="-1"', "plus", DE.hud.zoomIn)}
+        ${btn("zoom", 'data-direction="1"', "minus", DE.hud.zoomOut)}
+        ${btn("rotate", 'data-direction="-1"', "rotateLeft", DE.hud.rotateLeft)}
+        ${btn("rotate", 'data-direction="1"', "rotateRight", DE.hud.rotateRight)}
+      </div>
     </div>`;
 }
 

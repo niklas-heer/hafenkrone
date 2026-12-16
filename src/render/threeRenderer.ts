@@ -1,3 +1,4 @@
+import { cameraPitch, CAMERA_FOV, CAMERA_AIM_HEIGHT } from "./cameraNavigation.ts";
 import {
   alignShadowMap,
   cameraNearForHeight,
@@ -563,7 +564,7 @@ export class ThreeIslandRenderer {
     this.scene.fog = new THREE.FogExp2(HORIZON_FOG_COLOR, 0.0064);
 
     // Far plane cleanly encloses the 328-radius sky dome even from zoomed-out corners on 160x160 islands
-    this.camera = new THREE.PerspectiveCamera(42, 1, 0.35, 920);
+    this.camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.35, 920);
 
     // Warm golden afternoon European coastal sunlight (modulated dynamically by lightHour)
     this.hemi = new THREE.HemisphereLight(0xeef7ff, 0x7c914f, 0.96);
@@ -732,12 +733,7 @@ export class ThreeIslandRenderer {
   }
 
   public syncCamera(cam: Camera3D): void {
-    // Dynamic pitch: high tactical overview when zoomed out, cozy street angle when zoomed in
-    const zoomFrac = Math.max(0, Math.min(1, (cam.distance - 6.5) / 28));
-    const overview = THREE.MathUtils.smoothstep(cam.distance, 42, 110);
-    const basePitch = 0.34 + zoomFrac * 0.5 + overview * 0.32;
-    const pitch = Math.max(0.22, Math.min(1.22, basePitch + cam.pitchOffset));
-
+    const pitch = cameraPitch(cam);
     const horiz = Math.cos(pitch) * cam.distance;
     const vert = Math.sin(pitch) * cam.distance;
 
@@ -751,7 +747,7 @@ export class ThreeIslandRenderer {
       this.camera.near = nextNear;
       this.camera.updateProjectionMatrix();
     }
-    this.camera.lookAt(cam.targetX, LAND_ELEVATION + 0.35, cam.targetZ);
+    this.camera.lookAt(cam.targetX, LAND_ELEVATION + CAMERA_AIM_HEIGHT, cam.targetZ);
     this.camera.updateMatrixWorld();
 
     // Band shadow frustum by zoom with hysteresis so texel scale stays constant across pans/pinches

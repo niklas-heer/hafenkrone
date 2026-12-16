@@ -4,6 +4,16 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.0.0-next.8",
+    date: "2026-12-16",
+    title: "The island at your fingertips",
+    art: "observatory",
+    changes: [
+      ["compass", "One thumb is enough", "On a tablet, tap or hold the plus, minus and turn arrows on the right. Tap the compass to raise or lower the camera."],
+      ["anchor", "Keep the quay in sight", "Drag the map with one finger. When you pinch, the view follows the spot between your fingers. A slight twist no longer makes the camera jump."],
+    ],
+  },
+  {
     version: "1.0.0-next.7",
     date: "2026-12-16",
     title: "Down by the quay",

@@ -387,6 +387,8 @@ export const DE = {
     zoomOut: "Zoom out",
     rotateLeft: "Rotate camera left",
     rotateRight: "Rotate camera right",
+    tiltUp: "Raise camera",
+    tiltDown: "Lower camera",
     closeup: "Toggle close-up view",
     centerKontor: "Go to the Trading Post",
     cameraGroup: "Camera",
@@ -708,7 +710,7 @@ export const DE = {
     controls: "Controls",
     economy: "Storage & economy",
     guide: [
-      ["Camera", "Drag with one finger to move. Use two fingers to zoom and rotate. On a computer: WASD, Q/E, mouse wheel."],
+      ["Camera", "Drag with one finger. Pinch or twist with two fingers, or hold plus, minus or a turn arrow. Tap the compass for camera controls. On a computer, use WASD, Q/E and the mouse wheel."],
       ["Building", "Choose a building. Green rings mark good spots. “Show a spot” gives you a suggestion. Confirm with “Build”."],
       ["Rotating", "Choose a building spot or tap a building. Rotate it with “Left” and “Right”, or with R and Shift + R. On the shore, the jetty stays by the water."],
       ["Houses", "An entrance turns to face the nearest road. Tap the house to rotate it or move it for free. “Automatic” makes it follow the road again."],

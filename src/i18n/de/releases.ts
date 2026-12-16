@@ -11,6 +11,16 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.0.0-next.8",
+    date: "2026-12-16",
+    title: "Die Insel unter dem Daumen",
+    art: "observatory",
+    changes: [
+      ["compass", "Mit einer Hand", "Auf dem Tablet findest du rechts neben der Insel Plus, Minus und zwei Drehpfeile. Tippe kurz oder halte eine Taste gedrückt. Unter dem Kompass kannst du die Kamera auch anheben und absenken."],
+      ["anchor", "Den Kai im Blick", "Ziehe die Karte mit einem Finger. Beim Zoomen bleibt der Punkt zwischen deinen Fingern im Blick. Die Kamera dreht sich erst, wenn du die Finger bewusst drehst."],
+    ],
+  },
+  {
     version: "1.0.0-next.7",
     date: "2026-12-16",
     title: "Unten am Kai",

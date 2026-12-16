@@ -71,14 +71,83 @@
 .camera-options summary::-webkit-details-marker {
   display: none;
 }
-.camera-options[open] {
+.bar-camera {
+  position: relative;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+.camera-options[open] summary {
+  background: var(--teal-700);
+  color: var(--brass-300);
+}
+.hud-right:has(.camera-options[open]) {
+  z-index: 2;
+}
+.bar-camera:has(.camera-options[open]) {
   display: grid;
-  gap: 2px;
+  grid-template-columns: repeat(2, var(--camera-size, var(--tap)));
+}
+.camera-more, .camera-quick {
+  display: grid;
+  grid-template-columns: repeat(2, var(--camera-size, var(--tap)));
+  gap: 3px;
+}
+.camera-more {
+  position: absolute;
+  right: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+}
+.camera-quick {
+  display: none;
+  grid-area: 1 / 1 / 2 / 3;
+  border-bottom: 1px solid rgba(214, 174, 98, 0.4);
+  padding-bottom: 3px;
+}
+.camera-options[open] + .camera-quick {
+  display: grid;
+}
+.camera-quick .ctl {
+  background: rgba(255, 255, 255, 0.07);
+}
+.bar-camera [data-direction]:active {
+  background: var(--parchment-100);
+  color: var(--teal-900);
+}
+@media (any-pointer: coarse) and (min-width: 700px) and (min-height: 580px) {
+  .bar-camera {
+    --camera-size: 48px;
+    display: grid;
+    grid-template-columns: repeat(2, var(--camera-size));
+    gap: 3px;
+  }
+  .bar-camera .ctl {
+    min-height: var(--camera-size);
+    width: var(--camera-size);
+  }
+  .camera-quick {
+    display: grid;
+  }
+}
+@media (any-pointer: coarse) and (min-width: 761px) and (min-height: 580px) {
+  /* Two 48px buttons, 3px gap, 10px frame and 10px clearance. */
+  .hud-sheet > [data-region="inspector"] {
+    margin-right: 119px;
+  }
+}
+@media (any-pointer: coarse) and (min-width: 700px) and (min-height: 740px) {
+  .camera-more {
+    top: auto;
+    bottom: calc(100% + 8px);
+    right: -1px;
+    transform: none;
+  }
 }
 .bar-camera .watch-island span {
   display: none;
 }
 #hud-root.observing > :not(.hud-right, .hud-modal),
+#hud-root.observing .camera-quick,
 #hud-root.observing .camera-options {
   display: none;
 }
@@ -98,11 +167,6 @@
 }
 #hud-root.observing .watch-island span {
   display: inline;
-}
-@media (max-height: 700px) {
-  .camera-options[open] {
-    grid-template-columns: repeat(2, 1fr);
-  }
 }
 @media (min-height: 581px) {
   #hud-root:not(.has-sheet) .dock-cost {

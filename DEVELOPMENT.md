@@ -75,6 +75,8 @@ mise run browser -- --layout=landscape --against=.lab/browser/BASELINE
 
 Replace `BASELINE` with a previous run directory name. Use the same browser and device. The four layouts are desktop 1440×900, landscape 1180×820, portrait 820×1180 and phone 390×844. The tablet and phone tests use touch input in Chromium. Check WebKit and a physical iPad separately before relying on Safari behavior.
 
+Both tablet layouts run the [camera gesture check](tools/camera-touch.mjs) with the Trading Post inspector open. It checks that an off-centre pinch keeps the same spot in view and that lifting one finger lets the other keep dragging. It also checks that the inspector leaves the camera buttons clear and that releasing a held arrow stops the turn without adding a tap. When changing the camera strip, check thumb reach on a real iPad in both orientations.
+
 [The browser workflow](tools/browser.mjs) tests the real clock first. Then it holds automatic ticks and advances the engine explicitly between interactions. It checks control size and clickability along the path, visible control centers and dialog bounds at checkpoints, browser errors and state changes. The full run also downloads and reopens a lab snapshot. Find screenshots and failure archives under `.lab/browser/`. Comparisons reduce each image to roughly one sample per 8×8 pixels. Review a failure when at least 5% of samples differ by more than 36 in any color channel.
 
 ## Check the Hafenamt

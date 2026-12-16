@@ -10,6 +10,7 @@ import {
 } from "../engine/simulation.ts";
 import type { GameState } from "../engine/types.ts";
 import { kontorBeaconOffset } from "./coastLayout.ts";
+import { groundOffset, twistDelta } from "./cameraNavigation.ts";
 import { buildBeacon3D } from "./threeModels.ts";
 import { StreetSightline } from "./threeStreetLife.ts";
 import { buildGroundDetails, buildInstancedForest } from "./threeNature.ts";
@@ -250,6 +251,32 @@ describe("Coastal lighthouse (buildBeacon3D)", () => {
 
 describe("ThreeIslandRenderer picking, overlays, harborStage beacon, smoothing, and disposal", () => {
   const dummyCanvas = {} as HTMLCanvasElement;
+
+  it("keeps off-centre touch anchors on the rendered ground through zoom, tilt and rotation", () => {
+    const renderer = new ThreeIslandRenderer(dummyCanvas);
+    for (const [w, h] of [[1180, 820], [820, 1180]] as const) {
+      for (const distance of [6.2, 22, 68, 160]) {
+        const cam = { ...makeTestCamera(50, 60, distance), yaw: distance, pitchOffset: -0.07 };
+        const x = w * 0.63, y = h * 0.57;
+        const offset = groundOffset(cam, x, y, w, h);
+        const world = new THREE.Vector3(cam.targetX + offset.x, LAND_ELEVATION, cam.targetZ + offset.z);
+        const projected = projectWorldToScreen(renderer, world, w, h, cam);
+        expect(projected.x).toBeCloseTo(x, 6);
+        expect(projected.y).toBeCloseTo(y, 6);
+      }
+    }
+    renderer.dispose();
+  });
+
+  it("keeps street-level drags finite near the horizon and turns smoothly through the angle seam", () => {
+    const cam = { ...makeTestCamera(50, 60, 6.2), pitchOffset: -0.24 };
+    const offset = groundOffset(cam, 590, 0, 1180, 820);
+    expect(Math.hypot(offset.x, offset.z)).toBeLessThan(2 * cam.distance);
+    const gesture = { angle: Math.PI - 0.1, twisting: false };
+    expect(twistDelta(gesture, -Math.PI + 0.02)).toBe(0);
+    expect(twistDelta(gesture, -Math.PI + 0.05)).toBeCloseTo(0.01);
+    expect(twistDelta(gesture, Math.PI - 0.02)).toBeCloseTo(-0.07);
+  });
 
   it("restores yard residents and shadows after a pinch without flickering near the threshold", () => {
     const state = createInitialState(1492);

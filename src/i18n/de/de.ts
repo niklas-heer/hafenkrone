@@ -380,6 +380,8 @@ export const DE = {
     zoomOut: "Herauszoomen",
     rotateLeft: "Kamera links drehen",
     rotateRight: "Kamera rechts drehen",
+    tiltUp: "Kamera anheben",
+    tiltDown: "Kamera absenken",
     closeup: "Nahansicht umschalten",
     centerKontor: "Zum Kontor",
     cameraGroup: "Kamera",
@@ -701,7 +703,7 @@ export const DE = {
     controls: "Steuerung",
     economy: "Lager & Wirtschaft",
     guide: [
-      ["Kamera", "Mit einem Finger verschieben, mit zwei Fingern zoomen und drehen. Am Rechner: WASD, Q/E, Mausrad."],
+      ["Kamera", "Ziehe die Insel mit einem Finger. Mit zwei Fingern kannst du zoomen und drehen. Oder halte Plus, Minus oder einen Drehpfeil gedrückt. Der Kompass zeigt die Kameratasten. Am Rechner helfen WASD, Q/E und das Mausrad."],
       ["Bauen", "Wähle ein Gebäude. Grüne Ringe zeigen gute Plätze. Mit „Platz zeigen“ bekommst du einen Vorschlag. Bestätige mit „Bauen“."],
       ["Drehen", "Wähle einen Bauplatz oder tippe ein Gebäude an. Drehe es mit „Links“ und „Rechts“ oder mit R und Umschalt + R. Am Ufer bleibt der Steg am Wasser."],
       ["Wohnhäuser", "Ein Eingang richtet sich zum nächsten Weg aus. Tippe auf das Haus, um es zu drehen oder kostenlos zu versetzen. Mit „Automatisch“ folgt es wieder der Straße."],
