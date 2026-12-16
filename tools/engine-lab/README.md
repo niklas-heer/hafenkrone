@@ -291,3 +291,13 @@ We ran one 180-frame orbit per scene and renderer in Chrome 159 on Apple M4 at 1
 | Shopping district | 4.54 ms | 2.82 ms | 4.44 ms |
 
 The earlier visuals use the same Rust build with motion, effects and relief switched off. The city used less CPU time in Rust. The small difference in the shopping district is within normal variation. All 1,620 live frame intervals stayed under 25 ms. These short desktop runs cannot predict sustained iPad performance.
+
+### Trace a pause in the market rush
+
+Run `mise run rust-preview` and then `mise exec -- node tools/engine-lab/wgpu/sustained.mjs` with Playwright WebKit installed. To measure a deployed preview, append its HTTPS address to the second command. Set `WEBKIT_EXECUTABLE_PATH` to use a specific WebKit build.
+
+The test runs the 10,014-person district at normal speed for seven 24-second rounds. It turns and zooms the camera with the touch controls, switches to portrait for round three and returns to landscape for round four. Each row in `.lab/ipad/rush-*.json` records the last input, the drawing buffer size, the frame interval, time inside animation callbacks and WebGPU buffer writes. The input labels mark when a command was sent. A slow frame several seconds later can have the same label.
+
+Check the frames on both sides of a long interval. A buffer size change marks a resize. A long interval with short callbacks leaves time outside the game loop, which can include browser scheduling and GPU work. Repeat the run on an idle machine before attributing a pause to a game event. The test records timings without applying a pass threshold.
+
+The renderer sends character poses to the GPU in one write per update. Building poses have their own buffer because the two can change at different rates. The camera, shadows and water reflections all read the same offsets. During WebGPU play the hidden WebGL canvas keeps its small backing buffer. If the device stops working, WebGL takes over at the current orientation and resolution.
