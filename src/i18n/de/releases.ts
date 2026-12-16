@@ -11,6 +11,18 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.0.0",
+    date: "2026-12-16",
+    title: "Ein Tag im Hafen",
+    art: "kontor",
+    changes: [
+      ["people", "Mit zum Markt", "Tippe auf ein bewohntes Haus und begleite jemanden beim Einkaufen. Das Essen kommt aus deinem Lager und versorgt die Familie, sobald es zu Hause ankommt."],
+      ["handcart", "Betrieb an der Kreuzung", "Karren warten auf Fußgänger und nehmen Umwege. Lieferungen können länger dauern und dein erstes Stadtfest kann etwas später beginnen. Unter „Lager & Wirtschaft“ siehst du, wie viele Betriebe du brauchst."],
+      ["compass", "Mit einem Daumen", "Halte auf dem Tablet die Drehpfeile oder die Tasten für Plus und Minus gedrückt. Schau abends am Kai vorbei, wenn sich die Laternen im Wasser spiegeln."],
+      ["music", "Deine Insel in zwei Sprachen", "Wähle im Startmenü Deutsch oder Englisch und spiele mit deinem bisherigen Spielstand weiter. Der Hafenmeister spricht beide Sprachen auch offline. Alle fünf Musikstücke sind neu arrangiert."],
+    ],
+  },
+  {
     version: "1.0.0-next.8",
     date: "2026-12-16",
     title: "Die Insel unter dem Daumen",

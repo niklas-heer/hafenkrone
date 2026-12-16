@@ -4,6 +4,18 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.0.0",
+    date: "2026-12-16",
+    title: "A day in the harbour",
+    art: "kontor",
+    changes: [
+      ["people", "Walk to market", "Tap an occupied house to follow a neighbour. The food they buy comes out of storage and feeds the household when they get home."],
+      ["handcart", "Busy crossings", "Carts wait for pedestrians and take detours. Deliveries can take longer, so your first festival may start a little later. Storage & economy shows how many workshops you need."],
+      ["compass", "Explore with one thumb", "On a tablet, hold the arrows or the plus and minus buttons to turn and zoom. Visit the quay at dusk to see the lanterns on the water."],
+      ["music", "Your island in two languages", "Continue your saved town in English or German. Choose on the start screen. The harbour master speaks both languages offline, accompanied by five new arrangements."],
+    ],
+  },
+  {
     version: "1.0.0-next.8",
     date: "2026-12-16",
     title: "The island at your fingertips",
