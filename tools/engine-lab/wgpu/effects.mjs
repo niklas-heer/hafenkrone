@@ -126,33 +126,39 @@ export function islandEffects(viewer, r, stats, textureLayer) {
     info.groups["burning-buildings"] = size;
   }
 
+  // Previews and islands rebuild their textures around the same artwork. Key on
+  // the pixels, because the atlas has 63 free layers and never releases one.
+  const artwork = map => map.image.data ?? map.image;
+
   function layer(map, transparent) {
     if (!map?.image) return 0;
     if (!map.isDataTexture && !(transparent && map.image instanceof HTMLCanvasElement)) return textureLayer(map);
-    if (!masks.has(map)) {
+    const key = artwork(map);
+    if (!masks.has(key)) {
       const {width,height} = map.image;
       const data = map.image.data ?? map.image.getContext("2d").getImageData(0,0,width,height).data;
       const image = document.createElement("canvas");
       image.width = width;
       image.height = height;
       image.getContext("2d").putImageData(new ImageData(coveragePixels(data),width,height),0,0);
-      masks.set(map, -textureLayer({image}));
+      masks.set(key, -textureLayer({image}));
     }
-    return masks.get(map);
+    return masks.get(key);
   }
 
   // Point markers keep their own colours and alpha, unlike a coverage mask.
   function sprite(map) {
     if (!map?.isDataTexture) return textureLayer(map);
-    if (!sprites.has(map)) {
+    const key = artwork(map);
+    if (!sprites.has(key)) {
       const {width,height,data} = map.image;
       const image = document.createElement("canvas");
       image.width = width;
       image.height = height;
       image.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(data),width,height),0,0);
-      sprites.set(map,textureLayer({image}));
+      sprites.set(key,textureLayer({image}));
     }
-    return sprites.get(map);
+    return sprites.get(key);
   }
 
   function upload(g, points) {

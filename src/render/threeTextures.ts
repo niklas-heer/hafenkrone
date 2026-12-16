@@ -1040,11 +1040,23 @@ export function createSeafoamTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
-/** Soft warm sunlight glint texture for twinkling harbor water sparkles. */
+let sparkleCanvas: HTMLCanvasElement | undefined;
+
+/**
+ * Soft warm sunlight glint texture for twinkling harbor water sparkles.
+ * Each island disposes its own texture, but all of them share one painted
+ * canvas. The Rust renderer keys its texture atlas on that canvas.
+ */
 export function createSparkleTexture(): THREE.CanvasTexture | null {
   if (typeof document === "undefined") {
     return null;
   }
+  const tex = new THREE.CanvasTexture(sparkleCanvas ??= paintSparkle());
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function paintSparkle(): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = 64;
   canvas.height = 64;
@@ -1067,9 +1079,7 @@ export function createSparkleTexture(): THREE.CanvasTexture | null {
     ctx.ellipse(32, 32, 3.2, 16, 0, 0, Math.PI * 2);
     ctx.fill();
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return canvas;
 }
 
 function matWithOptionalMap(

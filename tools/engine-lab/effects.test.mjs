@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BufferGeometry, Frustum, Group, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, Points, PointsMaterial, Float32BufferAttribute } from "three";
+import { createServer } from "vite";
+import { stream } from "./scene.mjs";
 import { coveragePixels, islandEffects } from "./wgpu/effects.mjs";
 
 test("wake masks preserve linear coverage through the sRGB artwork atlas", () => {
@@ -145,4 +147,58 @@ test("fires share one native effect mesh and disappear as each building recovers
   draw({buildings:[]},2);
   assert.equal(commands.length,0);
   assert.equal(uploads.length,1);
+});
+
+test("garden previews and island switches reuse their atlas layers", async t => {
+  class Canvas {
+    getContext() {
+      return new Proxy({}, {
+        get: (_, name) => name === "getImageData"
+          ? (x,y,w,h) => ({data:new Uint8ClampedArray(w*h*4)})
+          : () => ({addColorStop(){}}),
+        set: () => true,
+      });
+    }
+  }
+  const globals = {HTMLCanvasElement:Canvas, ImageData:class {}, document:{createElement:() => new Canvas()}};
+  for (const [name,value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis,name);
+    Object.defineProperty(globalThis,name,{value,configurable:true,writable:true});
+    t.after(() => previous ? Object.defineProperty(globalThis,name,previous) : delete globalThis[name]);
+  }
+  const server = await createServer({configFile:false, logLevel:"error", appType:"custom",
+    server:{middlewareMode:true, hmr:false, ws:false}, optimizeDeps:{noDiscovery:true}});
+  t.after(() => server.close());
+  const { gardenPins } = await server.ssrLoadModule("/src/render/threePlanning.ts");
+  const { createSparkleTexture } = await server.ssrLoadModule("/src/render/threeTextures.ts");
+
+  const uploaded = [];
+  let poses;
+  const viewer = {init_effects(){}, effect_mesh(){}, effect_frame(p){ poses = p.slice(); },
+    upload_texture(layer){ uploaded.push(layer); }};
+  const overlayGroup = new Group(), bay = new Group();
+  const r = {bay:{group:bay}, overlayGroup, seagulls:[], fleetShips:{}, festival:{}, honors:{}, landmarks:new Map(),
+    smokePool:{group:new Group()}, externalViewport:{width:800,height:600,ratio:1},
+    camFrustum:new Frustum().setFromProjectionMatrix(new Matrix4()), castsIntoView:() => false};
+  // Use the real allocator, which stops at layer 63.
+  const { textureLayer, stats } = stream(viewer);
+  const draw = islandEffects(viewer,r,stats,textureLayer);
+  const seen = new Set();
+  for (let i=0; i<100; i++) {
+    for (const group of [overlayGroup,bay]) {
+      group.traverse(obj => { obj.material?.map?.dispose(); });
+      group.clear();
+    }
+    const pins = gardenPins([{x:0,y:0}]);
+    pins.frustumCulled = false;
+    overlayGroup.add(pins);
+    const sparkles = new Mesh(new PlaneGeometry(),new MeshBasicMaterial({map:createSparkleTexture(),transparent:true}));
+    sparkles.frustumCulled = false;
+    bay.add(sparkles);
+    stats.draws++;
+    draw({buildings:[]},i);
+    seen.add(`${poses[20]},${poses[44]}`);
+  }
+  assert.deepEqual(uploaded,[1,2]);
+  assert.deepEqual([...seen],["-1,2"]); // a negative layer marks a coverage mask
 });

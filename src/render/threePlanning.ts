@@ -38,9 +38,14 @@ export function deliveryTrail(path: readonly GridPos[], height: Height) {
   return geo;
 }
 
-/** A cream-edged flower above each roof that gains a new amenity. */
-export function gardenPins(centres: GridPos[]): THREE.Points {
-  const size = 64;
+const pinSize = 64;
+let pinPixels: Uint8Array<ArrayBuffer> | undefined;
+
+// Every preview shares these pixels. The Rust renderer keys its texture atlas
+// on them, so a new preview must not bring a fresh copy.
+function paintPin(): Uint8Array<ArrayBuffer> {
+  if (pinPixels) return pinPixels;
+  const size = pinSize;
   const pixels = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -51,7 +56,12 @@ export function gardenPins(centres: GridPos[]): THREE.Points {
       pixels.set([rgb >> 16, (rgb >> 8) & 255, rgb & 255, r < 31 ? 255 : 0], (y * size + x) * 4);
     }
   }
-  const map = new THREE.DataTexture(pixels, size, size);
+  return pinPixels = pixels;
+}
+
+/** A cream-edged flower above each roof that gains a new amenity. */
+export function gardenPins(centres: GridPos[]): THREE.Points {
+  const map = new THREE.DataTexture(paintPin(), pinSize, pinSize);
   map.colorSpace = THREE.SRGBColorSpace;
   map.magFilter = map.minFilter = THREE.LinearFilter;
   map.needsUpdate = true;

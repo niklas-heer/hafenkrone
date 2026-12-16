@@ -27,3 +27,10 @@ it("keeps a flower clear of the compass and restores its exact roof position on 
   disposeObject3D(marker, new Set());
   disposeObject3D(pins, new Set());
 });
+
+it("shares the flower pixels between previews that dispose their own textures", () => {
+  const [first, second] = [gardenPins([{ x: 0, y: 0 }]), gardenPins([{ x: 1, y: 1 }])]
+    .map(pins => (pins.material as THREE.PointsMaterial).map as THREE.DataTexture);
+  expect(second).not.toBe(first);
+  expect(second!.image.data).toBe(first!.image.data);
+});
