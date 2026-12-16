@@ -4,6 +4,7 @@ export const ENTRANCE = {
   loading: "Der Hafen erwacht …",
   island: "Deine Insel wird geladen …",
   tagline: "Baue deine eigene Hafenstadt.",
+  totals: "Wir zählen täglich Aufrufe, Spielstarts, Fortsetzungen, Bauaktionen und Aufrufe der Kurzanleitung. Je einmal pro Seitenaufruf, ohne Namen oder Spielstände.",
   title: "Willkommen im Hafen",
   intro: "Hafenkrone kannst du zurzeit nur mit einer Einladung spielen.",
   readyTitle: "Deine Einladung ist da",

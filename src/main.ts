@@ -65,7 +65,8 @@ import { changeGame } from "./account/playthrough.ts";
 import { SaveLibrary, SaveError } from "./account/saves.ts";
 import { encodeFrontierSeed, FRONTIER_NUMBER_MAX } from "./engine/frontiers.ts";
 import { beginWait, waitEnded, type ShortWait } from "./ui/shortWait.ts";
-import { firstLetter, tutorialStep, type LibraryView } from "./ui/start.ts";
+import { firstLetter, isFreshGame, tutorialStep, type LibraryView } from "./ui/start.ts";
+import { count } from "./metrics.ts";
 import { START, gameIsland } from "./i18n/start.ts";
 import { gathering, islandDay } from "./engine/islandLife.ts";
 import { advanceIslandClock, interpolatePendingTick, islandTime } from "./engine/calendar.ts";
@@ -261,7 +262,10 @@ function frameTitle() {
 function leaveTitle() {
   atTitle = false;
   if (returnCamera) Object.assign(goalCam, returnCamera);
-  else centerOnKontor(true);
+  else {
+    centerOnKontor(true);
+    void count(isFreshGame(state, profile.archive.towns.length) ? "start" : "resume");
+  }
   returnCamera = undefined;
   openModal(null);
   recorder?.event("continue", tutorial ? "tutorial" : "play");
@@ -580,6 +584,7 @@ function confirmPlacement(): void {
     }
     const res = placeBuilding(state, selectedTool, previewPos.x, previewPos.y);
     if (res.ok) {
+      void count("build");
       recorder?.event("place", res.building.type, previewPos, res.building.id);
       if (facing !== undefined) rotateBuilding(state, res.building.id, facing);
       // The next plot may have a different street or shoreline.
@@ -786,6 +791,12 @@ function setTutorial(value: boolean) {
   }
 }
 
+// Native details toggles do not bubble. Count the opened guide, never a click to close it.
+hudRoot.addEventListener("toggle", ({ target }) => {
+  if (target instanceof HTMLDetailsElement && target.open && target.classList.contains("quick-guide"))
+    void count("guide");
+}, true);
+
 hudRoot.addEventListener("change", (event) => {
   const picker = event.target;
   if (!(picker instanceof HTMLSelectElement) || !picker.hasAttribute("data-language")) return;
@@ -863,7 +874,7 @@ async function handleTitle(action: string, slot?: string, name?: string, guide =
   }
   if (action === "audio" || action === "account") return openModal(action);
   if (action === "new") {
-    libraryView = { entries: [], guide: state.tick === 0 && state.buildings.length <= 5 && profile.archive.towns.length === 1 };
+    libraryView = { entries: [], guide: isFreshGame(state, profile.archive.towns.length) };
     return openModal("newgame");
   }
   if (action === "cancel") return closeScreen();
@@ -921,6 +932,7 @@ async function handleTitle(action: string, slot?: string, name?: string, guide =
         prompt.action === "load" ? START.loaded : prompt.action === "begin" ? DE.toasts.newIsland : START.restarted,
       );
       setTutorial(guide);
+      void count(prompt.action === "load" ? "resume" : "start");
       if (guide && !saveFailed) toast = null;
       void profile.sync();
     }
@@ -1419,11 +1431,13 @@ const hud = new HudController(hudRoot, {
     if (!window.confirm(archive ? ACCOUNT.importQuestion : ACCOUNT.importSingle)) return;
     if (archive) profile.archive = archive;
     startNewState(loaded, DE.toasts.imported);
+    void count("resume");
   },
   onNewIsland(seed) {
     if (trial) return manageTrial();
     sound.playSail();
     startNewState(createInitialState(seed, undefined, state.mode ?? "classic"), DE.toasts.newIsland);
+    void count("start");
     void profile.sync();
   },
 }, state.tick === 0, !!trial);

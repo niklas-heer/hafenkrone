@@ -46,6 +46,14 @@
   padding: 2px 4px 4px;
 }
 
+.title-counts {
+  padding: 8px 12px;
+  background: #0d2a30eb;
+  color: var(--parchment-50);
+  border-radius: 12px;
+  font: 13px/1.4 var(--font-ui);
+}
+
 /* --- Illustrated maritime masthead ------------------------------------------------------- */
 
 .title-masthead {

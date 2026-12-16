@@ -31,7 +31,7 @@ run = "pnpm run typecheck"
 
 [tasks.test]
 description = "Run simulation and unit tests"
-run = "pnpm run test"
+run = ["pnpm run test", "node --test tools/counters.test.mjs"]
 
 [tasks.check]
 description = "Run typecheck, tests, and production build"
@@ -69,8 +69,19 @@ run = "node tools/playtest.mjs"
 description = "Verify and deploy the game and account migrations to Cloudflare"
 depends = ["check"]
 run = """
+set -e
+node tools/counters.mjs
 pnpm exec wrangler d1 migrations apply hafenkrone --remote
-pnpm exec wrangler deploy
+pnpm exec wrangler deploy --config .cloudflare/production.json
+"""
+
+[tasks.deploy-site]
+description = "Verify and deploy production without database migrations"
+depends = ["check"]
+run = """
+set -e
+node tools/counters.mjs
+pnpm exec wrangler deploy --config .cloudflare/production.json
 """
 
 [tasks.deploy-next]
@@ -170,6 +181,7 @@ run = [
  "node --test tools/lab.test.mjs tools/recordings.test.mjs",
  "node tools/scenario.mjs --verify",
  "node tools/browser.mjs",
+ "node tools/counters-browser.mjs",
  "node tools/release.mjs"
 ]
 

@@ -19,26 +19,68 @@ await withLab(async (browser, url) => {
   await banner.screenshot({ path: `${dir}/hafenkrone.jpg`, quality: 90 });
   await banner.close();
 
-  const page = await browser.newPage({ viewport: { width: 1440, height: 824 }, reducedMotion: "reduce" });
-  const check = watch(page);
+  async function captureOverview(lang, name) {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 824 }, reducedMotion: "reduce" });
+    const check = watch(page);
+    await start(page, url, "research", false, lang);
+    await page.evaluate(() => {
+      __hk.event("merchant");
+      __hk.speed(0);
+      __hk.lightHour = 11.6;
+      __hk.camera({ targetX: 55.5, targetZ: 108.3, distance: 32, yaw: -0.89, pitchOffset: 0.04 });
+    });
+    const toggle = page.locator('[data-action="toggle-goal"][aria-expanded="true"]');
+    if (await toggle.count()) await toggle.click();
+    await frames(page, 7);
+    check();
+    await page.screenshot({ path: `${dir}/${name}.jpg`, quality: 90 });
+    await page.close();
+  }
+
+  await captureOverview("en", "kapland-en");
+  await captureOverview("de", "kapland");
+
+  const closeUp = await browser.newPage({ viewport: { width: 1160, height: 700 }, reducedMotion: "reduce" });
+  const checkCloseUp = watch(closeUp);
   async function capture(name, hour, camera) {
-    await page.evaluate(({ hour, camera }) => {
+    await closeUp.evaluate(({ hour, camera }) => {
       __hk.speed(0);
       __hk.lightHour = hour;
       __hk.camera(camera);
     }, { hour, camera });
-    await frames(page, 7);
-    check();
-    await page.screenshot({ path: `${dir}/${name}.jpg`, quality: 90 });
+    await frames(closeUp, 7);
+    checkCloseUp();
+    await closeUp.screenshot({ path: `${dir}/${name}.jpg`, quality: 90 });
   }
 
-  await start(page, url, "research");
-  await page.evaluate(() => __hk.step(780)); // The merchant has just docked.
-  await capture("kapland", 11.6, { targetX: 55.5, targetZ: 108.3, distance: 32, yaw: -0.89, pitchOffset: 0.04 });
-
-  await page.evaluate(() => __hk.load("market"));
-  await page.setViewportSize({ width: 1160, height: 700 });
-  await page.addStyleTag({ content: "#hud-root { display: none !important; }" });
+  await start(closeUp, url, "market");
+  await closeUp.addStyleTag({ content: "#hud-root { display: none !important; }" });
   await capture("marktplatz", 11.8, { targetX: 53.6, targetZ: 108.7, distance: 12, yaw: -0.8, pitchOffset: 0.01 });
   await capture("leuchtfeuer", 20, { targetX: 58.6, targetZ: 118.5, distance: 14, yaw: 0.6, pitchOffset: -0.04 });
+  await closeUp.close();
+
+  async function captureRoutes(lang, name) {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(90000);
+    const check = watch(page);
+    await start(page, url, "district", false, lang);
+    await page.waitForFunction(() => window.__hk.streetStats().assigned === 10000 && !__hk.planning);
+    await page.evaluate(() => {
+      __hk.hold = true;
+      __hk.step(390);
+      __hk.camera({ targetX: 81, targetZ: 76 });
+      __hk.open("chart");
+    });
+    await frames(page);
+    await page.locator('[data-action="visit"][data-id="routes"]').click();
+    await frames(page);
+    await page.evaluate(() => __hk.settle());
+    await frames(page, 7);
+    check();
+    await page.screenshot({ path: `${dir}/${name}.jpg`, quality: 92 });
+    await page.close();
+  }
+
+  await captureRoutes("en", "island-routes");
+  await captureRoutes("de", "inselwege");
 });

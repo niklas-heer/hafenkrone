@@ -4,7 +4,9 @@ import { LANGUAGE } from "./i18n/language.ts";
 import { ENTRANCE } from "./i18n/entrance.ts";
 import { startAuthentication } from "@simplewebauthn/browser";
 import { checkAccess, offlineAccess } from "./account/admission.ts";
+import { countVisiblePage } from "./metrics.ts";
 
+countVisiblePage();
 document.documentElement.lang = language;
 document.title = LANGUAGE.title;
 if (language !== "de") {

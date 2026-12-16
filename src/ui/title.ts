@@ -17,6 +17,8 @@ import { islandName } from "../i18n/atlas.ts";
 import { C } from "../i18n/campaign.ts";
 import { FRONTIER_SHAPES } from "../i18n/frontier.ts";
 import { TITLE } from "../i18n/title.ts";
+import { ENTRANCE } from "../i18n/entrance.ts";
+import { productionGame } from "../metrics.ts";
 import { escapeHtml } from "./format.ts";
 import { icon, type IconName } from "./icons.ts";
 
@@ -296,6 +298,7 @@ export function renderTitle(
         ${recording ? recordingLink() : ""}
       </div>
       ${newsLink(unread)}
+      ${productionGame() ? `<small class="title-counts">${ENTRANCE.totals}</small>` : ""}
     </div>
     ${languagePicker()}
   </div>`;
