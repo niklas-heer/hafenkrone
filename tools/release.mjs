@@ -52,7 +52,11 @@ async function checkNotes(page) {
   for (const [width, height] of [[1180, 820], [390, 844]]) {
     await page.setViewportSize({ width, height });
     await link.waitFor();
-    assert.equal(await link.locator(".news-version").textContent(), "v" + current);
+    const backend = await page.evaluate(() => document.documentElement.dataset.renderer);
+    assert.ok(["Rust · WebGPU", "WebGL"].includes(backend));
+    assert.equal(await link.locator(".news-version [data-renderer]").textContent(), backend);
+    assert.equal(await link.locator(".news-version").textContent(), backend + "v" + current);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.simulation), "rust");
     assert.equal(await link.locator(".news-badge").count(), width === 1180 ? 1 : 0);
     await page.locator(".title-screen").evaluate(el => Promise.all(
       el.getAnimations({subtree: true}).filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished),

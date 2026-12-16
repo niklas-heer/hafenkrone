@@ -112,6 +112,7 @@ export default defineConfig({
           if (id.includes("/src/audio/")) return "coastal-audio";
           if (id.includes("/render/art/") || id.endsWith("/loaders/OBJLoader.js")) return "harbor";
           if (/\/src\/render\/three(Industries|IndustryGeo|Discoveries)\.ts$/.test(id)) return "civic-models";
+          if (id.includes("/src/simulation/generated/")) return "simulation-wasm";
           if (id.includes("/src/engine/")) return "simulation";
           // Terrain and models share the batcher and texture library. Keep those
           // below both chunks to avoid a cycle when one of the two changes.
