@@ -4,6 +4,18 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.1.0-rust.3",
+    date: "2026-12-16",
+    title: "From ship to market",
+    art: "cart",
+    changes: [
+      ["road", "A smoother start at the market", "The market district now opens with its pavements in place. The game used to redraw every road just as the first shoppers set off."],
+      ["people", "Follow a handcart", "Zoom in as a cart leaves the harbour. Rust now animates the wheels and the carter’s steps, right down to the pause at a crossing."],
+      ["anchor", "Tap the island", "Try selecting the merchant ship or a landmark, then turn your tablet and place a building. Rust now works out where you tapped in both orientations."],
+      ["ship", "A changing shoreline", "Look for the foam where the waves meet the quay. Rust now calculates the distance to the beach and quay."],
+    ],
+  },
+  {
     version: "1.1.0-rust.2",
     date: "2026-12-16",
     title: "Across the bay",

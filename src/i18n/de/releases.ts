@@ -11,6 +11,18 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.1.0-rust.3",
+    date: "2026-12-16",
+    title: "Vom Schiff zum Markt",
+    art: "cart",
+    changes: [
+      ["road", "Flüssiger Start am Markt", "Im Marktviertel sind die Gehwege jetzt von Anfang an da. Bisher zeichnete das Spiel alle Straßen neu, sobald die ersten Kunden losgingen."],
+      ["people", "Einem Handkarren folgen", "Schau dir einen Karren auf dem Weg vom Hafen zum Markt aus der Nähe an. Rust bewegt jetzt die Räder und die Füße des Karrenschiebers, bis er an einer Kreuzung anhält."],
+      ["anchor", "Die Insel antippen", "Tippe das Handelsschiff oder ein Wahrzeichen an. Dreh dann dein Tablet und setze ein Gebäude. Rust ermittelt jetzt im Hoch- und Querformat, wo du getippt hast."],
+      ["ship", "Eine neue Küstenlinie", "Am Kai siehst du die Gischt dort, wo die Wellen auf die Mauer treffen. Rust berechnet jetzt den Abstand zum Strand und zur Kaimauer."],
+    ],
+  },
+  {
     version: "1.1.0-rust.2",
     date: "2026-12-16",
     title: "Über die Bucht",
