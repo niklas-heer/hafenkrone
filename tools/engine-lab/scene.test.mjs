@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { splitWorldGeometry, splitInstances } from "./scene.mjs";
+import { Mesh, MeshStandardMaterial, PlaneGeometry, Texture } from "three";
+import { richGeometry, splitWorldGeometry, splitInstances } from "./scene.mjs";
 
 test("splitting a mesh preserves winding, shared corners and packed material bits", () => {
   const vertices = new Float32Array(6 * 12).subarray(12);
@@ -39,4 +40,32 @@ test("woodland cells keep the entire transform and tint for each tree", () => {
     }
   }
   assert.deepEqual(splitInstances(new Float32Array()),[]);
+});
+
+test("stone relief shares the material word without changing metalness or transparent masks", t => {
+  class Canvas {}
+  const previous = globalThis.HTMLCanvasElement;
+  globalThis.HTMLCanvasElement = Canvas;
+  t.after(() => {
+    if (previous === undefined) delete globalThis.HTMLCanvasElement;
+    else globalThis.HTMLCanvasElement = previous;
+  });
+  const bump = new Texture(new Canvas());
+  const material = new MeshStandardMaterial({bumpMap:bump, bumpScale:.036, metalness:.8});
+  const mesh = new Mesh(new PlaneGeometry(), material);
+  function pack(layer) {
+    const {verts} = richGeometry([[mesh,mesh.geometry.index.array]], layer);
+    return { flags:new Uint32Array(verts.buffer)[11] >>> 28, v:verts[7] };
+  }
+  assert.deepEqual(pack((colour,height)=>{
+    assert.equal(colour,null);
+    assert.equal(height,bump);
+    return 17;
+  }), {flags:15,v:0});
+  assert.equal(pack(()=>0).flags,1);
+  material.transparent = true;
+  assert.equal(pack((_,height)=>{ assert.equal(height,null); return 5; }).flags,1);
+  material.transparent = false;
+  mesh.geometry.deleteAttribute("uv");
+  assert.equal(pack(()=>5).flags,1);
 });

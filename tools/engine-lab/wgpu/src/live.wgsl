@@ -19,6 +19,7 @@ struct LiveFrame {
     island_info: vec4f,     // x = map_w, y = map_h, z = seed_off_x, w = seed_off_z
     foam_color: vec4f,      // rgb = linear foam color, w = water_layer
     water_emissive: vec4f,  // rgb = linear water emissive, w = shadow_texel_size
+    beacon: vec4f, // world-space light position and animated intensity
 };
 
 @group(0) @binding(0) var<uniform> live: LiveFrame;
@@ -97,7 +98,7 @@ fn sample_shadow(world_pos: vec3f, normal: vec3f) -> f32 {
     let clamped_d = clamp(depth, 0.0, 1.0);
     for (var i = 0u; i < 9u; i = i + 1u) {
         let s_uv = clamp(uv + offsets[i] * radius, vec2f(0.0005), vec2f(0.9995));
-        sum += textureSampleCompare(shadow_map, shadow_sampler, s_uv, clamped_d);
+        sum += textureSampleCompareLevel(shadow_map, shadow_sampler, s_uv, clamped_d);
     }
     let pcf = sum * (1.0 / 9.0);
 
@@ -158,7 +159,18 @@ fn shade_surface(
     let fresnel = pow(1.0 - max(dot(n, v), 0.0), 4.0);
     let env_spec = f0 * mix(live.hemi_ground.rgb, live.hemi_sky.rgb, hemi_t) * ((1.0 - r) * (0.14 + 0.25 * fresnel));
 
-    return diff_color * (ambient + key_diff + fill_diff) + spec + env_spec;
+    var direct = key_diff + fill_diff;
+    if live.beacon.w > .001 {
+        let delta = live.beacon.xyz - world_pos;
+        let d2 = max(.08, dot(delta,delta));
+        // Match the harbour's warm 15-unit point light and 1.7 falloff.
+        if d2 < 225. {
+            let taper = 1. - (d2/225.)*(d2/225.);
+            let incidence = max(0., dot(n,delta)*inverseSqrt(d2));
+            direct += vec3f(1.,.597,.147) * (.36*live.beacon.w*incidence*taper*taper*pow(d2,-.85));
+        }
+    }
+    return diff_color * (ambient + direct) + spec + env_spec;
 }
 
 // ============================================================================
@@ -263,6 +275,42 @@ fn pose_instance(v: WorldIn, inst: InstanceIn) -> WorldOut {
     return pose_instance(v, inst);
 }
 
+// Screen-space height-map normal perturbation (Mikkelsen / Three.js perturbNormalArb).
+// Reads linear height packed in tex_array.a using explicit UV gradients so mipmaps and
+// anisotropic filtering match the base tap while untextured/unbumped fragments skip the
+// extra taps safely in non-uniform control flow.
+fn perturb_bump_normal(
+    n: vec3f,
+    d_pos_dx: vec3f,
+    d_pos_dy: vec3f,
+    uv: vec2f,
+    d_uv_dx: vec2f,
+    d_uv_dy: vec2f,
+    tex_layer: i32,
+    h0: f32,
+    bump_scale: f32,
+) -> vec3f {
+    let lx = length(d_pos_dx);
+    let ly = length(d_pos_dy);
+    if lx <= 1e-6 || ly <= 1e-6 {
+        return n;
+    }
+    let sigma_x = d_pos_dx / lx;
+    let sigma_y = d_pos_dy / ly;
+    let r1 = cross(sigma_y, n);
+    let r2 = cross(n, sigma_x);
+    let det = dot(sigma_x, r1);
+    if abs(det) <= 1e-4 {
+        return n;
+    }
+    let hx = textureSampleGrad(tex_array, tex_sampler, uv + d_uv_dx, tex_layer, d_uv_dx, d_uv_dy).a;
+    let hy = textureSampleGrad(tex_array, tex_sampler, uv + d_uv_dy, tex_layer, d_uv_dx, d_uv_dy).a;
+    let db_x = bump_scale * (hx - h0);
+    let db_y = bump_scale * (hy - h0);
+    let grad = sign(det) * (db_x * r1 + db_y * r2);
+    return safe_normalize(abs(det) * n - grad);
+}
+
 @fragment fn fs_world(i: WorldOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let tex_layer = i.packed & 0xffu;
     let roughness = f32((i.packed >> 8u) & 0xffu) * (1.0 / 255.0);
@@ -270,16 +318,36 @@ fn pose_instance(v: WorldIn, inst: InstanceIn) -> WorldOut {
     let kind = (i.packed >> 24u) & 0x0fu;
     let flags = (i.packed >> 28u) & 0x0fu;
     let metallic = select(0.0, 0.45, (flags & 1u) != 0u);
+    let bump_bits = (flags >> 1u) & 0x07u;
+    let bump_scale = f32(bump_bits) * 0.0052;
     let is_foliage = select(0.0, 1.0, kind == 3u);
 
+    let d_pos_dx = dpdx(i.world_pos);
+    let d_pos_dy = dpdy(i.world_pos);
+    let d_uv_dx = dpdx(i.uv);
+    let d_uv_dy = dpdy(i.uv);
     let texel = textureSample(tex_array, tex_sampler, i.uv, i32(tex_layer));
     let albedo = texel.rgb * i.color;
 
-    var n = safe_normalize(i.normal);
+    var geo_n = safe_normalize(i.normal);
     if !front {
-        n = -n;
+        geo_n = -geo_n;
     }
-    let shadow = sample_shadow(i.world_pos, n);
+    let shadow = sample_shadow(i.world_pos, geo_n);
+    var n = geo_n;
+    if bump_scale > 0.0 && tex_layer != 0u {
+        n = perturb_bump_normal(
+            geo_n,
+            d_pos_dx,
+            d_pos_dy,
+            i.uv,
+            d_uv_dx,
+            d_uv_dy,
+            i32(tex_layer),
+            texel.a,
+            bump_scale,
+        );
+    }
     var lit = shade_surface(albedo, n, i.world_pos, roughness, metallic, shadow, is_foliage);
 
     // Warm glowing windows respond directly to Hafenkrone daylight curve.

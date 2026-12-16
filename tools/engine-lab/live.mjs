@@ -101,7 +101,10 @@ export async function install(host, options = {}) {
   canvas.height = source.height;
   await init();
   const viewer = await init_view(canvas);
-  if (cpuBypass) r.setExternalRender(true);
+  const flags = new URLSearchParams(location.search);
+  const showEffects = streets && flags.get("effects") !== "0";
+  const animate = streets && flags.get("motion") !== "0";
+  if (cpuBypass) r.setExternalRender(true, showEffects);
   const dispose = r.renderer.dispose.bind(r.renderer);
   r.renderer.dispose = () => {
     if (cpuBypass) r.setExternalRender(false);
@@ -123,8 +126,10 @@ export async function install(host, options = {}) {
   const carts = new FigureBuffer(64);
   const itemsBuf = new ItemsBuffer(128);
   const cartMeta = new Map();
-  const flags = new URLSearchParams(location.search);
-  const { update, stats, textureLayer } = stream(viewer, flags.get("split") !== "0");
+  const { update, stats, textureLayer } = stream(viewer, flags.get("split") !== "0", animate);
+  const effects = showEffects
+    ? (await import("./wgpu/effects.mjs")).islandEffects(viewer, r, stats, textureLayer)
+    : null;
   const ocean = streets && flags.get("sea") !== "classic"
     ? (await import("./wgpu/ocean.mjs")).coastalWater(viewer, r, stats)
     : null;
@@ -193,8 +198,8 @@ export async function install(host, options = {}) {
     } else {
       packLiveWalkers(r, walkers, walkerHeights);
       packLiveCarts(r, state, seconds, carts, cartMeta);
-      itemData = cpuBypass
-        ? itemsBuf.pack(fixtures, r.overlayGroup.children)
+      itemData = cpuBypass || effects
+        ? itemsBuf.pack(fixtures, effects ? null : r.overlayGroup.children)
         : (() => {
             const items = fixtures.slice();
             for (const m of r.overlayGroup.children) {
@@ -207,6 +212,7 @@ export async function install(host, options = {}) {
     }
     fillLiveFrame(frame, r, state, seconds, textureLayer);
     ocean?.(state, frame, seconds);
+    effects?.(state, seconds);
     const walkerData = walkers.view();
     const cartData = carts.view();
     const t2 = performance.now();

@@ -1108,6 +1108,11 @@ export function animateWater(rig: TerrainRig, timeSec: number, foamOpacityScale 
     }
   }
 
+  animateSparkles(rig, timeSec);
+}
+
+/** Also used by the lab renderer, where water displacement runs on the GPU. */
+export function animateSparkles(rig: TerrainRig, timeSec: number) {
   if (rig.sparkleMesh && rig.sparkleSpecs && rig.sparkleSpecs.length > 0) {
     const arr = rig.sparkleMesh.instanceMatrix.array as Float32Array;
     const specs = rig.sparkleSpecs;

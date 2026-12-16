@@ -195,7 +195,7 @@ That early version still prepared the whole Three.js scene and submitted every o
 
 ## Rust with live streets and reflective water
 
-Open [the working harbour](http://127.0.0.1:5187/?scenario=merchant&engine=wgpu-streets&panel=0) after building the lab. The game still owns the economy, camera, picking and saves. When Rust draws the island, the host skips the Three.js animation matrices, particles and visibility checks that only WebGL needs. Rust reads the residents’ poses and cart positions directly.
+Open [the working harbour](http://127.0.0.1:5187/?scenario=merchant&engine=wgpu-streets&panel=0) after building the lab. The game still owns the economy, camera, picking and saves. When Rust draws the island, the host skips the crowd matrices and visibility checks that only WebGL needs. Rust reads the residents’ poses and cart positions directly.
 
 Rust tests each group of buildings, road sections and trees against the camera and sun separately. A building outside the picture can still cast a shadow across the street. The shadow test follows the light down past sea level before ruling it out. The water uses a separate mirrored view of buildings and the merchant. That view normally refreshes every other frame near the coast. It skips inland and high views.
 
@@ -205,8 +205,8 @@ Rust tests each group of buildings, road sections and trees against the camera a
 mise exec -- node --test tools/engine-lab/*.test.mjs
 mise exec -- node tools/engine-lab/wgpu/coast.mjs
 mise exec -- node tools/engine-lab/wgpu/parity.mjs
-mise exec -- node tools/engine-lab/wgpu/bench.mjs --scenes=district --profiles=baseline,visibility,cpu,culled,full --frames=240
-mise exec -- node tools/engine-lab/wgpu/bench.mjs --scenes=district,city,merchant --profiles=baseline,full --frames=240 --runs=2
+mise exec -- node tools/engine-lab/wgpu/bench.mjs --scenes=district --profiles=baseline,visibility,cpu,culled,previous --frames=240
+mise exec -- node tools/engine-lab/wgpu/bench.mjs --scenes=district,city,merchant --profiles=baseline,previous --frames=240 --runs=2
 ```
 
 [The benchmark](wgpu/bench.mjs) checks the initial camera, island, goods and traffic before comparing runs. It warms up for 30 frames before each orbit. The first orbit holds the clock still. The second runs the economy at normal speed. Each repeat reverses the order of the profiles. Find the samples and captures in `.lab/street-perf/`.
@@ -217,7 +217,8 @@ mise exec -- node tools/engine-lab/wgpu/bench.mjs --scenes=district,city,merchan
 | `visibility` | Split large meshes into cells and skip invisible geometry |
 | `cpu` | Skip duplicate Three.js updates |
 | `culled` | Combine the CPU and visibility changes |
-| `full` | Add animated water, coastal foam, sky and reflections |
+| `previous` | Add animated water, coastal foam, sky and reflections |
+| `full` | Include building animation, local effects and painted surface relief |
 | `three` | Run the current checkout’s WebGL game as a separate control |
 
 For manual comparisons, append `&cpu=legacy`, `&split=0`, `&cull=0`, `&sea=classic` or `&mirror=0` to the harbour URL. Inspect `window.engineLab.culling` for the last frame’s camera and shadow counts. Those counts cover the world and instanced scenery. They exclude crowds and reflections.
@@ -238,4 +239,51 @@ In a separate district run, skipping duplicate work alone brought CPU time from 
 
 Culling made the biggest difference near the quay. The camera skipped 276,891 of 338,954 scenery triangles. The shadow pass skipped 209,177 of 269,270. In the wide shopping view, splitting the island into cells cost extra draw calls. The camera skipped 344,473 triangles and the sun skipped 81,565. These counts describe the last frame in each view.
 
-The 95th percentile frame interval stayed near 16.7 ms. The first frame after resuming in the two updated city runs took 50.1 and 33.3 ms. Both samples count towards the results. Check the same transition in normal play before attributing the delay to rendering. CPU time includes simulation and drawing commands. GPU time, memory pressure and sustained iPad performance still need measurement. Rust still lacks some of the WebGL artwork and effects, including animated machinery, detailed yard residents, chimney smoke, wakes and bump maps. Test recovery from a lost GPU device before switching renderers.
+The 95th percentile frame interval stayed near 16.7 ms. The first frame after resuming in the two updated city runs took 50.1 and 33.3 ms. Both samples count towards the results. CPU time includes simulation and drawing commands. GPU time, memory pressure and sustained iPad performance still need measurement. That version still lacked animated machinery, yard residents, chimney smoke, wakes and bump maps. Test recovery from a lost GPU device before switching renderers.
+
+## What caused the pause on resume
+
+In the city scenario a merchant arrives on the first tick. Chrome profiles showed the main thread spent 15 to 19 ms synthesising the speed cue. Making the ship’s bell on arrival took another 17 to 22 ms. The worker now prepares the waves, reverb and missing cues. A newer speed change cancels a pending cue. Browsers without workers keep the local fallback.
+
+Two other changes reduce work on that first tick. The merchant route uses A* with a binary heap. The goal card and the next suggestion share the same assessment of the island.
+
+Run the [resume check](wgpu/hitch.mjs) after building the Wasm lab. It checks that the browser actually starts both surf loops and plays effects. It reports the time spent opening the device separately.
+
+```sh
+mise exec -- node tools/engine-lab/wgpu/hitch.mjs --engines=three,wgpu-streets --scenes=city --frames=90
+```
+
+We repeated the check with a fresh audio context in each tab after moving surf and reverb to the worker. The resume call fell from 23.5 to 5.9 ms in WebGL and from 22.8 to 9.0 ms in Rust. With audio already playing, the call took 2.0 and 2.9 ms respectively. All six 90-frame runs, including the muted controls, had a maximum frame interval of 16.8 ms on this Mac.
+
+The first interaction can still pause while the operating system opens the device. That took 117 ms in one run before the timed orbit. Chrome can also grant a test script temporary user activation. A long orbit may outlast that window and skip audio startup. Use `--warm-audio` in the orbit benchmark to start audio with a click before measurement. Keep the resume check for the first interaction.
+
+## Animation and effects in the Rust lab
+
+The [merchant harbour](http://127.0.0.1:5187/?scenario=merchant&engine=wgpu-streets&panel=0) now follows the game clock for the lighthouse beam, smoke, birds, moving sails and wakes. In [town](http://127.0.0.1:5187/?scenario=town&engine=wgpu-streets&panel=0), look for the windmill, workshop machinery and people in the yards. Rain, puddles, the rainbow and building previews use the same scene objects as WebGL.
+
+[The motion adapter](motion.mjs) groups parts that move together and sends their transforms in one buffer to both the camera and shadow passes. [The effects adapter](wgpu/effects.mjs) keeps the transparent layers in draw order. Rust reads surface height from the alpha channel of opaque textures to light the brushwork on roofs, walls and roads.
+
+Use `&motion=0`, `&effects=0` or `&relief=0` to isolate each change. Inspect `window.engineLab.motion` for batches and poses and `window.engineLab.effects` for draws and instance counts.
+
+```sh
+mise exec -- node tools/engine-lab/wgpu/animation.mjs
+mise exec -- node tools/engine-lab/wgpu/coast.mjs
+mise exec -- node tools/engine-lab/wgpu/parity.mjs
+mise exec -- node tools/engine-lab/wgpu/bench.mjs --profiles=three,previous,full --scenes=city,district,merchant --frames=180 --warm-audio
+```
+
+[The animation check](wgpu/animation.mjs) saves seven pairs of images under `.lab/animation/`. It checks that a still harbour stays still, that time advances the scene and that the expected effects appear in the draw list. It compares the clock, goods, population, seed and merchant phase across renderers. [The coast check](wgpu/coast.mjs) compares pixels with culling on and off within Rust. [The street check](wgpu/parity.mjs) compares the economy and traffic at district ticks 200, 390 and 430.
+
+The two renderers still differ. Rust draws its own walkers and carts, uses smaller stars and leaves small moving objects out of water reflections. The effect pass receives shadows but does not cast them. The ocean, shading and reflections also differ by design.
+
+### Cost during play
+
+We ran one 180-frame orbit per scene and renderer in Chrome 159 on Apple M4 at 1180 × 820. Audio was already active. The table gives mean CPU time per frame, including the simulation and drawing commands.
+
+| Scene | Three.js WebGL | Rust with the earlier visuals | Rust with all effects |
+| --- | ---: | ---: | ---: |
+| Harbour | 2.61 ms | 1.18 ms | 1.99 ms |
+| City | 4.34 ms | 1.84 ms | 3.26 ms |
+| Shopping district | 4.54 ms | 2.82 ms | 4.44 ms |
+
+The earlier visuals use the same Rust build with motion, effects and relief switched off. The city used less CPU time in Rust. The small difference in the shopping district is within normal variation. All 1,620 live frame intervals stayed under 25 ms. These short desktop runs cannot predict sustained iPad performance.

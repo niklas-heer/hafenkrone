@@ -16,6 +16,7 @@ const profiles = {
   visibility: {cpu:"legacy",sea:"classic"},
   cpu: {split:"0", cull:"0", sea:"classic"},
   culled: {sea:"classic"},
+  previous: {},
   full: {},
 };
 const {values} = parseArgs({options:{
@@ -23,12 +24,14 @@ const {values} = parseArgs({options:{
   scenes:{type:"string",default:"merchant,city,district"},
   frames:{type:"string",default:"240"},
   runs:{type:"string",default:"1"},
+  "warm-audio":{type:"boolean",default:false},
+  "no-build":{type:"boolean",default:false},
 }});
 const count = Number(values.frames), runs = Number(values.runs);
 assert.ok(Number.isInteger(count) && count >= 60 && count <= 900);
 assert.ok(Number.isInteger(runs) && runs >= 1);
 const out = runFolder("street-perf");
-if (values.profiles !== "three") buildWasm("wgpu","harbor_probe");
+if (values.profiles !== "three" && !values["no-build"]) buildWasm("wgpu","harbor_probe");
 
 function summary(samples) {
   assert.equal(samples.length,count);
@@ -42,7 +45,8 @@ function summary(samples) {
 async function measure(page, url, scenario, profile, run) {
   const clean = monitor(page);
   assert.ok(Object.hasOwn(profiles,profile));
-  const query = new URLSearchParams({scenario,panel:"0",engine:"wgpu-streets",...profiles[profile]});
+  const detail = profile === "full" ? {} : {motion:"0",effects:"0",relief:"0"};
+  const query = new URLSearchParams({scenario,panel:"0",engine:"wgpu-streets",...detail,...profiles[profile]});
   await page.goto(url+"?"+query);
   await page.waitForFunction(()=>window.__hk?.error || (window.__hk?.ready && !__hk.planning),null,{timeout:90000});
   const initial = await page.evaluate(scene=>{
@@ -63,6 +67,12 @@ async function measure(page, url, scenario, profile, run) {
     const {tick,seed,goods,buildings} = __hk.state();
     return {seed,tick,goods,buildings:buildings.length,traffic,pose:JSON.parse(__hk.export()).lab.camera};
   },scenario);
+  if (values["warm-audio"]) {
+    // Unlock the device with a real gesture outside the timed orbit. The
+    // separate hitch harness measures this startup cost and checks playback.
+    await page.mouse.click(20,20);
+    await frames(page,10);
+  }
   await frames(page,5);
   clean();
   const id = [scenario,profile,run].join("-");
@@ -100,8 +110,8 @@ async function measure(page, url, scenario, profile, run) {
       assert.ok(data.fixed.walkers && data.fixed.carts);
       if (profiles[profile].cull !== "0") assert.ok(main.saved > 0);
     }
-    if (profile === "full" && scenario === "merchant") assert.ok(data.fixed.mirrors > 0);
-    if (profile !== "full") assert.equal(data.fixed.mirrors,0);
+    if (!profiles[profile].sea && scenario === "merchant") assert.ok(data.fixed.mirrors > 0);
+    if (profiles[profile].sea === "classic") assert.equal(data.fixed.mirrors,0);
   }
   json(out+"/"+id+".json",{initial,...data});
   const rows = Object.entries(data).map(([clock,{samples,...meta}])=>{
@@ -140,6 +150,6 @@ await withLab(async (browser,url)=>{
     }
   }
   const git = (...args) => execFileSync("git",args,{encoding:"utf8"}).trim();
-  json(out+"/results.json",{browser:browser.version(),viewport,count,runs,
+  json(out+"/results.json",{browser:browser.version(),viewport,count,runs,warmAudio:values["warm-audio"],
     revision:git("rev-parse","HEAD"),dirty:!!git("status","--porcelain"),results});
 });

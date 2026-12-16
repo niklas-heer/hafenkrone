@@ -93,6 +93,7 @@ import {
 } from "./threeDaylight.ts";
 import {
   animateWater,
+  animateSparkles,
   buildThreeTerrain,
   updateGroundWear,
   cullTerrainToFrustum,
@@ -484,6 +485,8 @@ export class ThreeIslandRenderer {
   private street: StreetFrame | null = null;
   private hasFootways = false;
   private externalRender = false;
+  private externalEffects = false;
+  private forestPlanning = false;
   private crowdCacheState: GameState | null = null;
   private crowdCacheTick = -1;
   private crowdCacheTimeSec = Number.NaN;
@@ -498,9 +501,10 @@ export class ThreeIslandRenderer {
   private crowdCacheFocusId = -1;
   public setStreetFrame(frame: StreetFrame | null) { this.street = frame; }
   /** Lab-only gate: skip Three.js-only culling, particles and GPU matrices when an external renderer draws the scene. */
-  public setExternalRender(enabled: boolean): void {
+  public setExternalRender(enabled: boolean, effects = false): void {
     if (!import.meta.env.DEV || import.meta.env.MODE !== "lab") return;
     this.externalRender = enabled;
+    this.externalEffects = enabled && effects;
     this.crowdCacheState = null;
     if (enabled) {
       for (const entry of this.buildingEntries.values()) {
@@ -986,7 +990,7 @@ export class ThreeIslandRenderer {
         entry = {model, stage, neighbor};
         this.landmarks.set(thread, entry);
       }
-      if (!this.externalRender) entry.model.animate(t);
+      if (!this.externalRender || this.externalEffects) entry.model.animate(t);
     }
   }
 
@@ -1098,8 +1102,8 @@ export class ThreeIslandRenderer {
     if (this.forestLayer && this.terrainRig) colourSeasons(state.tick, this.terrainRig, this.forestLayer);
     if (!external) {
       this.forestLayer?.cullToFrusta?.(this.camFrustum, this.shadowFrustum);
-      this.syncBuildHelpers(state, overlay, layoutHash);
     }
+    if (!external || this.externalEffects) this.syncBuildHelpers(state, overlay, layoutHash);
 
     this.ensureGroundDetails(state, shouldScanTiles);
     if (!external) {
@@ -1118,8 +1122,9 @@ export class ThreeIslandRenderer {
       }
     }
 
+    const effects = !external || this.externalEffects;
     let rain: number;
-    if (external) {
+    if (!effects) {
       const clock = (timeSec * 1000) / TICK_MS;
       rain = weather(state.seed, islandDay(clock), islandTime(clock).hour).rain;
     } else {
@@ -1155,6 +1160,9 @@ export class ThreeIslandRenderer {
         Math.abs(prev.pitchOffset - cam.pitchOffset) * cam.distance > 0.6;
       this.changedPoses.clear();
       this.syncBuildings(state, timeSec, islandHour, cam, refresh);
+    }
+    if (effects) {
+      if (external) this.collectVisibleEffects(state, timeSec, cam);
       this.life.finish();
       this.festival.update(state, timeSec, worldReset);
     }
@@ -1220,7 +1228,7 @@ export class ThreeIslandRenderer {
       this.crowd.update(state, timeSec, this.walkingHeight, islandHour, this.walkerInView, walkerShadows,
         this.street, this.camera.position);
     }
-    if (!external) {
+    if (effects) {
       this.fleetShips.update(state,timeSec,worldReset);
       const stage = state.expedition?.stage ?? 0;
       if (worldReset || stage !== this.hallStage) {
@@ -1235,13 +1243,13 @@ export class ThreeIslandRenderer {
       }
       this.exhibition?.animate(timeSec);
     }
-    if (!external || worldReset || layoutChanged || tickChanged) {
+    if (effects || worldReset || layoutChanged || tickChanged) {
       this.syncKontorBeacon(state, timeSec);
     } else if (this.terrainRig) {
       this.terrainRig.harbourLight.z = this.daylight.nightFactor;
     }
     this.syncCarriers(state, timeSec, dtSec, worldReset);
-    if (!external) {
+    if (effects) {
       this.followRing.visible = false;
       const follow = overlay.following;
       if (this.street?.focus) {
@@ -1271,10 +1279,19 @@ export class ThreeIslandRenderer {
     }
     this.syncTraderAndBirds(state, timeSec, dtSec, worldReset);
     this.syncLandmarks(state, timeSec, worldReset);
-    if (!external) {
+    if (effects) {
       this.bay.update(state, timeSec, lightHour, this.traderShip.group.visible ? this.traderShip.group : null, worldReset);
     }
     this.syncOverlay(state, overlay, layoutHash);
+    if (this.externalEffects && this.terrainRig) {
+      this.facingMarker?.align(this.camera, this.viewportHeight);
+      animateSparkles(this.terrainRig, timeSec);
+      const stars = this.terrainRig.starsMesh;
+      if (stars) {
+        stars.visible = this.daylight.starOpacity > 0.005;
+        (stars.material as THREE.PointsMaterial).opacity = this.daylight.starOpacity;
+      }
+    }
 
     if (!external) {
       if (this.terrainRig) {
@@ -1306,6 +1323,26 @@ export class ThreeIslandRenderer {
       }
     }
     this.renderer.render(this.scene, this.camera);
+  }
+
+  // The external path can reuse a building snapshot while the camera moves.
+  // Emit from visible buildings every frame, independent of geometry rebuilds.
+  private collectVisibleEffects(state: GameState, time: number, cam: Camera3D) {
+    this.smokePool.begin();
+    for (const b of state.buildings) {
+      if (b.type === "road") continue;
+      const e = this.buildingEntries.get(b.id);
+      if (!e || e.isSite) continue;
+      this.cullSphere.center.set(e.cx, e.groundY + 1.4, e.cz);
+      this.cullSphere.radius = e.boundRadius;
+      if (!this.camFrustum.intersectsSphere(this.cullSphere)) continue;
+      if (b.type === "house") this.life.yard(b, e.groundY, e.model.group.rotation.y, cam);
+      if (b.onFire || b.paused) continue;
+      this.lanterns.illuminate(e.model);
+      for (const emitter of e.smokeEmitters) this.smokePool.emit(emitter, time);
+    }
+    this.smokePool.end();
+    this.lanterns.finish();
   }
 
   private removeExhibition() {
@@ -2027,7 +2064,7 @@ export class ThreeIslandRenderer {
       const tower = this.kontorBeacon?.model.group.position;
       this.terrainRig.harbourLight.set(tower?.x ?? -1000, tower?.z ?? -1000, this.daylight.nightFactor);
     }
-    if (this.kontorBeacon && !this.externalRender) {
+    if (this.kontorBeacon && (!this.externalRender || this.externalEffects)) {
       this.kontorBeacon.model.animate(timeSec);
       this.kontorBeacon.wrapper.updateMatrixWorld(true);
       const glow = this.daylight.beaconGlow;
@@ -2207,7 +2244,7 @@ export class ThreeIslandRenderer {
   private syncTraderAndBirds(state: GameState, timeSec: number, dtSec: number, worldReset: boolean): void {
     const visible = state.trader.phase !== "away";
     this.traderShip.group.visible = visible;
-    if (!visible && this.externalRender) {
+    if (!visible && this.externalRender && !this.externalEffects) {
       this.traderMotion.wasVisible = false;
       return;
     }
@@ -2268,7 +2305,7 @@ export class ThreeIslandRenderer {
         (kontor?.x ?? 0) + 1, (kontor?.y ?? 0) + 1, PIER_GROUND_Y);
     }
     this.traderMotion.wasVisible = visible;
-    if (this.externalRender) return;
+    if (this.externalRender && !this.externalEffects) return;
 
     // Anchor wheeling seagulls near the actual Kontor harbor bay
     if (kontor) {
@@ -2399,7 +2436,8 @@ export class ThreeIslandRenderer {
     const show = tool && tool !== "demolish" && tool !== "road" && overlay.showSites !== false;
     const survey = show ? surveySites(state, tool, overlay.movingHouseId, overlay.gardenHome) : null;
     const sig = survey?.key ?? "";
-    if (this.forestLayer?.setPlanningMode(Boolean(show || tool === "road"))) this.invalidateShadows();
+    this.forestPlanning = Boolean(show || tool === "road");
+    if (this.forestLayer?.setPlanningMode(this.forestPlanning)) this.invalidateShadows();
     if (sig !== this.lastSurvey) {
       this.lastSurvey = sig;
       this.clearAndDisposeGroup(this.siteGroup);

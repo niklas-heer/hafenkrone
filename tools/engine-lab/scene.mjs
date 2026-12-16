@@ -1,6 +1,8 @@
 // Dev-only adapter. Read the CPU copies, including districts outside today's frustum.
 // Repack on edits so retired districts don't reappear in the alternative renderer.
 
+import { createMotion } from "./motion.mjs";
+
 const ROLE_OPAQUE = 0;
 const ROLE_TERRAIN = 1;
 const ROLE_WATER = 2;
@@ -88,7 +90,7 @@ function geometry(parts, t) {
   return {verts, indices};
 }
 
-function objects(r, state, includeFallbackTrees = true) {
+function objects(r, state, includeFallbackTrees = true, rotors = true) {
   const props = [], fixtures = [];
   if (includeFallbackTrees) {
     for (const tile of state.tiles) {
@@ -101,7 +103,7 @@ function objects(r, state, includeFallbackTrees = true) {
     const {cx, groundY, cz, model, type, isSite} = entry;
     props.push(cx, groundY, cz, 3);
     if (isSite && includeFallbackTrees) fixtures.push(cx, groundY+.04, cz, 3);
-    if (type !== "windmill" || isSite) continue;
+    if (!rotors || type !== "windmill" || isSite) continue;
     const rotor = model.group.getObjectByName("windmill-rotor");
     if (!rotor) continue;
     rotor.updateWorldMatrix(true, false);
@@ -123,7 +125,10 @@ function packMaterial(layer, roughness, emissive, kind, metallic) {
   return ((layer & 0xff) | (r8 << 8) | (e8 << 16) | ((kind & 0xf) << 24) | ((flags & 0xf) << 28)) >>> 0;
 }
 
-function richGeometry(parts, textureLayer) {
+const reliefEnabled = typeof location === "undefined" ||
+  new URLSearchParams(location.search).get("relief") !== "0";
+
+export function richGeometry(parts, textureLayer) {
   let vertCount = 0;
   let indexCount = 0;
   for (const part of parts) {
@@ -161,12 +166,33 @@ function richGeometry(parts, textureLayer) {
       paint.multiply(paint.clone().setHex(m.userData.tint));
     }
     const tex = mat?.map ?? null;
-    const layer = opts.layer !== undefined ? opts.layer : textureLayer(tex);
-    const repX = tex?.repeat?.x ?? 1;
-    const repY = tex?.repeat?.y ?? 1;
-    const offX = tex?.offset?.x ?? 0;
-    const offY = tex?.offset?.y ?? 0;
-    const flipY = tex ? tex.flipY !== false : false;
+    const rawBump =
+      reliefEnabled &&
+      kind === KIND_STANDARD &&
+      !mat?.transparent &&
+      opts.layer === undefined &&
+      uv &&
+      mat?.bumpMap &&
+      (mat.bumpScale ?? 0) > 0
+        ? mat.bumpMap
+        : null;
+    const bumpImg = rawBump?.image;
+    const bumpTex =
+      bumpImg && (
+        (typeof HTMLCanvasElement !== "undefined" && bumpImg instanceof HTMLCanvasElement) ||
+        (typeof HTMLImageElement !== "undefined" && bumpImg instanceof HTMLImageElement) ||
+        (typeof ImageBitmap !== "undefined" && bumpImg instanceof ImageBitmap) ||
+        (typeof OffscreenCanvas !== "undefined" && bumpImg instanceof OffscreenCanvas)
+      )
+        ? rawBump
+        : null;
+    const layer = opts.layer !== undefined ? opts.layer : textureLayer(tex, bumpTex);
+    const uvTex = tex ?? (layer ? bumpTex : null);
+    const repX = uvTex?.repeat?.x ?? 1;
+    const repY = uvTex?.repeat?.y ?? 1;
+    const offX = uvTex?.offset?.x ?? 0;
+    const offY = uvTex?.offset?.y ?? 0;
+    const flipY = uvTex ? uvTex.flipY !== false : false;
 
     const roughness = mat?.roughness ?? 0.86;
     const metalness = mat?.metalness ?? 0;
@@ -175,7 +201,10 @@ function richGeometry(parts, textureLayer) {
       (mat.emissiveIntensity ?? 0) > 0.01 &&
       (mat.emissive.r + mat.emissive.g + mat.emissive.b) > 0.05
     );
-    const packed = packMaterial(layer, roughness, hasEmissive ? 1.0 : 0.0, kind, metalness > 0.25);
+    const bumpBits = bumpTex && layer > 0
+      ? Math.max(1, Math.min(7, Math.round((mat.bumpScale ?? 0) / 0.0052)))
+      : 0;
+    const packed = (packMaterial(layer, roughness, hasEmissive ? 1.0 : 0.0, kind, metalness > 0.25) | (bumpBits << 29)) >>> 0;
 
     const wm = opts.worldMatrix ? opts.worldMatrix.elements : null;
     // Upper 3x3 for transforming normals (handles uniform/non-uniform scale safely via normalize in shader)
@@ -454,7 +483,7 @@ export function splitInstances(instData, cellSize = INSTANCED_CELL_SIZE) {
   return out;
 }
 
-function collectUnbatchedParts(root, parts, skipRotor = true) {
+function collectUnbatchedParts(root, parts, skipRotor = true, skip = null) {
   if (!root || !root.visible) return;
   root.updateMatrixWorld(true);
   const walk = obj => {
@@ -462,6 +491,7 @@ function collectUnbatchedParts(root, parts, skipRotor = true) {
     if (skipRotor && obj.name === "windmill-rotor") return;
     if (
       obj.isMesh &&
+      !skip?.(obj) &&
       !obj.isInstancedMesh &&
       !obj.isSkinnedMesh &&
       (obj.layers.mask & 1) !== 0 &&
@@ -486,13 +516,15 @@ function collectUnbatchedParts(root, parts, skipRotor = true) {
 
 // A TownBlocks flush replaces the children of each changed 12x12 district.
 // Keep other buffers alive, even when a construction site becomes a house.
-export function stream(viewer, partition = true) {
+// With animate, moving building parts are instanced and follow the models' clocks.
+export function stream(viewer, partition = true, animate = false) {
   const instanceCells = data => partition ? splitInstances(data) : [data];
   let chunks = new Map();
   const splitGroups = new Map();
   let forestKeys = new Set();
   let natureKeys = new Set();
   let layout, forestHash, occupancyHash, terrainRef, siteSig, fixtures;
+  let motionTick, motionState, planning;
   let shipRoot, sailPosition, mooring, sailVersion, tied;
   const traderInst = new Float32Array(20);
   traderInst[16] = traderInst[17] = traderInst[18] = 1;
@@ -500,6 +532,7 @@ export function stream(viewer, partition = true) {
 
   // Texture atlas allocator (layer 0 = built-in solid white in Rust)
   const texLayers = new WeakMap();
+  const bumpCaches = new WeakMap();
   let nextLayer = 1;
   const texCanvas = document.createElement("canvas");
   texCanvas.width = texCanvas.height = 256;
@@ -508,27 +541,63 @@ export function stream(viewer, partition = true) {
 
   const stats = { draws: 0, uploads: 0, triangles: 0, textures: 0 };
 
-  function textureLayer(tex) {
-    const img = tex?.image;
-    if (!img) return 0;
-    const cached = texLayers.get(img);
+  function textureLayer(tex, bumpTex = null) {
+    const isDrawable = src =>
+      (typeof HTMLCanvasElement !== "undefined" && src instanceof HTMLCanvasElement) ||
+      (typeof HTMLImageElement !== "undefined" && src instanceof HTMLImageElement) ||
+      (typeof ImageBitmap !== "undefined" && src instanceof ImageBitmap) ||
+      (typeof OffscreenCanvas !== "undefined" && src instanceof OffscreenCanvas);
+
+    const img = isDrawable(tex?.image) ? tex.image : null;
+    const bumpImg = isDrawable(bumpTex?.image) ? bumpTex.image : null;
+    if (!img && !bumpImg) return 0;
+
+    if (!bumpImg) {
+      const cached = texLayers.get(img);
+      if (cached !== undefined) return cached;
+      if (nextLayer >= 64) return 0;
+      texCtx.clearRect(0, 0, 256, 256);
+      texCtx.drawImage(img, 0, 0, 256, 256);
+      const pixels = texCtx.getImageData(0, 0, 256, 256).data;
+      const layer = nextLayer++;
+      viewer.upload_texture(layer, new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength));
+      texLayers.set(img, layer);
+      stats.textures++;
+      return layer;
+    }
+
+    let entry = bumpCaches.get(bumpImg);
+    if (!entry) {
+      entry = { plain: undefined, maps: new WeakMap() };
+      bumpCaches.set(bumpImg, entry);
+    }
+    const cached = img ? entry.maps.get(img) : entry.plain;
     if (cached !== undefined) return cached;
     if (nextLayer >= 64) return 0;
-    const drawable =
-      img instanceof HTMLCanvasElement ||
-      img instanceof HTMLImageElement ||
-      (typeof ImageBitmap !== "undefined" && img instanceof ImageBitmap) ||
-      (typeof OffscreenCanvas !== "undefined" && img instanceof OffscreenCanvas);
-    if (!drawable) return 0;
+
     texCtx.clearRect(0, 0, 256, 256);
-    texCtx.drawImage(img, 0, 0, 256, 256);
+    if (img) {
+      texCtx.drawImage(img, 0, 0, 256, 256);
+    } else {
+      texCtx.fillStyle = "#ffffff";
+      texCtx.fillRect(0, 0, 256, 256);
+    }
     const pixels = texCtx.getImageData(0, 0, 256, 256).data;
+    texCtx.clearRect(0, 0, 256, 256);
+    texCtx.drawImage(bumpImg, 0, 0, 256, 256);
+    const bumpPixels = texCtx.getImageData(0, 0, 256, 256).data;
+    for (let i = 0; i < pixels.length; i += 4) {
+      pixels[i + 3] = bumpPixels[i];
+    }
     const layer = nextLayer++;
     viewer.upload_texture(layer, new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength));
-    texLayers.set(img, layer);
+    if (img) entry.maps.set(img, layer);
+    else entry.plain = layer;
     stats.textures++;
     return layer;
   }
+
+  const motion = animate ? createMotion(viewer, richGeometry, textureLayer, stats) : null;
 
   function update(r, state, frame, district) {
     const start = performance.now();
@@ -630,16 +699,26 @@ export function stream(viewer, partition = true) {
     }
 
     // 5. Unbatched building meshes (construction sites, small buildings, piers, landmarks)
+    if (motion && (motionTick !== state.tick || motionState !== state ||
+        terrainRef !== t || layout !== r.lastBuildingLayoutHash)) {
+      motion.sync(r, state);
+      motionTick = state.tick;
+      motionState = state;
+    }
     let curSiteSig = `${r.lastBuildingLayoutHash}:${r.honorMask}:${r.buildingGroup?.children?.length ?? 0}`;
     for (const entry of r.buildingEntries.values()) {
       if (entry.isSite) curSiteSig += `:${entry.x},${entry.y}`;
     }
     syncWorldSplit(UNBATCHED_KEY_BASE, curSiteSig, ROLE_OPAQUE, () => {
       const parts = [];
-      collectUnbatchedParts(r.buildingGroup, parts, true);
-      collectUnbatchedParts(r.honors?.group, parts, false);
+      collectUnbatchedParts(r.buildingGroup, parts, true, motion?.claims);
+      if (!stats.effects) collectUnbatchedParts(r.honors?.group, parts, false);
       return richGeometry(parts, textureLayer);
     });
+
+    // The renderer stores the island clock of the current frame here. It stands
+    // still on pause. With ?cpu=legacy it stays NaN and Three poses the models.
+    motion?.pose(r, r.crowdCacheTimeSec, r.crowdCacheHour);
 
     for (const key of chunks.keys()) {
       if (!next.has(key)) viewer.remove_world(key);
@@ -652,7 +731,7 @@ export function stream(viewer, partition = true) {
     }
 
     // 7. Real sculpted GPU-instanced forest trees & natural ground details
-    const forestChanged = terrainRef !== t || forestHash !== r.forestHash;
+    const forestChanged = terrainRef !== t || forestHash !== r.forestHash || planning !== r.forestPlanning;
     const natureChanged = terrainRef !== t || occupancyHash !== r.occupancyHash;
     if (forestChanged) {
       const all = { intersectsBox: () => true };
@@ -689,6 +768,7 @@ export function stream(viewer, partition = true) {
       }
       forestKeys = nextForest;
       forestHash = r.forestHash;
+      planning = r.forestPlanning;
     }
 
     if (natureChanged) {
@@ -771,7 +851,7 @@ export function stream(viewer, partition = true) {
     siteSig = curSiteSig;
 
     if (changed || layout !== r.lastBuildingLayoutHash || !fixtures) {
-      fixtures = objects(r, state, !r.forestLayer).fixtures;
+      fixtures = objects(r, state, !r.forestLayer, !motion).fixtures;
       layout = r.lastBuildingLayoutHash;
       stats.uploadMs = performance.now() - start;
       stats.triangles = [...chunks.values()].reduce((sum, c) => sum + c.triangles, 0);

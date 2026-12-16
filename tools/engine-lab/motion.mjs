@@ -1,0 +1,261 @@
+// Moving parts of finished buildings and construction sites. The Three models
+// keep their own rigs and clocks. Parts that share one rigid motion become one
+// mesh, and equal meshes on different buildings share one instanced draw.
+import * as THREE from "three";
+
+export const MOTION_KEY_BASE = 0x40000000;
+const FLOATS = 20;
+// Long and unrelated phases, so slow hoists, pauses and clocks show their movement.
+const PHASES = [0, 0.37, 1.371, 2.9, 5.3, 9.7, 17.1, 31.3, 53.9, 97.7];
+const HOURS = [2.3, 7.15, 12.6, 18.85, 22.4];
+// Matches the overview distance at which the game hides yard residents.
+const RESIDENT_DISTANCE = 48;
+// Keep casters just outside the view, because their shadows can reach into it.
+const SHADOW_MARGIN = 4;
+
+const opaque = mesh => mesh.isMesh && !mesh.isInstancedMesh && !mesh.isSkinnedMesh &&
+  mesh.material && !Array.isArray(mesh.material) && !mesh.material.transparent &&
+  !mesh.userData.architecture && !mesh.userData.transient && mesh.geometry?.attributes.position?.count > 0;
+
+/** Split a model into rigid parts. Each part follows the matrix of `frame`,
+ * and is drawn while all of its `gates` are visible. */
+export function rigidParts(model, setProgress) {
+  const root = model.group;
+  const nodes = [];
+  // Architecture is already merged into the town blocks.
+  const collect = (node, villager) => {
+    if (node.userData.architecture) return;
+    villager ||= Boolean(node.userData.isVillager);
+    nodes.push({ node, villager, matrix: null, visible: node.visible, moves: false,
+      // The villager batch hides the group and draws its limbs, so ignore this flag.
+      gated: !node.visible && !node.userData.isVillager });
+    for (const child of node.children) collect(child, villager);
+  };
+  for (const child of root.children) collect(child, false);
+
+  for (const [i, time] of PHASES.entries()) {
+    setProgress?.(20 + 8 * i);
+    model.animate(time, HOURS[i % HOURS.length]);
+    for (const item of nodes) {
+      const { node } = item;
+      if (node.matrixAutoUpdate) node.updateMatrix();
+      if (!item.matrix) item.matrix = node.matrix.clone();
+      else if (!item.matrix.equals(node.matrix)) item.moves = true;
+      if (node.visible !== item.visible && !node.userData.isVillager) item.gated = true;
+    }
+  }
+
+  const info = new Map(nodes.map(item => [item.node, item]));
+  const parts = new Map();
+  for (const { node, villager } of nodes) {
+    if (!opaque(node)) continue;
+    const offset = new THREE.Matrix4();
+    const gates = [];
+    let frame = null;
+    for (let at = node; at !== root; at = at.parent) {
+      const { moves, gated } = info.get(at);
+      if (gated) gates.push(at);
+      if (!frame && (moves || gated)) frame = at;
+      if (!frame) offset.premultiply(at.matrix);
+    }
+    // Fixed parts stay in the static mesh. Limbs and sheep on the second layer
+    // are missing from it, so draw them here even when they never move.
+    if (!frame && node.layers.mask & 1) continue;
+    frame ??= root;
+    let part = parts.get(frame);
+    if (!part) parts.set(frame, part = { frame, gates, villager, meshes: [] });
+    part.meshes.push([node, offset]);
+  }
+  return [...parts.values()];
+}
+
+function hash(verts, indices) {
+  let a = 0x811c9dc5, b = 0x9e3779b9;
+  for (const words of [new Uint32Array(verts.buffer, verts.byteOffset, verts.length), indices]) {
+    for (let i = 0; i < words.length; i++) {
+      a = Math.imul(a ^ words[i], 16777619);
+      b = Math.imul(b ^ (words[i] + i), 0x85ebca6b) ^ (b >>> 13);
+    }
+  }
+  return `${verts.length}:${indices.length}:${a >>> 0}:${b >>> 0}`;
+}
+
+function bake(part, richGeometry, textureLayer) {
+  return richGeometry(part.meshes.map(([mesh, worldMatrix]) =>
+    [mesh, mesh.geometry.index?.array ?? null, { worldMatrix }]), textureLayer);
+}
+
+export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
+  const records = new Map();
+  const batches = new Map();
+  const freeKeys = [];
+  let nextKey = MOTION_KEY_BASE;
+  const bulk = typeof viewer.update_motion === "function";
+  let ranges = new Uint32Array(512), poses = new Float32Array(512*FLOATS);
+  const claimed = new WeakSet();
+  const viewProjection = new THREE.Matrix4();
+  const frustum = new THREE.Frustum();
+  const sphere = new THREE.Sphere();
+
+  function add(id, entry, building) {
+    const { model } = entry;
+    const parts = rigidParts(model, entry.setProgress);
+    entry.setProgress?.(building.buildProgress);
+    // Paused workshops never animate, so leave them in their resting pose.
+    model.animate(entry.lastPose ?? 0);
+    const record = { group: model.group, entry, parts: [], visible: false, resident: false,
+      time: undefined, facing: undefined, progress: undefined, seen: true };
+    for (const part of parts) {
+      for (const [mesh] of part.meshes) claimed.add(mesh);
+      const { verts, indices } = bake(part, richGeometry, textureLayer);
+      if (!indices.length) continue;
+      const id = hash(verts, indices);
+      let batch = batches.get(id);
+      if (!batch) {
+        batch = { id, key: freeKeys.pop() ?? nextKey++, verts, indices, members: new Set(),
+          data: new Float32Array(FLOATS), count: 0, dirty: true };
+        batches.set(id, batch);
+      }
+      const member = { ...part, record, batch };
+      batch.members.add(member);
+      batch.dirty = true;
+      record.parts.push(member);
+    }
+    record.onlyResidents = record.parts.every(part => part.villager);
+    records.set(id, record);
+    return record;
+  }
+
+  function remove(id, record) {
+    for (const part of record.parts) {
+      part.batch.members.delete(part);
+      part.batch.dirty = true;
+    }
+    records.delete(id);
+  }
+
+  /** Register new models before the static mesh is built, so nothing is drawn twice. */
+  function sync(r, state) {
+    for (const record of records.values()) record.seen = false;
+    for (const building of state.buildings) {
+      const entry = r.buildingEntries.get(building.id);
+      if (!entry) continue;
+      let record = records.get(building.id);
+      if (record && record.group !== entry.model.group) {
+        remove(building.id, record);
+        record = undefined;
+      }
+      record ??= add(building.id, entry, building);
+      record.entry = entry;
+      record.building = building;
+      record.seen = true;
+    }
+    for (const [id, record] of records) if (!record.seen) remove(id, record);
+  }
+
+  function pose(r, time, hour) {
+    const { camera } = r;
+    frustum.setFromProjectionMatrix(
+      viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    let posed = 0;
+    for (const [id, record] of records) {
+      if (!record.parts.length) continue;
+      const { entry, building, group } = record;
+      sphere.center.set(entry.cx, entry.groundY + 1.4, entry.cz);
+      sphere.radius = entry.boundRadius + SHADOW_MARGIN;
+      const distance = camera.position.distanceTo(sphere.center);
+      const resident = building.type !== "house" || entry.isSite || distance < RESIDENT_DISTANCE;
+      const visible = (resident || !record.onlyResidents) &&
+        (frustum.intersectsSphere(sphere) || Boolean(r.castsIntoView?.(sphere)));
+      let dirty = visible !== record.visible || resident !== record.resident;
+      const appeared = visible && !record.visible;
+      record.visible = visible;
+      record.resident = resident;
+      if (visible) {
+        const moved = record.facing !== entry.facing || record.progress !== building.buildProgress;
+        // Distant workshops occupy a few pixels. Use the game's pose rates.
+        const hz = distance > 32 ? 20 : distance > 14 ? 30 : 0;
+        const phase = (id * 0.61803398875) % 1;
+        const due = (time === record.time && hour !== record.hour) || time !== record.time && (!hz || entry.isSite || appeared || record.time === undefined ||
+          Math.floor(time * hz + phase) !== Math.floor(record.time * hz + phase));
+        // Without a clock, Three has already posed the model.
+        const external = Number.isFinite(time);
+        if (moved || due || appeared) {
+          if (external && due && !building.paused && !building.onFire) entry.model.animate(time, hour);
+          group.updateWorldMatrix(false, false);
+          for (const child of entry.moving ?? group.children) child.updateMatrixWorld(true);
+          record.time = external ? time : undefined;
+          record.hour = hour;
+          record.facing = entry.facing;
+          record.progress = building.buildProgress;
+          dirty = true;
+          posed++;
+        }
+      }
+      if (dirty) for (const part of record.parts) part.batch.dirty = true;
+    }
+
+    let instances = 0, draws = 0, changed = false;
+    for (const batch of batches.values()) {
+      if (batch.dirty) { changed = true; write(batch); }
+      instances += batch.count;
+      if (batch.count) draws++;
+    }
+    // A single queue write replaces hundreds of small GPU uploads. Repack
+    // unchanged ranges too, since another batch may have grown or disappeared.
+    if (bulk && changed) {
+      if (ranges.length < batches.size*2) ranges = new Uint32Array(batches.size*4);
+      if (poses.length < instances*FLOATS) poses = new Float32Array(instances*FLOATS*2);
+      let i=0, offset=0;
+      for (const batch of batches.values()) {
+        if (!batch.uploaded) continue;
+        ranges[i++] = batch.key;
+        ranges[i++] = batch.count;
+        if (batch.count) {
+          const end = batch.count*FLOATS;
+          poses.set(batch.data.subarray(0,end),offset);
+          offset += end;
+        }
+      }
+      viewer.update_motion(ranges.subarray(0,i),poses.subarray(0,offset));
+    }
+    stats.motion = { buildings: records.size, posed, batches: batches.size, draws, instances };
+  }
+
+  function write(batch) {
+    batch.dirty = false;
+    if (!batch.members.size) {
+      if (batch.uploaded) viewer.remove_instanced(batch.key);
+      freeKeys.push(batch.key);
+      batches.delete(batch.id);
+      return;
+    }
+    if (batch.data.length < batch.members.size * FLOATS) {
+      batch.data = new Float32Array(batch.members.size * 2 * FLOATS);
+    }
+    let at = 0;
+    for (const { record, frame, gates, villager } of batch.members) {
+      if (!record.visible || (villager && !record.resident) || !gates.every(node => node.visible)) continue;
+      // Plain loops are faster here than set() with a JavaScript array.
+      const { elements } = frame.matrixWorld;
+      for (let i = 0; i < 16; i++) batch.data[at + i] = elements[i];
+      batch.data[at + 16] = batch.data[at + 17] = batch.data[at + 18] = 1;
+      batch.data[at + 19] = 0;
+      at += FLOATS;
+    }
+    const before = batch.count;
+    batch.count = at / FLOATS;
+    const data = batch.data.subarray(0, at);
+    if (batch.uploaded) {
+      if (!bulk && (at || before)) viewer.update_instances(batch.key, data);
+    } else if (at) {
+      // Upload a mesh when it first comes into view, then only its transforms.
+      viewer.upload_instanced(batch.key, batch.verts, batch.indices, data);
+      batch.verts = batch.indices = null;
+      batch.uploaded = true;
+      stats.uploads++;
+    }
+  }
+
+  return { sync, pose, claims: mesh => claimed.has(mesh) };
+}

@@ -1,4 +1,5 @@
 mod culling;
+mod effects;
 #[cfg(any(target_arch = "wasm32", test))]
 mod figures;
 mod ocean;
@@ -37,6 +38,7 @@ struct InstancedChunk {
     index_count: u32,
     instances: Buffer,
     instance_count: u32,
+    motion_start: Option<u32>,
     local_bounds: Option<culling::Aabb>,
     world_bounds: Option<culling::Aabb>,
 }
@@ -59,6 +61,8 @@ pub struct Viewer {
 
     // Live textured + shadowed + animated-water path
     ocean: Option<ocean::Ocean>,
+    effects: Option<effects::Effects>,
+    motion: Option<Buffer>,
     live_frame: Buffer,
     live_layout: BindGroupLayout,
     live_group: BindGroup,
@@ -501,7 +505,8 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
     // ------------------------------------------------------------------------
     let live_shader = device.create_shader_module(include_wgsl!("live.wgsl"));
     let live_frame = make_buf(
-        &vec![0u8; LIVE_FRAME_FLOATS * 4],
+        // Keep the original frame ABI. The optional effects stream writes the last vec4.
+        &vec![0u8; (LIVE_FRAME_FLOATS + 4) * 4],
         BufferUsages::UNIFORM | BufferUsages::COPY_DST,
     );
 
@@ -928,6 +933,8 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
         group,
         chunks: BTreeMap::new(),
         ocean: None,
+        effects: None,
+        motion: None,
         live_frame,
         live_layout,
         live_group,
@@ -1144,6 +1151,7 @@ impl Viewer {
                 index_count: indices.len() as u32,
                 instances: instance_buf,
                 instance_count,
+                motion_start: None,
                 local_bounds,
                 world_bounds,
             },
@@ -1169,12 +1177,58 @@ impl Viewer {
         } else if !bytes.is_empty() {
             self.queue.write_buffer(&chunk.instances, 0, bytes);
         }
+        chunk.motion_start = None;
         chunk.instance_count = count;
         chunk.world_bounds = if count == 0 {
             None
         } else {
             culling::instanced_chunk_bounds(chunk.local_bounds, instances, INSTANCE_FLOATS)
         };
+        Ok(())
+    }
+
+    /// One packed transform stream for every moving building part. Each range
+    /// starts on an 80-byte instance boundary. A zero count hides a retired pose.
+    pub fn update_motion(&mut self, ranges: &[u32], poses: &[f32]) -> Result<(), JsValue> {
+        if !ranges.len().is_multiple_of(2) || !poses.len().is_multiple_of(INSTANCE_FLOATS) {
+            return Err("invalid motion data".into());
+        }
+        let mut start = 0;
+        for pair in ranges.chunks_exact(2) {
+            let count = pair[1] as usize;
+            if count > poses.len() / INSTANCE_FLOATS - start || pair[0] < 0x4000_0000 {
+                return Err("invalid motion range".into());
+            }
+            let chunk = self
+                .instanced_chunks
+                .get_mut(&pair[0])
+                .ok_or("unknown motion mesh")?;
+            chunk.motion_start = Some(start as u32);
+            chunk.instance_count = pair[1];
+            chunk.world_bounds = culling::instanced_chunk_bounds(
+                chunk.local_bounds,
+                &poses[start * INSTANCE_FLOATS..(start + count) * INSTANCE_FLOATS],
+                INSTANCE_FLOATS,
+            );
+            start += count;
+        }
+        let bytes = bytemuck::cast_slice(poses);
+        if !bytes.is_empty() {
+            if self
+                .motion
+                .as_ref()
+                .is_none_or(|b| b.size() < bytes.len() as u64)
+            {
+                self.motion = Some(self.device.create_buffer(&BufferDescriptor {
+                    label: Some("building poses"),
+                    size: bytes.len().next_power_of_two() as u64,
+                    usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+            }
+            self.queue
+                .write_buffer(self.motion.as_ref().unwrap(), 0, bytes);
+        }
         Ok(())
     }
 
@@ -1324,9 +1378,15 @@ impl Viewer {
                         continue;
                     }
                     sp.set_vertex_buffer(0, chunk.vertices.slice(..));
-                    sp.set_vertex_buffer(1, chunk.instances.slice(..));
+                    let start = chunk.motion_start.unwrap_or(0);
+                    let buffer = if chunk.motion_start.is_some() {
+                        self.motion.as_ref().unwrap()
+                    } else {
+                        &chunk.instances
+                    };
+                    sp.set_vertex_buffer(1, buffer.slice(..));
                     sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                    sp.draw_indexed(0..chunk.index_count, 0, 0..chunk.instance_count);
+                    sp.draw_indexed(0..chunk.index_count, 0, start..start + chunk.instance_count);
                 }
             }
 
@@ -1436,9 +1496,15 @@ impl Viewer {
                         continue;
                     }
                     pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-                    pass.set_vertex_buffer(1, chunk.instances.slice(..));
+                    let start = chunk.motion_start.unwrap_or(0);
+                    let buffer = if chunk.motion_start.is_some() {
+                        self.motion.as_ref().unwrap()
+                    } else {
+                        &chunk.instances
+                    };
+                    pass.set_vertex_buffer(1, buffer.slice(..));
                     pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                    pass.draw_indexed(0..chunk.index_count, 0, 0..chunk.instance_count);
+                    pass.draw_indexed(0..chunk.index_count, 0, start..start + chunk.instance_count);
                 }
             }
 
@@ -1465,6 +1531,10 @@ impl Viewer {
                 pass.set_pipeline(&self.live_actor_pipeline);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
                 pass.draw(0..72, 0..actor_count);
+            }
+
+            if let Some(fx) = &self.effects {
+                fx.draw(&mut pass, true);
             }
 
             // Sky dome (fills only uncovered background pixels at depth == 1.0)
@@ -1512,6 +1582,9 @@ impl Viewer {
                     pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
                     pass.draw_indexed(0..chunk.count, 0, 0..1);
                 }
+            }
+            if let Some(fx) = &self.effects {
+                fx.draw(&mut pass, false);
             }
         }
 
