@@ -20,6 +20,7 @@ interface MergeBucket {
   positions: number[];
   normals: number[];
   uvs: number[];
+  colors?: number[];
   indices: number[];
   detailIndices?: number[];
   vertexCount: number;
@@ -118,6 +119,10 @@ export class StaticMeshBuilder {
     }
     const normAttr = geometry.getAttribute("normal");
     const uvAttr = geometry.getAttribute("uv");
+    const colAttr = geometry.getAttribute("color");
+    if (colAttr && !bucket.colors) {
+      bucket.colors = new Array<number>(bucket.vertexCount * 3).fill(1);
+    }
 
     this.tmpNormalMat.getNormalMatrix(mat4);
     const flipWinding = mat4.determinant() < 0;
@@ -146,6 +151,14 @@ export class StaticMeshBuilder {
         bucket.uvs.push(uvAttr.getX(i), uvAttr.getY(i));
       } else {
         bucket.uvs.push(0, 0);
+      }
+
+      if (bucket.colors) {
+        if (colAttr) {
+          bucket.colors.push(colAttr.getX(i), colAttr.getY(i), colAttr.getZ(i));
+        } else {
+          bucket.colors.push(1, 1, 1);
+        }
       }
     }
 
@@ -211,6 +224,9 @@ export class StaticMeshBuilder {
       geo.setAttribute("position", new THREE.Float32BufferAttribute(bucket.positions, 3));
       geo.setAttribute("normal", new THREE.Float32BufferAttribute(bucket.normals, 3));
       geo.setAttribute("uv", new THREE.Float32BufferAttribute(bucket.uvs, 2));
+      if (bucket.colors) {
+        geo.setAttribute("color", new THREE.Float32BufferAttribute(bucket.colors, 3));
+      }
       const indices = bucket.vertexCount <= 65535 ? new Uint16Array(count) : new Uint32Array(count);
       indices.set(bucket.indices);
       if (bucket.detailIndices) {

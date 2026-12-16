@@ -595,11 +595,12 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
   traderInst[19] = 0;
 
   // Texture atlas allocator (layer 0 = built-in solid white in Rust)
+  const texSize = typeof viewer.texture_size === "function" ? viewer.texture_size() : 256;
   const texLayers = new WeakMap();
   const bumpCaches = new WeakMap();
   let nextLayer = 1;
   const texCanvas = document.createElement("canvas");
-  texCanvas.width = texCanvas.height = 256;
+  texCanvas.width = texCanvas.height = texSize;
   const texCtx = texCanvas.getContext("2d", { willReadFrequently: true });
   texCtx.imageSmoothingQuality = "high";
 
@@ -620,9 +621,9 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
       const cached = texLayers.get(img);
       if (cached !== undefined) return cached;
       if (nextLayer >= 64) return 0;
-      texCtx.clearRect(0, 0, 256, 256);
-      texCtx.drawImage(img, 0, 0, 256, 256);
-      const pixels = texCtx.getImageData(0, 0, 256, 256).data;
+      texCtx.clearRect(0, 0, texSize, texSize);
+      texCtx.drawImage(img, 0, 0, texSize, texSize);
+      const pixels = texCtx.getImageData(0, 0, texSize, texSize).data;
       const layer = nextLayer++;
       viewer.upload_texture(layer, new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength));
       texLayers.set(img, layer);
@@ -639,17 +640,17 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
     if (cached !== undefined) return cached;
     if (nextLayer >= 64) return 0;
 
-    texCtx.clearRect(0, 0, 256, 256);
+    texCtx.clearRect(0, 0, texSize, texSize);
     if (img) {
-      texCtx.drawImage(img, 0, 0, 256, 256);
+      texCtx.drawImage(img, 0, 0, texSize, texSize);
     } else {
       texCtx.fillStyle = "#ffffff";
-      texCtx.fillRect(0, 0, 256, 256);
+      texCtx.fillRect(0, 0, texSize, texSize);
     }
-    const pixels = texCtx.getImageData(0, 0, 256, 256).data;
-    texCtx.clearRect(0, 0, 256, 256);
-    texCtx.drawImage(bumpImg, 0, 0, 256, 256);
-    const bumpPixels = texCtx.getImageData(0, 0, 256, 256).data;
+    const pixels = texCtx.getImageData(0, 0, texSize, texSize).data;
+    texCtx.clearRect(0, 0, texSize, texSize);
+    texCtx.drawImage(bumpImg, 0, 0, texSize, texSize);
+    const bumpPixels = texCtx.getImageData(0, 0, texSize, texSize).data;
     for (let i = 0; i < pixels.length; i += 4) {
       pixels[i + 3] = bumpPixels[i];
     }

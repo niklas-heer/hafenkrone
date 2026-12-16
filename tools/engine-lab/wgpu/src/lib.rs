@@ -21,9 +21,11 @@ use std::sync::{
 use wasm_bindgen::prelude::*;
 use wgpu::{util::DeviceExt, *};
 
-const TEX_SIZE: u32 = 256;
+#[cfg(target_arch = "wasm32")]
+const TEX_SIZE_WEBGPU: u32 = 512;
+#[cfg(target_arch = "wasm32")]
+const TEX_SIZE_WEBGL: u32 = 256;
 const TEX_LAYERS: u32 = 64;
-const TEX_MIPS: u32 = 9; // 256 -> 128 -> 64 -> 32 -> 16 -> 8 -> 4 -> 2 -> 1
 #[cfg(target_arch = "wasm32")]
 const SHADOW_SIZE: u32 = 2048;
 #[cfg(target_arch = "wasm32")]
@@ -130,6 +132,8 @@ pub struct Viewer {
     tex_array: Owned<Texture>,
     tex_view: TextureView,
     tex_sampler: Sampler,
+    tex_size: u32,
+    tex_mips: u32,
     shadow_tex: Owned<Texture>,
     shadow_view: Owned<TextureView>,
     static_shadow_tex: Option<Owned<Texture>>,
@@ -257,11 +261,18 @@ fn downsample_mip_srgb(src: &[u8], src_size: u32, luts: &SrgbLuts) -> Vec<u8> {
     dst
 }
 
-fn upload_texture_mips(queue: &Queue, texture: &Texture, layer: u32, rgba: &[u8]) {
+fn upload_texture_mips(
+    queue: &Queue,
+    texture: &Texture,
+    layer: u32,
+    tex_size: u32,
+    tex_mips: u32,
+    rgba: &[u8],
+) {
     let luts = SrgbLuts::new();
     let mut level_data = rgba.to_vec();
-    let mut size = TEX_SIZE;
-    for mip in 0..TEX_MIPS {
+    let mut size = tex_size;
+    for mip in 0..tex_mips {
         queue.write_texture(
             TexelCopyTextureInfo {
                 texture,
@@ -662,15 +673,21 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         BufferUsages::UNIFORM | BufferUsages::COPY_DST,
     );
 
+    let tex_size = if webgl {
+        TEX_SIZE_WEBGL
+    } else {
+        TEX_SIZE_WEBGPU
+    };
+    let tex_mips = tex_size.ilog2() + 1;
     let tex_array = Owned::new(
         device.create_texture(&TextureDescriptor {
             label: Some("artwork_atlas"),
             size: Extent3d {
-                width: TEX_SIZE,
-                height: TEX_SIZE,
+                width: tex_size,
+                height: tex_size,
                 depth_or_array_layers: TEX_LAYERS,
             },
-            mip_level_count: TEX_MIPS,
+            mip_level_count: tex_mips,
             sample_count: 1,
             dimension: TextureDimension::D2,
             format: TextureFormat::Rgba8UnormSrgb,
@@ -680,8 +697,8 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         explicit_destroy,
     );
     // Layer 0 is solid opaque white for untextured / vertex-colored materials.
-    let white = vec![255u8; (TEX_SIZE * TEX_SIZE * 4) as usize];
-    upload_texture_mips(&queue, &tex_array, 0, &white);
+    let white = vec![255u8; (tex_size * tex_size * 4) as usize];
+    upload_texture_mips(&queue, &tex_array, 0, tex_size, tex_mips, &white);
 
     let tex_view = tex_array.create_view(&TextureViewDescriptor {
         dimension: Some(TextureViewDimension::D2Array),
@@ -1159,6 +1176,8 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         tex_array,
         tex_view,
         tex_sampler,
+        tex_size,
+        tex_mips,
         shadow_tex,
         shadow_view,
         static_shadow_tex,
@@ -1347,11 +1366,23 @@ impl Viewer {
             .insert(key, (vertices, indices, triangles.len() as u32));
     }
 
+    pub fn texture_size(&self) -> u32 {
+        self.tex_size
+    }
+
     pub fn upload_texture(&mut self, layer: u32, rgba: &[u8]) -> Result<(), JsValue> {
-        if layer >= TEX_LAYERS || rgba.len() != (TEX_SIZE * TEX_SIZE * 4) as usize {
+        let expected = (self.tex_size * self.tex_size * 4) as usize;
+        if layer >= TEX_LAYERS || rgba.len() != expected {
             return Err("invalid texture upload".into());
         }
-        upload_texture_mips(&self.queue, &self.tex_array, layer, rgba);
+        upload_texture_mips(
+            &self.queue,
+            &self.tex_array,
+            layer,
+            self.tex_size,
+            self.tex_mips,
+            rgba,
+        );
         Ok(())
     }
 

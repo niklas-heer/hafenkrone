@@ -103,7 +103,7 @@ function makeRoofTexture(
   accent: string,
   style: RoofTileStyle,
 ): THREE.CanvasTexture | null {
-  return makeCanvasTexture(256, (ctx, s) => {
+  return makeCanvasTexture(512, (ctx, s) => {
     ctx.fillStyle = dark;
     ctx.fillRect(0, 0, s, s);
 
@@ -200,7 +200,7 @@ function makeRoofTexture(
 
 function makeRoofBumpTexture(style: RoofTileStyle): THREE.CanvasTexture | null {
   return makeCanvasTexture(
-    128,
+    256,
     (ctx, s) => {
       ctx.fillStyle = "#303030";
       ctx.fillRect(0, 0, s, s);
@@ -235,7 +235,7 @@ function makeRoofBumpTexture(style: RoofTileStyle): THREE.CanvasTexture | null {
  * (Real 3D recessed windows are modeled on every facade instead of flat painted squares.)
  */
 function makeFachwerkTexture(): THREE.CanvasTexture | null {
-  return makeCanvasTexture(256, (ctx, s) => {
+  return makeCanvasTexture(512, (ctx, s) => {
     // Warm sunlit coastal limewash plaster base
     const baseGrad = ctx.createLinearGradient(0, 0, 0, s);
     baseGrad.addColorStop(0, "#f6edd8");
@@ -398,7 +398,7 @@ function makePlasterPlainTexture(): THREE.CanvasTexture | null {
 }
 
 function makeStoneTexture(dark = false): THREE.CanvasTexture | null {
-  return makeCanvasTexture(256, (ctx, s) => {
+  return makeCanvasTexture(512, (ctx, s) => {
     // Recessed mortar bed
     ctx.fillStyle = dark ? "#5c5548" : "#968c78";
     ctx.fillRect(0, 0, s, s);
@@ -553,7 +553,7 @@ function paintQuay(ctx: CanvasRenderingContext2D) {
 }
 
 function makeCobbleTexture(): THREE.CanvasTexture | null {
-  return makeCanvasTexture(256, (ctx, s) => {
+  return makeCanvasTexture(512, (ctx, s) => {
     ctx.fillStyle = "#8f826b";
     ctx.fillRect(0, 0, s, s);
     const step = s / 12;
@@ -564,17 +564,21 @@ function makeCobbleTexture(): THREE.CanvasTexture | null {
       for (let col = -1; col * step < s + step; col++) {
         const x = col * step + off;
         const h = texHash(col + 10, row + 10, 41);
-        const w = step - 3.5 + (h - 0.5) * 2.5;
-        const hh = step - 3.5;
+        const pad = step * 0.14;
+        const w = step - pad * 2 + (h - 0.5) * (step * 0.11);
+        const hh = step - pad * 2;
         ctx.fillStyle = colors[Math.floor(h * colors.length)] ?? "#d0c2a5";
         ctx.beginPath();
-        ctx.roundRect(x + 1.5, y + 1.5, w, hh, 5);
+        ctx.roundRect(x + pad, y + pad, w, hh, step * 0.22);
         ctx.fill();
-        // Sunlit pebble dome highlight
-        ctx.fillStyle = "rgba(255, 250, 236, 0.26)";
+        // Sunlit pebble dome highlight & bottom bevel shadow
+        ctx.fillStyle = "rgba(255, 250, 236, 0.28)";
         ctx.beginPath();
-        ctx.ellipse(x + w * 0.45, y + hh * 0.34, w * 0.28, hh * 0.16, 0, 0, Math.PI * 2);
+        ctx.ellipse(x + pad + w * 0.44, y + pad + hh * 0.32, w * 0.3, hh * 0.17, 0, 0, Math.PI * 2);
         ctx.fill();
+        ctx.strokeStyle = "rgba(62, 48, 34, 0.26)";
+        ctx.lineWidth = Math.max(1, step * 0.045);
+        ctx.stroke();
       }
     }
     weatherPaint(ctx, s, "#604c397c", 47);
@@ -583,19 +587,20 @@ function makeCobbleTexture(): THREE.CanvasTexture | null {
 
 function makeCobbleBumpTexture(): THREE.CanvasTexture | null {
   return makeCanvasTexture(
-    128,
+    256,
     (ctx, s) => {
-      ctx.fillStyle = "#262626";
+      ctx.fillStyle = "#222222";
       ctx.fillRect(0, 0, s, s);
-      const step = 10;
+      const step = s / 12;
+      const pad = step * 0.14;
       for (let row = 0; row * step < s + step; row++) {
         const y = row * step;
         const off = (row & 1) * (step * 0.5);
         for (let col = -1; col * step < s + step; col++) {
           const x = col * step + off;
-          ctx.fillStyle = "#d8d8d8";
+          ctx.fillStyle = "#dfdfdf";
           ctx.beginPath();
-          ctx.roundRect(x + 1, y + 1, step - 2, step - 2, 3);
+          ctx.roundRect(x + pad, y + pad, step - pad * 2, step - pad * 2, step * 0.22);
           ctx.fill();
         }
       }
@@ -606,7 +611,7 @@ function makeCobbleBumpTexture(): THREE.CanvasTexture | null {
 }
 
 function makeLogTexture(): THREE.CanvasTexture | null {
-  return makeCanvasTexture(256, (ctx, s) => {
+  return makeCanvasTexture(512, (ctx, s) => {
     const count = 8;
     const lh = s / count;
     for (let i = 0; i < count; i++) {
@@ -640,7 +645,7 @@ function makeLogTexture(): THREE.CanvasTexture | null {
 }
 
 function makeWoodPlankTexture(dark: boolean): THREE.CanvasTexture | null {
-  return makeCanvasTexture(256, (ctx, s) => {
+  return makeCanvasTexture(512, (ctx, s) => {
     const planks = 8;
     const ph = s / planks;
     const lightPalette = ["#c2905a", "#b6834e", "#ca9862", "#ad7b47"];
@@ -860,18 +865,94 @@ function makeWoolTexture(): THREE.CanvasTexture | null {
 }
 
 function makeBarkTexture(): THREE.CanvasTexture | null {
-  return makeCanvasTexture(128, (ctx, s) => {
+  return makeCanvasTexture(256, (ctx, s) => {
     ctx.fillStyle = "#694528";
     ctx.fillRect(0, 0, s, s);
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < 180; i++) {
       const x = texHash(i, 1, 97) * s;
       const y = texHash(i, 2, 97) * s;
-      const w = 2 + texHash(i, 3, 97) * 4;
-      const h = 14 + texHash(i, 4, 97) * 26;
-      ctx.fillStyle = i % 2 === 0 ? "rgba(42, 24, 12, 0.34)" : "rgba(136, 94, 58, 0.2)";
+      const w = 2.5 + texHash(i, 3, 97) * 5.5;
+      const h = 18 + texHash(i, 4, 97) * 42;
+      ctx.fillStyle = i % 2 === 0 ? "rgba(38, 21, 10, 0.36)" : "rgba(142, 98, 60, 0.24)";
       ctx.fillRect(x, y, w, h);
     }
   });
+}
+
+/** Seamless painterly leaf-cluster or conifer-needle canvas texture. */
+function makeFoliageTexture(
+  base: string,
+  light: string,
+  dark: string,
+  needles: boolean,
+  seed: number,
+): THREE.CanvasTexture | null {
+  return makeCanvasTexture(256, (ctx, s) => {
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, s, s);
+    const count = needles ? 340 : 240;
+    for (let i = 0; i < count; i++) {
+      const cx = texHash(i, 1, seed) * s;
+      const cy = texHash(i, 2, seed) * s;
+      const angle = texHash(i, 3, seed) * Math.PI * 2;
+      const rx = needles ? (3 + texHash(i, 4, seed) * 5) : (8 + texHash(i, 4, seed) * 11);
+      const ry = needles ? (11 + texHash(i, 5, seed) * 14) : (5 + texHash(i, 5, seed) * 7);
+      const tone = texHash(i, 6, seed);
+      ctx.fillStyle = tone < 0.34 ? dark : tone > 0.68 ? light : base;
+      ctx.globalAlpha = 0.62 + tone * 0.28;
+      for (const ox of [-s, 0, s]) {
+        for (const oy of [-s, 0, s]) {
+          const x = cx + ox;
+          const y = cy + oy;
+          if (x < -24 || y < -24 || x > s + 24 || y > s + 24) continue;
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(angle);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+  });
+}
+
+function makeFoliageBumpTexture(needles: boolean): THREE.CanvasTexture | null {
+  return makeCanvasTexture(
+    256,
+    (ctx, s) => {
+      ctx.fillStyle = "#525252";
+      ctx.fillRect(0, 0, s, s);
+      const count = needles ? 320 : 220;
+      for (let i = 0; i < count; i++) {
+        const cx = texHash(i, 1, needles ? 131 : 137) * s;
+        const cy = texHash(i, 2, needles ? 131 : 137) * s;
+        const angle = texHash(i, 3, needles ? 131 : 137) * Math.PI * 2;
+        const rx = needles ? (3 + texHash(i, 4, 131) * 4) : (7 + texHash(i, 4, 137) * 10);
+        const ry = needles ? (10 + texHash(i, 5, 131) * 12) : (5 + texHash(i, 5, 137) * 6);
+        const v = Math.round(135 + texHash(i, 6, needles ? 131 : 137) * 105);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        for (const ox of [-s, 0, s]) {
+          for (const oy of [-s, 0, s]) {
+            const x = cx + ox;
+            const y = cy + oy;
+            if (x < -20 || y < -20 || x > s + 20 || y > s + 20) continue;
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(angle);
+            ctx.beginPath();
+            ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+      }
+    },
+    1,
+    true,
+  );
 }
 
 function makeLighthouseBandTexture(): THREE.CanvasTexture | null {
@@ -1103,6 +1184,8 @@ export function createPaintedMaterialBank(): PaintedMaterialBank {
   const cobbleBump = makeCobbleBumpTexture();
   const woodBump = makeWoodBumpTexture();
   const fachwerkBump = makeFachwerkBumpTexture();
+  const leafBump = makeFoliageBumpTexture(false);
+  const needleBump = makeFoliageBumpTexture(true);
 
   const cobbleMap = makeCobbleTexture();
   const windowMap = makeWindowGlowTexture();
@@ -1152,12 +1235,12 @@ export function createPaintedMaterialBank(): PaintedMaterialBank {
       },
     ),
     roofCrimson: matWithOptionalMap(
-      makeRoofTexture("#b03a2a", "#cb523e", "#822518", "#9e3022", "terracotta"),
-      0xb53d2b,
+      makeRoofTexture("#a63d2d", "#c25641", "#78261a", "#923325", "terracotta"),
+      0xa63d2d,
       {
         bumpMap: terracottaBump,
-        bumpScale: 0.036,
-        roughness: 0.76,
+        bumpScale: 0.038,
+        roughness: 0.78,
       },
     ),
     roofShingle: matWithOptionalMap(
@@ -1226,10 +1309,34 @@ export function createPaintedMaterialBank(): PaintedMaterialBank {
       side: THREE.DoubleSide,
       roughness: 0.84,
     }),
-    foliagePineDark: new THREE.MeshStandardMaterial({ color: 0x2e6432, roughness: 0.9 }),
-    foliagePineLight: new THREE.MeshStandardMaterial({ color: 0x4b8a42, roughness: 0.88 }),
-    foliageOak: new THREE.MeshStandardMaterial({ color: 0x5d9640, roughness: 0.88 }),
-    foliageOakSun: new THREE.MeshStandardMaterial({ color: 0x90ba52, roughness: 0.86 }),
+    foliagePineDark: new THREE.MeshStandardMaterial({
+      color: 0x2e6432,
+      map: makeFoliageTexture("#dce0da", "#ffffff", "#b0b9ac", true, 141) ?? undefined,
+      bumpMap: needleBump ?? undefined,
+      bumpScale: 0.024,
+      roughness: 0.9,
+    }),
+    foliagePineLight: new THREE.MeshStandardMaterial({
+      color: 0x4b8a42,
+      map: makeFoliageTexture("#dde2da", "#ffffff", "#b5beb1", true, 149) ?? undefined,
+      bumpMap: needleBump ?? undefined,
+      bumpScale: 0.022,
+      roughness: 0.88,
+    }),
+    foliageOak: new THREE.MeshStandardMaterial({
+      color: 0x5d9640,
+      map: makeFoliageTexture("#e0e4dc", "#ffffff", "#b6bfb2", false, 157) ?? undefined,
+      bumpMap: leafBump ?? undefined,
+      bumpScale: 0.024,
+      roughness: 0.88,
+    }),
+    foliageOakSun: new THREE.MeshStandardMaterial({
+      color: 0x90ba52,
+      map: makeFoliageTexture("#e2e6de", "#ffffff", "#bbc4b6", false, 163) ?? undefined,
+      bumpMap: leafBump ?? undefined,
+      bumpScale: 0.022,
+      roughness: 0.86,
+    }),
     bark: matWithOptionalMap(makeBarkTexture(), 0x694528, {
       roughness: 0.94,
     }),

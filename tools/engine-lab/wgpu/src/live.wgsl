@@ -70,6 +70,31 @@ fn value_noise(p: vec2f) -> f32 {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
+fn hash31(p: vec3f) -> f32 {
+    let q = fract(p * vec3f(0.1031, 0.1030, 0.0973));
+    let r = q + dot(q, q.yxz + 33.33);
+    return fract((r.x + r.y) * r.z);
+}
+
+fn value_noise3(p: vec3f) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let n000 = hash31(i + vec3f(0.0, 0.0, 0.0));
+    let n100 = hash31(i + vec3f(1.0, 0.0, 0.0));
+    let n010 = hash31(i + vec3f(0.0, 1.0, 0.0));
+    let n110 = hash31(i + vec3f(1.0, 1.0, 0.0));
+    let n001 = hash31(i + vec3f(0.0, 0.0, 1.0));
+    let n101 = hash31(i + vec3f(1.0, 0.0, 1.0));
+    let n011 = hash31(i + vec3f(0.0, 1.0, 1.0));
+    let n111 = hash31(i + vec3f(1.0, 1.0, 1.0));
+    let nx00 = mix(n000, n100, u.x);
+    let nx10 = mix(n010, n110, u.x);
+    let nx01 = mix(n001, n101, u.x);
+    let nx11 = mix(n011, n111, u.x);
+    return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
+}
+
 // 4-tap rotated Vogel-disk PCF with hardware 2x2 bilinear comparison sampling (16 depth taps).
 // Always uses textureSampleCompareLevel so callers can skip back-lit / night pixels safely.
 fn sample_shadow(world_pos: vec3f, normal: vec3f) -> f32 {
@@ -350,23 +375,56 @@ fn shade_world(i: WorldOut, front: bool) -> vec4f {
     let flags = (i.packed >> 28u) & 0x0fu;
     let metallic = select(0.0, 0.45, (flags & 1u) != 0u);
     let bump_bits = (flags >> 1u) & 0x07u;
-    let bump_scale = f32(bump_bits) * 0.0052;
+    let bump_scale = f32(bump_bits) * 0.0064;
     let is_foliage = select(0.0, 1.0, kind == 3u);
+    let is_building = (i.packed & 0x08000000u) != 0u;
 
     let d_pos_dx = dpdx(i.world_pos);
     let d_pos_dy = dpdy(i.world_pos);
     let d_uv_dx = dpdx(i.uv);
     let d_uv_dy = dpdy(i.uv);
     let texel = textureSample(tex_array, tex_sampler, i.uv, i32(tex_layer));
-    let albedo = texel.rgb * i.color;
+    var albedo = texel.rgb * i.color;
 
     var geo_n = safe_normalize(i.normal);
     if !front {
         geo_n = -geo_n;
     }
-    var n = geo_n;
     let cam_delta = live.camera_pos.xyz - i.world_pos;
-    if bump_scale > 0.0 && tex_layer != 0u && dot(cam_delta, cam_delta) < 1024.0 {
+    let cam_d2 = dot(cam_delta, cam_delta);
+    var n = geo_n;
+
+    // Architectural grounding: deepen eave soffits, lower wall skirts, and add
+    // subtle weathered tonal variation across rooftops and stonework.
+    if is_foliage < 0.5 && emissive_mask <= 0.005 {
+        let eave_ao = mix(1.0, 0.76, smoothstep(-0.05, -0.72, geo_n.y));
+        var skirt_ao = 1.0;
+        if is_building && abs(geo_n.y) < 0.45 {
+            skirt_ao = mix(0.86, 1.0, smoothstep(0.35, 0.90, i.world_pos.y));
+        }
+        let patina = 1.0 + (value_noise(i.world_pos.xz * 0.38) - 0.5) * 0.07;
+        albedo *= eave_ao * skirt_ao * patina;
+    } else if is_foliage > 0.5 {
+        // Painterly 3D leaf-cluster breakup and dappled micro-relief on woodland canopies.
+        let crown = clamp(geo_n.y * 0.5 + 0.5, 0.0, 1.0);
+        let detail_fade = 1.0 - smoothstep(450.0, 2200.0, cam_d2);
+        var leaf = 0.5;
+        if detail_fade > 0.01 {
+            let p_coarse = i.world_pos * 4.4;
+            let p_fine = i.world_pos * 10.8;
+            let c0 = value_noise3(p_coarse);
+            let f0 = value_noise3(p_fine);
+            leaf = c0 * 0.62 + f0 * 0.38;
+            let eps = 0.14;
+            let gx = value_noise3(p_coarse + vec3f(eps, 0.0, 0.0)) - c0;
+            let gy = value_noise3(p_coarse + vec3f(0.0, eps, 0.0)) - c0;
+            let gz = value_noise3(p_coarse + vec3f(0.0, 0.0, eps)) - c0;
+            n = safe_normalize(geo_n + vec3f(gx, gy, gz) * (1.35 * detail_fade));
+        }
+        let dapple = mix(0.84, 1.15, mix(0.5, leaf, detail_fade));
+        albedo *= mix(vec3f(0.78, 0.85, 0.87), vec3f(1.10, 1.06, 0.92), crown) * dapple;
+    }
+    if bump_scale > 0.0 && tex_layer != 0u && cam_d2 < 1024.0 {
         n = perturb_bump_normal(
             geo_n,
             d_pos_dx,

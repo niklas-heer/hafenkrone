@@ -74,7 +74,6 @@ export function batchArchitecture(model: AnimatedModel, { splitDetail = false } 
       !Array.isArray(obj.material) &&
       !obj.material.transparent &&
       obj.renderOrder === 0 &&
-      !obj.geometry.getAttribute("color") &&
       versions.get(obj) === obj.geometry.attributes.position?.version &&
       obj.matrixWorld.determinant() > 0
     ) {
@@ -565,7 +564,9 @@ export class MergedTownLayer {
       const positions = new Float32Array(bucket.totalVerts * 3);
       const normals = new Float32Array(bucket.totalVerts * 3);
       const uvs = new Float32Array(bucket.totalVerts * 2);
-      const painted = bucket.meshes.some((m) => m.userData.tint !== undefined);
+      const painted = bucket.meshes.some(
+        (m) => m.userData.tint !== undefined || Boolean(m.geometry.getAttribute("color")),
+      );
       const colors = painted ? new Uint8Array(bucket.totalVerts * 4).fill(255) : null;
       const useUint32 = bucket.totalVerts > 65535;
       const fullIndices = useUint32
@@ -592,13 +593,29 @@ export class MergedTownLayer {
         if (norm) normals.set(norm.array as Float32Array, vOff * 3);
         if (uv) uvs.set(uv.array as Float32Array, vOff * 2);
 
-        if (colors && src.userData.tint !== undefined) {
-          TINT.setHex(src.userData.tint as number);
-          const red = Math.round(TINT.r * 255), green = Math.round(TINT.g * 255), blue = Math.round(TINT.b * 255);
-          for (let v = vOff * 4; v < (vOff + pos.count) * 4; v += 4) {
-            colors[v] = red;
-            colors[v + 1] = green;
-            colors[v + 2] = blue;
+        if (colors) {
+          const srcCol = g.getAttribute("color") as THREE.BufferAttribute | undefined;
+          const hasTint = src.userData.tint !== undefined;
+          if (hasTint) TINT.setHex(src.userData.tint as number);
+          const tr = hasTint ? TINT.r : 1;
+          const tg = hasTint ? TINT.g : 1;
+          const tb = hasTint ? TINT.b : 1;
+          if (srcCol) {
+            for (let j = 0; j < pos.count; j++) {
+              const v = (vOff + j) * 4;
+              colors[v] = Math.min(255, Math.round(srcCol.getX(j) * tr * 255));
+              colors[v + 1] = Math.min(255, Math.round(srcCol.getY(j) * tg * 255));
+              colors[v + 2] = Math.min(255, Math.round(srcCol.getZ(j) * tb * 255));
+            }
+          } else if (hasTint) {
+            const red = Math.round(tr * 255);
+            const green = Math.round(tg * 255);
+            const blue = Math.round(tb * 255);
+            for (let v = vOff * 4; v < (vOff + pos.count) * 4; v += 4) {
+              colors[v] = red;
+              colors[v + 1] = green;
+              colors[v + 2] = blue;
+            }
           }
         }
 
