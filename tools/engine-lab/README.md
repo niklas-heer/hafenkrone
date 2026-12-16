@@ -191,4 +191,51 @@ In a 180-frame [live comparison](islands.mjs) run under active desktop load:
 | Rust and wgpu (legacy) | 4.35 (16.7) | 1.57 (16.8) | Separate economy |
 | Rust and wgpu (streets) | 2.99 (16.7) | 1.39 (16.8) | 11.38 (33.3, 12 frames >25 ms) |
 
-On the dense district rush (`634` drawn walkers, `58` carts, `33,216` bytes/frame uploaded), `wgpu-streets` still pays for Three.js's per-frame scene updates before substituting the final draw, and submits all opaque world chunks to both the 4x MSAA pass and the 2048 × 2048 shadow map without frustum culling. Decorative building-front villagers, smoke, wakes, bump maps, detailed windmill sails and physical iPad testing remain open.
+That early version still prepared the whole Three.js scene and submitted every opaque chunk to the camera and shadow passes. The next comparison isolates those costs.
+
+## Rust with live streets and reflective water
+
+Open [the working harbour](http://127.0.0.1:5187/?scenario=merchant&engine=wgpu-streets&panel=0) after building the lab. The game still owns the economy, camera, picking and saves. When Rust draws the island, the host skips the Three.js animation matrices, particles and visibility checks that only WebGL needs. Rust reads the residents’ poses and cart positions directly.
+
+Rust tests each group of buildings, road sections and trees against the camera and sun separately. A building outside the picture can still cast a shadow across the street. The shadow test follows the light down past sea level before ruling it out. The water uses a separate mirrored view of buildings and the merchant. That view normally refreshes every other frame near the coast. It skips inland and high views.
+
+### Reproduce the comparison
+
+```sh
+mise exec -- node --test tools/engine-lab/*.test.mjs
+mise exec -- node tools/engine-lab/wgpu/coast.mjs
+mise exec -- node tools/engine-lab/wgpu/parity.mjs
+mise exec -- node tools/engine-lab/wgpu/bench.mjs --scenes=district --profiles=baseline,visibility,cpu,culled,full --frames=240
+mise exec -- node tools/engine-lab/wgpu/bench.mjs --scenes=district,city,merchant --profiles=baseline,full --frames=240 --runs=2
+```
+
+[The benchmark](wgpu/bench.mjs) checks the initial camera, island, goods and traffic before comparing runs. It warms up for 30 frames before each orbit. The first orbit holds the clock still. The second runs the economy at normal speed. Each repeat reverses the order of the profiles. Find the samples and captures in `.lab/street-perf/`.
+
+| Profile | Change from baseline |
+| --- | --- |
+| `baseline` | Rust with the old water, full Three.js updates and no culling |
+| `visibility` | Split large meshes into cells and skip invisible geometry |
+| `cpu` | Skip duplicate Three.js updates |
+| `culled` | Combine the CPU and visibility changes |
+| `full` | Add animated water, coastal foam, sky and reflections |
+| `three` | Run the current checkout’s WebGL game as a separate control |
+
+For manual comparisons, append `&cpu=legacy`, `&split=0`, `&cull=0`, `&sea=classic` or `&mirror=0` to the harbour URL. Inspect `window.engineLab.culling` for the last frame’s camera and shadow counts. Those counts cover the world and instanced scenery. They exclude crowds and reflections.
+
+### What the runs showed on 16 December 2026
+
+On an Apple M4 with Chrome 159 at 1180 × 820, the shopping district took 23% less CPU time per frame with the economy running. Panning while paused fell from 3.00 to 1.45 ms. The table averages two 240-frame orbits per Rust profile with the clock running.
+
+| Mean CPU time per frame | Rust baseline | Rust with all three changes |
+| --- | ---: | ---: |
+| Shopping rush, 10,014 residents | 4.02 ms | 3.10 ms |
+| City, 851 buildings | 3.10 ms | 1.84 ms |
+| Harbour, 22 buildings | 1.94 ms | 1.60 ms |
+
+The baseline switches the new features off in the same build. Both profiles share the new buffers for packing poses. The direct path also keeps a few extra static parts such as flags and sheep in the scene.
+
+In a separate district run, skipping duplicate work alone brought CPU time from 4.04 to 1.86 ms. Culling alone took 3.93 ms. Combining both took 2.01 ms, or 2.07 ms with the new water. Desktop load varied across runs. Use the paired results above for the overall comparison.
+
+Culling made the biggest difference near the quay. The camera skipped 276,891 of 338,954 scenery triangles. The shadow pass skipped 209,177 of 269,270. In the wide shopping view, splitting the island into cells cost extra draw calls. The camera skipped 344,473 triangles and the sun skipped 81,565. These counts describe the last frame in each view.
+
+The 95th percentile frame interval stayed near 16.7 ms. The first frame after resuming in the two updated city runs took 50.1 and 33.3 ms. Both samples count towards the results. Check the same transition in normal play before attributing the delay to rendering. CPU time includes simulation and drawing commands. GPU time, memory pressure and sustained iPad performance still need measurement. Rust still lacks some of the WebGL artwork and effects, including animated machinery, detailed yard residents, chimney smoke, wakes and bump maps. Test recovery from a lost GPU device before switching renderers.
