@@ -11,6 +11,18 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.1.0-rust.10",
+    date: "2026-12-16",
+    title: "Heller Stein, bessere Bewohner, neue Anzeige",
+    art: "kontor",
+    changes: [
+      ["people", "Feinere Bewohner und echte Laternen", "Spaziergänger und Karrenschieber haben weichere, plastische Figuren bekommen. Nachts leuchtet jetzt nur noch die Laterne in der Hand statt der ganzen Person."],
+      ["road", "Sauberes Pflaster und hellerer Stein", "Die braunen Flecken auf dem Kopfsteinpflaster sind weg, und Mauerwerk an Gildehaus, Kapelle und Sockeln wirkt wieder hell und freundlich."],
+      ["gauge", "Transparente Leistungsanzeige im Spiel", "Über den neuen Tacho-Knopf oben rechts schaltest du direkt im Spiel zwischen Aus, FPS, Leiste und Details um, inklusive Draw Calls, Dreiecken und Kurve."],
+      ["ship", "Entspannter handeln und Straßen bauen", "Der Händler merkt sich deine gewählte Handelsmenge zwischen Besuchen, und Straßen rasten beim Antippen neben Gebäuden weicher ein."],
+    ],
+  },
+  {
     version: "1.1.0-rust.9",
     date: "2026-12-16",
     title: "Handwerk bis ins Dachgebälk",

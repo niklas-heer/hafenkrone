@@ -4,6 +4,18 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.1.0-rust.10",
+    date: "2026-12-16",
+    title: "Brighter stone, sculpted people, live stats",
+    art: "kontor",
+    changes: [
+      ["people", "Smoother townsfolk and fixed night lanterns", "Street walkers and handcart pushers now use smooth sculpted figures, and only the handheld lantern glows at night rather than the whole person."],
+      ["road", "Cleaner cobbles and sunlit stonework", "Removed the muddy brown spots on cobblestone paving and brightened masonry on the Guildhall, Chapel and house plinths."],
+      ["gauge", "Translucent in-game performance overlay", "Tap the new gauge button in the top bar (or press F8) to cycle Off, FPS, Bar and Details live, showing frame times, draw calls, triangles and crowd size."],
+      ["ship", "Smoother trading and road laying", "The Merchant now remembers your chosen trade quantity between visits, and road taps near tight corners snap cleanly to an adjacent open tile."],
+    ],
+  },
+  {
     version: "1.1.0-rust.9",
     date: "2026-12-16",
     title: "Craftwork down to the rafters",
