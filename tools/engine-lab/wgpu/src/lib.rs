@@ -95,6 +95,8 @@ pub struct Viewer {
     sky_pipeline: RenderPipeline,
     terrain_pipeline: RenderPipeline,
     world_pipeline: RenderPipeline,
+    street_world_pipeline: RenderPipeline,
+    street_instanced_pipeline: RenderPipeline,
     instanced_pipeline: RenderPipeline,
     water_pipeline: RenderPipeline,
     foam_pipeline: RenderPipeline,
@@ -835,6 +837,24 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
         true,
         None,
     );
+    let street_world_pipeline = make_live_pipeline(
+        "street world",
+        "vs_world",
+        "fs_street",
+        &[Some(world_vertex_layout())],
+        None,
+        true,
+        None,
+    );
+    let street_instanced_pipeline = make_live_pipeline(
+        "street instanced",
+        "vs_instanced",
+        "fs_street",
+        &[Some(world_vertex_layout()), Some(instance_vertex_layout())],
+        None,
+        true,
+        None,
+    );
     let water_pipeline = make_live_pipeline(
         "water",
         "vs_water",
@@ -976,6 +996,8 @@ pub async fn init_view(canvas: web_sys::HtmlCanvasElement) -> Result<Viewer, JsV
         terrain_pipeline,
         world_pipeline,
         instanced_pipeline,
+        street_world_pipeline,
+        street_instanced_pipeline,
         water_pipeline,
         foam_pipeline,
         live_actor_pipeline,
@@ -1522,7 +1544,12 @@ impl Viewer {
             }
 
             // Opaque buildings, roads, piers, sites
-            pass.set_pipeline(&self.world_pipeline);
+            let street_tour = frame[119] > 0.0;
+            pass.set_pipeline(if street_tour {
+                &self.street_world_pipeline
+            } else {
+                &self.world_pipeline
+            });
             for chunk in self.world_chunks.values() {
                 if chunk.role != ROLE_OPAQUE {
                     continue;
@@ -1539,7 +1566,11 @@ impl Viewer {
 
             // Instanced forest trees, nature details, trader ship
             if !self.instanced_chunks.is_empty() {
-                pass.set_pipeline(&self.instanced_pipeline);
+                pass.set_pipeline(if street_tour {
+                    &self.street_instanced_pipeline
+                } else {
+                    &self.instanced_pipeline
+                });
                 for chunk in self.instanced_chunks.values() {
                     if chunk.instance_count == 0 {
                         continue;

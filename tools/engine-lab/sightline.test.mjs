@@ -60,7 +60,10 @@ test("shadow and reflection shaders never cut the building", () => {
   const live = read("live.wgsl");
   assert.equal(live.match(/hides_traveller\(/g).length,2);
   const world = live.slice(live.indexOf("@fragment fn fs_world"),live.indexOf("struct TerrainOut"));
-  assert.match(world,/0x08000000u\) != 0u && hides_traveller\(/);
+  const tour = world.indexOf("@fragment fn fs_street");
+  assert.ok(tour > 0);
+  assert.doesNotMatch(world.slice(0, tour) + world.slice(world.indexOf("fn shade_world")), /discard;|hides_traveller\(/);
+  assert.match(world.slice(tour),/0x08000000u\) != 0u && hides_traveller\(/);
   assert.doesNotMatch(read("ocean.wgsl")+read("effects.wgsl"),/street_focus|hides_traveller/);
   assert.match(read("lib.rs"),new RegExp(`LIVE_FRAME_FLOATS: usize = ${LIVE_FRAME_FLOATS};`));
 });

@@ -22,6 +22,12 @@ mise exec -- node tools/engine-lab/simulation/build.mjs --check
 
 Three.js still supplies the scene, model geometry and camera matrices. Rust handles building picks, spatial partitions, visibility and the final transforms for nearby walkers. JavaScript still chooses their gestures and poses the handcarts. TypeScript owns the simulation clock, saves and most game rules.
 
+### Keep wall fading out of ordinary views
+
+On 16 December 2026, desktop WebKit at 1180 × 820, pixel ratio 2, slowed down when the ordinary building shader included a conditional `discard`. The branch never ran outside a tour. In an 8.5-second market rush sample, removing that branch cut the median frame interval from 61 ms to 17 ms. This is consistent with the GPU losing early depth rejection. We did not measure the hardware counters.
+
+Keep the discard in `fs_street` and use `fs_world` whenever the focus depth is zero. After changing either shader, run both the [street view check](wgpu/sightline.mjs) and the [market rush](wgpu/tablet.mjs). Matching screenshots alone missed this regression.
+
 ## Run the experiments
 
 Follow the [developer setup](../../DEVELOPMENT.md). Use a WebGPU-capable Chrome with hardware acceleration. The Rust experiments also need Rust 1.97.1, the wasm32-unknown-unknown target for that toolchain and wasm-bindgen-cli 0.2.128. The first Bevy build takes several minutes.

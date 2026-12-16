@@ -328,7 +328,22 @@ fn hides_traveller(world_pos: vec3f, pixel: vec2f) -> bool {
     return grain < cut;
 }
 
+// Keep discard unreachable from the ordinary opaque pass. Even a disabled
+// conditional discard defeated early depth rejection in WebKit on Apple GPUs.
 @fragment fn fs_world(i: WorldOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    return shade_world(i, front);
+}
+
+@fragment fn fs_street(i: WorldOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    let color = shade_world(i, front);
+    // Bit 27 marks buildings. Keep derivatives and texture taps before discard.
+    if (i.packed & 0x08000000u) != 0u && hides_traveller(i.world_pos, i.position.xy) {
+        discard;
+    }
+    return color;
+}
+
+fn shade_world(i: WorldOut, front: bool) -> vec4f {
     let tex_layer = i.packed & 0xffu;
     let roughness = f32((i.packed >> 8u) & 0xffu) * (1.0 / 255.0);
     let emissive_mask = f32((i.packed >> 16u) & 0xffu) * 0.01;
@@ -344,10 +359,6 @@ fn hides_traveller(world_pos: vec3f, pixel: vec2f) -> bool {
     let d_uv_dx = dpdx(i.uv);
     let d_uv_dy = dpdy(i.uv);
     let texel = textureSample(tex_array, tex_sampler, i.uv, i32(tex_layer));
-    // Bit 27 marks buildings. Discard after the derivatives and implicit-LOD tap.
-    if (i.packed & 0x08000000u) != 0u && hides_traveller(i.world_pos, i.position.xy) {
-        discard;
-    }
     let albedo = texel.rgb * i.color;
 
     var geo_n = safe_normalize(i.normal);
