@@ -1,7 +1,7 @@
 // Moving parts of finished buildings and construction sites. The Three models
 // keep their own rigs and clocks. Parts that share one rigid motion become one
 // mesh, and equal meshes on different buildings share one instanced draw.
-import * as THREE from "three";
+import { identity, product, sphereInPlanes } from "./transforms.mjs";
 
 export const MOTION_KEY_BASE = 0x40000000;
 const FLOATS = 20;
@@ -39,8 +39,8 @@ export function rigidParts(model, setProgress) {
     for (const item of nodes) {
       const { node } = item;
       if (node.matrixAutoUpdate) node.updateMatrix();
-      if (!item.matrix) item.matrix = node.matrix.clone();
-      else if (!item.matrix.equals(node.matrix)) item.moves = true;
+      if (!item.matrix) item.matrix = node.matrix.elements.slice();
+      else if (item.matrix.some((x,i) => x !== node.matrix.elements[i])) item.moves = true;
       if (node.visible !== item.visible && !node.userData.isVillager) item.gated = true;
     }
   }
@@ -49,14 +49,14 @@ export function rigidParts(model, setProgress) {
   const parts = new Map();
   for (const { node, villager } of nodes) {
     if (!opaque(node)) continue;
-    const offset = new THREE.Matrix4();
+    const offset = { elements: identity() };
     const gates = [];
     let frame = null;
     for (let at = node; at !== root; at = at.parent) {
       const { moves, gated } = info.get(at);
       if (gated) gates.push(at);
       if (!frame && (moves || gated)) frame = at;
-      if (!frame) offset.premultiply(at.matrix);
+      if (!frame) product(offset.elements, at.matrix.elements, offset.elements);
     }
     // Fixed parts stay in the static mesh. Limbs and sheep on the second layer
     // are missing from it, so draw them here even when they never move.
@@ -93,9 +93,7 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
   const bulk = typeof viewer.update_motion === "function";
   let ranges = new Uint32Array(512), poses = new Float32Array(512*FLOATS);
   const claimed = new WeakSet();
-  const viewProjection = new THREE.Matrix4();
-  const frustum = new THREE.Frustum();
-  const sphere = new THREE.Sphere();
+  const sphere = { center: {x:0, y:0, z:0}, radius:0 };
 
   function add(id, entry, building) {
     const { model } = entry;
@@ -154,19 +152,19 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
   }
 
   function pose(r, time, hour) {
-    const { camera } = r;
-    frustum.setFromProjectionMatrix(
-      viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const {camera, camFrustum} = r;
     let posed = 0;
     for (const [id, record] of records) {
       if (!record.parts.length) continue;
       const { entry, building, group } = record;
-      sphere.center.set(entry.cx, entry.groundY + 1.4, entry.cz);
+      const x = sphere.center.x = entry.cx;
+      const y = sphere.center.y = entry.groundY + 1.4;
+      const z = sphere.center.z = entry.cz;
       sphere.radius = entry.boundRadius + SHADOW_MARGIN;
-      const distance = camera.position.distanceTo(sphere.center);
+      const distance = Math.sqrt((x-camera.position.x)**2 + (y-camera.position.y)**2 + (z-camera.position.z)**2);
       const resident = building.type !== "house" || entry.isSite || distance < RESIDENT_DISTANCE;
       const visible = (resident || !record.onlyResidents) &&
-        (frustum.intersectsSphere(sphere) || Boolean(r.castsIntoView?.(sphere)));
+        (sphereInPlanes(camFrustum.planes, x, y, z, -sphere.radius) || Boolean(r.castsIntoView?.(sphere)));
       let dirty = visible !== record.visible || resident !== record.resident;
       const appeared = visible && !record.visible;
       record.visible = visible;

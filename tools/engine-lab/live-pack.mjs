@@ -1,3 +1,4 @@
+import { identity, product, shadowView, sphereInPlanes } from "./transforms.mjs";
 export const LIVE_FRAME_FLOATS = 120;
 export const SHADOW_MAP_SIZE = 2048;
 export const FIGURE_STRIDE = 12;
@@ -195,15 +196,6 @@ export class WalkerHeightCache {
       this.y = ny;
     }
   }
-}
-
-function sphereInPlanes(planes, x, y, z, negRadius) {
-  for (let p = 0; p < 6; p++) {
-    const pl = planes[p];
-    const n = pl.normal;
-    if (n.x * x + n.y * y + n.z * z + pl.constant < negRadius) return false;
-  }
-  return true;
 }
 
 export function packLiveWalkers(r, walkers, heightCache = null, detail = null, trader = undefined) {
@@ -414,63 +406,17 @@ function packStreetFocus(frame, r, vp) {
 }
 
 export function createFramePacker() {
-  let vpMat = null;
-  let invVpMat = null;
-  let lightVp = null;
-
+  const lightView = identity();
   return function fillLiveFrame(frame, r, state, seconds, textureLayer) {
-    const cam = r.camera;
-    cam.updateMatrixWorld();
-    if (!vpMat) {
-      vpMat = cam.projectionMatrix.clone();
-      invVpMat = cam.projectionMatrix.clone();
-      lightVp = cam.projectionMatrix.clone();
-    }
-    vpMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
-    invVpMat.copy(vpMat).invert();
-    frame.set(vpMat.elements, 0);
-    frame.set(invVpMat.elements, 16);
-
-    // Sync directional shadow camera from Three.js sun light & snap to shadow texels
-    // so shadow edges stay steady while panning.
-    const sun = r.sun;
-    const sc = sun.shadow.camera;
-    sun.updateMatrixWorld(true);
-    sun.target.updateMatrixWorld(true);
-    sun.shadow.updateMatrices(sun);
-
-    const axes = sc.matrixWorld.elements;
-    const ax = state.mapWidth * 0.5;
-    const az = state.mapHeight * 0.5;
-    const texelX = (sc.right - sc.left) / SHADOW_MAP_SIZE;
-    const texelY = (sc.top - sc.bottom) / SHADOW_MAP_SIZE;
-    const origPosX = sun.position.x, origPosY = sun.position.y, origPosZ = sun.position.z;
-    const origTgtX = sun.target.position.x, origTgtY = sun.target.position.y, origTgtZ = sun.target.position.z;
-    for (let i = 0; i <= 4; i += 4) {
-      const texel = i === 0 ? texelX : texelY;
-      const x = axes[i], y = axes[i + 1], z = axes[i + 2];
-      const offset = (sun.position.x - ax) * x + (sun.position.y - 0) * y + (sun.position.z - az) * z;
-      const shift = Math.round(offset / texel) * texel - offset;
-      sun.position.x += shift * x;
-      sun.position.y += shift * y;
-      sun.position.z += shift * z;
-      sun.target.position.x += shift * x;
-      sun.target.position.y += shift * y;
-      sun.target.position.z += shift * z;
-    }
-    sun.updateMatrixWorld(true);
-    sun.target.updateMatrixWorld(true);
-    sun.shadow.updateMatrices(sun);
-    lightVp.multiplyMatrices(sc.projectionMatrix, sc.matrixWorldInverse);
-    frame.set(lightVp.elements, 32);
-    // Restore sun positions so Three.js state stays untouched
-    sun.position.set(origPosX, origPosY, origPosZ);
-    sun.target.position.set(origTgtX, origTgtY, origTgtZ);
-
-    const d = r.daylight;
-    const sunDx = origPosX - origTgtX;
-    const sunDy = origPosY - origTgtY;
-    const sunDz = origPosZ - origTgtZ;
+    // The host updates the camera once, before visibility and picking.
+    const {camera: cam, sun, daylight: d} = r;
+    product(frame, cam.projectionMatrix.elements, cam.matrixWorldInverse.elements);
+    product(frame, cam.matrixWorld.elements, cam.projectionMatrixInverse.elements, 16);
+    const texelX = shadowView(lightView, sun, state.mapWidth, state.mapHeight, SHADOW_MAP_SIZE);
+    product(frame, sun.shadow.camera.projectionMatrix.elements, lightView, 32);
+    const sunDx = sun.position.x - sun.target.position.x;
+    const sunDy = sun.position.y - sun.target.position.y;
+    const sunDz = sun.position.z - sun.target.position.z;
     const sunLen = Math.hypot(sunDx, sunDy, sunDz) || 1;
 
     const fillPos = r.reflected?.position ?? d.fillPosition;
@@ -501,7 +447,7 @@ export function createFramePacker() {
     setVec4(frame, 104, state.mapWidth, state.mapHeight, seedOffX, seedOffZ);
     setColor4(frame, 108, d.foamColor, waterLayer);
     setColor4(frame, 112, d.waterEmissive, 1.0 / SHADOW_MAP_SIZE);
-    packStreetFocus(frame, r, vpMat.elements);
+    packStreetFocus(frame, r, frame);
   };
 }
 

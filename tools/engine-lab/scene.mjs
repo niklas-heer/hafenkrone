@@ -1,6 +1,8 @@
 // Stream the complete scene, including districts outside today's frustum.
 // Repack on edits so retired districts don't reappear in the alternative renderer.
 
+import { identity, product } from "./transforms.mjs";
+import { linearRgbFromHex } from "./color.mjs";
 import { createMotion } from "./motion.mjs";
 
 const ROLE_OPAQUE = 0;
@@ -50,6 +52,18 @@ export function pack(r, state) {
   return {...geometry(parts, t), ...objects(r, state, true), baseCount, waterStart, waterEnd};
 }
 
+function paintedColor(mesh) {
+  let {r,g,b} = mesh.material?.color ?? {r:1,g:1,b:1};
+  const tint = mesh.userData?.tint;
+  if (tint !== undefined) {
+    const [red,green,blue] = linearRgbFromHex(tint);
+    r *= red;
+    g *= green;
+    b *= blue;
+  }
+  return {r,g,b};
+}
+
 const swatches = new WeakMap();
 function geometry(parts, t) {
   const count = parts.reduce((sum, [m]) => sum + m.geometry.attributes.position.count, 0);
@@ -62,17 +76,19 @@ function geometry(parts, t) {
   ctx.imageSmoothingQuality = "high";
   for (const [m, idx] of parts) {
     const {position:p, normal:n, color:c} = m.geometry.attributes;
-    const paint = m.material.color.clone();
-    if (m.userData.tint !== undefined) paint.multiply(paint.clone().setHex(m.userData.tint));
+    const paint = paintedColor(m);
     const image = m.material.map?.image;
     if (image && m !== t.terrainMesh && m !== t.waterMesh) {
       if (!swatches.has(image)) {
         ctx.clearRect(0,0,1,1);
         ctx.drawImage(image, 0,0,1,1);
         const [red,green,blue] = ctx.getImageData(0,0,1,1).data;
-        swatches.set(image, paint.clone().setRGB(red/255,green/255,blue/255).convertSRGBToLinear());
+        swatches.set(image, linearRgbFromHex((red<<16) | (green<<8) | blue));
       }
-      paint.multiply(swatches.get(image));
+      const [red,green,blue] = swatches.get(image);
+      paint.r *= red;
+      paint.g *= green;
+      paint.b *= blue;
     }
     for (let j = 0; j < p.count; j++) {
       const d = (base+j)*6;
@@ -163,10 +179,7 @@ export function richGeometry(parts, textureLayer) {
 
     const mat = m.material;
     const kind = opts.kind ?? KIND_STANDARD;
-    const paint = mat?.color ? mat.color.clone() : { r: 1, g: 1, b: 1, clone() { return this; } };
-    if (m.userData?.tint !== undefined && paint.setHex) {
-      paint.multiply(paint.clone().setHex(m.userData.tint));
-    }
+    const {r:pr, g:pg, b:pb} = paintedColor(m);
     const tex = mat?.map ?? null;
     const rawBump =
       reliefEnabled &&
@@ -219,7 +232,6 @@ export function richGeometry(parts, textureLayer) {
     const nArr = n && !n.isInterleavedBufferAttribute ? n.array : null;
     const uvArr = uv && !uv.isInterleavedBufferAttribute ? uv.array : null;
     const cArr = c && !c.isInterleavedBufferAttribute ? c.array : null;
-    const pr = paint.r, pg = paint.g, pb = paint.b;
 
     if (pArr && !wm && kind !== KIND_TERRAIN && kind !== KIND_FOAM && kind !== KIND_RIPPLE) {
       const count = p.count;
@@ -835,7 +847,6 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
         shipRoot = undefined;
       } else if (shipRoot !== shipGroup || sailVersion !== sailPosition?.version || tied !== mooring?.visible) {
         shipGroup.updateMatrixWorld(true);
-        const inv = shipGroup.matrixWorld.clone().invert();
         const parts = [];
         shipGroup.traverseVisible(obj => {
           if (
@@ -845,7 +856,10 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
             !Array.isArray(obj.material) &&
             !obj.material.transparent
           ) {
-            const localMat = inv.clone().multiply(obj.matrixWorld);
+            const localMat = { elements: identity() };
+            for (let part = obj; part !== shipGroup; part = part.parent) {
+              product(localMat.elements,part.matrix.elements,localMat.elements);
+            }
             parts.push([obj, obj.geometry?.index?.array ?? null, { worldMatrix: localMat }]);
           }
         });
@@ -884,5 +898,5 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
 }
 
 export function project(camera) {
-  return camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse).toArray();
+  return product(new Array(16), camera.projectionMatrix.elements, camera.matrixWorldInverse.elements);
 }

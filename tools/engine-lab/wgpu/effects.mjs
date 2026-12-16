@@ -1,4 +1,24 @@
-import { AdditiveBlending, ConeGeometry, FrontSide, InstancedMesh, Matrix4, Sphere } from "three";
+import { identity, product, sphereInPlanes, worldSphere } from "../transforms.mjs";
+
+// Numeric tags of the host material descriptors.
+const AdditiveBlending = 2, FrontSide = 0;
+// Geometry IDs from the scene grow from zero. Reserve the high end for
+// effects that live entirely in the WebGPU renderer.
+const FLAME = 0xffff_ffff;
+
+function uploadFlame(viewer) {
+  const vertices = new Float32Array(9*12);
+  const indices = new Uint32Array(7*6);
+  for (let i=0; i<9; i++) {
+    const a = i * (2*Math.PI/7);
+    const x = i<7 ? .42*Math.sin(a) : 0;
+    const z = i<7 ? .42*Math.cos(a) : 0;
+    vertices.set([x, i===7 ? .55 : -.55, z, 0,1,0, 0,0, 1,1,1,1], i*12);
+    if (i<7) indices.set([i,(i+1)%7,7, (i+1)%7,i,8], i*6);
+  }
+  viewer.effect_mesh(FLAME,vertices,indices);
+}
+
 
 // The four procedural wake textures and the lantern pool have white RGB
 // and a varying alpha mask. Store coverage in the shared sRGB atlas so the
@@ -64,16 +84,48 @@ function pointIndices(count) {
 export function islandEffects(viewer, r, stats, textureLayer) {
   viewer.init_effects();
   const meshes = new Map(), masks = new WeakMap(), sprites = new WeakMap();
-  const matrix = new Matrix4(), sphere = new Sphere();
+  const sphere = { center: {x:0, y:0, z:0}, radius:0 };
   let poses = new Float32Array(512*STRIDE), draws = new Uint32Array(128*COMMAND);
   let count, commands;
   const objects = [], casts = new Set(), offscreen = new Set();
   const lamp = new Float32Array(4);
   const info = stats.effects = {uploads:0, draws:0, shadows:0, instances:0, bytes:0, groups:{}};
 
-  const fires = new InstancedMesh(new ConeGeometry(.42,1.1,7),r.fireMat,32);
-  fires.name = "burning-buildings";
-  fires.frustumCulled = false;
+  const flame = identity();
+  let fireUploaded = false;
+  function submitFires(state, time) {
+    const first = count;
+    for (const b of state.buildings) {
+      if (!b.onFire) continue;
+      const e = r.buildingEntries.get(b.id);
+      if (!e) continue;
+      flame[5] = .85 + .25*Math.sin(time*15+b.id);
+      flame[12] = e.cx;
+      flame[13] = e.groundY+1.65;
+      flame[14] = e.cz;
+      const k = count++*STRIDE;
+      poses = grow(poses,k+STRIDE);
+      poses.set(flame,k);
+      const {color} = r.fireMat;
+      poses[k+16] = color.r;
+      poses[k+17] = color.g;
+      poses[k+18] = color.b;
+      poses[k+19] = 1;
+      poses[k+20] = poses[k+21] = poses[k+23] = 0;
+      poses[k+22] = -1;
+    }
+    if (count === first) return;
+    if (!fireUploaded) {
+      uploadFlame(viewer);
+      info.uploads++;
+      fireUploaded = true;
+    }
+    const size = count-first;
+    draws = grow(draws,(commands+1)*COMMAND);
+    draws.set([FLAME,0,first,size,0,42],commands++*COMMAND);
+    info.groups["burning-buildings"] = size;
+  }
+
   function layer(map, transparent) {
     if (!map?.image) return 0;
     if (!map.isDataTexture && !(transparent && map.image instanceof HTMLCanvasElement)) return textureLayer(map);
@@ -130,10 +182,11 @@ export function islandEffects(viewer, r, stats, textureLayer) {
     let cast = Boolean(obj.isMesh && obj.castShadow);
     if (obj.frustumCulled && !obj.isInstancedMesh && !obj.isLineSegments) {
       if (!g.boundingSphere) g.computeBoundingSphere();
-      sphere.copy(g.boundingSphere).applyMatrix4(obj.matrixWorld);
+      worldSphere(sphere, g.boundingSphere, obj.matrixWorld.elements);
       // A ship or tower outside the view can still shade something inside it.
       cast &&= r.castsIntoView(sphere);
-      if (!r.camFrustum.intersectsSphere(sphere)) {
+      const {x,y,z} = sphere.center;
+      if (!sphereInPlanes(r.camFrustum.planes,x,y,z,-sphere.radius)) {
         if (!cast) return;
         offscreen.add(obj);
       }
@@ -177,9 +230,7 @@ export function islandEffects(viewer, r, stats, textureLayer) {
     for (let i=0; i<size; i++) {
       const k = count++*STRIDE;
       if (obj.isInstancedMesh) {
-        obj.getMatrixAt(i,matrix);
-        matrix.premultiply(obj.matrixWorld);
-        poses.set(matrix.elements,k);
+        product(poses, obj.matrixWorld.elements, obj.instanceMatrix.array, k, i*16);
       } else poses.set(obj.matrixWorld.elements,k);
       poses[k+16] = m.color.r*(colors?.[i*3] ?? 1);
       poses[k+17] = m.color.g*(colors?.[i*3+1] ?? 1);
@@ -222,15 +273,7 @@ export function islandEffects(viewer, r, stats, textureLayer) {
     collect(r.siteGroup);
     collect(r.overlayGroup);
     collect(r.delivery);
-    fires.count = 0;
-    for (const b of state.buildings) {
-      if (!b.onFire || fires.count >= fires.instanceMatrix.count) continue;
-      const e = r.buildingEntries.get(b.id);
-      if (!e) continue;
-      matrix.makeScale(1,.85+.25*Math.sin(time*15+b.id),1).setPosition(e.cx,e.groundY+1.65,e.cz);
-      fires.setMatrixAt(fires.count++,matrix);
-    }
-    if (fires.count) collect(fires);
+    submitFires(state, time);
     const smoke = r.smokePool.group.children[0];
     if (smoke?.visible) {
       smoke.renderOrder = 4.8;

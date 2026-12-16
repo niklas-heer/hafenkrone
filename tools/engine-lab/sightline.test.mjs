@@ -11,6 +11,7 @@ test("the street focus carries its view depth and switches off outside a tour", 
   const camera = new PerspectiveCamera(40,1.4,.1,300);
   camera.position.set(6,5,9);
   camera.lookAt(1,0,2);
+  camera.updateMatrixWorld();
   const sun = new DirectionalLight();
   sun.position.set(20,40,10);
   const daylight = new Proxy({fillPosition:new Vector3(1,1,1)}, {

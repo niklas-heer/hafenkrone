@@ -47,7 +47,9 @@ function world(list) {
   camera.position.set(0,9,9);
   camera.lookAt(0,0,0);
   camera.updateMatrixWorld();
-  return {r:{camera, buildingEntries}, state:{buildings}};
+  const camFrustum = new THREE.Frustum().setFromProjectionMatrix(
+    new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  return {r:{camera, camFrustum, buildingEntries}, state:{buildings}};
 }
 
 function recorder() {

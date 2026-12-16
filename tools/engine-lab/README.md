@@ -20,7 +20,11 @@ mise exec -- node tools/engine-lab/simulation/build.mjs --check
 - **Scenery.** The coast check compares Rust and JavaScript spatial partitions, then repeats the views with culling disabled. A shadow cast into view by an offscreen building must survive both comparisons.
 - **Simulation.** The parity check runs the same district with WebGL and TypeScript, then WebGPU and Rust. It compares goods, purchases, deliveries and traffic at ticks 200, 390 and 430. Use `&simulation=ts` in the lab or preview to isolate the simulation from the choice of renderer. Regenerate the checked-in simulation module with `mise exec -- node tools/engine-lab/simulation/build.mjs` after editing its Rust sources. Run `mise run simulation-bench` for three paired runs on each island. Headless tools use the TypeScript rules until they call `initSimulation()`.
 
-Three.js still supplies the scene, model geometry and camera matrices. Rust handles building picks, spatial partitions, visibility and the final transforms for nearby walkers. JavaScript still chooses their gestures and poses the handcarts. TypeScript owns the simulation clock, saves and most game rules.
+### What still depends on Three.js?
+
+The game still builds the scene, model geometry and camera with Three.js. It also uses Three.js for WebGL recovery. The [WebGPU entry](live.mjs) takes that scene as input. The [bundle test](renderer.test.mjs) builds the entry and its lazy modules separately and rejects imports of Three.js. Passing this check does not mean the whole game can run without the package.
+
+Rust computes the coastline, checks whether reflections are visible and poses nearby walkers and handcarts. JavaScript chooses gestures and packs the frame using camera and light data from the host. Both renderers read the same resident artwork. Only WebGL allocates its crowd instance buffers. The [character tests](characters.test.mjs) compare real Wasm poses with the original rigs. Rebuild Wasm first and check that no tests skipped.
 
 ### Keep wall fading out of ordinary views
 

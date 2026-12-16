@@ -119,3 +119,30 @@ test("stars keep their CSS pixel size at every display scale", () => {
   assert.deepEqual([...seen.poses.slice(21,23)],[Math.fround(-3.15/1200),Math.fround(3.15/1800)]);
   assert.equal(seen.uploads.length,1);
 });
+
+test("fires share one native effect mesh and disappear as each building recovers", () => {
+  const uploads = [];
+  let poses, commands;
+  const viewer = {
+    init_effects(){},
+    effect_mesh(id, vertices, indices){ uploads.push({id,vertices,indices}); },
+    effect_frame(p,d){ poses=p.slice(); commands=d.slice(); },
+  };
+  const buildings = Array.from({length:35},(_,id)=>({id,onFire:true}));
+  const r = {bay:{}, seagulls:[], fleetShips:{}, festival:{}, honors:{}, landmarks:new Map(),
+    smokePool:{group:new Group()}, fireMat:{color:{r:1,g:.2,b:.1}},
+    buildingEntries:new Map(buildings.map(({id})=>[id,{cx:id,cz:11,groundY:.35}]))};
+  const draw = islandEffects(viewer,r,{draws:1},()=>0);
+  draw({buildings},0);
+  assert.equal(uploads.length,1);
+  assert.ok(uploads[0].indices.every(i=>i<uploads[0].vertices.length/12));
+  assert.deepEqual([...commands],[uploads[0].id,0,0,35,0,42]);
+  assert.deepEqual([...poses.slice(12,15)],[0,2,11]);
+  assert.equal(poses[5],Math.fround(.85));
+  draw({buildings:buildings.slice(34)},1);
+  assert.equal(poses[12],34);
+  assert.equal(poses.length,24);
+  draw({buildings:[]},2);
+  assert.equal(commands.length,0);
+  assert.equal(uploads.length,1);
+});
