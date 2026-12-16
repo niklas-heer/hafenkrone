@@ -21,6 +21,10 @@ The goal card looks one day ahead. It counts goods in storage, in workshops and 
 
 Wood and tools cover home upgrades in progress and the workshops suggested for fish, cloth, bread and cider. Confirm a site and its cost leaves the estimate as the game takes the materials from storage. The planner excludes the cost of building the woodcutters, mines and smithies that supply those materials. Recheck these examples when changing consumption, workshop rates, bonuses or building costs.
 
+After the first festival, check fish and cloth before expanding bread or cider production. The adviser prices all missing workshops for the day. For the next 240 ticks it counts one site per missing stage and upgrades underway. If stock falls short, it also allows for one more Fishing Hut, Sheep Farm or Weaver when sizing the supply of wood and tools. This margin never locks materials or adds a charge to the bill.
+
+To reproduce the choice, run `mise exec -- pnpm exec vitest run src/ui/productionPlan.test.ts -t "secures wood"`. The town has 16 wood. One site at each of the five bread and cider stages costs 28 wood. A Woodcutter at the base rate supplies about 11 wood in 240 ticks. Confirm a second Woodcutter and the goal switches to bread.
+
 ## Choose a starting point
 
 Run `mise run scenario` for the list. A seed override applies when you load a scenario. To encode a map number, select the shape and width, enter the number and click **Use map below**. The default is Kapland 128, map 1492, seed 1240001492. Custom seeds may never reach a particular milestone. Generation stops after 150 simulated minutes.

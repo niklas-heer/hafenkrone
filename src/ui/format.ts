@@ -173,7 +173,9 @@ export function formatAdvice(advice: Advice): string {
     case "capacity": {
       const additions = (advice.plan ?? []).filter(step => step.add > 0)
         .map(({ type, add }) => a.workshopCount(type, buildingName(type), add));
-      const text = a.capacity(String(p.good), num("people"), additions);
+      const text = num("construction") > 0
+        ? a.prepareExpansion(additions)
+        : a.capacity(String(p.good), num("people"), additions);
       const lack = p.lack === "gold" ? DE.ui.gold : goodName(p.lack);
       return p.lack ? `${text} ${a.capacity_lack(num("missing"), lack, buildingName(p.type), String(p.type))}` : text;
     }

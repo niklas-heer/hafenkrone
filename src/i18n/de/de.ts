@@ -466,6 +466,8 @@ export const DE = {
     blocked_pickup: (good: string, name: string) => `${good} liegt bei „${name}“ fest. Öffne einen Weg zum Markt oder baue einen Markt näher am Betrieb.`,
     processing: (good: string, name: string) => `${name} stellt gerade ${good} her. Warte auf die nächste Lieferung.`,
     blocked_supply: (name: string) => `Kein Karren erreicht den Betrieb „${name}“. Öffne einen Weg zum Markt oder baue einen Markt näher am Betrieb.`,
+    prepareExpansion: (additions: string[]) =>
+      `Baue zuerst ${workshopList.format(additions)}. So bleibt beim Ausbau Material für Fisch und Stoff übrig.`,
     capacity: (good: string, residents: number, additions: string[]) => {
       const needs = workshopList.format(additions);
       const people = `${formatNumber(residents)} Einwohner`;

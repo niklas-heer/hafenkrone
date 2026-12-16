@@ -608,9 +608,16 @@ function chainDemand(s: GameState, good: ChainKey, service?: ReturnType<typeof p
   return { amount: householdDemand(good, people) * ROUNDS, people, festivals: 0, project: false };
 }
 
+interface MaterialBudget {
+  total: number;
+  next: number;
+  spare: number;
+}
+
 /** Every recipe currently turns one input into one output. Goods in later
  * workshops or carts therefore also cover demand for earlier stages. */
-export function productionPlan(s: GameState, good: ChainKey, service?: ReturnType<typeof prosperityDetail>, construction = 0) {
+export function productionPlan(s: GameState, good: ChainKey, service?: ReturnType<typeof prosperityDetail>, budget?: MaterialBudget) {
+  const construction = budget?.total ?? 0;
   const demand = chainDemand(s, good, service, construction);
   const { amount, people, project } = demand;
   const plan: NonNullable<Advice["plan"]> = [];
@@ -646,7 +653,14 @@ export function productionPlan(s: GameState, good: ChainKey, service?: ReturnTyp
     imported ||= !!s.shipping?.ships.some(ship => ship.route.auto && ship.route.back === output);
     // A one-off order needs only the outstanding units. For recurring needs
     // show the steady target even when today's reserve defers construction.
-    const needed = project ? Math.max(0, amount - reserve) : amount;
+    let needed = project ? Math.max(0, amount - reserve) : amount;
+    if (budget && budget.next > 0) {
+      // Fund one site per missing stage and pending upgrades within one
+      // festival interval. Keep room for a household workshop if the town
+      // grows. Never build a supplier just to replenish that margin.
+      const short = amount - construction + budget.next - reserve;
+      if (short > 0) needed = Math.max(needed, (short + budget.spare) * TICKS_PER_DAY / FESTIVAL_INTERVAL_TICKS);
+    }
     const target = type === "woodcutter" && rate < needed
       ? count + Math.ceil((needed - rate) / unit)
       : Math.ceil(needed / unit);
@@ -667,7 +681,7 @@ export function productionPlan(s: GameState, good: ChainKey, service?: ReturnTyp
   }
   const advice: Advice | undefined = repair ?? (first && {
     code: "capacity",
-    params: { good, people, type: first.type, count: first.count },
+    params: { good, people, type: first.type, count: first.count, construction },
     plan,
     action: { kind: "tool", tool: first.type },
   });
@@ -677,28 +691,36 @@ export function productionPlan(s: GameState, good: ChainKey, service?: ReturnTyp
 /** Price the remaining sites once. Woodcutters, mines and smithies don't
  * create demand for themselves. Confirming a site moves its cost out of
  * this budget at the same time that the simulation deducts it from stock. */
-export function productionPlans(s: GameState) {
-  const service = prosperityDetail(s);
-  const recurring = {
-    fish: productionPlan(s, "fish"),
-    cloth: productionPlan(s, "cloth"),
-    bread: productionPlan(s, "bread", service),
-    cider: productionPlan(s, "cider", service),
-  };
-  let wood = 0;
-  let tools = 0;
-  for (const { advice } of Object.values(recurring)) {
+function materialBudget(good: "wood" | "tools", plans: ReturnType<typeof productionPlan>[]): MaterialBudget {
+  const spare = Math.max(BUILDING_DEFS.fishery.cost[good], BUILDING_DEFS.sheep_farm.cost[good], BUILDING_DEFS.weaver.cost[good]);
+  let total = 0;
+  let next = 0;
+  for (const { advice } of plans) {
     for (const { type, add } of advice?.plan ?? []) {
-      const cost = BUILDING_DEFS[type].cost;
-      wood += add * cost.wood;
-      tools += add * cost.tools;
+      if (!add) continue;
+      const cost = BUILDING_DEFS[type].cost[good];
+      total += add * cost;
+      next += cost;
     }
   }
+  return { total, next, spare };
+}
+
+function expansionPlans(s: GameState, service: ReturnType<typeof prosperityDetail>, households: ReturnType<typeof productionPlan>[]) {
+  const bread = productionPlan(s, "bread", service);
+  const cider = productionPlan(s, "cider", service);
+  const plans = [...households, bread, cider];
   return {
-    ...recurring,
-    wood: productionPlan(s, "wood", service, wood),
-    tools: productionPlan(s, "tools", service, tools),
+    bread, cider,
+    wood: productionPlan(s, "wood", service, materialBudget("wood", plans)),
+    tools: productionPlan(s, "tools", service, materialBudget("tools", plans)),
   };
+}
+
+export function productionPlans(s: GameState) {
+  const fish = productionPlan(s, "fish");
+  const cloth = productionPlan(s, "cloth");
+  return { fish, cloth, ...expansionPlans(s, prosperityDetail(s), [fish, cloth]) };
 }
 
 /** Guidance once the lighthouse burns: the next prosperity building, then keeping bread and cider in stock. */
@@ -743,13 +765,16 @@ export function prosperityAdvice(state: GameState): Advice {
     }
     return { code: "festival_wait" };
   }
-  // Keep the first festival and the introduction to each workshop ahead of
-  // expansion. A fixed priority keeps competing shortages in a stable order.
+  // Households and the first festival come first. Repair existing service
+  // before spending materials, then secure supplies for the expansion.
   if (!first) {
-    for (const good of ["bread", "cider", "wood", "tools"] as const) {
-      const shortage = productionPlan(state, good, service).advice;
-      if (shortage) return shortage;
-    }
+    // Any missing household workshops would already have taken priority above.
+    const { bread, cider, wood, tools } = expansionPlans(state, service, []);
+    const priorities = [bread.advice, cider.advice, wood.advice, tools.advice];
+    const repair = priorities.find(step => step && step.code !== "capacity");
+    if (repair) return repair;
+    const shortage = wood.advice ?? tools.advice ?? bread.advice ?? cider.advice;
+    if (shortage) return shortage;
   }
   if (bonus <= 0) return { code: "prosperity_goods", action: { kind: "modal", modal: "economy" } };
   return { code: "prosperity_flowing", params: { bonus }, action: { kind: "modal", modal: "economy" } };

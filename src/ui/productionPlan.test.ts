@@ -134,4 +134,36 @@ describe("production plans", () => {
     s.discoveries = ["forestry"];
     expect(productionPlan(s, "wood").advice).toBeUndefined();
   });
+
+  it("secures wood before festival expansion, while food and clothing still come first", () => {
+    const s = town();
+    s.goods.wood = 16;
+    const before = productionPlans(s);
+    // Two of each workshop would cost 56 wood. One of each costs 28.
+    // With 16 in stock, two woodcutters can cover the first set and a spare workshop.
+    expect(before.wood.amount).toBe(56);
+    expect(before.wood.steps).toEqual([{type: "woodcutter", count: 1, target: 2, add: 1}]);
+    expect(currentGoal(s).advice).toEqual(before.wood.advice);
+    expect(renderGoalCard(s, false)).toContain("Baue zuerst 1 Holzfäller");
+    s.goods.cloth = 0;
+    expect(currentGoal(s).advice.params?.good).toBe("cloth");
+    s.goods.fish = 0;
+    expect(currentGoal(s).advice.params?.good).toBe("fish");
+    s.goods.fish = s.goods.cloth = 300;
+    const cutter = place(s, "woodcutter", true);
+    expect(currentGoal(s).advice.params?.good).toBe("bread");
+    cutter.buildProgress = 100;
+    cutter.paused = true;
+    expect(currentGoal(s).advice).toMatchObject({code: "unpause", action: {buildingId: cutter.id}});
+  });
+
+  it("uses ore on hand before opening a mine and keeps the margin out of the bill", () => {
+    const s = town();
+    s.goods.tools = 12;
+    s.goods.ore = 14;
+    expect(currentGoal(s).advice.action).toEqual({kind: "tool", tool: "smithy"});
+    s.goods.tools = 26;
+    expect(productionPlans(s).tools.amount).toBe(26);
+    expect(currentGoal(s).advice.params?.good).toBe("bread");
+  });
 });

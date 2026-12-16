@@ -473,6 +473,8 @@ export const DE = {
     blocked_pickup: (good: string, name: string) => `“${name}” has ${lower(good)} that no cart can collect. Clear a route to a market or build a Marketplace closer by.`,
     processing: (good: string, name: string) => `${name} is busy making ${lower(good)}. Wait for the next delivery.`,
     blocked_supply: (name: string) => `No cart can reach “${name}”. Clear a route to a market or build a Marketplace closer by.`,
+    prepareExpansion: (additions: string[]) =>
+      `Add ${workshopList.format(additions)} first to keep building materials in reserve for fishing and weaving.`,
     capacity: (good: string, residents: number, additions: string[]) => {
       const needs = workshopList.format(additions);
       const people = quantity(residents, "resident", "residents");
