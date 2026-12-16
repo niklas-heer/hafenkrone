@@ -27,6 +27,14 @@ try {
     const [width,height] = sizes[name==="town" ? "portrait" : "landscape"];
     const page = await browser.newPage({viewport:{width,height}, hasTouch:true, isMobile:true, deviceScaleFactor:name === "town" ? 2 : 1});
     const errors = [];
+    await page.addInitScript(() => {
+      const get = HTMLCanvasElement.prototype.getContext;
+      window.webglContexts = 0;
+      HTMLCanvasElement.prototype.getContext = function(type, ...args) {
+        if (this.id === "game-canvas" && type.startsWith("webgl")) window.webglContexts++;
+        return get.call(this, type, ...args);
+      };
+    });
     page.on("pageerror", e => errors.push(e.stack));
     page.on("console", m => {
       if (/error|warning/.test(m.type())) console.log(name,m.type(),m.text().slice(0,600));
@@ -38,7 +46,7 @@ try {
       allowed:true,closed:false,guest:false,account:false,until:Date.now()+86400000,
     }}));
     if (name==="unsupported") await page.addInitScript(() => Object.defineProperty(navigator,"gpu",{value:undefined}));
-    if (name==="loss") await page.addInitScript(() => {
+    if (name==="loss" || name==="title") await page.addInitScript(() => {
       const request = GPUAdapter.prototype.requestDevice;
       GPUAdapter.prototype.requestDevice = async function(...args) {
         return window.testDevice = await request.apply(this,args);
@@ -52,7 +60,12 @@ try {
     const engine = () => page.evaluate(() => document.documentElement.dataset.renderer);
     const rust = !["manual","unsupported"].includes(name);
     assert.equal(await engine(),rust ? "Rust · WebGPU":"WebGL",name);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.simulation), "rust", name+" simulation");
     assert.equal(await page.locator("#wgpu-view").count(),Number(rust));
+    assert.equal(await page.evaluate(() => window.webglContexts > 0), !rust, name+" WebGL context");
+    const webglLoaded = () => page.evaluate(() => performance.getEntriesByType("resource")
+      .some(e => e.initiatorType === "script" && /\/three-webgl-/.test(e.name)));
+    if (rust) assert.equal(await webglLoaded(),false,"WebGL driver loaded at Rust startup");
     assert.equal(await page.evaluate(()=>"engineLab" in window || "__hk" in window),false);
     await page.screenshot({path:captures+"/"+name+".png"});
     if (name==="title") {
@@ -63,6 +76,10 @@ try {
       await paused.waitFor();
       await page.locator("#launch").waitFor({state:"detached"});
       assert.equal(await engine(),"Rust · WebGPU","offline island");
+      await page.evaluate(()=>window.testDevice.destroy());
+      await page.waitForFunction(()=>document.documentElement.dataset.renderer==="WebGL");
+      assert.equal(await page.locator("#wgpu-view").count(),0);
+      assert.ok(await page.evaluate(()=>window.webglContexts > 0),"offline fallback context");
       await page.context().setOffline(false);
     }
     if (name==="loss") {
@@ -78,8 +95,10 @@ try {
       assert.deepEqual(await backing("#game-canvas"),idleSize);
       await page.evaluate(()=>window.testDevice.destroy());
       await page.waitForFunction(()=>document.documentElement.dataset.renderer==="WebGL",null,{timeout:6000});
-      assert.equal(await page.locator("#wgpu-view").count(),0);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.simulation), "rust", name+" simulation");
+    assert.equal(await page.locator("#wgpu-view").count(),0);
       assert.deepEqual(await backing("#game-canvas"),portrait);
+      assert.ok(await page.evaluate(() => window.webglContexts > 0));
       await page.setViewportSize({width,height});
       await frames(page,4);
     }
@@ -98,6 +117,7 @@ try {
         await dialog.waitFor();
         await page.screenshot({path:captures+"/"+name+"-switch.png"});
         assert.equal(await dialog.locator(".sample-islands a").count(),3);
+        assert.match(await dialog.locator("[data-measure]").getAttribute("href"), /measure=1/);
         assert.equal((await dialog.locator(".row a").first().getAttribute("href")).includes("engine=webgl"),rust);
       }
       assert.equal(await engine(),rust && name!=="loss" ? "Rust · WebGPU":"WebGL");

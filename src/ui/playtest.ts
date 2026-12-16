@@ -11,7 +11,7 @@ import { DE } from "../i18n/de.ts";
 import { escapeHtml } from "./format.ts";
 import { icon } from "./icons.ts";
 
-function panel(title: string, wide = false) {
+export function panel(title: string, wide = false) {
   const box = document.createElement("dialog");
   box.className = "playtest-panel" + (wide ? " playtest-wide" : "");
   box.ariaLabel = title;
@@ -176,6 +176,7 @@ export function sampleControls(island: "harbour" | "town" | "rush", language: st
   ] as const;
   body.innerHTML = `<h3>${T[island]} · ${rust ? "Rust · WebGPU" : "WebGL"}</h3>
     <p>${T.temp}</p>
+    <a class="btn" data-measure href="${url("rush", webgl)}&amp;measure=1">${T.measure} · 72 s</a>
     <nav class="sample-islands">${islands.map(([name, art, label]) =>
       `<a class="btn ${name === island ? "btn-teal" : ""}" href="${url(name, webgl)}">
         <img alt="" width="44" height="44" src="/sprites/${art}.webp">

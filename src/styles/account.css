@@ -243,3 +243,9 @@ body:not(.can-record) .recording-link { display:none; }
 .sample-islands .btn { justify-content: flex-start; gap: 12px; }
 .sample-islands img { object-fit: contain; }
 .playtest-panel a.btn { text-decoration: none; }
+.playtest-panel [data-measure] { margin-bottom:12px; }
+.rush-timer { position:fixed; z-index:100; left:50%; transform:translateX(-50%); top:calc(env(safe-area-inset-top,0px) + 10px); white-space:nowrap; min-height:44px; }
+.rush-results { width:100%; border-spacing:10px; background:var(--teal-900); color:var(--parchment-100); border-radius:12px; }
+.rush-results th { text-align:right; font-size:.9em; }
+.rush-results tbody th { font-weight:400; text-align:left; }
+.rush-results td { white-space:nowrap; color:var(--brass-300); font-weight:700; font-variant-numeric:tabular-nums; text-align:right; }

@@ -12,6 +12,7 @@ export const releases = [
       ["ship", "A changing sea", "Look down from the quay to see waves break along the beach. At dusk, the ship and the lights from the waterfront ripple across the bay."],
       ["people", "A walk through town", "Zoom out over a busy street. You can still see people swing their arms as they walk, and gusts of wind pass through the treetops."],
       ["anchor", "A smoother harbour", "The game now sends the movements of people and carts to the graphics chip together. If WebGPU stops, WebGL picks up where you left off."],
+      ["book", "Test the market rush", "Open Test island to compare a 72-second trip through town with both renderers. The test leaves your saved islands alone."],
     ],
   },
   {

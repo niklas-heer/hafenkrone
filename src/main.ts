@@ -2203,6 +2203,11 @@ await new Promise<void>((resolve, reject) => {
   });
 });
 
+if (import.meta.env.MODE === "rust" && demo === "rush" && new URLSearchParams(location.search).get("measure") === "1") {
+  const { measureRush } = await import("./ui/rushTest.ts");
+  measureRush(goalCam, setSpeed);
+}
+
 // Registration stays behind admission. Trials may download an update but
 // must never reload or write a real game to activate it.
 applyUpdate = registerServiceWorker({

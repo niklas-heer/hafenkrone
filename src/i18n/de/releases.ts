@@ -19,6 +19,7 @@ export const releases = [
       ["ship", "Wellen am Kai", "Schau vom Kai zum Strand, wo sich die Wellen brechen. In der Dämmerung spiegeln sich das Schiff und die Lichter der Häuser in der Bucht."],
       ["people", "Ein Gang durch die Stadt", "Zoome über einer belebten Straße heraus. Selbst aus der Ferne siehst du die Arme der Fußgänger beim Gehen schwingen. Windböen ziehen durch die Baumkronen."],
       ["anchor", "Mehr Bewegung am Hafen", "Die Bewegungen von Menschen und Karren gehen jetzt gemeinsam an den Grafikchip. Fällt WebGPU aus, übernimmt WebGL an derselben Stelle."],
+      ["book", "Marktandrang testen", "Öffne die Testinsel und vergleiche beide Grafikmodi auf einer 72 Sekunden langen Fahrt durch die Stadt. Deine Spielstände bleiben unverändert."],
     ],
   },
   {
