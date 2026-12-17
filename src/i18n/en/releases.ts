@@ -4,6 +4,18 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.1.0",
+    date: "2026-12-17",
+    title: "A fresh wind over the harbour",
+    art: "kontor",
+    changes: [
+      ["island", "New graphics engine and sculpted buildings", "Hafenkrone now renders the island with its own Rust engine on WebGPU or WebGL. Roofs, timber framing, the Chapel, Guildhall, Windmill and woods show sharper detail and stay smooth even in large towns."],
+      ["people", "Closer street life and softer shores", "Walkers and handcarts stay grounded on cobbles, footways and grass with soft contact shadows and glowing handheld lanterns at night. Coves fade gently into the sand, and seasons tint meadows and trees as time passes."],
+      ["road", "Drag roads on touch and smoother trading", "In road mode on a tablet, drag directly across open tiles with one finger and confirm before spending. The merchant now remembers your chosen trade quantity between visits."],
+      ["gauge", "Live performance view and smooth resume", "Tap the new gauge button in the top bar or press F8 to inspect frame rate and render stats in-game. Returning from another app on iPad or recovering WebGL keeps your island running without a reload."],
+    ],
+  },
+  {
     version: "1.1.0-rust.11",
     date: "2026-12-17",
     title: "Close-up craftwork and touch polish",

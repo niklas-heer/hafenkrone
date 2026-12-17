@@ -11,6 +11,18 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.1.0",
+    date: "2026-12-17",
+    title: "Frischer Wind über dem Hafen",
+    art: "kontor",
+    changes: [
+      ["island", "Neue Grafik-Engine und feinere Gebäude", "Hafenkrone zeichnet die Insel jetzt mit einer eigenen Rust-Engine über WebGPU oder WebGL. Dächer, Fachwerk, Kapelle, Gildehaus, Windmühle und Wälder zeigen deutlich mehr Details und laufen selbst in großen Städten flüssig."],
+      ["people", "Lebendige Straßen bis ganz nah dran", "Spaziergänger und Handkarren stehen sauber auf Kopfsteinpflaster, Gehwegen und Gras, werfen weiche Schatten und tragen abends leuchtende Laternen. Buchten laufen weich in den Sand aus, und Jahreszeiten färben Wiesen und Bäume im laufenden Spiel."],
+      ["road", "Straßen ziehen und entspannt handeln", "Im Straßenmodus ziehst du neue Wege auf dem Tablet jetzt direkt mit dem Finger über freie Felder und bestätigst vor dem Bauen. Der Händler merkt sich deine gewählte Handelsmenge zwischen seinen Besuchen."],
+      ["gauge", "Leistungsanzeige und sichere Rückkehr", "Über den neuen Tacho-Knopf oben rechts oder mit F8 blendest du Bildrate und Grafikwerte direkt im Spiel ein. Nach dem App-Wechsel auf dem iPad oder einem WebGL-Neustart setzt die Insel ohne Neuladen fort."],
+    ],
+  },
+  {
     version: "1.1.0-rust.11",
     date: "2026-12-17",
     title: "Feinschliff bis ins Detail",
