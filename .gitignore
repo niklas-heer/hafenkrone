@@ -13,4 +13,4 @@ __pycache__/
 .lab/
 playwright-report/
 test-results/
-/tools/engine-lab/*/target/
+/crates/*/target/

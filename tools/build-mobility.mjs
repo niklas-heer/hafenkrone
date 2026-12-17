@@ -16,11 +16,11 @@ const flags = [
 ];
 execFileSync("cargo", [
   "+1.97.1","build","--release","--lib","--features","game","--locked","--target","wasm32-unknown-unknown",
-  "--manifest-path","tools/engine-lab/crowd/Cargo.toml","--target-dir",target,
+  "--manifest-path","crates/mobility/Cargo.toml","--target-dir",target,
 ],{stdio:"inherit",env:{...process.env,CARGO_ENCODED_RUSTFLAGS:flags.join("\x1f")}});
 execFileSync("wasm-bindgen",[
   "--target","web","--omit-default-module-path","--out-name","district","--out-dir",".lab/mobility",
-  target+"/wasm32-unknown-unknown/release/harbor_crowd.wasm",
+  target+"/wasm32-unknown-unknown/release/hafenkrone_mobility.wasm",
 ],{stdio:"inherit"});
 
 mkdirSync(destination,{recursive:true});

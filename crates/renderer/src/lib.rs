@@ -1,0 +1,271 @@
+mod characters;
+mod coast;
+mod culling;
+mod effects;
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+mod figures;
+mod ocean;
+mod picking;
+mod poses;
+mod resources;
+mod spatial;
+mod draw;
+mod init;
+mod surface;
+mod textures;
+mod upload;
+
+use init::{
+    figure_instance_layout, figure_vertex_layout, instance_vertex_layout, world_vertex_layout,
+};
+use textures::*;
+
+use characters::PoseStream;
+use resources::{GpuResource, Owned, Shared};
+use std::collections::BTreeMap;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use wasm_bindgen::prelude::*;
+use wgpu::{util::DeviceExt, *};
+
+#[cfg(target_arch = "wasm32")]
+const TEX_SIZE_WEBGPU: u32 = 512;
+#[cfg(target_arch = "wasm32")]
+const TEX_SIZE_WEBGL: u32 = 256;
+const TEX_LAYERS: u32 = 64;
+#[cfg(target_arch = "wasm32")]
+const SHADOW_SIZE: u32 = 2048;
+#[cfg(target_arch = "wasm32")]
+const LIVE_MSAA: u32 = 4;
+const LIVE_FRAME_FLOATS: usize = 120;
+
+const LIVE_WGSL: &str = concat!(
+    include_str!("shaders/common.wgsl"),
+    "\n",
+    include_str!("shaders/world.wgsl"),
+    "\n",
+    include_str!("shaders/crowd.wgsl"),
+);
+const WORLD_VERTEX_FLOATS: usize = 12;
+const INSTANCE_FLOATS: usize = 20;
+const FIGURE_INSTANCE_FLOATS: usize = 12;
+
+const ROLE_OPAQUE: u32 = 0;
+const ROLE_TERRAIN: u32 = 1;
+const ROLE_WATER: u32 = 2;
+const ROLE_FOAM: u32 = 3;
+const ROLE_ROAD: u32 = 4;
+
+const NATURE_NO_SHADOW_START: u32 = 0x2800_0000;
+const NATURE_NO_SHADOW_END: u32 = 0x3000_0000;
+
+fn casts_shadow_instanced(key: u32) -> bool {
+    !(NATURE_NO_SHADOW_START..NATURE_NO_SHADOW_END).contains(&key)
+}
+
+pub(crate) fn is_static_shadow_instanced(key: u32) -> bool {
+    casts_shadow_instanced(key) && key != 900 && key < 0x4000_0000
+}
+
+fn shadow_vp_reusable(cached: &[f32; 16], next: &[f32]) -> bool {
+    if next.len() < 16 {
+        return false;
+    }
+    for i in 0..12 {
+        if (cached[i] - next[i]).abs() > 1e-4 {
+            return false;
+        }
+    }
+    (cached[12] - next[12]).abs() <= 0.08
+        && (cached[13] - next[13]).abs() <= 0.08
+        && (cached[14] - next[14]).abs() <= 0.08
+        && (cached[15] - next[15]).abs() <= 1e-4
+}
+
+const WORLD_LOD_DIST_SQ: f32 = 34.0 * 34.0;
+
+struct WorldChunk {
+    first: u32,
+    vertices: Shared<Buffer>,
+    indices: Shared<Buffer>,
+    count: u32,
+    overview_count: u32,
+    role: u32,
+    bounds: Option<culling::Aabb>,
+}
+
+impl WorldChunk {
+    fn lod_count(&self, cam: [f32; 3]) -> u32 {
+        if self.overview_count >= self.count {
+            return self.count;
+        }
+        match self.bounds {
+            Some(bounds) if bounds.dist_sq_to_point(cam) > WORLD_LOD_DIST_SQ => self.overview_count,
+            _ => self.count,
+        }
+    }
+}
+
+struct InstancedChunk {
+    vertices: Shared<Buffer>,
+    indices: Shared<Buffer>,
+    index_count: u32,
+    instances: Shared<Buffer>,
+    instance_count: u32,
+    pose: Option<(PoseStream, u32)>,
+    static_start: Option<u32>,
+    local_bounds: Option<culling::Aabb>,
+    world_bounds: Option<culling::Aabb>,
+}
+
+#[wasm_bindgen]
+pub struct Viewer {
+    surface: Surface<'static>,
+    failed: Arc<AtomicBool>,
+    device: Device,
+    queue: Queue,
+    config: SurfaceConfiguration,
+
+    instances: Owned<Buffer>,
+
+    // Live textured + shadowed + animated-water path
+    ocean: Option<ocean::Ocean>,
+    effects: Option<effects::Effects>,
+    building_poses: Option<Owned<Buffer>>,
+    character_poses: Option<Owned<Buffer>>,
+    live_layout: BindGroupLayout,
+    live_group: BindGroup,
+    shadow_group: BindGroup,
+    live_frame: Owned<Buffer>,
+    tex_array: Owned<Texture>,
+    tex_view: TextureView,
+    tex_sampler: Sampler,
+    tex_size: u32,
+    tex_mips: u32,
+    shadow_tex: Owned<Texture>,
+    shadow_view: Owned<TextureView>,
+    static_shadow_tex: Option<Owned<Texture>>,
+    static_shadow_view: Option<Owned<TextureView>>,
+    static_shadow_dirty: bool,
+    cached_shadow_vp: Option<[f32; 16]>,
+    shadow_frame_counter: u32,
+    last_shadow_seconds: f32,
+    shadow_sampler: Sampler,
+    wear_texture: Owned<Texture>,
+    wear_view: TextureView,
+    wear_sampler: Sampler,
+    wear_size: (u32, u32),
+    sample_count: u32,
+    max_texture_dim: u32,
+    backend_name: &'static str,
+    msaa_color: Option<Owned<TextureView>>,
+    msaa_depth: Owned<TextureView>,
+
+    sky_pipeline: RenderPipeline,
+    terrain_pipeline: RenderPipeline,
+    world_pipeline: RenderPipeline,
+    street_world_pipeline: RenderPipeline,
+    street_instanced_pipeline: RenderPipeline,
+    instanced_pipeline: RenderPipeline,
+    water_pipeline: RenderPipeline,
+    foam_pipeline: RenderPipeline,
+    live_actor_pipeline: RenderPipeline,
+    walker_pipeline: RenderPipeline,
+    cart_pipeline: RenderPipeline,
+    shadow_world_pipeline: RenderPipeline,
+    shadow_instanced_pipeline: RenderPipeline,
+    shadow_actor_pipeline: RenderPipeline,
+    shadow_walker_pipeline: RenderPipeline,
+    shadow_cart_pipeline: RenderPipeline,
+
+    walker_vertices: Owned<Buffer>,
+    walker_indices: Owned<Buffer>,
+    walker_index_count: u32,
+    walker_instances: Owned<Buffer>,
+    cart_vertices: Owned<Buffer>,
+    cart_indices: Owned<Buffer>,
+    cart_index_count: u32,
+    cart_instances: Owned<Buffer>,
+
+    world_chunks: BTreeMap<u32, WorldChunk>,
+    instanced_chunks: BTreeMap<u32, InstancedChunk>,
+    culling_enabled: bool,
+    cull_stats: culling::CullStats,
+    picking: picking::BuildingPicker,
+    // Last field: destroys the WebGPU device after all owned/shared resources drop.
+    _teardown: Option<Owned<Device>>,
+}
+
+impl Viewer {
+    fn is_webgpu(&self) -> bool {
+        self.backend_name == "webgpu"
+    }
+
+    fn own<T: GpuResource>(&self, resource: T) -> Owned<T> {
+        Owned::new(resource, self.is_webgpu())
+    }
+
+    fn share<T: GpuResource>(&self, resource: T) -> Shared<T> {
+        Shared::new(resource, self.is_webgpu())
+    }
+
+    // The camera, reflection and shadow passes must use the same pose offsets.
+    fn instances<'a>(&'a self, chunk: &'a InstancedChunk) -> (&'a Buffer, u32) {
+        match chunk.pose {
+            None => (&chunk.instances, chunk.static_start.unwrap_or(0)),
+            Some((PoseStream::Buildings, start)) => {
+                (self.building_poses.as_deref().unwrap(), start)
+            }
+            Some((PoseStream::Characters, start)) => {
+                (self.character_poses.as_deref().unwrap(), start)
+            }
+        }
+    }
+
+}
+
+#[wasm_bindgen]
+impl Viewer {
+    pub fn backend(&self) -> String {
+        self.backend_name.to_string()
+    }
+
+    pub fn gpu_failed(&self) -> bool {
+        self.failed.load(Ordering::Relaxed)
+    }
+
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shadow_cache_key_classification_and_reuse_thresholds() {
+        assert!(is_static_shadow_instanced(0x1000_0000));
+        assert!(is_static_shadow_instanced(0x2000_0000));
+        assert!(!casts_shadow_instanced(NATURE_NO_SHADOW_START));
+        assert!(!is_static_shadow_instanced(NATURE_NO_SHADOW_START));
+        assert!(casts_shadow_instanced(900));
+        assert!(!is_static_shadow_instanced(900));
+        assert!(casts_shadow_instanced(0x4000_0000));
+        assert!(!is_static_shadow_instanced(0x4000_0000));
+
+        let mut base = [0.0f32; 16];
+        base[0] = 0.02;
+        base[5] = 0.02;
+        base[10] = -0.01;
+        base[15] = 1.0;
+        let mut shifted = base;
+        shifted[12] += 0.05;
+        shifted[13] -= 0.05;
+        assert!(shadow_vp_reusable(&base, &shifted));
+        shifted[12] += 0.05;
+        assert!(!shadow_vp_reusable(&base, &shifted));
+        let mut rotated = base;
+        rotated[0] += 0.001;
+        assert!(!shadow_vp_reusable(&base, &rotated));
+    }
+}

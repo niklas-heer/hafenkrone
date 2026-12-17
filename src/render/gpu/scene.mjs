@@ -1,0 +1,448 @@
+// Stream the complete scene, including districts outside today's frustum.
+// Repack on edits so retired districts don't reappear in the GPU renderer.
+import { identity, product } from "./transforms.mjs";
+import { createMotion } from "./motion.mjs";
+import {
+  KIND_FOAM,
+  KIND_FOLIAGE,
+  KIND_RIPPLE,
+  KIND_STANDARD,
+  KIND_TERRAIN,
+  KIND_WATER,
+  machineryGeometry,
+  packInstances,
+  richGeometry,
+  sidewalksRich,
+} from "./geometry.mjs";
+import {
+  collectUnbatchedParts,
+  splitInstances,
+  splitWorldGeometry,
+} from "./spatial.mjs";
+
+export { machineryGeometry, richGeometry, splitInstances, splitWorldGeometry };
+
+const ROLE_OPAQUE = 0;
+const ROLE_TERRAIN = 1;
+const ROLE_WATER = 2;
+const ROLE_FOAM = 3;
+const ROLE_ROAD = 4;
+
+const TERRAIN_KEY_BASE = 0x10000000;
+const ROAD_KEY_BASE = 0x20000000;
+const UNBATCHED_KEY_BASE = 0x30000000;
+const FOREST_INST_KEY_BASE = 0x10000000;
+const NATURE_INST_KEY_BASE = 0x20000000;
+const NATURE_NO_SHADOW_KEY_BASE = 0x28000000;
+
+function objects(r, state, includeFallbackTrees = true, rotors = true) {
+  const props = [], fixtures = [];
+  if (includeFallbackTrees) {
+    for (const tile of state.tiles) {
+      if (tile.terrain !== "forest" || tile.buildingId !== null) continue;
+      props.push(tile.x, r.walkingHeight(tile.x, tile.y), tile.y, 2);
+    }
+    fixtures.push(...props);
+  }
+  for (const entry of r.buildingEntries.values()) {
+    const {cx, groundY, cz, model, type, isSite} = entry;
+    props.push(cx, groundY, cz, 3);
+    if (isSite && includeFallbackTrees) fixtures.push(cx, groundY+.04, cz, 3);
+    if (!rotors || type !== "windmill" || isSite) continue;
+    const rotor = model.group.getObjectByName("windmill-rotor");
+    if (!rotor) continue;
+    rotor.updateWorldMatrix(true, false);
+    const m = rotor.matrixWorld.elements;
+    fixtures.push(m[12], m[13], m[14], 20 + Math.atan2(m[8], m[10]));
+  }
+  if (!props.every(Number.isFinite)) throw Error("Invalid props");
+  return {props: new Float32Array(props), fixtures};
+}
+
+
+export function stream(viewer, partition = true, animate = false, nativeCells = true) {
+  function uploadTrees(key, keys, verts, indices, data) {
+    // The Rust path shares the mesh and transforms across all spatial cells.
+    if (partition && nativeCells && viewer.upload_tree_cells) {
+      const count = viewer.upload_tree_cells(key, verts, indices, data);
+      for (let i = 0; i < count; i++) keys.add(key + i);
+      stats.uploads += count;
+      return key + count;
+    }
+    for (const cell of partition ? splitInstances(data) : [data]) {
+      keys.add(key);
+      viewer.upload_instanced(key++, verts, indices, cell);
+      stats.uploads++;
+    }
+    return key;
+  }
+  let chunks = new Map();
+  const splitGroups = new Map();
+  let forestKeys = new Set();
+  let natureKeys = new Set();
+  let layout, forestHash, occupancyHash, terrainRef, siteSig, fixtures;
+  let canopyColorSig = "";
+  let motionTick, motionState, planning;
+  let shipRoot, sailPosition, mooring, sailVersion, tied;
+  const traderInst = new Float32Array(20);
+  traderInst[16] = traderInst[17] = traderInst[18] = 1;
+  traderInst[19] = 0;
+
+  // Texture atlas allocator (layer 0 = built-in solid white in Rust)
+  const texSize = typeof viewer.texture_size === "function" ? viewer.texture_size() : 256;
+  const texLayers = new WeakMap();
+  const bumpCaches = new WeakMap();
+  let nextLayer = 1;
+  const texCanvas = document.createElement("canvas");
+  texCanvas.width = texCanvas.height = texSize;
+  const texCtx = texCanvas.getContext("2d", { willReadFrequently: true });
+  texCtx.imageSmoothingQuality = "high";
+
+  const stats = { draws: 0, uploads: 0, triangles: 0, textures: 0 };
+
+  function textureLayer(tex, bumpTex = null) {
+    const isDrawable = src =>
+      (typeof HTMLCanvasElement !== "undefined" && src instanceof HTMLCanvasElement) ||
+      (typeof HTMLImageElement !== "undefined" && src instanceof HTMLImageElement) ||
+      (typeof ImageBitmap !== "undefined" && src instanceof ImageBitmap) ||
+      (typeof OffscreenCanvas !== "undefined" && src instanceof OffscreenCanvas);
+
+    const img = isDrawable(tex?.image) ? tex.image : null;
+    const bumpImg = isDrawable(bumpTex?.image) ? bumpTex.image : null;
+    if (!img && !bumpImg) return 0;
+
+    if (!bumpImg) {
+      const cached = texLayers.get(img);
+      if (cached !== undefined) return cached;
+      if (nextLayer >= 64) return 0;
+      texCtx.clearRect(0, 0, texSize, texSize);
+      texCtx.drawImage(img, 0, 0, texSize, texSize);
+      const pixels = texCtx.getImageData(0, 0, texSize, texSize).data;
+      const layer = nextLayer++;
+      viewer.upload_texture(layer, new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength));
+      texLayers.set(img, layer);
+      stats.textures++;
+      return layer;
+    }
+
+    let entry = bumpCaches.get(bumpImg);
+    if (!entry) {
+      entry = { plain: undefined, maps: new WeakMap() };
+      bumpCaches.set(bumpImg, entry);
+    }
+    const cached = img ? entry.maps.get(img) : entry.plain;
+    if (cached !== undefined) return cached;
+    if (nextLayer >= 64) return 0;
+
+    texCtx.clearRect(0, 0, texSize, texSize);
+    if (img) {
+      texCtx.drawImage(img, 0, 0, texSize, texSize);
+    } else {
+      texCtx.fillStyle = "#ffffff";
+      texCtx.fillRect(0, 0, texSize, texSize);
+    }
+    const pixels = texCtx.getImageData(0, 0, texSize, texSize).data;
+    texCtx.clearRect(0, 0, texSize, texSize);
+    texCtx.drawImage(bumpImg, 0, 0, texSize, texSize);
+    const bumpPixels = texCtx.getImageData(0, 0, texSize, texSize).data;
+    for (let i = 0; i < pixels.length; i += 4) {
+      pixels[i + 3] = bumpPixels[i];
+    }
+    const layer = nextLayer++;
+    viewer.upload_texture(layer, new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength));
+    if (img) entry.maps.set(img, layer);
+    else entry.plain = layer;
+    stats.textures++;
+    return layer;
+  }
+
+  const motion = animate ? createMotion(viewer, machineryGeometry, textureLayer, stats) : null;
+
+  function update(r, state, frame, district) {
+    const start = performance.now();
+    const before = stats.uploads;
+    const t = r.terrainRig;
+    const next = new Map();
+    // Two islands can have the same topology version and building layout.
+    if (terrainRef !== t) splitGroups.clear();
+
+    function syncWorld(key, version, role, build) {
+      let chunk = chunks.get(key);
+      if (!chunk || chunk.version !== version) {
+        const { verts, indices, overviewCount } = build();
+        if (indices.length) {
+          viewer.upload_world(key, verts, indices, role);
+          if (overviewCount !== undefined && overviewCount < indices.length) {
+            viewer.set_world_overview?.(key, overviewCount);
+          }
+        } else {
+          viewer.remove_world(key);
+        }
+        chunk = { version, triangles: indices.length / 3 };
+        stats.uploads++;
+      }
+      next.set(key, chunk);
+    }
+
+    function syncWorldSplit(baseKey, version, role, build) {
+      const prev = splitGroups.get(baseKey);
+      if (prev && prev.version === version) {
+        for (const entry of prev.entries) next.set(entry.key, entry.chunk);
+        return;
+      }
+      const { verts, indices } = build();
+      const entries = [];
+      function record(key, triangles) {
+        const chunk = { version, triangles };
+        next.set(key, chunk);
+        entries.push({ key, chunk });
+        stats.uploads++;
+      }
+      if (partition && nativeCells && viewer.upload_world_cells) {
+        const counts = viewer.upload_world_cells(baseKey, verts, indices, role);
+        for (let i = 0; i < counts.length; i++) record(baseKey+i, counts[i]);
+      } else {
+        const parts = partition ? splitWorldGeometry(verts, indices) : [{verts, indices}];
+        for (const [i, part] of parts.entries()) {
+          viewer.upload_world(baseKey+i, part.verts, part.indices, role);
+          record(baseKey+i, part.indices.length/3);
+        }
+      }
+      splitGroups.set(baseKey, { version, entries });
+    }
+
+    // 1. Terrain, Water & Coastal Surf/Foam (synced on terrain rebuild or seasonal recolor)
+    if (t) {
+      const terrainColorVersion = t.terrainMesh?.geometry?.attributes?.color?.version ?? 0;
+      syncWorldSplit(TERRAIN_KEY_BASE, terrainColorVersion, ROLE_TERRAIN, () => {
+        const full = t.terrainChunks?.fullIndices ?? t.terrainMesh.geometry.index.array;
+        return richGeometry([[t.terrainMesh, full, { kind: KIND_TERRAIN }]], textureLayer);
+      });
+      syncWorld(3, t, ROLE_WATER, () =>
+        richGeometry([[t.waterMesh, t.waterMesh.geometry.index.array, { kind: KIND_WATER }]], textureLayer)
+      );
+      syncWorld(4, t, ROLE_FOAM, () => {
+        const foamParts = [];
+        if (t.foamMesh?.geometry?.index) {
+          foamParts.push([
+            t.foamMesh,
+            t.foamMesh.geometry.index.array,
+            { kind: KIND_FOAM, layer: textureLayer(t.foamTexture), baseOpacity: 0.66 },
+          ]);
+        }
+        if (t.rippleMesh?.geometry?.index) {
+          foamParts.push([
+            t.rippleMesh,
+            t.rippleMesh.geometry.index.array,
+            { kind: KIND_RIPPLE, layer: textureLayer(t.rippleTexture), baseOpacity: 0.44 },
+          ]);
+        }
+        return richGeometry(foamParts, textureLayer);
+      });
+    }
+
+    // 2. Road networks (with real cobblestone/dirt textures; flat on terrain, never cast shadows)
+    syncWorldSplit(ROAD_KEY_BASE, r.roadTopologyVersion, ROLE_ROAD, () => {
+      const parts = [], all = { intersectsBox: () => true };
+      const networks = new Set([...r.roadNetworks.values()].map(item => item.network));
+      for (const net of networks) {
+        net.cullToFrusta?.(all, all);
+        for (const m of net.group.children) {
+          const g = m.geometry;
+          parts.push([m, g.index.array.subarray(0, g.drawRange.count)]);
+        }
+      }
+      return richGeometry(parts, textureLayer);
+    });
+
+    // 3. District stone footways (textured with cobblestone; flat on terrain)
+    if (district) {
+      const cobbleLayer = textureLayer(r.mats?.cobble?.map);
+      syncWorld(0xffffffff, r.roadTopologyVersion, ROLE_ROAD, () => sidewalksRich(state, r, cobbleLayer));
+    }
+
+    // 4. Incremental town blocks (unchanged blocks stay on the GPU)
+    for (const { mesh } of r.blocks.entries()) {
+      if (mesh.children.length) {
+        syncWorld(mesh.id + 10, mesh.children[0], ROLE_OPAQUE, () =>
+          richGeometry(mesh.children.map(m => [m, m.geometry.index.array, { sightline: true, splitOverview: true }]), textureLayer)
+        );
+      }
+    }
+
+    // 5. Unbatched building meshes (construction sites, small buildings, piers, landmarks)
+    if (motion && (motionState !== state || terrainRef !== t || layout !== r.lastBuildingLayoutHash || r.hasConstructionSites)) {
+      motion.sync(r, state);
+      motionTick = state.tick;
+      motionState = state;
+    }
+    let curSiteSig = `${r.lastBuildingLayoutHash}:${r.honorMask}:${r.buildingGroup?.children?.length ?? 0}`;
+    if (r.hasConstructionSites) {
+      for (const entry of r.buildingEntries.values()) {
+        if (entry.isSite) curSiteSig += `:${entry.x},${entry.y}`;
+      }
+    }
+    syncWorldSplit(UNBATCHED_KEY_BASE, curSiteSig, ROLE_OPAQUE, () => {
+      const parts = [];
+      collectUnbatchedParts(r.buildingGroup, parts, true, motion?.claims);
+      if (!stats.effects) collectUnbatchedParts(r.honors?.group, parts, false);
+      return richGeometry(parts, textureLayer);
+    });
+
+    // The renderer stores the island clock of the current frame here. It stands
+    // still on pause. With ?cpu=legacy it stays NaN and Three poses the models.
+    motion?.pose(r, r.crowdCacheTimeSec, r.crowdCacheHour);
+
+    for (const key of chunks.keys()) {
+      if (!next.has(key)) viewer.remove_world(key);
+    }
+
+    // 6. Ground wear (courtyard paving & worn earth around buildings)
+    if (t?.groundWear?.image?.data && (terrainRef !== t || layout !== r.lastBuildingLayoutHash || siteSig !== curSiteSig)) {
+      const gw = t.groundWear.image;
+      viewer.upload_ground_wear(gw.width, gw.height, gw.data);
+    }
+
+    // 7. Real sculpted GPU-instanced forest trees & natural ground details
+    let curCanopySig = "";
+    const canopies = r.forestLayer?.canopyGroup?.children;
+    if (canopies) {
+      for (let i = 0; i < canopies.length; i++) {
+        curCanopySig += `${canopies[i].geometry?.attributes?.color?.version ?? 0},`;
+      }
+    }
+    const forestChanged =
+      terrainRef !== t ||
+      forestHash !== r.forestHash ||
+      planning !== r.forestPlanning ||
+      canopyColorSig !== curCanopySig;
+    const natureChanged = terrainRef !== t || occupancyHash !== r.occupancyHash;
+    if (forestChanged) {
+      const all = { intersectsBox: () => true };
+      const nextForest = new Set();
+      let key = FOREST_INST_KEY_BASE;
+
+      if (r.forestLayer) {
+        r.forestLayer.cullToFrusta?.(all, all);
+        const seen = new Set();
+        const addForestGroup = (grp, isCanopy) => {
+          if (!grp) return;
+          grp.traverse(obj => {
+            if (!obj.isInstancedMesh || seen.has(obj)) return;
+            seen.add(obj);
+            const kind = isCanopy || obj.name.includes("foliage") ? KIND_FOLIAGE : KIND_STANDARD;
+            const sway = kind === KIND_FOLIAGE ? 0.024 : 0.0;
+            const { verts, indices } = richGeometry([[obj, obj.geometry.index?.array ?? null, { kind }]], textureLayer);
+            if (!indices.length) return;
+            key = uploadTrees(key, nextForest, verts, indices, packInstances(obj, sway));
+          });
+        };
+        addForestGroup(r.forestLayer.group, false);
+        addForestGroup(r.forestLayer.canopyGroup, true);
+      }
+
+      for (const oldKey of forestKeys) {
+        if (!nextForest.has(oldKey)) viewer.remove_instanced(oldKey);
+      }
+      forestKeys = nextForest;
+      forestHash = r.forestHash;
+      planning = r.forestPlanning;
+      canopyColorSig = curCanopySig;
+    }
+
+    if (natureChanged) {
+      const all = { intersectsBox: () => true };
+      const nextNature = new Set();
+      let shadowKey = NATURE_INST_KEY_BASE;
+      let plainKey = NATURE_NO_SHADOW_KEY_BASE;
+
+      if (r.natureLayer?.group) {
+        r.natureLayer.cullToFrusta?.(all, all);
+        const swaySet = new Set(r.natureLayer.swayMeshes ?? []);
+        r.natureLayer.group.traverse(obj => {
+          if (!obj.isInstancedMesh) return;
+          const sway = swaySet.has(obj) ? 0.015 : 0.0;
+          const kind = sway > 0 ? KIND_FOLIAGE : KIND_STANDARD;
+          const { verts, indices } = richGeometry([[obj, obj.geometry.index?.array ?? null, { kind }]], textureLayer);
+          if (!indices.length) return;
+          if (obj.castShadow) {
+            shadowKey = uploadTrees(shadowKey, nextNature, verts, indices, packInstances(obj, sway));
+          } else {
+            plainKey = uploadTrees(plainKey, nextNature, verts, indices, packInstances(obj, sway));
+          }
+        });
+      }
+
+      for (const oldKey of natureKeys) {
+        if (!nextNature.has(oldKey)) viewer.remove_instanced(oldKey);
+      }
+      natureKeys = nextNature;
+      occupancyHash = r.occupancyHash;
+    }
+
+    // Keep the hull in local space. The same model changes shape when the
+    // crew gathers the sails and attaches the gangplank at the quay.
+    if (r.traderShip?.group) {
+      const shipGroup = r.traderShip.group;
+      if (shipGroup.visible && shipRoot !== shipGroup) {
+        sailPosition = shipGroup.getObjectByName("trader-main")?.geometry.attributes.position;
+        mooring = shipGroup.getObjectByName("trader-mooring");
+      }
+      if (!shipGroup.visible) {
+        if (shipRoot) viewer.remove_instanced(900);
+        shipRoot = undefined;
+      } else if (shipRoot !== shipGroup || sailVersion !== sailPosition?.version || tied !== mooring?.visible) {
+        shipGroup.updateMatrixWorld(true);
+        const parts = [];
+        shipGroup.traverseVisible(obj => {
+          if (
+            obj.isMesh &&
+            !obj.isInstancedMesh &&
+            obj.material &&
+            !Array.isArray(obj.material) &&
+            !obj.material.transparent
+          ) {
+            const localMat = { elements: identity() };
+            for (let part = obj; part !== shipGroup; part = part.parent) {
+              product(localMat.elements,part.matrix.elements,localMat.elements);
+            }
+            parts.push([obj, obj.geometry?.index?.array ?? null, { worldMatrix: localMat }]);
+          }
+        });
+        const { verts, indices } = richGeometry(parts, textureLayer);
+        if (indices.length) {
+          traderInst.set(shipGroup.matrixWorld.elements, 0);
+          viewer.upload_instanced(900, verts, indices, traderInst);
+          shipRoot = shipGroup;
+          sailVersion = sailPosition?.version;
+          tied = mooring?.visible;
+          stats.uploads++;
+        }
+      } else {
+        shipGroup.updateMatrixWorld(true);
+        traderInst.set(shipGroup.matrixWorld.elements, 0);
+        viewer.update_instances(900, traderInst);
+      }
+    }
+
+    const changed = before !== stats.uploads || chunks.size !== next.size || terrainRef !== t;
+    chunks = next;
+    terrainRef = t;
+    siteSig = curSiteSig;
+
+    if (changed || layout !== r.lastBuildingLayoutHash || !fixtures) {
+      fixtures = objects(r, state, !r.forestLayer, !motion).fixtures;
+      layout = r.lastBuildingLayoutHash;
+      stats.uploadMs = performance.now() - start;
+      stats.triangles = [...chunks.values()].reduce((sum, c) => sum + c.triangles, 0);
+    }
+
+    return fixtures;
+  }
+
+  return { update, stats, textureLayer };
+}
+
+export function project(camera) {
+  return product(new Array(16), camera.projectionMatrix.elements, camera.matrixWorldInverse.elements);
+}

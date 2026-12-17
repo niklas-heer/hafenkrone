@@ -59,11 +59,11 @@ By default exports get unique filenames under `.lab/scenarios/`. An explicit pat
 
 Run `mise run lab` and open [the market rush](http://127.0.0.1:5187/?scenario=district&showcase=routes&panel=0). The game pauses at tick 390. Press play to follow the shopper. Tap a stop to inspect it, then tap it again to resume following. **Mitfahren** switches to freight. In a regular game, open **Inselkarte → Inselwege entdecken** or pick **Einkauf heute → Mitgehen** at an occupied home.
 
-Run `mise run streets` to build an offline walkthrough at `.lab/streets/Hafenkrone.html`. The slider shows the same save and camera twice. The lab switch `?traffic=classic` restores the old traffic view and economy. The [wgpu experiment](tools/engine-lab/README.md#follow-a-resident) has its own rules. Leave both switches off when measuring the game. Use `mise run bench -- --scenes=rush --layout=landscape --frames=180` to measure the moving camera during the afternoon rush. The report includes the street counts at the start of the sample.
+Run `mise run streets` to build an offline walkthrough at `.lab/streets/Hafenkrone.html`. The slider shows the same save and camera twice. The lab switch `?traffic=classic` restores the old traffic view and economy. Leave it off when measuring the game. Use `mise run bench -- --scenes=rush --layout=landscape --frames=180` to measure the moving camera during the afternoon rush. The report includes the street counts at the start of the sample.
 
 The [day replay](tools/streets-day.mjs) checks the tutorial, town, port and district. It reloads each island at tick 390 and checks cart movements against other carts and walkers. The district also accounts for food every minute, including goods on the road. Run `mise run streets-soak` for 1,000 days on a small island with a reload every ten days. Use `mise run streets-soak -- 10` for a shorter check.
 
-The [Rust planner](tools/engine-lab/crowd/src/streets.rs) assigns daily walks. The [worker](src/mobility/planner.worker.ts) returns positions and schedules. [TypeScript](src/engine/mobility.ts) charges stock, settles baskets and advances carts on the island clock. Saves store the household purchases and cart waits. The game regenerates the schedule when loading a save.
+The [Rust planner](crates/mobility/src/streets.rs) assigns daily walks. The [worker](src/mobility/planner.worker.ts) returns positions and schedules. [TypeScript](src/engine/mobility.ts) charges stock, settles baskets and advances carts on the island clock. Saves store the household purchases and cart waits. The game regenerates the schedule when loading a save.
 
 Run `mise run browser` without a layout filter to check the twelfth resident’s arrival. At tick 224 the test holds the route request during the harbour announcement. Walkers and carts should [finish their current movement](decisions/2026-12-16_011528812_finish-street-movements-while-the-next-routes-are-calculated.md) while the economy waits for the next plan. Pressing pause should still hold the frame.
 
@@ -213,14 +213,14 @@ In the menu, choose **Performance overlay → FPS** for a small counter or **Det
 
 To compare frame pacing, open the [72-second market rush](https://hafenkrone-rust.heer.family/?island=rush&measure=1&lang=en). Keep the iPad in one orientation. The camera turns and zooms three times. Tap **Restart with WebGL** to compare both runs side by side in the same tab. The test stops if you switch tabs, change the window size or lose the graphics device. Results stay on screen until you close them. The test measures browser frame intervals, including work outside the game.
 
-Run `mise run rust-preview` with the Rust toolchain from the [renderer lab](tools/engine-lab/README.md). The build puts the WebAssembly renderer and sample archives in `.lab/rust-preview/`. Both builds on this branch try WebGPU first. Only the preview includes the sample islands. Add `?engine=webgl` to start with WebGL. Both options use Rust to draw the [same scene](src/render/native/). Only the developer lab and reference tests use Three.js. The browser check exercises touch controls, guest save isolation, WebGL fallback and loss of a running WebGPU device.
+Run `mise run rust-preview` with Rust 1.97.1 (`wasm32-unknown-unknown`) and `wasm-bindgen-cli` 0.2.128. The build compiles [`crates/renderer/`](crates/renderer/) and puts the WebAssembly renderer and sample archives in `.lab/rust-preview/`. Both production and preview builds try WebGPU first. Only the preview includes the sample islands. Add `?engine=webgl` to start with WebGL. Both options use Rust to draw the [same scene](src/render/native/). Only the developer lab and reference tests use Three.js. The browser check exercises touch controls, guest save isolation, WebGL fallback and loss of a running WebGPU device.
 
 ```sh
-mise exec -- node tools/engine-lab/wgpu/check-preview.mjs
-mise exec -- node tools/engine-lab/wgpu/tablet.mjs
+mise exec -- node tools/renderer/check-preview.mjs
+mise exec -- node tools/renderer/tablet.mjs
 mise run deploy-rust
 mise run deployment-check https://hafenkrone-rust.heer.family/
-mise exec -- node tools/engine-lab/wgpu/check-preview.mjs https://hafenkrone-rust.heer.family/
+mise exec -- node tools/renderer/check-preview.mjs https://hafenkrone-rust.heer.family/
 ```
 
 ## Inspect the street models
@@ -235,9 +235,8 @@ The [quay check](tools/model-scene.mjs) pans past the Kontor at four oblique ang
 
 ## Measure rendering and check a release
 
-- Run `mise run render-lab` to compare the 1.0 renderer with the [four live experiments](tools/engine-lab/README.md#compare-the-live-renderers). Open the resulting `index.html` in a browser and drag across the island to compare the same view. The experiments only load in the developer lab.
-- Run `mise run coast` to capture the harbour by day, at dusk and at night. It checks reflections, paused frames, touch panning, construction and switching islands. It compares 240 ticks with the original sea. See `.lab/coast/` for the pictures and timings. In the lab, add `&sea=classic` to a scenario URL to see the old water. The [1.1 renderer decision](decisions/2026-12-16_034124154_keep-the-island-on-three-js-webgl-for-1-1.md) explains the performance costs.
-- The optional [engine experiments](tools/engine-lab/README.md) compare Three.js, Rust/wgpu and Bevy, simulate 10,000 commuters and test GPU visibility. Run `mise run engine-lab` separately from regular benchmarks.
+- Run `mise run coast` to capture the harbour by day, at dusk and at night. It checks reflections, paused frames, touch panning, construction and switching islands. It compares 240 ticks with the original sea. See `.lab/coast/` for the pictures and timings. In the lab, add `&sea=classic` to a scenario URL to see the old water. The [1.1 renderer decision](decisions/2026-12-16_142232298_try-rust-webgpu-first-and-keep-webgl-for-recovery.md) explains the WebGPU-first and WebGL fallback architecture.
+- Renderer parity, animation, sightline and tablet benchmarks live in [`tools/renderer/`](tools/renderer/). Run `mise run simulation-bench` to compare Rust and TypeScript simulation parity and speed.
 - `mise run bench` samples settlement, town and city in normal play, camera rotation, close view, overview, night lighting and stationary pause. For one case group use `mise run bench -- --scenes=city --layout=landscape --frames=180`. Run alone on an idle machine. Compare the same hardware, resolution and browser.
 - Add `--slowdown=4` to simulate a slower CPU during each view. Chrome still uses your GPU. The benchmark records the slowdown in `settings.json`. Use the 95th percentile frame interval (`p95Ms`) to spot stalls that average FPS can hide.
 - See `.lab/bench/` for graphics settings, raw samples and summaries. Frame intervals come from display callbacks. FPS counts actual game draws. A stationary paused island should submit zero frames. Calls and triangles are WebGL counters per callback. CPU time measures the main loop, including simulation. Heap size is a browser estimate where available. Night changes the light on the same town for comparison.

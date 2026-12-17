@@ -6,8 +6,8 @@
   "description": "Hafenkrone — ein friedliches, isometrisches Insel-Aufbauspiel für Browser und iPad.",
   "license": "MIT",
   "scripts": {
-    "dev": "node tools/engine-lab/wgpu/build.mjs && vite --host",
-    "build": "node tools/locales.mjs && node tools/versions.mjs && node tools/engine-lab/wgpu/build.mjs && vite build",
+    "dev": "node tools/build-renderer.mjs && vite --host",
+    "build": "node tools/locales.mjs && node tools/versions.mjs && node tools/build-renderer.mjs && vite build",
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

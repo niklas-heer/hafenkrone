@@ -49,9 +49,9 @@ For an evening stroll, open **Menu → Lighting** and switch to **Day and night*
 
 ## How it is built
 
-- **Simulation** runs on a seeded clock in [TypeScript](src/engine/). On this branch, [Rust](tools/engine-lab/simulation/) handles path searches, cart traffic and economic summaries.
-- **Island graphics** use a [TypeScript scene](src/render/native/) and a [Rust renderer](tools/engine-lab/wgpu/) on this branch. The game tries WebGPU first and falls back to WebGL 2. The developer lab keeps Three.js for comparisons.
-- **Daily routes**: A Rust/WebAssembly route planner in [`tools/engine-lab/crowd/`](tools/engine-lab/crowd/) running in a Web Worker for up to 10,000 residents.
+- **Simulation**: Runs on a seeded clock in [`src/engine/`](src/engine/), accelerated by a Rust/WebAssembly kernel in [`crates/simulation/`](crates/simulation/) for path searches, cart traffic and economic summaries.
+- **Island graphics**: Uses a [TypeScript scene](src/render/native/) and a [Rust/wgpu renderer](crates/renderer/) bridged through [`src/render/gpu/`](src/render/gpu/). The game tries WebGPU first and falls back to WebGL 2. The developer lab keeps Three.js for reference comparisons.
+- **Daily routes**: A Rust/WebAssembly route planner in [`crates/mobility/`](crates/mobility/) running in a Web Worker for up to 10,000 residents.
 - **Audio**: Synthesised harbour music and effects in [`src/audio/`](src/audio/), paired with bundled offline Harbour Master recordings in English and German.
 - **Hosting and sync**: Offline PWA served through Cloudflare Workers Static Assets, with optional D1 and WebAuthn passkey sync in [`worker/`](worker/).
 

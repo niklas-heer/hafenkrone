@@ -94,7 +94,7 @@ pnpm exec wrangler deploy --env next
 
 [tasks.rust-preview]
 description = "Build the standalone Rust/WebGPU preview and its offline sample islands"
-run = "node tools/engine-lab/wgpu/preview.mjs"
+run = "node tools/renderer/preview.mjs"
 
 [tasks.deploy-rust]
 description = "Deploy only the isolated Rust preview, with its own database"
@@ -182,8 +182,9 @@ run = 'node tools/release.mjs --url="$usage_url"'
 description = "Run full checks, toolkit tests, all scenarios, four layouts and offline upgrade"
 depends = ["check"]
 run = [
- "node --test tools/lab.test.mjs tools/recordings.test.mjs tools/engine-lab/*.test.mjs",
- "node tools/engine-lab/simulation/build.mjs --check",
+ "node --test tools/lab.test.mjs tools/recordings.test.mjs src/render/gpu/*.test.mjs",
+ "node tools/build-simulation.mjs --check",
+ "node tools/build-mobility.mjs --check",
  "node tools/scenario.mjs --verify",
  "node tools/browser.mjs",
  "node tools/counters-browser.mjs",
@@ -202,26 +203,22 @@ run = [
 description = "Check traffic, shopping and reloads on a long-running island"
 run = "node tools/streets-soak.mjs"
 
+[tasks.renderer-wasm]
+description = "Rebuild the Rust WebGPU and WebGL 2 renderer Wasm modules"
+run = "node tools/build-renderer.mjs"
+
 [tasks.mobility]
 description = "Rebuild the Rust route planner or verify it with --check"
 run = "node tools/build-mobility.mjs"
 
 [tasks.simulation-wasm]
 description = "Rebuild Rust freight and economy calculations or verify them with --check"
-run = "node tools/engine-lab/simulation/build.mjs"
+run = "node tools/build-simulation.mjs"
 
 [tasks.simulation-bench]
 description = "Compare Rust and TypeScript traffic, paths, economy and saves"
-run = "node tools/engine-lab/simulation/bench.mjs"
+run = "node tools/simulation-bench.mjs"
 
-[tasks.engine-lab]
-description = "Build the optional Rust experiments and compare city replays in Chrome"
-run = "node tools/engine-lab/run.mjs"
-
-[tasks.render-lab]
-description = "Compare live island renderers on the same camera path in Chrome"
-run = "node tools/engine-lab/islands.mjs"
-
-[tasks.clean-engine-lab]
-description = "Remove experimental Cargo builds, retaining viewer packages and evidence"
-run = "rm -rf .lab/engine-lab/bevy-target .lab/engine-lab/crowd-target .lab/engine-lab/wgpu-target"
+[tasks.clean-rust]
+description = "Remove cached Rust Cargo build targets under .lab/"
+run = "rm -rf .lab/renderer/target .lab/simulation/target .lab/mobility/target"

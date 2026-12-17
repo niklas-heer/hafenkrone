@@ -5,8 +5,47 @@ import { scenarioFile, restore } from "../src/dev/scenarios.ts";
 import { stepSimulation } from "../src/engine/simulation.ts";
 import { TICKS_PER_DAY } from "../src/engine/calendar.ts";
 import { StreetRuntime } from "../src/mobility/runtime.ts";
-import { verifyMotion } from "./engine-lab/crowd/verify-economy.mjs";
 import { clock } from "../src/engine/traffic.ts";
+
+// Intersect the actual relative motion of two rectangles, independent of grid reservations.
+function overlaps(x, z, dx, dz, width, depth) {
+  let lo = 0, hi = 1;
+  for (const [pos, speed, radius] of [[x, dx, width], [z, dz, depth]]) {
+    if (!speed) {
+      if (Math.abs(pos) > radius) return false;
+      continue;
+    }
+    const a = (-radius - pos) / speed, b = (radius - pos) / speed;
+    lo = Math.max(lo, Math.min(a, b));
+    hi = Math.min(hi, Math.max(a, b));
+  }
+  return lo <= hi;
+}
+
+function verifyMotion(e) {
+  const { moving } = e.traffic;
+  const start = clock(e.state.tick - 1);
+  for (let i = 0; i < moving.length; i++) {
+    const { x, z, nx, nz } = moving[i], dx = nx - x, dz = nz - z;
+    const width = moving[i].horizontal ? 0.4 : 0.275;
+    const depth = moving[i].horizontal ? 0.275 : 0.4;
+    for (let j = 0; j < i; j++) {
+      const b = moving[j];
+      if (Math.abs(b.x - x) > 4 || Math.abs(b.z - z) > 4) continue;
+      assert.ok(!overlaps(x - b.x, z - b.z, dx - (b.nx - b.x), dz - (b.nz - b.z),
+        width + (b.horizontal ? 0.4 : 0.275), depth + (b.horizontal ? 0.275 : 0.4)), "cart collision");
+    }
+    for (let h = 0; h < 2; h++) {
+      const frame = e.day.frames[start + h];
+      for (let j = 0; j < frame.length; j += 5) {
+        const a = frame[j + 1], b = frame[j + 2];
+        if (Math.abs(a - x) > 4 || Math.abs(b - z) > 4) continue;
+        assert.ok(!overlaps(x + h * dx / 2 - a, z + h * dz / 2 - b, dx / 2 - (frame[j + 3] - a),
+          dz / 2 - (frame[j + 4] - b), width + 0.07, depth + 0.07), "cart hit walker");
+      }
+    }
+  }
+}
 
 function day(scenario) {
   let s = activeTown(restore(scenarioFile(scenario)).archive);

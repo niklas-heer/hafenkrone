@@ -2202,7 +2202,7 @@ if (nativeScene) {
     document.documentElement.dataset.renderer = name;
     document.querySelectorAll(".news-version [data-renderer]").forEach(node => { node.textContent = name; });
   };
-  const { install } = await import("../tools/engine-lab/live.mjs");
+  const { install } = await import("./render/gpu/live.mjs");
   // Keep the game and unsaved edits alive if the last available backend fails.
   function renderRestored() {
     renderFailure?.close();

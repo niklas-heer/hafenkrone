@@ -15,7 +15,7 @@ import { mount } from "./panel.ts";
 // The Rust replay extracts painted water from the original mesh.
 export function classicSea() {
   const params = new URLSearchParams(location.search);
-  return ["wgpu", "wgpu-streets", "ocean", "three-gpu"].includes(params.get("engine") ?? "") || params.get("sea") === "classic";
+  return ["wgpu", "wgpu-streets"].includes(params.get("engine") ?? "") || params.get("sea") === "classic";
 }
 
 class Sandbox extends Profile {
@@ -71,13 +71,10 @@ export function attach(h: Host) {
   let installing: Promise<void> | undefined;
   const engine = params.get("engine");
   if (engine === "wgpu" || engine === "wgpu-streets") {
-    const adapter = "/tools/engine-lab/live.mjs";
+    const adapter = "/src/render/gpu/live.mjs";
     installing = import(/* @vite-ignore */ adapter).then(async module => {
-      district = await module.install(h, { streets: engine === "wgpu-streets" });
+      await module.install(h, { streets: engine === "wgpu-streets" });
     });
-  } else if (engine === "three-gpu" || engine === "ocean" || engine === "grove") {
-    const adapter = `/tools/engine-lab/${engine}/live.mjs`;
-    installing = import(/* @vite-ignore */ adapter).then(module => module.install(h));
   }
   let scenario = "fresh",
     history: string[] = [],

@@ -1,6 +1,6 @@
 # Hafenkrone contributor guide
 
-Hafenkrone is a peaceful, German-first island city-builder for desktop browsers and iPad Safari. Vite builds the TypeScript game. Three.js draws the island with WebGL. HTML and CSS provide the HUD and dialogs. Canvas 2D draws charts. The offline PWA ships through Cloudflare Workers Static Assets.
+Hafenkrone is a peaceful, German-first island city-builder for desktop browsers and iPad Safari. Vite builds the TypeScript game. A Rust/wgpu WebAssembly renderer (`crates/renderer/`) draws the island with WebGPU (falling back to WebGL 2), while Three.js remains in the developer lab for reference checks. HTML and CSS provide the HUD and dialogs. Canvas 2D draws charts. The offline PWA ships through Cloudflare Workers Static Assets.
 
 ## Start a change
 
