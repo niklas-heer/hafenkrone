@@ -126,15 +126,18 @@ function composeCarts(inputs) {
   const carts = inputs.length / CART_INPUT_FLOATS;
   const out = new Float32Array(carts * CART_TRANSFORM_FLOATS);
   const pivots = cartPivots(rig.group);
+  const carrierGroup = rig.group.children.filter(child => !child.geometry)[3];
   for (let c = 0; c < carts; c++) {
-    const [x, y, z, yaw, scale, time, moving] = inputs.subarray(c * CART_INPUT_FLOATS);
+    const [x, y, z, yaw, scale, time, moving, carrierLift = 0] = inputs.subarray(c * CART_INPUT_FLOATS);
     rig.group.position.set(x, y, z);
     rig.group.scale.setScalar(scale);
     rig.group.rotation.y = yaw;
+    carrierGroup.position.y = carrierLift / Math.max(scale, 1e-4);
     rig.animate(time, moving !== 0);
     rig.group.updateMatrixWorld(true);
     pivots.forEach((pivot, part) => pivot.matrixWorld.toArray(out, c * CART_TRANSFORM_FLOATS + part * 16));
   }
+  carrierGroup.position.y = 0;
   return out;
 }
 
@@ -558,7 +561,8 @@ function cartRows() {
   const rows = [];
   for (let i = 0; i < 60; i++) {
     const time = i < 40 ? i * 0.37 : 5000 + i * 13.7;
-    rows.push(i * 1.9, 0.4 + (i % 5) * 0.3, 113 - i * 1.7, i * 0.83 - 20, i % 3 ? 0.78 : 1, time, i % 2);
+    const carrierLift = ((i % 7) - 3) * 0.024;
+    rows.push(i * 1.9, 0.4 + (i % 5) * 0.3, 113 - i * 1.7, i * 0.83 - 20, i % 3 ? 0.78 : 1, time, i % 2, carrierLift);
   }
   return Float64Array.from(rows);
 }

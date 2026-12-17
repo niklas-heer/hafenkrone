@@ -5,6 +5,7 @@ const AdditiveBlending = 2, FrontSide = 0;
 // Geometry IDs from the scene grow from zero. Reserve the high end for
 // effects that live entirely in the WebGPU renderer.
 const FLAME = 0xffff_ffff;
+const CONTACT_SHADOW = 0xffff_fffe;
 
 function uploadFlame(viewer) {
   const vertices = new Float32Array(9*12);
@@ -17,6 +18,42 @@ function uploadFlame(viewer) {
     if (i<7) indices.set([i,(i+1)%7,7, (i+1)%7,i,8], i*6);
   }
   viewer.effect_mesh(FLAME,vertices,indices);
+}
+
+function uploadContactShadowQuad(viewer) {
+  const vertices = new Float32Array([
+    -1, 0, -1, 0, 1, 0, 0, 0, 1, 1, 1, 1,
+     1, 0, -1, 0, 1, 0, 1, 0, 1, 1, 1, 1,
+     1, 0,  1, 0, 1, 0, 1, 1, 1, 1, 1, 1,
+    -1, 0,  1, 0, 1, 0, 0, 1, 1, 1, 1, 1,
+  ]);
+  const indices = new Uint32Array([0, 2, 1, 0, 3, 2]);
+  viewer.effect_mesh(CONTACT_SHADOW, vertices, indices);
+}
+
+function makeContactShadowMask(textureLayer) {
+  const size = 64;
+  const raw = new Uint8ClampedArray(size * size * 4);
+  const half = (size - 1) * 0.5;
+  for (let y = 0; y < size; y++) {
+    const dy = (y - half) / half;
+    for (let x = 0; x < size; x++) {
+      const dx = (x - half) / half;
+      const r2 = dx * dx + dy * dy;
+      const t = Math.max(0, 1 - r2);
+      const alpha = Math.round(t * t * 255);
+      const o = (y * size + x) * 4;
+      raw[o] = 255;
+      raw[o + 1] = 255;
+      raw[o + 2] = 255;
+      raw[o + 3] = alpha;
+    }
+  }
+  const image = document.createElement("canvas");
+  image.width = size;
+  image.height = size;
+  image.getContext("2d").putImageData(new ImageData(coveragePixels(raw), size, size), 0, 0);
+  return -textureLayer({ image });
 }
 
 
@@ -93,6 +130,46 @@ export function islandEffects(viewer, r, stats, textureLayer) {
 
   const flame = identity();
   let fireUploaded = false;
+  let contactShadowUploaded = false;
+  let contactShadowLayer = 0;
+  function submitContactShadows(contactShadows) {
+    const n = contactShadows?.count ?? 0;
+    if (n <= 0) return;
+    if (!contactShadowUploaded) {
+      uploadContactShadowQuad(viewer);
+      contactShadowLayer = makeContactShadowMask(textureLayer);
+      info.uploads++;
+      contactShadowUploaded = true;
+    }
+    const night = r.daylight?.nightFactor ?? 0;
+    const dayMul = 1 - night * 0.45;
+    const first = count;
+    poses = grow(poses, (count + n) * STRIDE);
+    const src = contactShadows.data;
+    for (let i = 0; i < n; i++) {
+      const s = i * 7;
+      const x = src[s], y = src[s + 1], z = src[s + 2];
+      const rx = src[s + 3], rz = src[s + 4], yaw = src[s + 5], op = src[s + 6] * dayMul;
+      const c = Math.cos(yaw), sn = Math.sin(yaw);
+      const k = count++ * STRIDE;
+      poses[k] = c * rx;      poses[k + 1] = 0; poses[k + 2] = -sn * rx; poses[k + 3] = 0;
+      poses[k + 4] = 0;       poses[k + 5] = 1; poses[k + 6] = 0;        poses[k + 7] = 0;
+      poses[k + 8] = sn * rz; poses[k + 9] = 0; poses[k + 10] = c * rz;  poses[k + 11] = 0;
+      poses[k + 12] = x;      poses[k + 13] = y; poses[k + 14] = z;      poses[k + 15] = 1;
+      // Cool deep charcoal tint grounding boots and cart wheels on grass and stone
+      poses[k + 16] = 0.035;
+      poses[k + 17] = 0.05;
+      poses[k + 18] = 0.075;
+      poses[k + 19] = op;
+      poses[k + 20] = contactShadowLayer;
+      poses[k + 21] = 0; // unlit
+      poses[k + 22] = 0; // double-sided safe
+      poses[k + 23] = 0; // alpha blend
+    }
+    draws = grow(draws, (commands + 1) * COMMAND);
+    draws.set([CONTACT_SHADOW, 1, first, n, 0, 6], commands++ * COMMAND);
+    info.groups["contact-shadows"] = n;
+  }
   function submitFires(state, time) {
     const first = count;
     for (const b of state.buildings) {
@@ -279,11 +356,12 @@ export function islandEffects(viewer, r, stats, textureLayer) {
     }
   }
 
-  return (state,time) => {
+  return (state, time, contactShadows = null) => {
     count = commands = objects.length = 0;
     info.groups = {};
     casts.clear();
     offscreen.clear();
+    submitContactShadows(contactShadows);
     collect(r.bay.group);
     for (const bird of r.seagulls) collect(bird.model.group);
     collect(r.kontorBeacon?.wrapper,beacon);

@@ -52,8 +52,30 @@ fn sweep(row: &mut [f32], sites: &mut [(usize, f32, f64)]) {
 
 impl Coast {
     pub fn new(width: usize, scale: f32, heights: &[f32]) -> Self {
+        let h = heights.len() / width.max(1);
+        // Smooth the display depth channel across the shoreline (4 passes of 3x3 box blur, clamping
+        // dry land softly to <= 0.25) while keeping `self.land` from exact raw heights so coves have
+        // rounded natural contours instead of right-angled tile steps.
+        let mut smooth: Vec<f32> = heights.iter().map(|&v| v.min(0.25)).collect();
+        let mut scratch = smooth.clone();
+        for _ in 0..4 {
+            for y in 0..h {
+                for x in 0..width {
+                    let mut sum = 0.0_f32;
+                    let mut n = 0.0_f32;
+                    for j in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                        for i in x.saturating_sub(1)..=(x + 1).min(width - 1) {
+                            sum += smooth[j * width + i];
+                            n += 1.0;
+                        }
+                    }
+                    scratch[y * width + x] = sum / n.max(1.0);
+                }
+            }
+            std::mem::swap(&mut smooth, &mut scratch);
+        }
         let mut pixels = vec![0; heights.len() * 2];
-        for (pair, &height) in pixels.chunks_exact_mut(2).zip(heights) {
+        for (pair, &height) in pixels.chunks_exact_mut(2).zip(&smooth) {
             pair[0] = half(height);
         }
         Self {

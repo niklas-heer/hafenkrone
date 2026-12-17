@@ -230,7 +230,22 @@ export class PerformanceOverlay {
       pausesEl.classList.toggle("has-pauses", this.samples.pauses > 0);
     }
 
-    if (!data) return;
+    if (!data) {
+      if (this.idle) {
+        const barMs = this.panel.querySelector(".meter-bar-ms");
+        if (barMs) barMs.textContent = "—";
+        const lowEl = this.panel.querySelector(".meter-low");
+        if (lowEl) lowEl.textContent = "";
+        const timesEl = this.panel.querySelector(".meter-times");
+        if (timesEl) timesEl.textContent = "—";
+        const extraEl = this.panel.querySelector(".meter-extra");
+        if (extraEl) extraEl.textContent = "";
+        this.panel.querySelector(".meter-line")?.setAttribute("d", "");
+        this.panel.querySelector(".meter-area")?.setAttribute("d", "");
+        this.panel.querySelector(".meter-slow")?.setAttribute("d", "");
+      }
+      return;
+    }
 
     const sorted = data.history.slice().sort((a, b) => a - b);
     const maxFrame = sorted[sorted.length - 1] ?? data.frame;

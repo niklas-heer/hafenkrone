@@ -138,8 +138,8 @@ impl Viewer {
                 depth_compare: Some(CompareFunction::LessEqual),
                 stencil: Default::default(),
                 bias: DepthBiasState {
-                    constant: 2,
-                    slope_scale: 2.0,
+                    constant: 1,
+                    slope_scale: 1.25,
                     clamp: 0.0,
                 },
             }),

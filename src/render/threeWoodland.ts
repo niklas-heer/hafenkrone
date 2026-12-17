@@ -1196,10 +1196,21 @@ export function planWoodlandPlacements(
     return Boolean(t && t.terrain === "forest" && t.buildingId === null);
   };
 
+  const buildingById = new Map<number, GameState["buildings"][number]>();
+  for (const b of state.buildings) buildingById.set(b.id, b);
+
   const hasBuiltAt = (tx: number, ty: number): boolean => {
     if (tx < 0 || ty < 0 || tx >= mw || ty >= mh) return false;
     const t = state.tiles[ty * mw + tx];
     return Boolean(t && t.buildingId !== null);
+  };
+
+  const hasStructureAt = (tx: number, ty: number): boolean => {
+    if (tx < 0 || ty < 0 || tx >= mw || ty >= mh) return false;
+    const t = state.tiles[ty * mw + tx];
+    if (!t || t.buildingId === null) return false;
+    const b = buildingById.get(t.buildingId);
+    return Boolean(b && b.type !== "road");
   };
 
   const placements: WoodlandPlacement[] = [];
@@ -1218,16 +1229,32 @@ export function planWoodlandPlacements(
         }
       }
 
-      // Compute directional safe bounds inside this tile (inward margin near roads/plots/edges)
+      // Suppress woodland trees only on town-enclosed pockets (2+ orthogonal built sides or 2+ non-road buildings)
+      // so carts never drive through trunks while straight country roads keep lush roadside trees.
+      let builtOrtho = 0;
+      if (hasBuiltAt(tx - 1, ty)) builtOrtho++;
+      if (hasBuiltAt(tx + 1, ty)) builtOrtho++;
+      if (hasBuiltAt(tx, ty - 1)) builtOrtho++;
+      if (hasBuiltAt(tx, ty + 1)) builtOrtho++;
+      let structureNeighbors = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          if (hasStructureAt(tx + dx, ty + dy)) structureNeighbors++;
+        }
+      }
+      if (builtOrtho >= 2 || structureNeighbors >= 2) continue;
+
+      // Compute directional safe bounds inside this tile (generous clearance from adjacent roads/plots so trunks stay >=0.42 tiles off streets)
       const leftFree = isFreeForest(tx - 1, ty);
       const rightFree = isFreeForest(tx + 1, ty);
       const upFree = isFreeForest(tx, ty - 1);
       const downFree = isFreeForest(tx, ty + 1);
 
-      const minOx = leftFree ? -0.44 : hasBuiltAt(tx - 1, ty) ? -0.14 : -0.32;
-      const maxOx = rightFree ? 0.44 : hasBuiltAt(tx + 1, ty) ? 0.14 : 0.32;
-      const minOz = upFree ? -0.44 : hasBuiltAt(tx, ty - 1) ? -0.14 : -0.32;
-      const maxOz = downFree ? 0.44 : hasBuiltAt(tx, ty + 1) ? 0.14 : 0.32;
+      const minOx = leftFree ? -0.44 : hasBuiltAt(tx - 1, ty) ? -0.06 : -0.32;
+      const maxOx = rightFree ? 0.44 : hasBuiltAt(tx + 1, ty) ? 0.06 : 0.32;
+      const minOz = upFree ? -0.44 : hasBuiltAt(tx, ty - 1) ? -0.06 : -0.32;
+      const maxOz = downFree ? 0.44 : hasBuiltAt(tx, ty + 1) ? 0.06 : 0.32;
 
       // Multi-scale continuous noise creates organic copses, clearings, and species stands
       const groveNoise = smoothNoise2D(tx * 0.26, ty * 0.26, seed + 257);

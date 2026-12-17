@@ -149,9 +149,9 @@ def build():
         scale_z=1.18,
     )
     lathe("Cap-collar", COPPER, 0, 0, [(2.54, 0.11), (2.60, 0.045)], n=10)
-    # Front timber windshaft housing dormer projecting toward rotor (+Z)
-    box("Shaft-hood", OAK, 0, 2.22, 0.40, 0.24, 0.24, 0.28)
-    box("Shaft-cap", ROOF_SLATE, 0, 2.36, 0.41, 0.28, 0.06, 0.32)
+    # Front timber windshaft housing dormer projecting toward rotor (+Z, clearing z=0.65 sail plane)
+    box("Shaft-hood", OAK, 0, 2.22, 0.42, 0.24, 0.24, 0.32)
+    box("Shaft-cap", ROOF_SLATE, 0, 2.36, 0.43, 0.28, 0.06, 0.34)
 
     # Rear timber tail-pole & A-frame winding braces descending to the gallery
     beam("Tail-main", OAK, (0, 2.24, -0.44), (0, 0.94, -0.76), 0.062)

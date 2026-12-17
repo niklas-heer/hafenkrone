@@ -4,6 +4,18 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.1.0-rust.11",
+    date: "2026-12-17",
+    title: "Close-up craftwork and touch polish",
+    art: "kontor",
+    changes: [
+      ["people", "Grounded footsteps and smooth close shadows", "Walkers, cart wheels and cart pushers now follow exact road, footway and grass heights independently, paired with soft contact shadows and cleaner close-zoom sun shadows."],
+      ["island", "Clean models, animations and shorelines", "Fixed flickering doors, floating smithy posts, intersecting windmill sails, banners, sheep and road-blocking trees. Added forged iron for the smithy and woodcutter, softer chimney smoke and feathered beach shorelines."],
+      ["road", "Drag roads directly on touch", "Drag across open tiles in road mode to preview a path without panning the map, with accurate sub-tile snapping and explicit confirmation before spending."],
+      ["gauge", "Cleaner performance overlay", "The bar overlay now sits clear of the top-left chips on landscape screens and clears stale readings while paused."],
+    ],
+  },
+  {
     version: "1.1.0-rust.10",
     date: "2026-12-16",
     title: "Brighter stone, sculpted people, live stats",

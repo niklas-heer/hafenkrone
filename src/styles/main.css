@@ -1332,6 +1332,10 @@ button {
   flex: none;
 }
 
+.place-actions .btn {
+  min-height: 44px;
+}
+
 .place-actions .btn-teal,
 .place-actions .btn-danger {
   min-width: 132px;

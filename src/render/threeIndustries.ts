@@ -106,11 +106,11 @@ function buildGrainFarm3D(mats: PaintedMaterialBank, seedId: number): AnimatedMo
   sb.addBox(1.26, 0.18, 1.08, mats.stoneMasonry, { pos: [bx, 0.09, bz] });
   sb.addBox(1.18, 0.64, 1.0, mats.plasterFachwerk, { pos: [bx, 0.5, bz] });
 
-  // Double oak barn doors + cross-bracing on the front (+Z) face
-  sb.addBox(0.56, 0.54, 0.06, mats.woodDark, { pos: [bx, 0.35, bz + 0.5] });
-  sb.addBox(0.48, 0.48, 0.07, mats.woodPlank, { pos: [bx, 0.35, bz + 0.51] });
-  sb.addBox(0.04, 0.5, 0.08, mats.woodDark, { pos: [bx, 0.35, bz + 0.52] });
-  sb.addBox(0.5, 0.045, 0.08, mats.woodDark, { pos: [bx, 0.5, bz + 0.52] });
+  // Double oak barn doors + cross-bracing cleanly proud of plinth & wall
+  sb.addBox(0.56, 0.54, 0.06, mats.woodDark, { pos: [bx, 0.35, bz + 0.53] });
+  sb.addBox(0.48, 0.48, 0.04, mats.woodPlank, { pos: [bx, 0.35, bz + 0.555] });
+  sb.addBox(0.04, 0.5, 0.03, mats.woodDark, { pos: [bx, 0.35, bz + 0.578] });
+  sb.addBox(0.5, 0.045, 0.03, mats.woodDark, { pos: [bx, 0.5, bz + 0.578] });
 
   // Gambrel barn roof with overhanging ridge & hayloft hoist beam
   const gambrel = createGambrelRoofParts(1.22, 1.04, 0.42, 0.36);
@@ -122,11 +122,16 @@ function buildGrainFarm3D(mats: PaintedMaterialBank, seedId: number): AnimatedMo
   sb.addBox(0.24, 0.22, 0.05, mats.woodDark, { pos: [bx, 1.05, bz + 0.58] });
   sb.addBox(0.08, 0.07, 0.46, mats.woodDark, { pos: [bx, 1.28, bz + 0.62] });
 
-  // Tilled earth furrow beds on the right & front-right field
+  // Rich tilled earth field bed & plowed soil furrows on the right & front-right field
+  sb.addBox(1.36, 0.028, 2.66, mats.roadDirt, {
+    pos: [0.72, 0.014, -0.02],
+    castShadow: false,
+    receiveShadow: true,
+  });
   const rowXs = [0.24, 0.56, 0.88, 1.2];
   for (const rx of rowXs) {
-    sb.addBox(0.24, 0.055, 2.48, mats.bark, {
-      pos: [rx, 0.0275, -0.02],
+    sb.addBox(0.22, 0.028, 2.5, mats.roadDirt, {
+      pos: [rx, 0.034, -0.02],
       castShadow: false,
       receiveShadow: true,
     });
@@ -162,11 +167,11 @@ function buildGrainFarm3D(mats: PaintedMaterialBank, seedId: number): AnimatedMo
   // Wooden harvest wain (cart) loaded with golden sheaves
   const wx = -0.94;
   const wz = 0.72;
-  sb.addBox(0.56, 0.14, 0.78, mats.woodPlank, { pos: [wx, 0.26, wz] });
+  sb.addBox(0.54, 0.14, 0.74, mats.woodPlank, { pos: [wx, 0.26, wz] });
   sb.addBox(0.58, 0.05, 0.05, mats.woodDark, { pos: [wx, 0.36, wz - 0.37] });
   sb.addBox(0.58, 0.05, 0.05, mats.woodDark, { pos: [wx, 0.36, wz + 0.37] });
-  sb.addBox(0.05, 0.16, 0.78, mats.woodDark, { pos: [wx - 0.26, 0.36, wz] });
-  sb.addBox(0.05, 0.16, 0.78, mats.woodDark, { pos: [wx + 0.26, 0.36, wz] });
+  sb.addBox(0.05, 0.16, 0.78, mats.woodDark, { pos: [wx - 0.27, 0.36, wz] });
+  sb.addBox(0.05, 0.16, 0.78, mats.woodDark, { pos: [wx + 0.27, 0.36, wz] });
   // Cart handles + wheels
   for (const side of [-0.14, 0.14]) {
     sb.addBox(0.04, 0.04, 0.42, mats.woodDark, { pos: [wx + side, 0.22, wz + 0.56] });
@@ -283,14 +288,14 @@ function buildWindmill3D(mats: PaintedMaterialBank, seedId: number): AnimatedMod
   const rotorGroup = new THREE.Group();
   rotorGroup.name = "windmill-rotor";
   rotorGroup.userData.animated = true;
-  rotorGroup.position.set(0, 2.22, 0.56);
+  rotorGroup.position.set(0, 2.22, 0.65);
   // Slight upward shaft tilt like real Dutch/German windmills so tips clear the stone tower
   rotorGroup.rotation.x = -0.1;
 
   const rb = new StaticMeshBuilder();
-  // Heavy iron-collared windshaft axle + turned gilded brass hub boss
-  rb.addCylinder(0.088, 0.102, 0.36, 10, mats.woodDark, {
-    pos: [0, 0, -0.11],
+  // Heavy iron-collared windshaft axle extending solidly into shaft hood + turned gilded brass hub boss
+  rb.addCylinder(0.088, 0.102, 0.44, 10, mats.woodDark, {
+    pos: [0, 0, -0.15],
     rot: [Math.PI / 2, 0, 0],
   });
   rb.addCylinder(0.112, 0.112, 0.06, 10, mats.stoneDark, {
@@ -317,7 +322,8 @@ function buildWindmill3D(mats: PaintedMaterialBank, seedId: number): AnimatedMod
       usePitch = true,
     ): void => {
       const q = usePitch ? sailQ : armQ;
-      const offset = new THREE.Vector3(lx, ly, lz).applyQuaternion(armQ);
+      // Rotate offsets by the same pitched sail quaternion so lattice, cloth, and guild stripe stay coplanar
+      const offset = new THREE.Vector3(lx, ly, lz).applyQuaternion(q);
       const m = new THREE.Matrix4().compose(offset, q, new THREE.Vector3(1, 1, 1));
       rb.add(geo, mat, { matrix: m });
     };
@@ -325,37 +331,37 @@ function buildWindmill3D(mats: PaintedMaterialBank, seedId: number): AnimatedMod
     // Tapered main oak stock spar
     placeOnArm(new THREE.CylinderGeometry(0.021, 0.036, sailLen, 6), mats.woodDark, 0, sailLen * 0.5, 0, false);
     // Leading-edge wooden windboard (characteristic of real Northern European mills)
-    placeOnArm(new THREE.BoxGeometry(0.068, sailLen * 0.78, 0.016), mats.woodPlank, -0.044, sailLen * 0.60, -0.008);
+    placeOnArm(new THREE.BoxGeometry(0.068, sailLen * 0.78, 0.016), mats.woodPlank, -0.044, sailLen * 0.60, 0.002);
     // Outer lattice hem rail + mid stringer
-    placeOnArm(new THREE.BoxGeometry(0.024, sailLen * 0.80, 0.024), mats.woodDark, sailW, sailLen * 0.60, 0.02);
-    placeOnArm(new THREE.BoxGeometry(0.016, sailLen * 0.80, 0.018), mats.woodDark, sailW * 0.5, sailLen * 0.60, 0.015);
+    placeOnArm(new THREE.BoxGeometry(0.024, sailLen * 0.80, 0.024), mats.woodDark, sailW, sailLen * 0.60, 0.006);
+    placeOnArm(new THREE.BoxGeometry(0.016, sailLen * 0.80, 0.018), mats.woodDark, sailW * 0.5, sailLen * 0.60, 0.006);
     // 7 wooden lattice cross-bars (rungs)
     for (let r = 0; r < 7; r++) {
       const ry = 0.21 + r * 0.128;
-      placeOnArm(new THREE.BoxGeometry(sailW + 0.06, 0.020, 0.024), mats.woodDark, sailW * 0.46, ry, 0.012);
+      placeOnArm(new THREE.BoxGeometry(sailW + 0.06, 0.020, 0.022), mats.woodDark, sailW * 0.46, ry, 0.004);
     }
-    // Gently billowing segmented cream linen sailcloth (two angled cloth bays for authentic wind curve)
+    // Cleanly coplanar two-tone cream linen sailcloth seated flush atop the lattice rungs along the sail normal
     placeOnArm(
-      new THREE.BoxGeometry(sailW * 0.48, sailLen * 0.76, 0.015),
+      new THREE.BoxGeometry(sailW * 0.48, sailLen * 0.76, 0.014),
       mats.woolWhite,
       sailW * 0.28,
       sailLen * 0.60,
-      0.032,
+      0.025,
     );
     placeOnArm(
-      new THREE.BoxGeometry(sailW * 0.48, sailLen * 0.76, 0.015),
+      new THREE.BoxGeometry(sailW * 0.48, sailLen * 0.76, 0.014),
       mats.pennantCream,
       sailW * 0.74,
       sailLen * 0.60,
-      0.040,
+      0.025,
     );
-    // Warm crimson guild trim band near sail tip
+    // Warm crimson guild trim band cleanly seated above both cloth panels along their shared normal
     placeOnArm(
-      new THREE.BoxGeometry(sailW - 0.02, 0.085, 0.020),
+      new THREE.BoxGeometry(sailW - 0.02, 0.085, 0.012),
       mats.pennantRed,
       sailW * 0.50,
       sailLen * 0.90,
-      0.042,
+      0.040,
     );
   }
   rb.buildInto(rotorGroup, "windmill-sails");
@@ -641,11 +647,11 @@ function buildIronMine3D(mats: PaintedMaterialBank, seedId: number): AnimatedMod
 
   sb.buildInto(g, "iron_mine-static");
 
-  // Animated 1: Swinging miner's lantern at the adit beam
+  // Animated 1: Swinging miner's lantern hung cleanly forward of diagonal knee-braces
   const lanternPivot = new THREE.Group();
   lanternPivot.name = "iron_mine-lantern";
   lanternPivot.userData.animated = true;
-  lanternPivot.position.set(ax + 0.2, 0.74, az + 0.2);
+  lanternPivot.position.set(ax + 0.16, 0.74, az + 0.27);
   const lb = new StaticMeshBuilder();
   lb.addCylinder(0.01, 0.01, 0.12, 4, mats.woodDark, { pos: [0, -0.06, 0] });
   lb.addCylinder(0.055, 0.048, 0.12, 6, mats.windowGlow, { pos: [0, -0.16, 0] });
@@ -664,10 +670,10 @@ function buildIronMine3D(mats: PaintedMaterialBank, seedId: number): AnimatedMod
   const db = new StaticMeshBuilder();
   db.addCylinder(0.085, 0.085, 0.62, 8, mats.woodPlank, { rot: [0, 0, Math.PI / 2] });
   db.addCylinder(0.095, 0.095, 0.34, 8, mats.ropeHemp, { rot: [0, 0, Math.PI / 2] });
-  // Hand crank handle on outer right side
-  db.addBox(0.04, 0.2, 0.04, mats.woodDark, { pos: [0.36, 0.08, 0] });
+  // Hand crank handle cleanly outside the right A-frame post (post x=0.32..0.355)
+  db.addBox(0.04, 0.2, 0.04, mats.woodDark, { pos: [0.40, 0.08, 0] });
   db.addCylinder(0.025, 0.025, 0.12, 6, mats.woodPlank, {
-    pos: [0.42, 0.16, 0],
+    pos: [0.46, 0.16, 0],
     rot: [0, 0, Math.PI / 2],
   });
   db.buildInto(drumGroup, "winch-drum");
@@ -720,9 +726,9 @@ function buildIronMine3D(mats: PaintedMaterialBank, seedId: number): AnimatedMod
       const t = timeSec * 1.15 + seedId * 0.9;
       lanternPivot.rotation.z = Math.sin(timeSec * 2.3 + seedId) * 0.16;
 
-      // Winch lifts and lowers ore bucket smoothly
+      // Winch lifts and lowers ore bucket smoothly above stone curb
       const hoistWave = 0.5 + 0.5 * Math.sin(t);
-      const bucketY = 0.28 + hoistWave * 0.36;
+      const bucketY = 0.31 + hoistWave * 0.34;
       bucketGroup.position.y = bucketY;
       bucketGroup.rotation.y = Math.sin(t * 0.7) * 0.35;
       drumGroup.rotation.x = hoistWave * Math.PI * 3.0;
@@ -730,8 +736,8 @@ function buildIronMine3D(mats: PaintedMaterialBank, seedId: number): AnimatedMod
       ropeMesh.scale.y = ropeLen;
       ropeMesh.position.y = 0.88 - ropeLen * 0.5;
 
-      // Gentle cart roll along rails
-      cartGroup.position.z = 0.48 + Math.sin(timeSec * 0.65 + seedId * 1.4) * 0.2;
+      // Gentle cart roll along rails (rear clears tunnel face cleanly)
+      cartGroup.position.z = 0.54 + Math.sin(timeSec * 0.65 + seedId * 1.4) * 0.17;
     },
   };
 }
@@ -772,50 +778,73 @@ function buildSmithy3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel
   sb.addBox(0.32, 0.72, 0.32, mats.stoneDark, { pos: [0.42, 1.86, -0.26] });
   sb.addBox(0.38, 0.08, 0.38, mats.stoneMasonry, { pos: [0.42, 2.24, -0.26] });
 
-  // Open timber-columned forge lean-to shelter over the right work bay
+  // Open timber-columned forge lean-to shelter over the right work bay (each post height matches the exact roof pitch)
+  const leanRoofY = 1.18;
+  const leanRoofX = 0.48;
+  const leanPitch = -0.24;
   sb.addBox(0.84, 0.06, 1.16, mats.roofSlate, {
-    pos: [0.48, 1.18, 0.22],
-    rot: [0, 0, -0.24],
+    pos: [leanRoofX, leanRoofY, 0.22],
+    rot: [0, 0, leanPitch],
   });
   for (const [px, pz] of [
     [0.84, -0.28],
     [0.84, 0.74],
     [0.14, 0.74],
   ] as const) {
-    sb.addBox(0.075, 1.04, 0.075, mats.woodDark, { pos: [px, 0.58, pz] });
+    const roofBottomY = leanRoofY + Math.tan(leanPitch) * (px - leanRoofX) - 0.012;
+    const postH = Math.max(0.85, roofBottomY - 0.08);
+    sb.addBox(0.075, postH, 0.075, mats.woodDark, { pos: [px, 0.08 + postH * 0.5, pz] });
   }
 
-  // Glowing coal bed heaped atop the stone forge hearth
-  sb.add(new THREE.DodecahedronGeometry(0.19, 1), mats.windowGlow, {
-    pos: [0.48, 0.72, -0.16],
-    scale: [1.15, 0.55, 1.05],
+  // Glowing blacksmith coal bed heaped atop the stone forge hearth (charcoal + glowing embers, no window glass texture)
+  sb.add(new THREE.DodecahedronGeometry(0.18, 1), mats.stoneDark, {
+    pos: [0.46, 0.71, -0.17],
+    scale: [1.22, 0.48, 1.12],
     castShadow: false,
   });
-  sb.add(new THREE.DodecahedronGeometry(0.12, 0), mats.pennantRed, {
-    pos: [0.56, 0.74, -0.1],
-    scale: [1.1, 0.5, 0.9],
+  sb.add(new THREE.DodecahedronGeometry(0.125, 0), mats.pennantRed, {
+    pos: [0.48, 0.74, -0.14],
+    scale: [1.15, 0.45, 0.95],
+    castShadow: false,
+  });
+  sb.add(new THREE.DodecahedronGeometry(0.085, 0), mats.gold, {
+    pos: [0.51, 0.755, -0.12],
+    scale: [1.05, 0.42, 0.85],
+    castShadow: false,
+  });
+  sb.add(new THREE.DodecahedronGeometry(0.065, 0), mats.pennantOchre, {
+    pos: [0.42, 0.745, -0.18],
+    scale: [1.0, 0.4, 0.9],
     castShadow: false,
   });
 
-  // Heavy sculpted iron anvil on a stout oak stump
+  // Heavy sculpted forged-iron anvil on a stout oak stump
   const anx = 0.42;
   const anz = 0.44;
   sb.addCylinder(0.16, 0.19, 0.34, 8, mats.bark, { pos: [anx, 0.25, anz] });
-  // Anvil foot, tapered waist, wide working face & pointed horn
-  sb.addBox(0.24, 0.06, 0.18, mats.stoneDark, { pos: [anx, 0.45, anz] });
-  sb.addBox(0.14, 0.09, 0.13, mats.roofSlate, { pos: [anx, 0.52, anz] });
-  sb.addBox(0.32, 0.09, 0.16, mats.roofSlate, { pos: [anx - 0.02, 0.6, anz] });
-  sb.addCone(0.065, 0.18, 6, mats.roofSlate, {
+  // Anvil foot, tapered waist, wide working face & pointed horn in hammered dark wrought iron
+  sb.addBox(0.24, 0.06, 0.18, mats.ironDark, { pos: [anx, 0.45, anz] });
+  sb.addBox(0.14, 0.09, 0.13, mats.ironDark, { pos: [anx, 0.52, anz] });
+  sb.addBox(0.32, 0.09, 0.16, mats.ironDark, { pos: [anx - 0.02, 0.6, anz] });
+  sb.addCone(0.065, 0.18, 6, mats.ironDark, {
     pos: [anx + 0.2, 0.61, anz],
     rot: [0, 0, -Math.PI / 2],
   });
+  // Fixed oak fulcrum stanchion & wrought-iron cheek brackets supporting the helve-hammer axle
+  sb.addBox(0.08, 0.66, 0.09, mats.woodDark, { pos: [anx - 0.34, 0.41, anz] });
+  sb.addBox(0.09, 0.12, 0.022, mats.ironDark, { pos: [anx - 0.34, 0.73, anz - 0.048] });
+  sb.addBox(0.09, 0.12, 0.022, mats.ironDark, { pos: [anx - 0.34, 0.73, anz + 0.048] });
 
-  // Quenching water barrel & forged tool rack
+  // Quenching water barrel (recessed deep water inside open barrel rim) & forged tool rack
   const barrelGeo = createBarrelGeo(0.12, 0.145, 0.32, 10);
   addBandedBarrel(sb, mats, barrelGeo, -0.14, 0.08, 0.54, [0, 0, 0], 1, mats.woodDark);
   barrelGeo.dispose();
-  sb.addCylinder(0.11, 0.11, 0.025, 10, mats.pennantBlue, {
-    pos: [-0.14, 0.385, 0.54],
+  sb.add(new THREE.TorusGeometry(0.114, 0.014, 6, 12), mats.woodDark, {
+    pos: [-0.14, 0.402, 0.54],
+    rot: [Math.PI / 2, 0, 0],
+  });
+  sb.addCylinder(0.104, 0.104, 0.02, 10, mats.copperPatina, {
+    pos: [-0.14, 0.392, 0.54],
     castShadow: false,
   });
 
@@ -826,22 +855,22 @@ function buildSmithy3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel
   for (let i = 0; i < 3; i++) {
     const tx = -0.72 + i * 0.14;
     sb.addCylinder(0.016, 0.016, 0.44, 5, mats.woodPlank, { pos: [tx, 0.36, 0.62], rot: [0.15, 0, 0] });
-    sb.addBox(0.11, 0.055, 0.04, mats.roofSlate, { pos: [tx, 0.55, 0.65] });
+    sb.addBox(0.11, 0.055, 0.04, mats.ironDark, { pos: [tx, 0.55, 0.65] });
   }
 
   sb.buildInto(g, "smithy-static");
 
-  // Animated 1: Pivoted blacksmith forging hammer striking the anvil + impact sparks
+  // Animated 1: Pivoted blacksmith forging hammer striking the anvil surface cleanly (y=0.645)
   const hammerRoot = new THREE.Group();
   hammerRoot.name = "smithy-hammer";
   hammerRoot.userData.animated = true;
-  hammerRoot.position.set(anx - 0.34, 0.66, anz);
+  hammerRoot.position.set(anx - 0.34, 0.74, anz);
 
   const hammerArm = new THREE.Group();
   const hb = new StaticMeshBuilder();
-  hb.addCylinder(0.032, 0.032, 0.12, 6, mats.woodDark, { pos: [0, 0, 0], rot: [Math.PI / 2, 0, 0] });
+  hb.addCylinder(0.032, 0.032, 0.13, 6, mats.ironDark, { pos: [0, 0, 0], rot: [Math.PI / 2, 0, 0] });
   hb.addBox(0.36, 0.042, 0.042, mats.woodPlank, { pos: [0.18, 0, 0] });
-  hb.addBox(0.11, 0.15, 0.1, mats.roofSlate, { pos: [0.34, -0.02, 0] });
+  hb.addBox(0.10, 0.14, 0.09, mats.ironDark, { pos: [0.34, -0.02, 0] });
   hb.buildInto(hammerArm, "forging-hammer");
   hammerRoot.add(hammerArm);
 
@@ -857,11 +886,11 @@ function buildSmithy3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel
   }
   g.add(hammerRoot);
 
-  // Animated 2: Pumping leather/wood forge bellows next to the hearth
+  // Animated 2: Pumping leather/wood forge bellows positioned cleanly outside the hearth wall
   const bellowsPivot = new THREE.Group();
   bellowsPivot.name = "smithy-bellows";
   bellowsPivot.userData.animated = true;
-  bellowsPivot.position.set(0.68, 0.72, -0.14);
+  bellowsPivot.position.set(0.76, 0.72, -0.14);
   const belB = new StaticMeshBuilder();
   belB.addBox(0.24, 0.04, 0.18, mats.woodPlank, { pos: [0.1, 0.04, 0] });
   belB.addBox(0.2, 0.07, 0.15, mats.woodDark, { pos: [0.09, 0.0, 0] });
@@ -902,9 +931,9 @@ function buildSmithy3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel
       }
       hammerArm.rotation.z = swingAngle;
 
-      // Sparks burst immediately after impact (cycle in [0.78, 0.98])
-      const sparkActive = cycle >= 0.78 && cycle <= 0.98;
-      const spT = (cycle - 0.78) / 0.2;
+      // Sparks burst cleanly from the anvil working face (world y=0.645 -> local y=-0.095) right at impact (cycle >= 0.80)
+      const sparkActive = cycle >= 0.80 && cycle <= 0.98;
+      const spT = (cycle - 0.80) / 0.18;
       for (let i = 0; i < sparks.length; i++) {
         const sp = sparks[i]!;
         sp.visible = sparkActive;
@@ -912,7 +941,7 @@ function buildSmithy3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel
           const dirAngle = (i - 1) * 0.95 + 0.35;
           sp.position.set(
             0.34 + Math.cos(dirAngle) * spT * 0.22,
-            0.02 + Math.sin(spT * Math.PI) * (0.24 + i * 0.05),
+            -0.095 + Math.sin(spT * Math.PI) * (0.20 + i * 0.045),
             Math.sin(dirAngle) * spT * 0.22,
           );
           sp.scale.setScalar(1.0 - spT * 0.65);
@@ -950,7 +979,7 @@ function buildOrchard3D(mats: PaintedMaterialBank, seedId: number): AnimatedMode
   const shZ = -0.8;
   sb.addBox(0.96, 0.14, 0.84, mats.stoneMasonry, { pos: [shX, 0.07, shZ] });
   sb.addBox(0.9, 0.56, 0.78, mats.timberLog, { pos: [shX, 0.42, shZ] });
-  sb.addBox(0.32, 0.46, 0.06, mats.woodDark, { pos: [shX + 0.12, 0.36, shZ + 0.39] });
+  sb.addBox(0.32, 0.44, 0.06, mats.woodDark, { pos: [shX + 0.12, 0.36, shZ + 0.42] });
   sb.add(createHippedRoofGeo(1.08, 0.96, 0.52, 0.26, 0.48, 0.08), mats.roofGreen, {
     pos: [shX, 0.7, shZ],
   });
@@ -1136,11 +1165,11 @@ function buildCiderPress3D(mats: PaintedMaterialBank, seedId: number): AnimatedM
   const hx = -0.28;
   const hz = -0.24;
   sb.addBox(1.06, 0.36, 0.96, mats.stoneMasonry, { pos: [hx, 0.26, hz] });
-  // Arched stone cellar entrance on front
+  // Arched stone cellar entrance on front (door cleanly proud of stone wall at hz + 0.48)
   sb.add(createStoneArchwayGeo(0.46, 0.4, 0.14, 0.09, 0.06), mats.stoneDark, {
     pos: [hx + 0.06, 0.08, hz + 0.47],
   });
-  sb.addBox(0.28, 0.34, 0.08, mats.woodDark, { pos: [hx + 0.06, 0.25, hz + 0.44] });
+  sb.addBox(0.28, 0.34, 0.08, mats.woodDark, { pos: [hx + 0.06, 0.25, hz + 0.465] });
 
   sb.addBox(1.08, 0.56, 0.98, mats.plasterFachwerk, { pos: [hx, 0.72, hz] });
 
@@ -1219,16 +1248,16 @@ function buildCiderPress3D(mats: PaintedMaterialBank, seedId: number): AnimatedM
   pressPivot.position.set(px, 0.68, pz);
 
   const pb = new StaticMeshBuilder();
-  // Vertical threaded screw shaft
-  pb.addCylinder(0.045, 0.045, 0.64, 8, mats.woodDark, { pos: [0, 0.24, 0] });
+  // Vertical threaded screw shaft (kept below canopy roof at y=1.18)
+  pb.addCylinder(0.045, 0.045, 0.44, 8, mats.woodDark, { pos: [0, 0.16, 0] });
   // Brass press collar
   pb.addCylinder(0.075, 0.075, 0.06, 8, mats.gold, { pos: [0, 0.24, 0] });
-  // Heavy wooden cross-bar turning handles
-  pb.addCylinder(0.028, 0.028, 0.68, 6, mats.woodPlank, {
+  // Compact wooden cross-bar turning handles clearing the press posts and cellar wall
+  pb.addCylinder(0.026, 0.026, 0.36, 6, mats.woodPlank, {
     pos: [0, 0.24, 0],
     rot: [0, 0, Math.PI / 2],
   });
-  pb.addCylinder(0.028, 0.028, 0.68, 6, mats.woodPlank, {
+  pb.addCylinder(0.026, 0.026, 0.36, 6, mats.woodPlank, {
     pos: [0, 0.24, 0],
     rot: [Math.PI / 2, 0, 0],
   });
@@ -1277,48 +1306,62 @@ function buildTavern3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel
   const signPostX = 0.66;
   const signPostZ = 0.28;
 
-  // Animated 1: Swinging painted wooden tavern sign hanging from the bracket
+  // Animated 1: Swinging painted wooden tavern sign hanging cleanly clear of the diagonal strut
   const signPivot = new THREE.Group();
   signPivot.name = "tavern-sign";
   signPivot.userData.animated = true;
-  signPivot.position.set(signPostX, 1.16, signPostZ + 0.24);
+  signPivot.position.set(signPostX, 1.16, signPostZ + 0.36);
   const signB = new StaticMeshBuilder();
   // Hanging rings
   signB.addCylinder(0.012, 0.012, 0.08, 5, mats.roofSlate, { pos: [0, -0.04, -0.09] });
   signB.addCylinder(0.012, 0.012, 0.08, 5, mats.roofSlate, { pos: [0, -0.04, 0.09] });
-  // Oak frame & cream signboard facing sideways/front cleanly
-  signB.addBox(0.055, 0.28, 0.34, mats.woodDark, { pos: [0, -0.22, 0] });
-  signB.addBox(0.065, 0.22, 0.27, mats.pennantCream, { pos: [0, -0.22, 0] });
+  // Oak frame & cream signboard with clean Z/X separation (no face overlap)
+  signB.addBox(0.046, 0.28, 0.34, mats.woodDark, { pos: [0, -0.22, 0] });
+  signB.addBox(0.072, 0.22, 0.27, mats.pennantCream, { pos: [0, -0.22, 0] });
   // Embossed golden tankard emblem on both faces
-  signB.addBox(0.082, 0.11, 0.09, mats.gold, { pos: [0, -0.22, 0] });
-  signB.addBox(0.082, 0.05, 0.05, mats.gold, { pos: [0, -0.21, 0.06] });
+  signB.addBox(0.092, 0.11, 0.09, mats.gold, { pos: [0, -0.22, 0] });
+  signB.addBox(0.092, 0.05, 0.05, mats.gold, { pos: [0, -0.21, 0.06] });
   signB.buildInto(signPivot, "tavern-signboard");
   g.add(signPivot);
 
-  // Animated 2: Festive bunting pennants strung across the patio
+  // Animated 2: Festive bunting pennants strung cleanly forward of the swinging sign (z=0.84..0.86 > sign max z=0.81)
   const buntingGroup = new THREE.Group();
   buntingGroup.name = "tavern-bunting";
   buntingGroup.userData.animated = true;
-  const start = new THREE.Vector3(-0.1, 0.94, 0.78);
-  const end = new THREE.Vector3(0.8, 1.02, 0.76);
+  const start = new THREE.Vector3(-0.08, 0.92, 0.84);
+  const end = new THREE.Vector3(0.80, 1.00, 0.86);
   const dir = new THREE.Vector3().subVectors(end, start);
-  const cord = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.008, 0.008, dir.length(), 4),
-    mats.ropeHemp,
-  );
-  cord.position.copy(start).addScaledVector(dir, 0.5);
-  cord.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
-  buntingGroup.add(cord);
+  const cordPt = (t: number) =>
+    new THREE.Vector3(
+      start.x + dir.x * t,
+      start.y + dir.y * t - Math.sin(t * Math.PI) * 0.07,
+      start.z + dir.z * t,
+    );
+  const cordSegs = 6;
+  for (let s = 0; s < cordSegs; s++) {
+    const a = cordPt(s / cordSegs);
+    const b = cordPt((s + 1) / cordSegs);
+    const seg = new THREE.Vector3().subVectors(b, a);
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, seg.length(), 4), mats.ropeHemp);
+    c.position.copy(a).addScaledVector(seg, 0.5);
+    c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), seg.normalize());
+    buntingGroup.add(c);
+  }
 
   const pennantMeshes: THREE.Mesh[] = [];
-  const pGeo = new THREE.ConeGeometry(0.065, 0.14, 3);
-  pGeo.rotateX(Math.PI);
+  const pShape = new THREE.Shape();
+  pShape.moveTo(-0.055, 0);
+  pShape.lineTo(0.055, 0);
+  pShape.lineTo(0, -0.14);
+  pShape.closePath();
+  const pGeo = new THREE.ExtrudeGeometry(pShape, { depth: 0.012, bevelEnabled: false });
+  pGeo.translate(0, 0, -0.006);
   const pMats = [mats.pennantRed, mats.pennantOchre, mats.pennantBlue, mats.pennantRed];
   for (let i = 0; i < 4; i++) {
     const t = (i + 1) / 5;
-    const sag = Math.sin(t * Math.PI) * 0.07;
+    const pt = cordPt(t);
     const p = new THREE.Mesh(pGeo, pMats[i]!);
-    p.position.set(start.x + dir.x * t, start.y + dir.y * t - sag - 0.06, start.z + dir.z * t);
+    p.position.copy(pt);
     p.castShadow = false;
     buntingGroup.add(p);
     pennantMeshes.push(p);
@@ -1339,11 +1382,11 @@ function buildTavern3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel
     group: g,
     animate(timeSec: number) {
       smoke.animate(timeSec);
-      // Realistic dual-harmonic signboard swing in coastal breeze
+      // Realistic dual-harmonic signboard swing in coastal breeze (clears strut & corner lamp)
       signPivot.rotation.z =
-        Math.sin(timeSec * 2.1 + seedId) * 0.22 + Math.sin(timeSec * 4.3 + seedId * 0.5) * 0.06;
+        Math.sin(timeSec * 2.1 + seedId) * 0.14 + Math.sin(timeSec * 4.3 + seedId * 0.5) * 0.04;
       for (let i = 0; i < pennantMeshes.length; i++) {
-        pennantMeshes[i]!.rotation.x = Math.sin(timeSec * 4.2 + seedId + i * 0.8) * 0.26;
+        pennantMeshes[i]!.rotation.x = Math.sin(timeSec * 4.2 + seedId + i * 0.8) * 0.24;
       }
     },
   };
@@ -1367,19 +1410,20 @@ function buildGuildhall3D(mats: PaintedMaterialBank, seedId: number): AnimatedMo
   const belfryH = 0.56;
   const spireBaseY = belfryY + belfryH + 0.04;
 
-  const bannerAnchors: ReadonlyArray<readonly [number, number, number, THREE.Material]> = [
-    [-0.36, upperY + 0.56, hallZ + 0.89, mats.pennantBlue],
-    [0.36, upperY + 0.56, hallZ + 0.89, mats.pennantBlue],
-    [-1.24, baseY + 1.48, hallZ + 0.76, mats.pennantRed],
-    [1.24, baseY + 1.48, hallZ + 0.76, mats.pennantOchre],
+  const bannerAnchors: ReadonlyArray<readonly [number, number, number, number, THREE.Material]> = [
+    [-0.36, upperY + 0.56, hallZ + 0.96, 0, mats.pennantBlue],
+    [0.36, upperY + 0.56, hallZ + 0.96, 0, mats.pennantBlue],
+    [-1.41, baseY + 1.48, hallZ + 0.76, -Math.PI / 2, mats.pennantRed],
+    [1.41, baseY + 1.48, hallZ + 0.76, Math.PI / 2, mats.pennantOchre],
   ];
 
-  // Animated 1: Swinging golden civic bell suspended inside the open stone belfry
+  // Animated 1: Swinging golden civic bell suspended from fixed oak hanger inside the open stone belfry
   const bellPivot = new THREE.Group();
   bellPivot.name = "guildhall-bell";
   bellPivot.userData.animated = true;
   bellPivot.position.set(0, belfryY + belfryH - 0.08, towerZ);
   const bb = new StaticMeshBuilder();
+  bb.addBox(0.05, 0.14, 0.05, mats.woodDark, { pos: [0, 0.05, 0] });
   bb.addBox(0.24, 0.055, 0.06, mats.woodDark, { pos: [0, -0.02, 0] });
   const bellPts = [
     new THREE.Vector2(0.0, -0.24),
@@ -1405,24 +1449,34 @@ function buildGuildhall3D(mats: PaintedMaterialBank, seedId: number): AnimatedMo
   vb.buildInto(vanePivot, "civic-vane");
   g.add(vanePivot);
 
-  // Animated 3: Four fluttering heraldic guild banners
+  // Animated 3: Four fluttering heraldic guild banners (seamless thin notched cloth, swinging outward clear of stone)
   const bannersRoot = new THREE.Group();
   bannersRoot.name = "guildhall-banners";
   bannersRoot.userData.animated = true;
   const bannerPivots: THREE.Group[] = [];
 
   for (let i = 0; i < bannerAnchors.length; i++) {
-    const [bx, by, bz, bmat] = bannerAnchors[i]!;
+    const [bx, by, bz, yaw, bmat] = bannerAnchors[i]!;
+    const mount = new THREE.Group();
+    mount.position.set(bx, by - 0.01, bz);
+    mount.rotation.y = yaw;
     const pivot = new THREE.Group();
-    pivot.position.set(bx, by - 0.01, bz);
 
     const bnb = new StaticMeshBuilder();
-    // Main heraldic cloth + pointed swallowtail tip + gilded emblem stripe
-    bnb.addBox(0.22, 0.5, 0.022, bmat, { pos: [0, -0.26, 0] });
-    bnb.addCone(0.12, 0.18, 3, bmat, { pos: [0, -0.58, 0], rot: [Math.PI, 0, 0] });
+    const clothShape = new THREE.Shape();
+    clothShape.moveTo(-0.11, 0);
+    clothShape.lineTo(0.11, 0);
+    clothShape.lineTo(0.11, -0.50);
+    clothShape.lineTo(0, -0.65);
+    clothShape.lineTo(-0.11, -0.50);
+    clothShape.closePath();
+    const clothGeo = new THREE.ExtrudeGeometry(clothShape, { depth: 0.018, bevelEnabled: false });
+    clothGeo.translate(0, 0, -0.009);
+    bnb.add(clothGeo, bmat);
     bnb.addBox(0.23, 0.065, 0.028, mats.gold, { pos: [0, -0.24, 0] });
     bnb.buildInto(pivot, `guild-banner-${i}`);
-    bannersRoot.add(pivot);
+    mount.add(pivot);
+    bannersRoot.add(mount);
     bannerPivots.push(pivot);
   }
   g.add(bannersRoot);
@@ -1430,12 +1484,13 @@ function buildGuildhall3D(mats: PaintedMaterialBank, seedId: number): AnimatedMo
   return {
     group: g,
     animate(timeSec: number) {
-      bellPivot.rotation.z = Math.sin(timeSec * 1.9 + seedId * 0.5) * 0.26;
+      bellPivot.rotation.z = Math.sin(timeSec * 1.9 + seedId * 0.5) * 0.22;
       vanePivot.rotation.y = Math.sin(timeSec * 0.85 + seedId) * 0.55;
       for (let i = 0; i < bannerPivots.length; i++) {
         const bp = bannerPivots[i]!;
-        bp.rotation.x = 0.08 + Math.sin(timeSec * 3.2 + seedId + i * 0.95) * 0.16;
-        bp.rotation.z = Math.cos(timeSec * 2.1 + i * 1.1) * 0.05;
+        // Gentle plumb-hanging outward flutter (-1°..-4°) clear of walls & turrets without stiff-plank lean
+        bp.rotation.x = -0.02 - (0.5 + 0.5 * Math.sin(timeSec * 3.0 + seedId + i * 0.95)) * 0.05;
+        bp.rotation.z = Math.cos(timeSec * 2.1 + i * 1.1) * 0.035;
       }
     },
   };

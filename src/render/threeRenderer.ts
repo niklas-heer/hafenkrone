@@ -7,6 +7,7 @@ import {
   quantizeShadowHour,
   selectShadowHalf,
   SHADOW_FRUSTUM_BANDS,
+  SHADOW_SUN_REF_HALF,
   shadowTuningForHalf,
 } from "./threeShadows.ts";
 import { IslandResolution, islandPixelRatio } from "./instanceUpdates.ts";
@@ -42,6 +43,7 @@ import {
 import {
   buildRoadNetwork,
   roadDistricts,
+  roadSurfaceLift,
   createRoadMaterials,
   disposeRoadMaterials,
   type RoadMaterialSet,
@@ -485,6 +487,9 @@ export class ThreeIslandRenderer {
   private natureLayer: NatureLayer | null = null;
 
   private roadTopologyVersion = 0;
+  private roadSurfaceGrid = new Uint8Array(0);
+  private roadSurfaceW = 0;
+  private roadSurfaceH = 0;
   private roadGroup = new THREE.Group();
   private originalRoads?: RoadNetworkMeshes;
   private roadNetworks = new Map<number, { signature: string; network: RoadNetworkMeshes }>();
@@ -592,7 +597,7 @@ export class ThreeIslandRenderer {
     return this.camFrustum.intersectsSphere(this.cullSphere) || this.castsIntoView(this.cullSphere);
   };
 
-  private readonly walkingHeight = (x: number, z: number) => this.sampleOverlayY(x,z,0.04);
+  private readonly walkingHeight = (x: number, z: number) => this.sampleOverlayY(x, z, this.surfaceLiftAt(x, z));
   private exhibition: AnimatedModel | null = null;
   private hallStage = 0;
   private festival = new FestivalStreamers();
@@ -679,6 +684,7 @@ export class ThreeIslandRenderer {
     this.sun.shadow.camera.right = d;
     this.sun.shadow.camera.top = d;
     this.sun.shadow.camera.bottom = -d;
+    this.sun.shadow.camera.updateProjectionMatrix();
     this.sun.shadow.bias = shadowTuning.bias;
     this.sun.shadow.normalBias = shadowTuning.normalBias;
     this.scene.add(this.sun);
@@ -888,7 +894,7 @@ export class ThreeIslandRenderer {
       this.sun.shadow.radius = tuning.radius;
       this.invalidateShadows();
     }
-    const sunScale = this.shadowHalf / SHADOW_FRUSTUM_BANDS[0];
+    const sunScale = Math.max(1, this.shadowHalf / SHADOW_SUN_REF_HALF);
     this.sun.target.position.set(cam.targetX, LAND_ELEVATION, cam.targetZ);
     this.sun.position.set(
       cam.targetX + this.sunOffset.x * sunScale,
@@ -1915,6 +1921,43 @@ export class ThreeIslandRenderer {
     this.natureGroup.add(this.natureLayer.group);
   }
 
+  /** Exact physical road/footway lift above sculpted terrain at world (x, z), matching `threeRoads.ts`.
+   * Returns 0 on grass and painted courtyard cobbles so feet and wheels never float above meadow ground. */
+  private surfaceLiftAt(wx: number, wz: number): number {
+    const w = this.roadSurfaceW;
+    const h = this.roadSurfaceH;
+    if (w <= 0 || h <= 0) return 0;
+    const gx = Math.round(wx);
+    const gz = Math.round(wz);
+    if (gx < 0 || gz < 0 || gx >= w || gz >= h) return 0;
+    const cell = this.roadSurfaceGrid[gz * w + gx]!;
+    if (cell === 0) return 0;
+
+    const dx = wx - gx;
+    const dz = wz - gz;
+    const hasN = gz > 0 && this.roadSurfaceGrid[(gz - 1) * w + gx]! !== 0;
+    const hasE = gx + 1 < w && this.roadSurfaceGrid[gz * w + gx + 1]! !== 0;
+    const hasS = gz + 1 < h && this.roadSurfaceGrid[(gz + 1) * w + gx]! !== 0;
+    const hasW = gx > 0 && this.roadSurfaceGrid[gz * w + gx - 1]! !== 0;
+    return roadSurfaceLift(dx, dz, cell === 2 ? "stone" : "dirt", hasN, hasE, hasS, hasW, this.hasFootways);
+  }
+
+  private syncRoadSurfaceGrid(state: GameState, roads: ReadonlyMap<number, RoadKind>): void {
+    const size = state.mapWidth * state.mapHeight;
+    if (this.roadSurfaceGrid.length !== size) {
+      this.roadSurfaceGrid = new Uint8Array(size);
+    } else {
+      this.roadSurfaceGrid.fill(0);
+    }
+    this.roadSurfaceW = state.mapWidth;
+    this.roadSurfaceH = state.mapHeight;
+    for (const [idx, kind] of roads) {
+      if (idx >= 0 && idx < size) {
+        this.roadSurfaceGrid[idx] = kind === "stone" ? 2 : 1;
+      }
+    }
+  }
+
   private ensureRoads(state: GameState, layoutChanged: boolean): void {
     if (this.hasFootways !== this.showFootways) {
       this.hasFootways = this.showFootways;
@@ -1923,6 +1966,7 @@ export class ThreeIslandRenderer {
     }
     if (!layoutChanged) return;
     const { districts, roads } = roadDistricts(state);
+    this.syncRoadSurfaceGrid(state, roads);
     // Load the island as one street mesh per material. On edits, retire
     // just the changed districts from those meshes and draw replacements.
     let retained = false;
@@ -2307,7 +2351,8 @@ export class ThreeIslandRenderer {
       }
       for (let i = 0; i < rig.haloMats.length; i++) {
         const mat = rig.haloMats[i]!;
-        mat.opacity = Math.min(0.85, mat.opacity * (1 + glow * 0.75));
+        // Keep lantern halo subtle in bright daylight and radiant after dusk
+        mat.opacity = Math.min(0.65, mat.opacity * (0.06 + glow * 1.45));
       }
       for (let i = 0; i < rig.beamMats.length; i++) {
         const entry = rig.beamMats[i]!;
@@ -2356,7 +2401,7 @@ export class ThreeIslandRenderer {
       entry.displayZ = z;
       if (dx || dz) entry.displayYaw = c.horizontal ? Math.sign(dx)*Math.PI/2 : dz>0 ? 0 : Math.PI;
       if (external) continue;
-      const y = this.sampleOverlayY(x,z,.058);
+      const y = this.walkingHeight(x, z);
       this.cullSphere.center.set(x,y+.24,z);
       this.cullSphere.radius = .76;
       if (!this.camFrustum.intersectsSphere(this.cullSphere) && !this.castsIntoView(this.cullSphere)) continue;
@@ -2449,7 +2494,7 @@ export class ThreeIslandRenderer {
       if (external) continue;
 
       // Cull off-camera/off-shadow carts from GPU instance uploads while preserving exact motion state
-      const cartY = this.sampleOverlayY(entry.displayX, entry.displayZ, 0.05);
+      const cartY = this.walkingHeight(entry.displayX, entry.displayZ);
       this.cullSphere.center.set(entry.displayX, cartY + 0.45, entry.displayZ);
       this.cullSphere.radius = 1.4;
       if (!this.camFrustum.intersectsSphere(this.cullSphere) && !this.castsIntoView(this.cullSphere)) continue;

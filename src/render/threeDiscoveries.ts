@@ -364,9 +364,9 @@ function addArchedWindow(
     pos: offset(0, 0, 0.02),
     rot: [0, rotY, 0],
   });
-  // Recessed glowing leaded glass
-  sb.addBox(width * 0.68, height * 0.78, 0.04, mats.windowGlow, {
-    pos: offset(0, height * 0.43, -0.005),
+  // Recessed glowing leaded glass (cleanly proud of backing wall by >= 0.025)
+  sb.addBox(width * 0.68, height * 0.78, 0.036, mats.windowGlow, {
+    pos: offset(0, height * 0.43, 0.012),
     rot: [0, rotY, 0],
     castShadow: false,
   });
@@ -439,9 +439,9 @@ function buildSchool3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel
   sb.addCylinder(0.28, 0.3, 0.22, 10, mats.stoneMasonry, { pos: [bayX, 0.17, hz] });
   sb.addCylinder(0.26, 0.26, 0.68, 10, mats.plasterPlain, { pos: [bayX, 0.62, hz] });
   sb.addCone(0.32, 0.32, 10, mats.roofGreen, { pos: [bayX, 1.12, hz] });
-  // Glowing bay casement window facing east
-  sb.addBox(0.08, 0.3, 0.2, mats.woodDark, { pos: [bayX + 0.24, 0.66, hz] });
-  sb.addBox(0.09, 0.24, 0.14, mats.windowGlow, { pos: [bayX + 0.25, 0.66, hz], castShadow: false });
+  // Glowing bay casement window facing east (clean separation from frame)
+  sb.addBox(0.06, 0.3, 0.2, mats.woodDark, { pos: [bayX + 0.23, 0.66, hz] });
+  sb.addBox(0.04, 0.24, 0.14, mats.windowGlow, { pos: [bayX + 0.268, 0.66, hz], castShadow: false });
 
   // Sweeping bell-cast forest-green tiled main roof + oak ridge beam
   const mainRoof = createBellCastGableRoofParts(1.32, 0.94, 0.74, 0.11, 0.08);
@@ -454,12 +454,12 @@ function buildSchool3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel
   const pz = 0.34;
   sb.addBox(0.62, 0.18, 0.46, mats.stoneMasonry, { pos: [px, 0.15, pz] });
   sb.addBox(0.56, 0.66, 0.4, mats.plasterPlain, { pos: [px, 0.56, pz] });
-  // Open Romanesque stone doorway arch with oak school door + welcoming steps
+  // Open Romanesque stone doorway arch with oak school door cleanly proud of the vestibule wall (pz + 0.20)
   sb.add(createStoneArchwayGeo(0.42, 0.54, 0.12, 0.085, 0.07), mats.stoneDark, {
     pos: [px, 0.22, pz + 0.2],
   });
-  sb.addBox(0.24, 0.44, 0.06, mats.woodDark, { pos: [px, 0.44, pz + 0.17] });
-  sb.addBox(0.14, 0.1, 0.07, mats.windowGlow, { pos: [px, 0.56, pz + 0.18], castShadow: false });
+  sb.addBox(0.27, 0.48, 0.06, mats.woodDark, { pos: [px, 0.46, pz + 0.195] });
+  sb.addBox(0.14, 0.1, 0.04, mats.windowGlow, { pos: [px, 0.56, pz + 0.222], castShadow: false });
   sb.addBox(0.56, 0.08, 0.2, mats.stoneMasonry, { pos: [px, 0.1, pz + 0.31] });
   sb.addBox(0.66, 0.05, 0.16, mats.stoneDark, { pos: [px, 0.065, pz + 0.44] });
 
@@ -542,12 +542,12 @@ function buildSchool3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel
   sb.addBox(0.036, 0.56, 0.036, mats.woodDark, { pos: [easelX - 0.11, 0.32, easelZ], rot: [-0.14, 0, -0.06] });
   sb.addBox(0.036, 0.56, 0.036, mats.woodDark, { pos: [easelX + 0.11, 0.32, easelZ], rot: [-0.14, 0, 0.06] });
   sb.addBox(0.032, 0.54, 0.032, mats.woodDark, { pos: [easelX, 0.31, easelZ - 0.12], rot: [0.28, 0, 0] });
-  // Oak-framed slate board angled slightly up so players see it cleanly from isometric camera
-  sb.addBox(0.34, 0.26, 0.035, mats.woodPlank, { pos: [easelX, 0.46, easelZ + 0.02], rot: [-0.22, 0, 0] });
-  sb.addBox(0.28, 0.2, 0.042, mats.roofSlate, { pos: [easelX, 0.46, easelZ + 0.025], rot: [-0.22, 0, 0] });
-  // Chalk geometry lines on the chalkboard
-  sb.addBox(0.18, 0.016, 0.048, mats.pennantCream, { pos: [easelX - 0.02, 0.5, easelZ + 0.022], rot: [-0.22, 0, 0] });
-  sb.addBox(0.13, 0.016, 0.048, mats.pennantCream, { pos: [easelX - 0.04, 0.44, easelZ + 0.034], rot: [-0.22, 0, 0] });
+  // Oak-framed slate board angled slightly up with clean layer separation along the board normal
+  sb.addBox(0.34, 0.26, 0.028, mats.woodPlank, { pos: [easelX, 0.46, easelZ + 0.015], rot: [-0.22, 0, 0] });
+  sb.addBox(0.28, 0.2, 0.018, mats.roofSlate, { pos: [easelX, 0.463, easelZ + 0.032], rot: [-0.22, 0, 0] });
+  // Chalk geometry lines cleanly proud of the slate surface
+  sb.addBox(0.18, 0.016, 0.014, mats.pennantCream, { pos: [easelX - 0.02, 0.506, easelZ + 0.034], rot: [-0.22, 0, 0] });
+  sb.addBox(0.13, 0.016, 0.014, mats.pennantCream, { pos: [easelX - 0.04, 0.446, easelZ + 0.047], rot: [-0.22, 0, 0] });
 
   // Cozy wooden reading bench & open storybook beside the garden wall
   sb.addBox(0.42, 0.045, 0.16, mats.woodPlank, { pos: [-0.04, 0.22, 0.78] });
@@ -780,11 +780,11 @@ function buildLibrary3D(mats: PaintedMaterialBank, seedId: number): AnimatedMode
 
   // Recessed inner reading hall cloister walls with deep warm glowing lancet windows & double oak portal
   sb.addBox(1.94, arcadeH, 1.44, mats.stoneDark, { pos: [0, groundY + arcadeH * 0.5, hallZ - 0.02] });
-  // Carved oak double library doors + golden transom fanlight
-  sb.addBox(0.42, 0.58, 0.08, mats.woodDark, { pos: [0, groundY + 0.29, hallZ + 0.72] });
-  sb.addBox(0.34, 0.5, 0.09, mats.woodPlank, { pos: [0, groundY + 0.29, hallZ + 0.73] });
-  sb.addBox(0.035, 0.52, 0.1, mats.gold, { pos: [0, groundY + 0.29, hallZ + 0.74] });
-  sb.addBox(0.32, 0.16, 0.09, mats.windowGlow, { pos: [0, groundY + 0.64, hallZ + 0.73], castShadow: false });
+  // Carved oak double library doors + golden transom fanlight (clean Z layering)
+  sb.addBox(0.42, 0.58, 0.06, mats.woodDark, { pos: [0, groundY + 0.29, hallZ + 0.72] });
+  sb.addBox(0.34, 0.5, 0.04, mats.woodPlank, { pos: [0, groundY + 0.29, hallZ + 0.755] });
+  sb.addBox(0.035, 0.52, 0.03, mats.gold, { pos: [0, groundY + 0.29, hallZ + 0.778] });
+  sb.addBox(0.32, 0.16, 0.05, mats.windowGlow, { pos: [0, groundY + 0.64, hallZ + 0.74], castShadow: false });
   for (const wx of [-0.74, 0.74]) {
     sb.addBox(0.32, 0.48, 0.08, mats.windowGlow, { pos: [wx, groundY + 0.42, hallZ + 0.71], castShadow: false });
   }
@@ -820,10 +820,10 @@ function buildLibrary3D(mats: PaintedMaterialBank, seedId: number): AnimatedMode
     pos: [0, groundY + arcadeH + 0.29, porticoZ + 0.14],
     rot: [Math.PI / 2, 0, 0],
   });
-  // Small slate saddle roof behind the portico pediment
-  const porticoRoof = createBellCastGableRoofParts(0.38, 1.12, 0.43, 0.06, 0.065);
+  // Compact slate saddle roof behind the portico pediment (ridge sits cleanly below the upper rose oculus)
+  const porticoRoof = createBellCastGableRoofParts(0.38, 1.06, 0.24, 0.05, 0.055);
   sb.add(porticoRoof.shell, mats.roofSlate, {
-    pos: [0, groundY + arcadeH + 0.15, porticoZ - 0.12],
+    pos: [0, groundY + arcadeH + 0.14, porticoZ - 0.12],
     rot: [0, Math.PI / 2, 0],
   });
   porticoRoof.gable.dispose();
@@ -864,7 +864,7 @@ function buildLibrary3D(mats: PaintedMaterialBank, seedId: number): AnimatedMode
 
   // ---- Piano Nobile: Ornate Upper Reading Hall & Clerestory Gallery ----
   const beltY = groundY + arcadeH;
-  sb.addBox(2.42, 0.09, 1.9, mats.stoneDark, { pos: [0, beltY + 0.04, hallZ] });
+  sb.addBox(2.46, 0.09, 1.9, mats.stoneDark, { pos: [0, beltY + 0.04, hallZ] });
   const upperY = beltY + 0.08;
   const upperH = 0.72;
 
@@ -881,11 +881,11 @@ function buildLibrary3D(mats: PaintedMaterialBank, seedId: number): AnimatedMode
   for (const wx of [-0.75, 0.75]) {
     addArchedWindow(sb, mats, wx, upperY + 0.12, hallZ + 0.81, 0, 0.34, 0.48, mats.stoneDark);
   }
-  // Grand circular rose-oculus window centered above the front portico
-  const roseY = upperY + 0.42;
-  const roseRim = new THREE.TorusGeometry(0.17, 0.034, 6, 12);
+  // Grand circular rose-oculus window centered cleanly above the front portico ridge
+  const roseY = upperY + 0.46;
+  const roseRim = new THREE.TorusGeometry(0.14, 0.028, 6, 12);
   sb.add(roseRim, mats.stoneDark, { pos: [0, roseY, hallZ + 0.82] });
-  sb.addCylinder(0.155, 0.155, 0.04, 12, mats.windowGlow, {
+  sb.addCylinder(0.128, 0.128, 0.036, 12, mats.windowGlow, {
     pos: [0, roseY, hallZ + 0.81],
     rot: [Math.PI / 2, 0, 0],
     castShadow: false,
@@ -998,15 +998,16 @@ function buildLibrary3D(mats: PaintedMaterialBank, seedId: number): AnimatedMode
   sb.addBox(0.17, 0.042, 0.13, mats.pennantBlue, { pos: [lecX + 0.18, 0.168, lecZ + 0.12], rot: [0, -0.1, 0] });
   sb.addBox(0.16, 0.04, 0.12, mats.pennantOchre, { pos: [lecX + 0.18, 0.208, lecZ + 0.12], rot: [0, 0.35, 0] });
 
-  // Gilded wall banner brackets between the upper reading hall pilasters
+  // Gilded wall banner brackets aligned cleanly to the dressed stone pilasters (±1.06, ±0.44), clear of arched windows (±0.75)
   const bannerAnchors: ReadonlyArray<readonly [number, number, number, THREE.Material]> = [
-    [-1.06, upperY + 0.56, hallZ + 0.91, mats.pennantBlue],
-    [-0.44, upperY + 0.56, hallZ + 0.91, mats.pennantCream],
-    [0.44, upperY + 0.56, hallZ + 0.91, mats.pennantCream],
-    [1.06, upperY + 0.56, hallZ + 0.91, mats.pennantBlue],
+    [-1.06, upperY + 0.56, hallZ + 0.94, mats.pennantBlue],
+    [-0.44, upperY + 0.56, hallZ + 0.94, mats.pennantRed],
+    [0.44, upperY + 0.56, hallZ + 0.94, mats.pennantRed],
+    [1.06, upperY + 0.56, hallZ + 0.94, mats.pennantBlue],
   ];
   for (const [bx, by, bz] of bannerAnchors) {
     sb.addBox(0.24, 0.03, 0.03, mats.gold, { pos: [bx, by, bz] });
+    sb.addBox(0.025, 0.025, 0.16, mats.gold, { pos: [bx, by, bz - 0.08] });
   }
 
   sb.buildInto(g, "library-static");
@@ -1036,9 +1037,17 @@ function buildLibrary3D(mats: PaintedMaterialBank, seedId: number): AnimatedMode
     const pivot = new THREE.Group();
     pivot.position.set(bx, by - 0.01, bz);
     const bnb = new StaticMeshBuilder();
-    bnb.addBox(0.18, 0.46, 0.02, bmat, { pos: [0, -0.24, 0] });
-    bnb.addCone(0.1, 0.14, 3, bmat, { pos: [0, -0.52, 0], rot: [Math.PI, 0, 0] });
-    bnb.addBox(0.19, 0.055, 0.025, mats.gold, { pos: [0, -0.22, 0] });
+    const bannerShape = new THREE.Shape();
+    bannerShape.moveTo(-0.09, 0);
+    bannerShape.lineTo(0.09, 0);
+    bannerShape.lineTo(0.09, -0.46);
+    bannerShape.lineTo(0, -0.59);
+    bannerShape.lineTo(-0.09, -0.46);
+    bannerShape.closePath();
+    const clothGeo = new THREE.ExtrudeGeometry(bannerShape, { depth: 0.016, bevelEnabled: false });
+    clothGeo.translate(0, 0, -0.008);
+    bnb.add(clothGeo, bmat);
+    bnb.addBox(0.19, 0.055, 0.026, mats.gold, { pos: [0, -0.22, 0] });
     bnb.buildInto(pivot, `library-banner-${i}`);
     bannersRoot.add(pivot);
     bannerPivots.push(pivot);
@@ -1091,8 +1100,9 @@ function buildLibrary3D(mats: PaintedMaterialBank, seedId: number): AnimatedMode
 
     for (let i = 0; i < bannerPivots.length; i++) {
       const bp = bannerPivots[i]!;
-      bp.rotation.x = 0.07 + Math.sin(timeSec * 2.9 + seedId + i * 0.85) * 0.14;
-      bp.rotation.z = Math.cos(timeSec * 1.9 + i * 1.1) * 0.045;
+      // Gentle plumb-hanging outward flutter (-1°..-4°) clear of masonry
+      bp.rotation.x = -0.02 - (0.5 + 0.5 * Math.sin(timeSec * 2.9 + seedId + i * 0.85)) * 0.05;
+      bp.rotation.z = Math.cos(timeSec * 1.9 + i * 1.1) * 0.035;
     }
     for (let i = 0; i < topiaryPivots.length; i++) {
       const tp = topiaryPivots[i]!;
@@ -1179,12 +1189,12 @@ function buildObservatory3D(mats: PaintedMaterialBank, seedId: number): Animated
     });
   }
 
-  // Grand arched stone observatory entrance portal facing front (+Z) with warm glowing fanlight
+  // Grand arched stone observatory entrance portal projecting cleanly outside the battered drum (r=0.88)
   sb.add(createStoneArchwayGeo(0.58, 0.72, 0.24, 0.11, 0.1), mats.stoneDark, {
-    pos: [rx, 0.36, rz + 0.84],
+    pos: [rx, 0.36, rz + 0.90],
   });
-  sb.addBox(0.36, 0.56, 0.08, mats.woodDark, { pos: [rx, 0.64, rz + 0.79] });
-  sb.addBox(0.24, 0.18, 0.09, mats.windowGlow, { pos: [rx, 0.84, rz + 0.8], castShadow: false });
+  sb.addBox(0.36, 0.56, 0.08, mats.woodDark, { pos: [rx, 0.64, rz + 0.88] });
+  sb.addBox(0.24, 0.18, 0.06, mats.windowGlow, { pos: [rx, 0.84, rz + 0.91], castShadow: false });
   // Flanking brass-capped stone entrance lanterns
   for (const lx of [-0.36, 0.36]) {
     sb.addBox(0.12, 0.34, 0.12, mats.stoneMasonry, { pos: [rx + lx, 0.32, rz + 1.04] });
@@ -1249,7 +1259,7 @@ function buildObservatory3D(mats: PaintedMaterialBank, seedId: number): Animated
       keepGeometry: true,
     });
     sb.addCylinder(0.1, 0.1, 0.04, 8, mats.windowGlow, {
-      pos: [rx + sa * 0.755, upperDrumY + 0.36, rz + ca * 0.755],
+      pos: [rx + sa * 0.77, upperDrumY + 0.36, rz + ca * 0.77],
       rot: [Math.PI / 2, 0, -a],
       castShadow: false,
     });
@@ -1262,9 +1272,9 @@ function buildObservatory3D(mats: PaintedMaterialBank, seedId: number): Animated
   const azimuthRing = new THREE.TorusGeometry(0.84, 0.032, 5, 16);
   azimuthRing.rotateX(Math.PI / 2);
   sb.add(azimuthRing, mats.gold, { pos: [rx, domePivotY + 0.015, rz] });
-  // Dark interior observatory chamber floor visible through the open copper dome slit
-  sb.addCylinder(0.72, 0.72, 0.06, 12, mats.woodDark, {
-    pos: [rx, domePivotY - 0.02, rz],
+  // Dark interior observatory chamber floor seated cleanly beneath cornice top
+  sb.addCylinder(0.72, 0.72, 0.05, 12, mats.woodDark, {
+    pos: [rx, domePivotY - 0.045, rz],
     castShadow: false,
   });
 
@@ -1524,7 +1534,7 @@ function buildObservatory3D(mats: PaintedMaterialBank, seedId: number): Animated
   const anemoPivot = new THREE.Group();
   anemoPivot.name = "observatory-anemometer";
   anemoPivot.userData.animated = true;
-  anemoPivot.position.set(ax + 0.14, 1.72, az + 0.12);
+  anemoPivot.position.set(ax - 0.12, 1.72, az + 0.12);
   const anB = new StaticMeshBuilder();
   anB.addCylinder(0.012, 0.018, 0.34, 6, mats.gold, { pos: [0, 0.12, 0] });
   for (let i = 0; i < 3; i++) {

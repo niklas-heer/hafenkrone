@@ -87,6 +87,8 @@ fn effect_normal(a: vec4f, b: vec4f, c: vec4f, normal: vec3f) -> vec3f {
     var rgb = i.color.rgb;
     if i.style.x < 0. { alpha *= map.r; } else { rgb *= map; }
     let normal = safe_normalize(i.normal);
+    let to_cam = live.camera_pos.xyz - i.world;
+    let cam_dist = length(to_cam);
     if i.style.y > .5 {
         let n = select(-normal,normal,front);
         var shadow = 1.;
@@ -95,13 +97,20 @@ fn effect_normal(a: vec4f, b: vec4f, c: vec4f, normal: vec3f) -> vec3f {
             shadow = 0.;
             if dot(n, live.sun_dir.xyz) > 0. { shadow = sample_shadow(i.world, n); }
         }
-        rgb = aces_srgb(apply_fog(shade_surface(rgb,n,i.world,.82,0.,shadow,0.), i.world));
+        var lit = shade_surface(rgb,n,i.world,.82,0.,shadow,0.);
+        if i.style.z > .5 {
+            // Lift lit chimney smoke toward warm sunlit sky haze so puffs read as soft wisps, never dark smudges.
+            let sky_lift = max(lit, live.sky_haze.rgb * mix(0.92, 0.35, live.key_color.w));
+            lit = mix(lit, sky_lift, 0.62);
+        }
+        rgb = aces_srgb(apply_fog(lit, i.world));
     } else {
         rgb = pow(max(rgb,vec3f(0.)),vec3f(1./2.2));
     }
     if i.style.z > .5 {
-        let facing = max(0.,dot(normal,safe_normalize(live.camera_pos.xyz-i.world)));
-        alpha *= .72 * facing*facing*facing;
+        let facing = max(0.,dot(normal, to_cam / max(cam_dist, 1e-4)));
+        let near_fade = smoothstep(1.2, 3.6, cam_dist);
+        alpha *= .58 * facing*facing*facing * near_fade;
     }
     // With premultiplied blending, zero source alpha adds only emitted light.
     return vec4f(rgb*alpha,alpha*(1.-i.style.w));

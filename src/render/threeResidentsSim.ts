@@ -913,13 +913,14 @@ export function computeResidentPose(agent: ResidentAgent, out: ResidentPose, tra
   const sinG = Math.sin(g);
   const cosG = Math.cos(g);
 
-  // Grounded stride with stride-synced hip drop so planted boots stay on cobblestones
-  const strideAmp = 0.62 * walkBlend;
+  // Grounded stride: drop hips as legs swing apart so the planted sole stays flush on the surface.
+  // Keep ankle-length dresses (torsoStyle === 1) at a gentler stride swing so boots peek naturally beneath the hem instead of piercing cloth.
+  const strideAmp = (agent.appearance.torsoStyle === 1 ? 0.30 : 0.62) * walkBlend;
   out.leftLegX = sinG * strideAmp;
   out.rightLegX = -sinG * strideAmp;
 
-  const strideDrop = RESIDENT_RIG.hipY * (1 - Math.cos(out.leftLegX)) * 0.72;
-  let bobY = Math.abs(cosG) * 0.012 * walkBlend - strideDrop;
+  const strideDrop = RESIDENT_RIG.hipY * (1 - Math.cos(out.leftLegX)) * 0.9;
+  let bobY = -strideDrop;
   let torsoPitch = 0.065 * walkBlend;
   let torsoRoll = sinG * 0.042 * walkBlend + Math.sin(t * 1.35 + agent.slot) * 0.018 * idleBlend;
   let torsoYaw = -sinG * 0.085 * walkBlend;

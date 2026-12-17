@@ -978,8 +978,8 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
                     depth_compare: Some(CompareFunction::LessEqual),
                     stencil: Default::default(),
                     bias: DepthBiasState {
-                        constant: 2,
-                        slope_scale: 2.0,
+                        constant: 1,
+                        slope_scale: 1.25,
                         clamp: 0.0,
                     },
                 }),
@@ -1833,8 +1833,10 @@ impl Viewer {
                 self.cached_shadow_vp = Some(effective_light_vp);
             }
 
+            // Refresh dynamic shadows at 30 Hz when zoomed in tightly so walking shadows stay locked to boots.
+            let shadow_cadence: u32 = if frame[79] < 0.018 { 1 } else { 3 };
             let draw_dynamic_shadow =
-                rebuild_static || (seconds_changed && self.shadow_frame_counter >= 3);
+                rebuild_static || (seconds_changed && self.shadow_frame_counter >= shadow_cadence);
             if draw_dynamic_shadow {
                 cmd.copy_texture_to_texture(
                     TexelCopyTextureInfo {
@@ -1937,9 +1939,10 @@ impl Viewer {
                 self.shadow_frame_counter = self.shadow_frame_counter.saturating_add(1);
             }
         } else {
+            let shadow_cadence: u32 = if frame[79] < 0.018 { 1 } else { 3 };
             let run_shadow = !self.culling_enabled
                 || rebuild_static
-                || (seconds_changed && self.shadow_frame_counter >= 3);
+                || (seconds_changed && self.shadow_frame_counter >= shadow_cadence);
             if run_shadow {
                 let mut sp = cmd.begin_render_pass(&RenderPassDescriptor {
                     label: Some("shadow_pass"),

@@ -242,7 +242,7 @@ const KONTOR_QUAY_LAYOUTS: Record<Facing, KontorQuayLayout> = {
     ],
     buntingLeft: [-0.82, 2.15, 0.87],
     buntingRight: [0.38, 2.15, 0.87],
-    master: { axis: "x", baseX: 0.02, baseZ: 0.95, span: 0.2 },
+    master: { axis: "x", baseX: 0.08, baseZ: 0.95, span: 0.18 },
   },
   2: {
     pivot: [-0.2, -0.05],
@@ -1256,11 +1256,11 @@ function buildWoodcutter3D(mats: PaintedMaterialBank, seedId: number): AnimatedM
     }
   }
 
-  // Flared chopping stump + split firewood billets beside it
+  // Flared chopping stump + split firewood billets beside it (spaced cleanly clear of cabin log ends)
   const stump = makeMesh(new THREE.CylinderGeometry(0.15, 0.23, 0.28, 9), mats.bark, true, true);
-  stump.position.set(0.62, 0.14, 0.45);
+  stump.position.set(0.68, 0.14, 0.45);
   const stumpTop = makeMesh(new THREE.CylinderGeometry(0.145, 0.145, 0.02, 9), mats.woodPlank, false, true);
-  stumpTop.position.set(0.62, 0.285, 0.45);
+  stumpTop.position.set(0.68, 0.285, 0.45);
   g.add(stump, stumpTop);
 
   // Scattered freshly split logs
@@ -1283,12 +1283,13 @@ function buildWoodcutter3D(mats: PaintedMaterialBank, seedId: number): AnimatedM
   });
   worker.group.name = "woodcutter-worker";
   worker.group.userData.animated = true;
-  worker.group.position.set(0.62, 0, 0.06);
-  const axeHandle = makeMesh(new THREE.CylinderGeometry(0.016, 0.02, 0.42, 5), mats.woodPlank, false, false);
+  worker.group.position.set(0.68, 0, 0.06);
+  const axeHandle = makeMesh(new THREE.CylinderGeometry(0.015, 0.019, 0.42, 5), mats.woodPlank, false, false);
   axeHandle.position.set(0, -0.194, 0.19);
   axeHandle.rotation.x = Math.PI / 2;
-  const axeHead = makeMesh(new THREE.BoxGeometry(0.034, 0.125, 0.135), mats.stoneDark, true, false);
-  axeHead.position.set(0, -0.194, 0.36);
+  // Sleek forged-iron bearded woodcutter's axe blade (no bulky masonry block)
+  const axeHead = makeMesh(new THREE.BoxGeometry(0.022, 0.084, 0.095), mats.ironDark, true, false);
+  axeHead.position.set(0, -0.205, 0.36);
   worker.rightArm.add(axeHandle, axeHead);
   g.add(worker.group);
 
@@ -1306,7 +1307,7 @@ function buildWoodcutter3D(mats: PaintedMaterialBank, seedId: number): AnimatedM
       if (chipProgress >= 0) {
         chip.visible = true;
         chip.position.set(
-          0.62 + chipProgress * 0.25,
+          0.68 + chipProgress * 0.25,
           0.3 + Math.sin(chipProgress * Math.PI) * 0.3,
           0.45 + chipProgress * 0.15,
         );
@@ -1713,15 +1714,15 @@ function buildSheepFarm3D(mats: PaintedMaterialBank, seedId: number): AnimatedMo
     }
   }
 
-  // 4 animated organic fluffy sheep grazing & roaming inside the meadow!
+  // 4 animated organic fluffy sheep grazing & roaming inside clear paddock pockets (no barn/trough/hay clipping)
   const sheepList: SheepRig[] = [];
   const headMat = new THREE.MeshStandardMaterial({ color: 0x3b312a, roughness: 0.9 });
 
   const spots = [
-    [0.58, -0.46],
-    [-0.42, 0.56],
-    [0.54, 0.62],
-    [0.12, 0.14],
+    [0.82, -0.36],
+    [-0.68, 0.84],
+    [0.80, 0.78],
+    [-0.02, 0.38],
   ] as const;
 
   spots.forEach(([sx, sz], idx) => {
@@ -1744,10 +1745,10 @@ function buildSheepFarm3D(mats: PaintedMaterialBank, seedId: number): AnimatedMo
     animate(timeSec: number) {
       for (const s of sheepList) {
         const t = timeSec * 0.52 + s.phase;
-        const nx = s.baseX + Math.sin(t) * 0.34;
-        const nz = s.baseZ + Math.cos(t * 0.7) * 0.28;
-        const dx = Math.cos(t) * 0.34;
-        const dz = -Math.sin(t * 0.7) * 0.28 * 0.7;
+        const nx = s.baseX + Math.sin(t) * 0.14;
+        const nz = s.baseZ + Math.cos(t * 0.7) * 0.12;
+        const dx = Math.cos(t) * 0.14;
+        const dz = -Math.sin(t * 0.7) * 0.12 * 0.7;
         s.root.position.set(nx, 0, nz);
         s.root.rotation.y = Math.atan2(-dz, dx);
 
@@ -1840,7 +1841,7 @@ function buildWeaver3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel
     const pivot = new THREE.Group();
     pivot.userData.animated = true;
     pivot.position.set(rx, 0.78, zPos);
-    const geo = new THREE.PlaneGeometry(0.26, 0.48, 4, 5);
+    const geo = new THREE.PlaneGeometry(0.24, 0.48, 4, 5);
     geo.translate(0, -0.24, 0);
     const p = geo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < p.count; i++) {
@@ -1857,16 +1858,16 @@ function buildWeaver3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel
     return pivot;
   };
 
-  const cloth1 = makeDrapedBolt(mats.pennantRed, -0.22);
-  const cloth2 = makeDrapedBolt(mats.pennantOchre, 0.04);
-  const cloth3 = makeDrapedBolt(mats.pennantBlue, 0.3);
+  const cloth1 = makeDrapedBolt(mats.pennantRed, -0.25);
+  const cloth2 = makeDrapedBolt(mats.pennantOchre, 0.0);
+  const cloth3 = makeDrapedBolt(mats.pennantBlue, 0.25);
   g.add(cloth1, cloth2, cloth3);
 
   // Dye vat tub & fluffy raw wool sacks stacked by the entrance
   const vat = createStavedBarrel(mats.woodDark, mats.stoneDark, 0.16, 0.24);
   vat.position.set(0.68, 0, -0.68);
   const dyeLiquid = makeMesh(new THREE.CylinderGeometry(0.13, 0.13, 0.02, 8), mats.pennantBlue, false, false);
-  dyeLiquid.position.set(0.68, 0.23, -0.68);
+  dyeLiquid.position.set(0.68, 0.246, -0.68);
   g.add(vat, dyeLiquid);
 
   const sackGeo = new THREE.DodecahedronGeometry(0.125, 1);
@@ -1960,10 +1961,10 @@ function buildChapel3D(mats: PaintedMaterialBank): AnimatedModel {
 
   const tx = -0.82;
 
-  // Swinging contoured brass bell inside the open belfry!
+  // Swinging contoured brass bell inside the raised open belfry (cleanly above the nave ridge)
   const bellPivot = new THREE.Group();
   bellPivot.userData.animated = true;
-  bellPivot.position.set(tx, 2.46, 0);
+  bellPivot.position.set(tx, 2.70, 0);
   const bellPts = [
     new THREE.Vector2(0.001, 0),
     new THREE.Vector2(0.075, -0.02),
@@ -1983,7 +1984,7 @@ function buildChapel3D(mats: PaintedMaterialBank): AnimatedModel {
   return {
     group: g,
     animate(timeSec: number) {
-      bellPivot.rotation.z = Math.sin(timeSec * 2.2) * 0.26;
+      bellPivot.rotation.z = Math.sin(timeSec * 2.2) * 0.18;
     },
   };
 }
@@ -2059,7 +2060,10 @@ function buildFireStation3D(mats: PaintedMaterialBank): AnimatedModel {
     g.add(rX, rZ);
   }
 
-  // Hanging brass alarm bell inside lookout
+  // Hanging brass alarm bell suspended by a fixed hanger from the lookout roof cap
+  const alarmHanger = makeMesh(new THREE.CylinderGeometry(0.016, 0.016, 0.12, 6), mats.woodDark, false, false);
+  alarmHanger.position.set(tx, 2.15, tz);
+  g.add(alarmHanger);
   const alarmBell = makeMesh(new THREE.ConeGeometry(0.09, 0.14, 8), mats.gold, true, false);
   alarmBell.userData.animated = true;
   alarmBell.position.set(tx, 2.04, tz);
@@ -2087,7 +2091,7 @@ function buildFireStation3D(mats: PaintedMaterialBank): AnimatedModel {
     const b = createStavedBarrel(mats.woodDark, mats.stoneDark, 0.125, 0.28);
     b.position.set(bx, 0, bz);
     const waterTop = makeMesh(new THREE.CylinderGeometry(0.1, 0.1, 0.02, 8), mats.pennantBlue, false, false);
-    waterTop.position.set(bx, 0.275, bz);
+    waterTop.position.set(bx, 0.286, bz);
     g.add(b, waterTop);
   }
 
@@ -2175,9 +2179,9 @@ function buildHealer3D(mats: PaintedMaterialBank): AnimatedModel {
   const badge = makeMesh(new THREE.CylinderGeometry(0.18, 0.18, 0.06, 12), mats.woolWhite, false, false);
   badge.rotation.x = Math.PI / 2;
   badge.position.set(0, 1.24, 0.66);
-  const c1 = makeMesh(new THREE.BoxGeometry(0.22, 0.068, 0.068), mats.roofGreen, false, false);
+  const c1 = makeMesh(new THREE.BoxGeometry(0.22, 0.068, 0.056), mats.roofGreen, false, false);
   c1.position.set(0, 1.24, 0.675);
-  const c2 = makeMesh(new THREE.BoxGeometry(0.068, 0.22, 0.068), mats.roofGreen, false, false);
+  const c2 = makeMesh(new THREE.BoxGeometry(0.068, 0.22, 0.064), mats.roofGreen, false, false);
   c2.position.set(0, 1.24, 0.675);
   g.add(badgeRim, badge, c1, c2);
 
@@ -2352,7 +2356,7 @@ export function buildConstructionSite3D(
   });
   builder.group.name = "construction-builder";
   builder.group.userData.animated = true;
-  builder.group.position.set(0, 0, half + 0.28);
+  builder.group.position.set(0, 0, half + 0.38);
   builder.group.rotation.y = Math.PI;
   const malletHandle = makeMesh(new THREE.CylinderGeometry(0.015, 0.017, 0.24, 5), mats.woodPlank, false, false);
   malletHandle.position.set(0, -0.194, 0.11);
@@ -2382,7 +2386,7 @@ export interface Carrier3D {
 /** Spoked medieval wooden cart wheel centered at (0,0,0), rolling around local X axis. */
 function createSpokedWheel(mats: PaintedMaterialBank): THREE.Group {
   const wheel = new THREE.Group();
-  const rim = makeMesh(new THREE.TorusGeometry(0.135, 0.022, 6, 12), mats.woodDark, true, false);
+  const rim = makeMesh(new THREE.TorusGeometry(0.128, 0.022, 6, 12), mats.woodDark, true, false);
   rim.rotation.y = Math.PI / 2;
   wheel.add(rim);
   const hub = makeMesh(new THREE.CylinderGeometry(0.032, 0.032, 0.06, 6), mats.woodPlank, false, false);

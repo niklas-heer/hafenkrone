@@ -194,7 +194,6 @@
 }
 @media (min-width: 1000px) {
   .frame-meter { justify-self: end; margin-right: 190px; }
-  .frame-meter[data-mode="bar"] { justify-self: center; margin-right: 0; }
   /* The test owns the clock. Keep its stop button off the resource totals. */
   body:has(.rush-timer) .bar-controls { visibility: hidden; }
   body .rush-timer { left: auto; right: max(12px, var(--safe-right)); transform: none; }

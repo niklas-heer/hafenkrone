@@ -7,6 +7,7 @@ import {
   COMMUTER_HATS,
   COMMUTER_LEGS,
   COMMUTER_SKINS,
+  ContactShadowBuffer,
   FigureBuffer,
   ItemsBuffer,
   LIVE_FRAME_FLOATS,
@@ -195,6 +196,7 @@ export async function install(host, options = {}) {
     const walkers = new FigureBuffer(256);
     const walkerHeights = cpuBypass ? new WalkerHeightCache(1024) : null;
     const carts = new FigureBuffer(64);
+    const contactShadows = new ContactShadowBuffer(192);
     const itemsBuf = new ItemsBuffer(128);
     const cartMeta = new Map();
     const { update, stats, textureLayer } = stream(viewer, flags.get("split") !== "0", animate, flags.get("split") !== "js");
@@ -231,6 +233,9 @@ export async function install(host, options = {}) {
       ? (streets ? "wgpu-webgl-streets" : "wgpu-webgl")
       : (streets ? "wgpu-streets" : "wgpu");
     stats.backend = typeof viewer.backend === "function" ? viewer.backend() : (webgl ? "webgl" : "webgpu");
+    if (!preview && typeof document !== "undefined") {
+      document.documentElement.dataset.renderer = stats.backend === "webgpu" ? "Rust · WebGPU" : "WebGL";
+    }
     stats.cpu = cpu;
     stats.cpuBypass = cpuBypass;
     stats.walkers = 0;
@@ -252,6 +257,7 @@ export async function install(host, options = {}) {
       const t1 = performance.now();
       walkers.reset();
       carts.reset();
+      contactShadows.reset();
       let itemData;
       let charStats = null;
       let active = false;
@@ -271,8 +277,8 @@ export async function install(host, options = {}) {
         itemData = new Float32Array(items);
       } else {
         characters?.begin(r);
-        packLiveWalkers(r, walkers, walkerHeights, characters, state.trader);
-        packLiveCarts(r, state, seconds, carts, cartMeta, characters);
+        packLiveWalkers(r, walkers, walkerHeights, characters, state.trader, contactShadows);
+        packLiveCarts(r, state, seconds, carts, cartMeta, characters, contactShadows);
         charStats = characters?.commit() ?? null;
         itemData = cpuBypass || effects
           ? itemsBuf.pack(fixtures, effects ? null : r.overlayGroup.children)
@@ -288,7 +294,7 @@ export async function install(host, options = {}) {
       }
       fillLiveFrame(frame, r, state, seconds, textureLayer);
       ocean?.(state, frame, seconds);
-      effects?.(state, seconds);
+      effects?.(state, seconds, contactShadows);
       const walkerData = walkers.view();
       const cartData = carts.view();
       const t2 = performance.now();

@@ -39,8 +39,8 @@ def build():
     box("Podium-lip", SLATE, 0.0, 0.285, -0.06, 2.66, 0.055, 2.44)
 
     # Ceremonial broad front stairway + flanking stone balustrades
-    box("Step-1", STONE, 0.0, 0.195, 1.20, 1.38, 0.10, 0.24)
-    box("Step-2", SLATE, 0.0, 0.105, 1.33, 1.52, 0.08, 0.22)
+    box("Step-1", STONE, 0.0, 0.20, 1.20, 1.38, 0.10, 0.24)
+    box("Step-2", SLATE, 0.0, 0.115, 1.33, 1.52, 0.08, 0.22)
     for sx in (-0.74, 0.74):
         box("Balus", SLATE, sx, 0.22, 1.24, 0.12, 0.24, 0.34)
         lathe("Balus-orb", STONE, sx, 1.38, [(0.34, 0.045), (0.39, 0.068), (0.44, 0.02)], n=7)
@@ -118,36 +118,41 @@ def build():
             box("Tower-pil", SLATE, sx * 0.42, roof_y + 0.50, tower_z + sz * 0.42, 0.10, 1.24, 0.10)
     box("Tower-ledge", SLATE, 0.0, roof_y + 1.11, tower_z, 0.96, 0.09, 0.96)
 
-    # Ornate gilded Hanseatic clock dials on front & rear of tower (matching Kontor detail)
+    # Ornate gilded Hanseatic clock dials on front & rear of tower (clean Z separation)
     cy = roof_y + 0.74
     for s in (1, -1):
         cz = tower_z + s * 0.435
-        beam("Dial-rim", BRASS, (0, cy, cz - s * 0.015), (0, cy, cz + s * 0.026), 0.48, sides=12)
-        beam("Dial-face", BLUE, (0, cy, cz + s * 0.01), (0, cy, cz + s * 0.034), 0.40, sides=12)
+        beam("Dial-rim", BRASS, (0, cy, cz - s * 0.015), (0, cy, cz + s * 0.024), 0.48, sides=12)
+        beam("Dial-face", BLUE, (0, cy, cz + s * 0.020), (0, cy, cz + s * 0.042), 0.40, sides=12)
         for i in range(0, 12, 3):
             t = i * pi / 6
-            beam("Dial-tick", BRASS, (0.145 * cos(t), cy + 0.145 * sin(t), cz + s * 0.038), (0.185 * cos(t), cy + 0.185 * sin(t), cz + s * 0.038), 0.022)
-        beam("Dial-h1", BRASS, (0, cy, cz + s * 0.044), (0, cy + 0.14, cz + s * 0.044), 0.022)
-        beam("Dial-h2", BRASS, (0, cy, cz + s * 0.044), (0.10, cy, cz + s * 0.044), 0.022)
+            beam("Dial-tick", BRASS, (0.145 * cos(t), cy + 0.145 * sin(t), cz + s * 0.054), (0.185 * cos(t), cy + 0.185 * sin(t), cz + s * 0.054), 0.020)
+        beam("Dial-h1", BRASS, (0, cy, cz + s * 0.064), (0, cy + 0.14, cz + s * 0.064), 0.020)
+        beam("Dial-h2", BRASS, (0, cy, cz + s * 0.064), (0.10, cy, cz + s * 0.064), 0.020)
 
     # Open 4-arch stone belfry lantern stage (interior clear for swinging bell at y=3.70!)
     belfry_y = roof_y + 1.14
     belfry_h = 0.56
     open_archway("Belfry-F", STONE, 0.0, belfry_y, tower_z + 0.34, 0.78, belfry_h, depth=0.14, pier_w=0.15, keystone_paint=LIME)
     open_archway("Belfry-B", STONE, 0.0, belfry_y, tower_z - 0.34, 0.78, belfry_h, depth=0.14, pier_w=0.15, yaw=pi, keystone_paint=LIME)
-    open_archway("Belfry-E", STONE, 0.34, belfry_y, tower_z, 0.78, belfry_h, depth=0.14, pier_w=0.15, yaw=pi / 2, keystone_paint=LIME)
-    open_archway("Belfry-W", STONE, -0.34, belfry_y, tower_z, 0.78, belfry_h, depth=0.14, pier_w=0.15, yaw=-pi / 2, keystone_paint=LIME)
+    open_archway("Belfry-E", STONE, 0.34, belfry_y, tower_z, 0.54, belfry_h, depth=0.14, pier_w=0.08, yaw=pi / 2, keystone_paint=LIME)
+    open_archway("Belfry-W", STONE, -0.34, belfry_y, tower_z, 0.54, belfry_h, depth=0.14, pier_w=0.08, yaw=-pi / 2, keystone_paint=LIME)
     box("Belfry-top", SLATE, 0.0, belfry_y + belfry_h + 0.02, tower_z, 0.92, 0.085, 0.92)
 
     # Grand tiered verdigris patinated copper onion dome & spire (top at spire_base_y + 1.06 = 4.88)
     spire_base_y = belfry_y + belfry_h + 0.04
     onion_spire("Civic-spire", COPPER, 0.0, spire_base_y, tower_z, 0.45, 1.04, n=12, orb_paint=BRASS)
 
-    # Ceremonial gilded banner crossbars matching animated banners in threeIndustries.ts
+    # Ceremonial gilded banner crossbars & wall brackets matching animated banners in threeIndustries.ts
     for bx, by, bz in (
-        (-0.36, upper_y + 0.56, hall_z + 0.89),
-        (0.36, upper_y + 0.56, hall_z + 0.89),
-        (-1.24, base_y + 1.48, hall_z + 0.76),
-        (1.24, base_y + 1.48, hall_z + 0.76),
+        (-0.36, upper_y + 0.56, hall_z + 0.96),
+        (0.36, upper_y + 0.56, hall_z + 0.96),
     ):
         box("Banner-bar", BRASS, bx, by, bz, 0.28, 0.032, 0.032)
+        beam("Banner-arm", BRASS, (bx, by, hall_z + 0.80), (bx, by, bz), 0.024)
+    for side in (-1, 1):
+        bx = side * 1.41
+        by = base_y + 1.48
+        bz = hall_z + 0.76
+        box("Banner-bar-s", BRASS, bx, by, bz, 0.28, 0.032, 0.032, yaw=pi / 2)
+        beam("Banner-arm-s", BRASS, (side * 1.30, by, bz), (bx, by, bz), 0.024)

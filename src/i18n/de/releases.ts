@@ -11,6 +11,18 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.1.0-rust.11",
+    date: "2026-12-17",
+    title: "Feinschliff bis ins Detail",
+    art: "kontor",
+    changes: [
+      ["people", "Fester Stand und weiche Schatten", "Bewohner und Handkarren stehen jetzt genau auf Kopfsteinpflaster, Gehwegen und Gras. Weiche Kontaktschatten und feinere Sonnenschatten bleiben auch ganz nah dran sauber."],
+      ["island", "Saubere Gebäude, Ufer und Bewegungen", "Flackernde Türen, schwebende Stützen und sich schneidende Windmühlenflügel, Banner, Schafe und Bäume sind behoben. Schmiede und Holzfäller nutzen dunkles Eisen, Schornsteinrauch wirkt heller, und Buchten laufen weich in den Sand aus."],
+      ["road", "Straßen direkt mit dem Finger ziehen", "Im Straßenmodus kannst du neue Wege jetzt direkt über freie Felder ziehen, ohne die Karte zu verschieben, und vor dem Bauen sauber bestätigen."],
+      ["gauge", "Aufgeräumte Leistungsanzeige", "Die Leistenansicht überdeckt keinen Statusknopf mehr und leert veraltete Messwerte in der Pause."],
+    ],
+  },
+  {
     version: "1.1.0-rust.10",
     date: "2026-12-16",
     title: "Heller Stein, bessere Bewohner, neue Anzeige",

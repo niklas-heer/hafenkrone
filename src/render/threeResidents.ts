@@ -320,7 +320,7 @@ function createWebGLPools(group: THREE.Group, {geos, matBank}: ResidentArt, stre
         if (!a.active || a.activity === "indoors") continue;
 
         const scheduled = i >= MAX_RESIDENTS;
-        const sampledY = sampleHeight(a.x, a.z) + (scheduled ? .028 : 0);
+        const sampledY = sampleHeight(a.x, a.z);
         const groundY = Number.isFinite(sampledY) ? sampledY : LAND_ELEVATION + 0.05;
         // Movement and conversations continue beyond the camera. Only
         // assemble a pose when it or its shadow can enter the picture.

@@ -193,14 +193,14 @@ def bell_gable_roof(
         8,
     )
 
-    # Eave fascia beams
+    # Eave fascia beams (shortened slightly at gable ends so end caps never coplanar-overlap roof edges)
     for s in (-1, 1):
         beam(
             f"{name}-eave",
             trim_paint,
-            _rot_y((x - hx, y_eave - 0.015, z + s * (hz - 0.02)), x, z, yaw),
-            _rot_y((x + hx, y_eave - 0.015, z + s * (hz - 0.02)), x, z, yaw),
-            0.052,
+            _rot_y((x - hx + 0.025, y_eave - 0.025, z + s * (hz - 0.005)), x, z, yaw),
+            _rot_y((x + hx - 0.025, y_eave - 0.025, z + s * (hz - 0.005)), x, z, yaw),
+            0.048,
         )
 
     # Solid gable end walls + timber verge boards
@@ -223,15 +223,15 @@ def bell_gable_roof(
             ]
             loft(f"{name}-gable", gable_paint, g_rings)
 
-        # Raking bargeboards
-        vx = x + s * (hx - 0.015)
+        # Raking bargeboards (cleanly proud of roof edge to avoid oblique Z-fighting)
+        vx = x + s * (hx + 0.012)
         for k in (-1, 1):
             beam(
                 f"{name}-verge",
                 trim_paint,
                 _rot_y((vx, y_eave - 0.01, z + k * hz), x, z, yaw),
                 _rot_y((vx, y_eave + height + 0.01, z), x, z, yaw),
-                0.054,
+                0.052,
             )
 
     if rafters:
@@ -323,28 +323,32 @@ def archway_portal(
         for i in range(9):
             ang = i * pi / 8
             door_poly.append((x + arch_r * cos(ang), spring_y + arch_r * sin(ang)))
-        relief_z(f"{name}-door", door_paint, door_poly, z - 0.01, z + depth * 0.35, cx=x, cz=z, yaw=yaw)
-        # Center vertical meeting stile
+        door_front = z + depth * 0.35
+        relief_z(f"{name}-door", door_paint, door_poly, z - 0.01, door_front, cx=x, cz=z, yaw=yaw)
+        # Center vertical meeting stile cleanly proud of the oak leaf
         box(
             f"{name}-stile",
             OAK,
-            *_rot_y((x, y_base + (h - 0.05) / 2, z + depth * 0.42), x, z, yaw),
-            0.026,
+            *_rot_y((x, y_base + (h - 0.05) / 2, door_front + 0.014), x, z, yaw),
+            0.028,
             h - 0.08,
             0.022,
             yaw=yaw,
         )
         if hinges:
+            # Split left/right iron strap hinges cleanly flanking the stile (no coplanar overlap)
+            strap_w = max(0.05, arch_r * 0.72)
             for hy in (y_base + h * 0.28, y_base + h * 0.62):
-                box(
-                    f"{name}-hinge",
-                    SLATE,
-                    *_rot_y((x, hy, z + depth * 0.46), x, z, yaw),
-                    arch_r * 1.65,
-                    0.028,
-                    0.016,
-                    yaw=yaw,
-                )
+                for s in (-1, 1):
+                    box(
+                        f"{name}-hinge",
+                        SLATE,
+                        *_rot_y((x + s * (0.018 + strap_w * 0.5), hy, door_front + 0.011), x, z, yaw),
+                        strap_w,
+                        0.026,
+                        0.016,
+                        yaw=yaw,
+                    )
 
     # Vertical stone jambs
     jamb_w = max(0.05, (w - arch_r * 2) * 0.85)
@@ -434,12 +438,19 @@ def window_bay(
     mullions=True,
     flower_bloom=None,
 ):
-    """Deep recessed mullioned casement window with sill, lintel, optional shutters & flowerbox."""
-    # Frame surround (recessed border)
+    """Deep recessed mullioned casement window with sill, lintel, optional shutters & flowerbox.
+    Each layer is separated along local +Z so panes never Z-fight, and glass stays razor-thin (0.004)
+    so oblique views never show glowing glass side edges."""
     frame_t = 0.032
-    box(f"{name}-frame", frame_paint, *_rot_y((x, y, z + depth * 0.35), x, z, yaw), w + frame_t * 1.6, h + frame_t * 1.6, depth, yaw=yaw)
-    # Recessed glowing glass pane
-    box(f"{name}-glass", glass_paint, *_rot_y((x, y, z + depth * 0.72), x, z, yaw), w, h, 0.022, yaw=yaw)
+    frame_d = max(0.022, depth * 0.46)
+    frame_front = z + frame_d
+    # Outer surround backing
+    box(f"{name}-frame", frame_paint, *_rot_y((x, y, z + frame_d * 0.5), x, z, yaw), w + frame_t * 1.6, h + frame_t * 1.6, frame_d, yaw=yaw)
+    # Razor-thin glowing glass pane cleanly separated in front of backing frame (zero Z-fighting, zero thick side streaks)
+    glass_d = 0.004
+    glass_z = frame_front + 0.009
+    glass_front = glass_z + glass_d * 0.5
+    box(f"{name}-glass", glass_paint, *_rot_y((x, y, glass_z), x, z, yaw), w, h, glass_d, yaw=yaw)
 
     if arched:
         # Stone arched hood molding above window
@@ -454,23 +465,24 @@ def window_bay(
                 (x + cos(b) * (r + 0.035), ay + sin(b) * (r + 0.035)),
                 (x + cos(b) * (r - 0.025), ay + sin(b) * (r - 0.025)),
             ]
-            relief_z(f"{name}-hood", frame_paint, poly, z, z + depth + 0.02, cx=x, cz=z, yaw=yaw)
+            relief_z(f"{name}-hood", frame_paint, poly, z, glass_front + 0.026, cx=x, cz=z, yaw=yaw)
 
     # Sill and lintel
     sp = sill_paint or frame_paint
-    box(f"{name}-sill", sp, *_rot_y((x, y - h / 2 - 0.024, z + depth * 0.68), x, z, yaw), w + 0.09, 0.038, depth + 0.04, yaw=yaw)
+    box(f"{name}-sill", sp, *_rot_y((x, y - h / 2 - 0.024, z + (glass_front - z) * 0.55 + 0.022), x, z, yaw), w + 0.09, 0.038, (glass_front - z) + 0.044, yaw=yaw)
     if not arched and mullions:
-        box(f"{name}-lintel", sp, *_rot_y((x, y + h / 2 + 0.024, z + depth * 0.55), x, z, yaw), w + 0.08, 0.036, depth + 0.025, yaw=yaw)
+        box(f"{name}-lintel", sp, *_rot_y((x, y + h / 2 + 0.024, z + (glass_front - z) * 0.55 + 0.012), x, z, yaw), w + 0.08, 0.036, (glass_front - z) + 0.026, yaw=yaw)
 
     if mullions:
-        box(f"{name}-mull", frame_paint, *_rot_y((x, y, z + depth * 0.92), x, z, yaw), 0.022, h + 0.01, 0.02, yaw=yaw)
-        box(f"{name}-trans", frame_paint, *_rot_y((x, y + h * 0.08, z + depth * 0.92), x, z, yaw), w + 0.01, 0.022, 0.02, yaw=yaw)
+        mull_z = glass_front + 0.010
+        box(f"{name}-mull", frame_paint, *_rot_y((x, y, mull_z), x, z, yaw), 0.022, h + 0.01, 0.018, yaw=yaw)
+        box(f"{name}-trans", frame_paint, *_rot_y((x, y + h * 0.08, mull_z + 0.002), x, z, yaw), w + 0.01, 0.022, 0.018, yaw=yaw)
 
     if shutter_paint:
         sw = max(0.075, w * 0.38)
         for s in (-1, 1):
-            sx = x + s * (w / 2 + sw / 2 + 0.022)
-            box(f"{name}-shut", shutter_paint, *_rot_y((sx, y, z + depth * 0.65), x, z, yaw), sw, h + 0.02, 0.028, yaw=yaw)
+            sx = x + s * (w / 2 + frame_t * 0.85 + sw / 2 + 0.008)
+            box(f"{name}-shut", shutter_paint, *_rot_y((sx, y, z + 0.024), x, z, yaw), sw, h + 0.02, 0.026, yaw=yaw)
 
     if flower_bloom:
         fy = y - h / 2 - 0.068

@@ -95,11 +95,13 @@ export class FigureBuffer {
     u32[o + 11] = ((legRgb & 0xffffff) | (tintU7 << 24)) >>> 0;
   }
 
-  pushCart(x, y, z, yaw, scale, wheelPhase, movingAmp, cargoGood, coatRgb = 0x3f6e99, skinRgb = 0xe7bc98) {
+  pushCart(x, y, z, yaw, scale, wheelPhase, movingAmp, cargoGood, carrierLift = 0, coatRgb = 0x3f6e99, skinRgb = 0xe7bc98) {
     if (this.count >= this.capacity) this.grow(this.count + 1);
     const o = this.count++ * FIGURE_STRIDE;
     const { f32, u32 } = this;
     const style = cargoGood ? CARGO_STYLE[cargoGood] ?? CARGO_STYLE.wood : null;
+    // Pack signed world-space carrierLift in [-0.25, +0.25] into top byte of colors.y (127 = 0.0, capped at 254 to avoid NaN)
+    const liftByte = Math.max(0, Math.min(254, Math.round(((carrierLift + 0.25) / 0.5) * 254)));
     f32[o] = x;
     f32[o + 1] = y;
     f32[o + 2] = z;
@@ -109,7 +111,7 @@ export class FigureBuffer {
     f32[o + 6] = movingAmp;
     f32[o + 7] = style ? style[2] : 0;
     u32[o + 8] = (style ? ((style[0] & 0xffffff) | (1 << 24)) : 0) >>> 0;
-    u32[o + 9] = (style ? style[1] & 0xffffff : 0) >>> 0;
+    u32[o + 9] = (((style ? style[1] & 0xffffff : 0) | (liftByte << 24))) >>> 0;
     u32[o + 10] = (coatRgb & 0xffffff) >>> 0;
     u32[o + 11] = (skinRgb & 0xffffff) >>> 0;
   }
@@ -164,10 +166,43 @@ export class ItemsBuffer {
   }
 }
 
+/** Reusable flat buffer of feathered ground contact shadow ovals `(x, y, z, rx, rz, yaw, opacity)`. */
+export class ContactShadowBuffer {
+  constructor(initialCapacity = 192) {
+    this.capacity = initialCapacity;
+    this.data = new Float32Array(initialCapacity * 7);
+    this.count = 0;
+  }
+
+  reset() {
+    this.count = 0;
+  }
+
+  push(x, y, z, rx, rz, yaw = 0, opacity = 0.28) {
+    if (this.count >= this.capacity) {
+      const next = this.capacity * 2;
+      const grown = new Float32Array(next * 7);
+      grown.set(this.data);
+      this.data = grown;
+      this.capacity = next;
+    }
+    const o = this.count++ * 7;
+    const d = this.data;
+    d[o] = x;
+    d[o + 1] = y;
+    d[o + 2] = z;
+    d[o + 3] = rx;
+    d[o + 4] = rz;
+    d[o + 5] = yaw;
+    d[o + 6] = opacity;
+  }
+}
+
 /** Direct-mapped per-slot terrain height cache so compacted visible walkers stay cache-hot. */
 export class WalkerHeightCache {
   constructor(initialCapacity = 512) {
     this.terrainRef = null;
+    this.roadVersion = -1;
     let cap = 1;
     while (cap < initialCapacity) cap *= 2;
     this.capacity = cap;
@@ -178,9 +213,10 @@ export class WalkerHeightCache {
     this.y = new Float64Array(cap);
   }
 
-  prepare(terrainRef, minLength = 0) {
-    if (this.terrainRef !== terrainRef) {
+  prepare(terrainRef, minLength = 0, roadVersion = 0) {
+    if (this.terrainRef !== terrainRef || this.roadVersion !== roadVersion) {
       this.terrainRef = terrainRef;
+      this.roadVersion = roadVersion;
       this.slot.fill(-1);
     }
     if (minLength > this.capacity) {
@@ -210,7 +246,7 @@ export class WalkerHeightCache {
   }
 }
 
-export function packLiveWalkers(r, walkers, heightCache = null, detail = null, trader = undefined) {
+export function packLiveWalkers(r, walkers, heightCache = null, detail = null, trader = undefined, contactShadows = null) {
   if (r.crowd?.group && !r.crowd.group.visible) return;
   const agents = r.pedestrians;
   const inView = r.walkerInView;
@@ -219,15 +255,16 @@ export function packLiveWalkers(r, walkers, heightCache = null, detail = null, t
   const useInlineFrustum = Boolean(camPlanes && shdPlanes && camPlanes.length === 6 && shdPlanes.length === 6);
   let cSlot = null, cxArr = null, czArr = null, cyArr = null, cMask = 0;
   if (heightCache) {
-    heightCache.prepare(r.terrainRig ?? null, agents.length);
+    heightCache.prepare(r.terrainRig ?? null, agents.length, r.roadTopologyVersion ?? 0);
     cSlot = heightCache.slot;
     cxArr = heightCache.x;
     czArr = heightCache.z;
     cyArr = heightCache.y;
     cMask = heightCache.mask;
   }
-  const camPos = detail ? r.camera?.position ?? null : null;
+  const camPos = (detail || contactShadows) ? r.camera?.position ?? null : null;
   const detailRangeSq = detail ? detail.walkerRangeSq(r) : 0;
+  const shadowRangeSq = 34 * 34;
   const focusWalkerId = detail ? r.street?.focus?.walkerId : undefined;
   const focusSlot = focusWalkerId !== undefined ? MAX_LOCAL_RESIDENTS + focusWalkerId : -1;
   let focusIndex = -1;
@@ -259,14 +296,14 @@ export function packLiveWalkers(r, walkers, heightCache = null, detail = null, t
       if (cSlot[h] === key && cxArr[h] === px && czArr[h] === pz) {
         y = cyArr[h];
       } else {
-        y = r.walkingHeight(px, pz) + (scheduled ? 0.028 : 0);
+        y = r.walkingHeight(px, pz);
         cSlot[h] = key;
         cxArr[h] = px;
         czArr[h] = pz;
         cyArr[h] = y;
       }
     } else {
-      y = r.walkingHeight(px, pz) + (scheduled ? 0.028 : 0);
+      y = r.walkingHeight(px, pz);
     }
     if (useInlineFrustum) {
       const cy = y + 0.4;
@@ -276,22 +313,30 @@ export function packLiveWalkers(r, walkers, heightCache = null, detail = null, t
     } else if (inView && !inView(px, y, pz)) {
       continue;
     }
+    let distSq = Infinity;
+    if (camPos) {
+      const dx = camPos.x - px;
+      const dy = camPos.y - y;
+      const dz = camPos.z - pz;
+      distSq = dx * dx + dy * dy + dz * dz;
+    }
     if (detail && detail.canAddWalker()) {
       const isFocused = i === focusIndex;
-      let near = isFocused;
-      if (!near && camPos) {
-        const dx = camPos.x - px;
-        const dy = camPos.y - y;
-        const dz = camPos.z - pz;
-        near = dx * dx + dy * dy + dz * dz <= detailRangeSq;
-      }
+      const near = isFocused || distSq <= detailRangeSq;
       if (near && detail.addWalker(p, y, scheduled, trader)) {
+        if (contactShadows) {
+          const w = p.appearance.buildScale * (scheduled ? 0.58 : 1);
+          contactShadows.push(px, y + 0.005, pz, 0.21 * w, 0.23 * w, p.yaw, 0.26);
+        }
         continue;
       }
     }
     const app = p.appearance;
     const widthScale = app.buildScale * (scheduled ? 0.62 : 1.0);
     const heightScale = app.heightScale * (scheduled ? 0.64 : 1.0);
+    if (contactShadows && distSq <= shadowRangeSq) {
+      contactShadows.push(px, y + 0.005, pz, 0.20 * widthScale, 0.22 * widthScale, p.yaw, 0.23);
+    }
     const strideAmp = p.activity === "walking" ? Math.min(1.0, p.speed * 0.65) : 0.0;
     const propCode = PROP_CODE[p.prop] ?? 0;
     const hasHat = app.hatStyle !== null && app.hatStyle !== undefined ? 1 : 0;
@@ -319,33 +364,62 @@ export function packLiveWalkers(r, walkers, heightCache = null, detail = null, t
   }
 }
 
-export function packLiveCarts(r, state, seconds, carts, cartMeta, detail = null) {
+export function packLiveCarts(r, state, seconds, carts, cartMeta, detail = null, contactShadows = null) {
   const street = r.street;
   const entries = r.carrierEntries;
-  const camPos = detail ? r.camera?.position ?? null : null;
+  const camPos = (detail || contactShadows) ? r.camera?.position ?? null : null;
   const detailRangeSq = detail ? detail.cartRangeSq(r) : 0;
+  const shadowRangeSq = 36 * 36;
   const camPlanes = detail ? r.camFrustum?.planes : null;
   const shdPlanes = detail ? r.shadowFrustum?.planes : null;
   const useInlineFrustum = Boolean(camPlanes && shdPlanes && camPlanes.length === 6 && shdPlanes.length === 6);
 
-  const emitCart = (x, y, z, yaw, scale, wheelPhase, moving, cargoGood, radius) => {
-    if (detail && camPos && detail.canAddCart()) {
+  const sampleGround = (gx, gz) => (r.walkingHeight ? r.walkingHeight(gx, gz) : r.sampleOverlayY(gx, gz, 0.058));
+  const sampleCartHeights = (x, z, yaw, scale) => {
+    const sy = Math.sin(yaw);
+    const cy = Math.cos(yaw);
+    const axleX = x + sy * 0.14 * scale;
+    const axleZ = z + cy * 0.14 * scale;
+    const carrierX = x - sy * 0.44 * scale;
+    const carrierZ = z - cy * 0.44 * scale;
+    const axleY = sampleGround(axleX, axleZ);
+    const carrierY = sampleGround(carrierX, carrierZ);
+    return { axleX, axleZ, axleY, carrierX, carrierZ, carrierY, carrierLift: carrierY - axleY };
+  };
+
+  const pushCartContact = (h, yaw, scale) => {
+    if (!contactShadows) return;
+    // Place cart wheel shadow and carrier boot shadow on their own independent surfaces
+    contactShadows.push(h.axleX, h.axleY + 0.005, h.axleZ, 0.34 * scale, 0.40 * scale, yaw, 0.26);
+    contactShadows.push(h.carrierX, h.carrierY + 0.005, h.carrierZ, 0.20 * scale, 0.22 * scale, yaw, 0.24);
+  };
+
+  const emitCart = (x, z, yaw, scale, wheelPhase, moving, cargoGood, radius) => {
+    const h = sampleCartHeights(x, z, yaw, scale);
+    const y = h.axleY;
+    let distSq = Infinity;
+    if (camPos) {
       const dx = camPos.x - x;
       const dy = camPos.y - y;
       const dz = camPos.z - z;
-      if (dx * dx + dy * dy + dz * dz <= detailRangeSq) {
+      distSq = dx * dx + dy * dy + dz * dz;
+    }
+    if (detail && camPos && detail.canAddCart()) {
+      if (distSq <= detailRangeSq) {
         const cy = y + 0.24;
         const visible =
           !useInlineFrustum ||
           sphereInPlanes(camPlanes, x, cy, z, -radius) ||
           sphereInPlanes(shdPlanes, x, cy, z, -radius);
         if (!visible) return;
-        if (detail.addCart(x, y, z, yaw, cargoGood, wheelPhase, scale, moving)) {
+        if (detail.addCart(x, y, z, yaw, cargoGood, wheelPhase, scale, moving, h.carrierLift)) {
+          pushCartContact(h, yaw, scale);
           return;
         }
       }
     }
-    carts.pushCart(x, y, z, yaw, scale, wheelPhase, moving ? 1.0 : 0.0, cargoGood);
+    if (distSq <= shadowRangeSq) pushCartContact(h, yaw, scale);
+    carts.pushCart(x, y, z, yaw, scale, wheelPhase, moving ? 1.0 : 0.0, cargoGood, h.carrierLift);
   };
 
   if (street) {
@@ -360,8 +434,7 @@ export function packLiveCarts(r, state, seconds, carts, cartMeta, detail = null)
         const yaw = entry.displayYaw;
         const x = entry.displayX + Math.sin(yaw) * 0.075;
         const z = entry.displayZ + Math.cos(yaw) * 0.075;
-        const y = r.sampleOverlayY ? r.sampleOverlayY(x, z, 0.058) : r.walkingHeight(x, z);
-        emitCart(x, y, z, yaw, 0.78, entry.moveElapsed, !c.stationary, c.cargo ?? null, 0.76);
+        emitCart(x, z, yaw, 0.78, entry.moveElapsed, !c.stationary, c.cargo ?? null, 0.76);
       }
       return;
     }
@@ -376,8 +449,7 @@ export function packLiveCarts(r, state, seconds, carts, cartMeta, detail = null)
       const yaw = entry.displayYaw;
       const x = entry.displayX + Math.sin(yaw) * 0.075;
       const z = entry.displayZ + Math.cos(yaw) * 0.075;
-      const y = r.sampleOverlayY ? r.sampleOverlayY(x, z, 0.058) : r.walkingHeight(x, z);
-      emitCart(x, y, z, yaw, 0.78, entry.moveElapsed, false, c && c.amount > 0 ? c.good : null, 0.76);
+      emitCart(x, z, yaw, 0.78, entry.moveElapsed, false, c && c.amount > 0 ? c.good : null, 0.76);
     }
     return;
   }
@@ -396,8 +468,7 @@ export function packLiveCarts(r, state, seconds, carts, cartMeta, detail = null)
     );
     const x = entry.displayX;
     const z = entry.displayZ;
-    const y = r.sampleOverlayY ? r.sampleOverlayY(x, z, 0.05) : r.walkingHeight(x, z);
-    emitCart(x, y, z, entry.displayYaw, 1.0, seconds + id, true, carrying ? c.good : null, 1.4);
+    emitCart(x, z, entry.displayYaw, 1.0, seconds + id, true, carrying ? c.good : null, 1.4);
   }
 }
 
@@ -445,8 +516,9 @@ export function createFramePacker() {
     const fillLen = Math.hypot(fillPos.x, fillPos.y, fillPos.z) || 1;
 
     const fogDensity = r.scene?.fog?.density ?? (0.0064 * d.fogDensityScale);
-    const shadowNormalBias = texelX * 1.45;
-    const shadowBias = 0.00035;
+    const shadowSpan = Math.max(20, (sun.shadow.camera.far ?? 110) - (sun.shadow.camera.near ?? 2));
+    const shadowNormalBias = texelX * 0.9;
+    const shadowBias = Math.min(0.00022, (texelX * 0.4) / shadowSpan);
     const pavingLayer = textureLayer(r.mats?.cobble?.map ?? r.terrainRig?.terrainMesh?.material?.map);
     const waterLayer = textureLayer(r.terrainRig?.waterMesh?.material?.map);
     const seedOffX = ((Math.imul(state.seed, 2654435761) >>> 0) % 1024) * 0.0625;

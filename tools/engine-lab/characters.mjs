@@ -66,8 +66,8 @@ export function packRig(rig) {
 }
 
 // Keep this layout in step with `wgpu/src/poses/carts.rs`.
-// Input row: x, y, z, yaw, scale, animation time, moving.
-export const CART_INPUT_FLOATS = 7;
+// Input row: x, y, z, yaw, scale, animation time, moving, carrierLift.
+export const CART_INPUT_FLOATS = 8;
 export const CART_PARTS = 10;
 export const CART_TRANSFORM_FLOATS = CART_PARTS * 16;
 
@@ -493,7 +493,7 @@ export function createCharacters(viewer, textureLayer, options = {}) {
     return slots;
   }
 
-  function addCart(x, y, z, yaw, cargoGood, phase, scale, moving) {
+  function addCart(x, y, z, yaw, cargoGood, phase, scale, moving, carrierLift = 0) {
     const cr = cartRig;
     if (!cr) return false;
     const cart = cartCount++;
@@ -508,6 +508,7 @@ export function createCharacters(viewer, textureLayer, options = {}) {
     d[i + 4] = scale;
     d[i + 5] = phase;
     d[i + 6] = moving ? 1 : 0;
+    d[i + 7] = carrierLift;
 
     const o = cart * CART_TRANSFORM_FLOATS;
     const slots = loadSlots(cr, cargoGood ?? null);

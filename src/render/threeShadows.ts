@@ -29,7 +29,9 @@ export const SHADOW_SUN_HOUR_STEP = 1 / 60;
 
 /** Discrete orthographic shadow half-extents so zooming keeps texel scale constant
  * across each band instead of resizing the grid on every spring frame. */
-export const SHADOW_FRUSTUM_BANDS = [26, 40, 54, 68] as const;
+export const SHADOW_FRUSTUM_BANDS = [10, 16, 26, 40, 54, 68] as const;
+/** Reference frustum half-extent for sun light distance and far-plane scaling. */
+export const SHADOW_SUN_REF_HALF = 26;
 const SHADOW_BAND_HYSTERESIS = 2;
 
 export function quantizeShadowHour(lightHour: number, stepHours = SHADOW_SUN_HOUR_STEP): number {
@@ -50,22 +52,24 @@ export function selectShadowHalf(distance: number, currentHalf: number = SHADOW_
   }
   for (const band of SHADOW_FRUSTUM_BANDS) {
     if (band >= currentHalf) return currentHalf;
-    if (raw <= band - SHADOW_BAND_HYSTERESIS) return band;
+    const hysteresis = Math.min(SHADOW_BAND_HYSTERESIS, band * 0.12);
+    if (raw <= band - hysteresis) return band;
   }
   return currentHalf;
 }
 
 /** Keeps PCF softening tight (less Vogel-disk shimmer), scales normalBias with the active
  * shadow texel size to prevent angled self-shadowing across all zoom bands, and keeps
- * constant depth bias small enough not to detach shadows around small crates. */
+ * constant depth bias small enough not to detach shadows around small walkers and carts. */
 export function shadowTuningForHalf(shadowHalf: number, mapSize: number) {
   const texel = (shadowHalf * 2) / mapSize;
-  const sunScale = shadowHalf / SHADOW_FRUSTUM_BANDS[0];
+  const sunScale = Math.max(1, shadowHalf / SHADOW_SUN_REF_HALF);
+  const far = 110 * sunScale;
   return {
-    far: 110 * sunScale,
-    radius: 1.1,
-    bias: -0.0002,
-    normalBias: texel * 1.4,
+    far,
+    radius: 1.0,
+    bias: -(texel * 0.45) / (far - 2),
+    normalBias: texel * 1.15,
   };
 }
 

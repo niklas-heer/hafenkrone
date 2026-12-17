@@ -64,7 +64,7 @@ test("sun projection matches the snapped shadow camera at each zoom", () => {
   const light = new DirectionalLight();
   const sc = light.shadow.camera;
   const view = identity();
-  for (const half of [26,40,54,68]) for (let i=0;i<24;i++) {
+  for (const half of [10,16,26,40,54,68]) for (let i=0;i<24;i++) {
     sc.right = sc.top = half;
     sc.left = sc.bottom = -half;
     sc.updateProjectionMatrix();

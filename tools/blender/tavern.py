@@ -63,8 +63,8 @@ def build():
             box("Quoin", SLATE, ix + sx * 0.62, 0.24, iz + sz * 0.50, 0.09, 0.18, 0.09)
             box("Quoin2", SLATE, ix + sx * 0.62, 0.46, iz + sz * 0.50, 0.09, 0.14, 0.09)
 
-    # Arched tavern portal & glowing taproom window
-    archway_portal("Portal", SLATE, OAK, ix - 0.17, 0.08, iz + 0.51, 0.44, 0.44, depth=0.09)
+    # Arched tavern portal (depth=0.076 stays cleanly recessed 0.014 under the z=0.36 jetty sill) & glowing taproom window
+    archway_portal("Portal", SLATE, OAK, ix - 0.17, 0.08, iz + 0.51, 0.44, 0.44, depth=0.076)
     window_bay("Tap-win", OAK, GLASS, ix + 0.33, 0.36, iz + 0.51, 0.24, 0.22, sill_paint=SLATE, depth=0.05)
 
     # Carved oak jetty corbel brackets & sill beam supporting overhanging Fachwerk storey
@@ -108,24 +108,24 @@ def build():
     dormer("Tavern-dorm", FACHWERK, CRIMSON, OAK, GLASS, ix - 0.10, 1.40, iz + 0.44, 0.42, 0.34, 0.42)
     chimney("Hearth", STONE, SLATE, CRIMSON, ix + 0.42, 1.54, iz - 0.24, 0.68, pots=1)
 
-    # Wrought-iron tavern sign post & scrolled bracket at (0.66, *, 0.28)
+    # Wrought-iron tavern sign post & scrolled bracket at (0.66, *, 0.28) — strut tucked clear of swinging sign at z=0.64
     spx, spz = 0.66, 0.28
     box("Sign-post", OAK, spx, 0.64, spz, 0.068, 1.16, 0.068)
-    beam("Sign-arm", ROOF_SLATE, (spx, 1.18, spz - 0.02), (spx, 1.18, spz + 0.36), 0.044)
-    beam("Sign-strut", ROOF_SLATE, (spx, 0.96, spz + 0.02), (spx, 1.18, spz + 0.24), 0.032)
+    beam("Sign-arm", ROOF_SLATE, (spx, 1.18, spz - 0.02), (spx, 1.18, spz + 0.48), 0.044)
+    beam("Sign-strut", ROOF_SLATE, (spx, 1.02, spz + 0.02), (spx, 1.18, spz + 0.16), 0.032)
 
     # Beer-garden patio tables & blue-striped sloped canopy (front posts at x = -0.82, -0.10; z = 0.78)
     _patio_table("Patio-L", -0.46, 0.62)
     _patio_table("Patio-R", 0.28, 0.64)
     for px in (-0.82, -0.10):
         beam("Awning-post", OAK, (px, 0.08, 0.78), (px, 0.94, 0.78), 0.052)
-    # Draped striped canopy from building wall (z=0.30, y=1.08) down to posts (z=0.84, y=0.92)
+    # Draped striped canopy overhanging both posts cleanly (-0.88..-0.04 vs left post outer edge -0.846)
     awn_prof = [(0.30, 1.07), (0.58, 0.98), (0.84, 0.92), (0.86, 0.84)]
     awn_full = awn_prof + [(pz, py - 0.028) for pz, py in reversed(awn_prof)]
-    loft("Patio-awning", STRIPE_BLUE, [[(px, py, pz) for pz, py in awn_full] for px in (-0.86, -0.06)])
+    loft("Patio-awning", STRIPE_BLUE, [[(px, py, pz) for pz, py in awn_full] for px in (-0.88, -0.04)])
 
-    # Warm corner patio lantern post at (0.80, 0.08, 0.76) (supports right end of bunting cord!)
-    lantern_post("Patio-lamp", 0.80, 0.08, 0.76, h=0.96)
+    # Warm corner patio lantern post at (0.80, 0.08, 0.86) — keeps bunting forward of the swinging sign (z<=0.81)
+    lantern_post("Patio-lamp", 0.80, 0.08, 0.86, h=0.96)
 
     # Stacked iron-hooped ale barrels beside entrance
     barrel("Ale-1", OAK, SLATE, 0.68, 0.08, -0.06, r=0.11, h=0.29)

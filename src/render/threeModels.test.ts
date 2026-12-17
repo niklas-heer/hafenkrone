@@ -149,10 +149,11 @@ describe("PaintedMaterialBank contract & disposal", () => {
       "pennantOchre",
       "pennantBlue",
       "pennantCream",
+      "ironDark",
     ].sort();
 
     expect(Object.keys(bank).sort()).toEqual(expectedKeys);
-    expect(collectBankMaterials(bank).size).toBe(35);
+    expect(collectBankMaterials(bank).size).toBe(36);
     expect(() => disposePaintedMaterialBank(bank)).not.toThrow();
   });
 });

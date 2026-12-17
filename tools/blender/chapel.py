@@ -72,26 +72,26 @@ def build():
             # Sloped cap
             beam("Butt-cap", SLATE, (bx, 0.96, sz * 0.77), (bx, 1.08, sz * 0.63), 0.16)
 
-    # Sweeping bell-cast terracotta nave roof + ridge finial cross
+    # Sweeping bell-cast terracotta nave roof meeting the western tower east wall cleanly (never entering the belfry)
     bell_gable_roof(
         "Nave",
         RED,
         STONE,
         SLATE,
-        0.22,
+        0.37,
         1.22,
         0.0,
-        1.76,
+        1.46,
         1.36,
-        0.92,
+        0.90,
         eave_out=0.14,
-        gable_out=0.10,
+        gable_out=0.08,
         ridge_paint=COPPER,
         rafters=True,
     )
     # Eastern gable ridge cross
-    box("Nave-cross-v", BRASS, 1.08, 2.24, 0.0, 0.036, 0.24, 0.036)
-    box("Nave-cross-h", BRASS, 1.08, 2.28, 0.0, 0.036, 0.036, 0.15)
+    box("Nave-cross-v", BRASS, 1.08, 2.22, 0.0, 0.036, 0.24, 0.036)
+    box("Nave-cross-h", BRASS, 1.08, 2.26, 0.0, 0.036, 0.036, 0.15)
 
     # Tall arched stained-glass lancet windows along both nave flanks
     for wx in (-0.04, 0.48):
@@ -117,11 +117,11 @@ def build():
     # Tall western stone bell tower centered at tx = -0.82
     tx = -0.82
     box("Tower-base", SLATE, tx, 0.24, 0.0, 0.98, 0.20, 0.98)
-    box("Tower-shaft", STONE, tx, 1.08, 0.0, 0.92, 1.56, 0.92)
+    box("Tower-shaft", STONE, tx, 1.20, 0.0, 0.92, 1.80, 0.92)
     # Rusticated stone corner quoins on all 4 corners
     for sx in (-1, 1):
         for sz in (-1, 1):
-            for qi in range(5):
+            for qi in range(6):
                 qy = 0.42 + qi * 0.28
                 box("T-quoin", SLATE, tx + sx * 0.45, qy, sz * 0.45, 0.10, 0.13, 0.10)
 
@@ -167,38 +167,38 @@ def build():
     for sz in (-1, 1):
         window_bay("T-lancet", SLATE, GLASS, tx, 1.30, sz * 0.46, 0.14, 0.36, yaw=0.0 if sz == 1 else pi, depth=0.045, arched=True)
 
-    # Moulded stone stringcourse below open belfry
-    box("Belfry-ledge", SLATE, tx, 1.88, 0.0, 1.02, 0.09, 1.02)
+    # Moulded stone stringcourse cleanly above the nave ridge (y=2.12)
+    box("Belfry-ledge", SLATE, tx, 2.12, 0.0, 1.02, 0.09, 1.02)
 
-    # Open 4-arch stone belfry (leaving interior at (-0.82, 2.46, 0) clear for swinging bell!)
-    by = 1.92
+    # Open 4-arch stone belfry (east/west span sits cleanly between N/S corner piers with zero coplanar overlap)
+    by = 2.16
     bh = 0.64
     open_archway("Belfry-S", STONE, tx, by, 0.36, 0.86, bh, depth=0.14, pier_w=0.18, yaw=0.0, keystone_paint=LIME)
     open_archway("Belfry-N", STONE, tx, by, -0.36, 0.86, bh, depth=0.14, pier_w=0.18, yaw=pi, keystone_paint=LIME)
-    open_archway("Belfry-E", STONE, tx + 0.36, by, 0.0, 0.86, bh, depth=0.14, pier_w=0.18, yaw=pi / 2, keystone_paint=LIME)
-    open_archway("Belfry-W", STONE, tx - 0.36, by, 0.0, 0.86, bh, depth=0.14, pier_w=0.18, yaw=-pi / 2, keystone_paint=LIME)
+    open_archway("Belfry-E", STONE, tx + 0.36, by, 0.0, 0.58, bh, depth=0.14, pier_w=0.10, yaw=pi / 2, keystone_paint=LIME)
+    open_archway("Belfry-W", STONE, tx - 0.36, by, 0.0, 0.58, bh, depth=0.14, pier_w=0.10, yaw=-pi / 2, keystone_paint=LIME)
     # Upper belfry cornice & timber bell beam
-    box("Belfry-top", SLATE, tx, 2.59, 0.0, 1.00, 0.11, 1.00)
-    box("Bell-beam", OAK, tx, 2.49, 0.0, 0.72, 0.07, 0.09)
+    box("Belfry-top", SLATE, tx, 2.83, 0.0, 1.00, 0.11, 1.00)
+    box("Bell-beam", OAK, tx, 2.73, 0.0, 0.72, 0.07, 0.09)
 
     # Verdigris copper transition collar & concave octagonal bell-cast terracotta spire
-    lathe("Spire-collar", COPPER, tx, 0.0, [(2.64, 0.56), (2.74, 0.52)], n=8)
+    lathe("Spire-collar", COPPER, tx, 0.0, [(2.88, 0.56), (2.98, 0.52)], n=8)
     lathe(
         "Spire",
         RED,
         tx,
         0.0,
         [
-            (2.73, 0.52),
-            (2.96, 0.38),
-            (3.26, 0.24),
-            (3.60, 0.12),
-            (3.96, 0.025),
+            (2.97, 0.52),
+            (3.20, 0.38),
+            (3.50, 0.24),
+            (3.84, 0.12),
+            (4.20, 0.025),
         ],
         n=8,
     )
-    lathe("Spire-cap", COPPER, tx, 0.0, [(3.86, 0.07), (3.97, 0.03)], n=8)
+    lathe("Spire-cap", COPPER, tx, 0.0, [(4.10, 0.07), (4.21, 0.03)], n=8)
     # Golden cross finial atop spire
-    lathe("Cross-orb", BRASS, tx, 0.0, [(3.95, 0.02), (4.00, 0.068), (4.05, 0.02)], n=8)
-    box("Cross-v", BRASS, tx, 4.24, 0.0, 0.052, 0.42, 0.052)
-    box("Cross-h", BRASS, tx, 4.32, 0.0, 0.28, 0.052, 0.052)
+    lathe("Cross-orb", BRASS, tx, 0.0, [(4.19, 0.02), (4.24, 0.068), (4.29, 0.02)], n=8)
+    box("Cross-v", BRASS, tx, 4.48, 0.0, 0.052, 0.42, 0.052)
+    box("Cross-h", BRASS, tx, 4.56, 0.0, 0.28, 0.052, 0.052)

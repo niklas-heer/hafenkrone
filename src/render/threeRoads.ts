@@ -739,6 +739,88 @@ function appendStoneCurbs(
   }
 }
 
+export const FOOTWAY_SIDEWALK_PROFILE = [0.272, 0.286, 0.448, 0.46] as const;
+export const FOOTWAY_STEP_PROFILE = [0.316, 0.325, 0.425, 0.433] as const;
+export const FOOTWAY_SIDEWALK_LIFT = 0.072;
+export const FOOTWAY_STEP_LIFT = 0.061;
+
+function evalFlagProfile(off: number, profile: readonly [number, number, number, number], lift: number): number {
+  const [p0, p1, p2, p3] = profile;
+  if (off < p0 || off > p3) return -1;
+  if (off <= p1) {
+    const t = (off - p0) / (p1 - p0);
+    return (lift - 0.024) * (1 - t) + lift * t;
+  }
+  if (off <= p2) return lift;
+  const t = (off - p2) / (p3 - p2);
+  return lift * (1 - t) + 0.012 * t;
+}
+
+/** Exact physical road/footway lift above sculpted terrain within a single road tile (dx, dz in [-0.5, 0.5]).
+ * Shared between road mesh generation (`appendFootways` / `appendTileSurface`) and walker/cart grounding. */
+export function roadSurfaceLift(
+  dx: number,
+  dz: number,
+  kind: RoadKind,
+  hasN: boolean,
+  hasE: boolean,
+  hasS: boolean,
+  hasW: boolean,
+  footways: boolean,
+): number {
+  const adx = Math.abs(dx);
+  const adz = Math.abs(dz);
+  let flagY = -1;
+  if (footways) {
+    const conn = [hasN, hasE, hasS, hasW] as const;
+    const joins = Number(hasN) + Number(hasE) + Number(hasS) + Number(hasW);
+    for (let side = 0; side < 4; side++) {
+      const crossing = conn[side]!;
+      const corner = crossing && conn[(side + 1) % 4]!;
+      if (crossing && joins < 3 && !corner) continue;
+      const { dx: sdx, dz: sdz } = CARDINAL_DIRS[side]!;
+      const off = dx * sdx + dz * sdz;
+      const along = -dx * sdz + dz * sdx;
+      if (crossing) {
+        if (joins >= 3 && along >= -0.278 && along <= 0.278) {
+          flagY = Math.max(flagY, evalFlagProfile(off, FOOTWAY_STEP_PROFILE, FOOTWAY_STEP_LIFT));
+        }
+        if (corner && along >= 0.278 && along <= 0.46) {
+          flagY = Math.max(flagY, evalFlagProfile(off, FOOTWAY_SIDEWALK_PROFILE, FOOTWAY_SIDEWALK_LIFT));
+        }
+      } else {
+        const start = conn[(side + 3) % 4] ? -0.5 : -0.275;
+        const end = conn[(side + 1) % 4] ? 0.5 : 0.46;
+        if (along >= start && along <= end) {
+          flagY = Math.max(flagY, evalFlagProfile(off, FOOTWAY_SIDEWALK_PROFILE, FOOTWAY_SIDEWALK_LIFT));
+        }
+      }
+    }
+  }
+
+  const unconnectedEdge =
+    (!hasN && dz < 0 && adz >= 0.36) ||
+    (!hasS && dz > 0 && adz >= 0.36) ||
+    (!hasW && dx < 0 && adx >= 0.36) ||
+    (!hasE && dx > 0 && adx >= 0.36);
+
+  let bedY: number;
+  if (kind === "stone") {
+    if (unconnectedEdge) {
+      const t = Math.min(1, (Math.max(adx, adz) - 0.36) / 0.14);
+      bedY = 0.051 * (1 - t) + 0.022 * t;
+    } else {
+      bedY = Math.max(adx, adz) <= 0.27 ? 0.058 : 0.051;
+    }
+  } else if (unconnectedEdge) {
+    const t = Math.min(1, (Math.max(adx, adz) - 0.32) / 0.16);
+    bedY = 0.039 * (1 - t) + 0.012 * t;
+  } else {
+    bedY = Math.max(adx, adz) <= 0.22 ? 0.045 : 0.039;
+  }
+  return Math.max(bedY, flagY);
+}
+
 /** Wide limestone flags on occupied streets. Keep the centre of a junction
  * level for the wheels, with flat stepping stones at each crossing. */
 function appendFootways(
@@ -761,10 +843,10 @@ function appendFootways(
     const n = crossing ? (joins < 3 ? 0 : 3) : 4;
     for (let k=0; k<n+Number(corner); k++) {
       const step = crossing && k<n;
-      const profile = step ? [.316,.325,.425,.433] : [.272,.286,.448,.46];
+      const profile = step ? FOOTWAY_STEP_PROFILE : FOOTWAY_SIDEWALK_PROFILE;
       const base = acc.vertices.length/3;
       const noise = hash2D(x*23 + k,z*37 + side,seed);
-      const lift = step ? .061 : .072 + noise*.004;
+      const lift = step ? FOOTWAY_STEP_LIFT : FOOTWAY_SIDEWALK_LIFT + noise*.004;
       const light = (.9 + noise*.18) * (step ? .88 : 1);
       for (let j=0; j<2; j++) {
         const t = (k===n ? .278+j*.182 : start+(k+j)*(end-start)/n) + (j ? -.004 : .004);

@@ -100,7 +100,15 @@ it("quantizes shadow sun hours per island minute and wraps smoothly across midni
 });
 
 it("bands shadow frustum half-extents with hysteresis so zooming does not thrash texel scale", () => {
-  let half = selectShadowHalf(18);
+  // Close street zoom picks the tightest 10 and 16 bands for crisp walker/cart shadows
+  let half = selectShadowHalf(9);
+  expect(half).toBe(10);
+  half = selectShadowHalf(14, half);
+  expect(half).toBe(16);
+  expect(selectShadowHalf(10.5, half)).toBe(16); // hysteresis holds 16 near boundary
+  expect(selectShadowHalf(9.2, half)).toBe(10);
+
+  half = selectShadowHalf(18, 26);
   expect(half).toBe(26);
   expect(selectShadowHalf(28, half)).toBe(26);
   half = selectShadowHalf(30, half);

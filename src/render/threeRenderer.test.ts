@@ -10,7 +10,7 @@ import {
 } from "../engine/simulation.ts";
 import type { GameState } from "../engine/types.ts";
 import { kontorBeaconOffset } from "./coastLayout.ts";
-import { groundOffset, twistDelta } from "./cameraNavigation.ts";
+import { groundOffset, groundWorld, twistDelta } from "./cameraNavigation.ts";
 import { buildBeacon3D } from "./threeModels.ts";
 import { StreetSightline } from "./threeStreetLife.ts";
 import { buildGroundDetails, buildInstancedForest } from "./threeNature.ts";
@@ -269,9 +269,17 @@ describe("ThreeIslandRenderer picking, overlays, harborStage beacon, smoothing, 
   });
 
   it("keeps street-level drags finite near the horizon and turns smoothly through the angle seam", () => {
-    const cam = { ...makeTestCamera(50, 60, 6.2), pitchOffset: -0.24 };
+    const renderer = new ThreeIslandRenderer(dummyCanvas);
+    const cam = { ...makeTestCamera(50, 60, 6.5), pitchOffset: -0.20 };
     const offset = groundOffset(cam, 590, 0, 1180, 820);
     expect(Math.hypot(offset.x, offset.z)).toBeLessThan(2 * cam.distance);
+    // Unclamped groundWorld stays exact on the upper half of the screen at close zoom (unlike pan-clamped groundOffset)
+    const farGround = new THREE.Vector3(50, LAND_ELEVATION, 52.5);
+    const screen = projectWorldToScreen(renderer, farGround, 1180, 820, cam);
+    const exact = groundWorld(cam, screen.x, screen.y, 1180, 820);
+    expect(exact.x).toBeCloseTo(farGround.x, 4);
+    expect(exact.z).toBeCloseTo(farGround.z, 4);
+    renderer.dispose();
     const gesture = { angle: Math.PI - 0.1, twisting: false };
     expect(twistDelta(gesture, -Math.PI + 0.02)).toBe(0);
     expect(twistDelta(gesture, -Math.PI + 0.05)).toBeCloseTo(0.01);

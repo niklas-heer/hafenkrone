@@ -258,7 +258,7 @@ describe("ThreeIslandRenderer simulation time", () => {
     const sunTargetA = internal.sun.target.position.clone();
     const closeNear = internal.camera.near;
     const closeNormalBias = internal.sun.shadow.normalBias;
-    expect(internal.sun.shadow.camera.right).toBe(26);
+    expect(internal.sun.shadow.camera.right).toBe(16);
     expect(internal.sun.shadow.radius).toBeLessThanOrEqual(1.2);
 
     // Consecutive 32 ms animated shadow refreshes within the same island minute keep the sun projection locked

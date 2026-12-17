@@ -15,6 +15,7 @@ import { buildBuilding3D, facingToYaw } from "./threeModels.ts";
 import {
   buildRoadNetwork,
   roadDistricts,
+  roadSurfaceLift,
   createRoadMaterials,
   disposeRoadMaterials,
 } from "./threeRoads.ts";
@@ -398,6 +399,20 @@ describe("Dirt roads vs dressed stone streets (threeRoads & ThreeIslandRenderer)
 
     renderer.dispose();
     disposeRoadMaterials(roadMats);
+  });
+
+  it("matches roadSurfaceLift to the generated road and footway mesh profiles", () => {
+    // Straight N-S stone road with footways: centerline crown, curb bevel, sidewalk plateau
+    expect(roadSurfaceLift(0, 0, "stone", true, false, true, false, true)).toBeCloseTo(0.058, 4);
+    expect(roadSurfaceLift(0.36, 0, "stone", true, false, true, false, true)).toBeCloseTo(0.072, 4);
+    const bevel = roadSurfaceLift(0.280, 0, "stone", true, false, true, false, true);
+    expect(bevel).toBeGreaterThan(0.055);
+    expect(bevel).toBeLessThan(0.072);
+    // 4-way junction crossing stepping stones (lift 0.061) & convex corner flag (lift 0.072)
+    expect(roadSurfaceLift(0, 0.37, "stone", true, true, true, true, true)).toBeCloseTo(0.061, 4);
+    expect(roadSurfaceLift(0.37, 0.37, "stone", true, true, true, true, true)).toBeCloseTo(0.072, 4);
+    // Dirt road crown without footways
+    expect(roadSurfaceLift(0, 0, "dirt", true, false, true, false, false)).toBeCloseTo(0.045, 4);
   });
 });
 

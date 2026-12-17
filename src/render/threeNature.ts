@@ -416,28 +416,41 @@ export function buildGroundDetails(
           detailPositions.push({ x: wx, z: wz, kind: "grass" });
         }
       } else if (tile.terrain === "grass" && meadowCluster > 0.42 && r0 < 0.58 && grasses.length < MAX_GRASS) {
-        const tufts = meadowCluster > 0.64 ? 3 : 2;
-        const gPal = adjForest ? woodlandGrassPalette : adjSand ? marramGrassPalette : meadowGrassPalette;
-        for (let k = 0; k < tufts && grasses.length < MAX_GRASS; k++) {
-          const ox = (hash2D(tx * 5 + k, ty * 7, seed + 503) - 0.5) * 0.78;
-          const oz = (hash2D(tx * 7, ty * 5 + k, seed + 509) - 0.5) * 0.78;
-          const wx = tx + ox;
-          const wz = ty + oz;
-          if (isBlocked(wx, wz)) continue;
-          const rawH = sampleHeight(wx, wz);
-          if (rawH < 0.36) continue;
+        // Suppress tall spiky grass tufts on town plazas/courtyards directly bordered by buildings or roads
+        let adjBuilt = false;
+        for (let bdy = -1; bdy <= 1 && !adjBuilt; bdy++) {
+          for (let bdx = -1; bdx <= 1; bdx++) {
+            const nt = state.tiles[(ty + bdy) * mw + (tx + bdx)];
+            if (nt && nt.buildingId !== null) {
+              adjBuilt = true;
+              break;
+            }
+          }
+        }
+        if (!adjBuilt) {
+          const tufts = meadowCluster > 0.64 ? 3 : 2;
+          const gPal = adjForest ? woodlandGrassPalette : adjSand ? marramGrassPalette : meadowGrassPalette;
+          for (let k = 0; k < tufts && grasses.length < MAX_GRASS; k++) {
+            const ox = (hash2D(tx * 5 + k, ty * 7, seed + 503) - 0.5) * 0.78;
+            const oz = (hash2D(tx * 7, ty * 5 + k, seed + 509) - 0.5) * 0.78;
+            const wx = tx + ox;
+            const wz = ty + oz;
+            if (isBlocked(wx, wz)) continue;
+            const rawH = sampleHeight(wx, wz);
+            if (rawH < 0.36) continue;
 
-          const baseScale = (0.8 + hash2D(tx + k, ty, seed + 521) * 0.52) * largeSizeBoost;
-          grasses.push({
-            x: wx,
-            y: sculptedSurfaceY(rawH) - 0.01,
-            z: wz,
-            sx: baseScale,
-            sy: baseScale * (adjForest ? 1.1 : 1.0),
-            rot: hash2D(tx, ty + k, seed + 523) * Math.PI * 2,
-            color: gPal[Math.floor(hash2D(tx + k, ty + k, seed + 541) * gPal.length)] ?? 0x6da142,
-          });
-          detailPositions.push({ x: wx, z: wz, kind: "grass" });
+            const baseScale = (0.68 + hash2D(tx + k, ty, seed + 521) * 0.40) * largeSizeBoost;
+            grasses.push({
+              x: wx,
+              y: sculptedSurfaceY(rawH) - 0.01,
+              z: wz,
+              sx: baseScale,
+              sy: baseScale * (adjForest ? 0.92 : 0.82),
+              rot: hash2D(tx, ty + k, seed + 523) * Math.PI * 2,
+              color: gPal[Math.floor(hash2D(tx + k, ty + k, seed + 541) * gPal.length)] ?? 0x6da142,
+            });
+            detailPositions.push({ x: wx, z: wz, kind: "grass" });
+          }
         }
       }
 

@@ -6,7 +6,7 @@
 
 use super::*;
 
-const INPUT_FLOATS: usize = 7;
+const INPUT_FLOATS: usize = 8;
 const PARTS: usize = 10;
 
 /// Joint rotations for one carrier. `lift` raises the torso above the hips.
@@ -69,7 +69,7 @@ fn compose(inputs: &[f64], rig: &[f64]) -> Result<Vec<f32>, &'static str> {
     };
     let mut out = Vec::with_capacity(inputs.len() / INPUT_FLOATS * PARTS * 16);
     for row in inputs.chunks_exact(INPUT_FLOATS) {
-        let &[x, y, z, yaw, scale, time, moving] = row else {
+        let &[x, y, z, yaw, scale, time, moving, carrier_lift] = row else {
             unreachable!("chunks_exact yields full rows");
         };
         let pose = if moving != 0.0 {
@@ -80,7 +80,11 @@ fn compose(inputs: &[f64], rig: &[f64]) -> Result<Vec<f32>, &'static str> {
         // A stopped cart sends its frozen time, so its wheels keep their angle.
         let roll = [time * 7.2, 0.0, 0.0];
         let cart = Affine::new([x, y, z], Euler::Xyz([0.0, yaw, 0.0]), [scale; 3]);
-        let carrier = cart.child([0.0, 0.0, carrier_z], Euler::Xyz([0.0; 3]));
+        // Carrier stands behind the axle and can occupy a different surface (e.g. footway curb transition).
+        let carrier = cart.child(
+            [0.0, carrier_lift / scale.max(1e-4), carrier_z],
+            Euler::Xyz([0.0; 3]),
+        );
         let torso = carrier.child([0.0, pose.hip_y + pose.lift, 0.0], Euler::Xyz(pose.torso));
         for part in [
             cart,
@@ -116,8 +120,8 @@ pub fn pose_carts(inputs: &[f64], rig: &[f64]) -> Result<Vec<f32>, JsValue> {
 impl Viewer {
     /// Poses every near handcart and its carrier in one call.
     ///
-    /// `inputs` holds seven values per cart: position, yaw, scale, animation time in
-    /// seconds and whether it moves (0 or 1). `rig` holds eleven joint offsets: wheel
+    /// `inputs` holds eight values per cart: position, yaw, scale, animation time in
+    /// seconds, whether it moves (0 or 1), and carrier vertical lift relative to the axle. `rig` holds eleven joint offsets: wheel
     /// x/y/z, cargo y/z, carrier z, hip half width, hip, neck, shoulder x/y. Returns
     /// ten column-major `mat4` per cart: cart body, left/right wheel, cargo, left/right
     /// leg, torso, head, left/right arm.
@@ -133,8 +137,8 @@ mod tests {
     const RIG: [f64; 11] = [
         0.22, 0.15, 0.14, 0.24, 0.14, -0.44, 0.044, 0.265, 0.238, 0.104, 0.194,
     ];
-    const MOVING: [f64; INPUT_FLOATS] = [12.5, 0.75, -40.25, 2.3, 0.78, 3.7, 1.0];
-    const RESTING: [f64; INPUT_FLOATS] = [12.5, 0.75, -40.25, 2.3, 0.78, 3.7, 0.0];
+    const MOVING: [f64; INPUT_FLOATS] = [12.5, 0.75, -40.25, 2.3, 0.78, 3.7, 1.0, 0.0];
+    const RESTING: [f64; INPUT_FLOATS] = [12.5, 0.75, -40.25, 2.3, 0.78, 3.7, 0.0, 0.0];
 
     // Position and basis columns read from the game's Three.js cart rig.
     #[expect(clippy::excessive_precision, reason = "verbatim Three.js reference output")]
@@ -186,5 +190,32 @@ mod tests {
         assert_eq!(compose(&[], &RIG), Ok(Vec::new()));
         assert!(compose(&MOVING[1..], &RIG).is_err());
         assert!(compose(&MOVING, &RIG[1..]).is_err());
+    }
+
+    #[test]
+    fn carrier_lift_offsets_carrier_independently_of_cart_wheels() {
+        let mut lifted = MOVING;
+        lifted[7] = 0.072;
+        let base = compose(&MOVING, &RIG).unwrap();
+        let high = compose(&lifted, &RIG).unwrap();
+        // Parts 0..4 (cart body, left/right wheels, cargo) stay locked to axle y
+        for part in 0..4 {
+            let y0 = base[part * 16 + 13];
+            let y1 = high[part * 16 + 13];
+            assert!(
+                (y1 - y0).abs() < 1e-6,
+                "cart part {part} shifted: {y0} -> {y1}"
+            );
+        }
+        // Parts 4..10 (carrier legs, torso, head, arms) shift by exact world-space carrier_lift
+        for part in 4..PARTS {
+            let y0 = base[part * 16 + 13];
+            let y1 = high[part * 16 + 13];
+            assert!(
+                ((y1 - y0) - 0.072).abs() < 1e-5,
+                "carrier part {part} lift mismatch: {}",
+                y1 - y0
+            );
+        }
     }
 }

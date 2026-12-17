@@ -36,6 +36,7 @@ export interface PaintedMaterialBank {
   pennantOchre: THREE.MeshStandardMaterial;
   pennantBlue: THREE.MeshStandardMaterial;
   pennantCream: THREE.MeshStandardMaterial;
+  ironDark: THREE.MeshStandardMaterial;
 }
 
 /** Deterministic integer hash in [0, 1) for painterly procedural textures. */
@@ -1374,6 +1375,11 @@ export function createPaintedMaterialBank(): PaintedMaterialBank {
       color: 0xf7eed8,
       side: THREE.DoubleSide,
       roughness: 0.82,
+    }),
+    ironDark: new THREE.MeshStandardMaterial({
+      color: 0x353b42,
+      roughness: 0.44,
+      metalness: 0.62,
     }),
   };
 }

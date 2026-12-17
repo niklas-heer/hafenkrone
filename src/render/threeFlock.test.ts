@@ -68,3 +68,26 @@ it("keeps all four grazing sheep in pose through culling, pool growth and demoli
   expect(released).toHaveBeenCalledOnce();
   disposePaintedMaterialBank(mats);
 });
+
+it("keeps all four grazing sheep separated across a full animation cycle", () => {
+  const mats = createPaintedMaterialBank();
+  const farm = buildBuilding3D("sheep_farm", 1, mats, 7);
+  const sheepRoots = farm.group.children.filter(c => c.userData.animated && c.children.length > 0);
+  expect(sheepRoots).toHaveLength(4);
+  let minPairDist = Infinity;
+  for (let step = 0; step <= 400; step++) {
+    farm.animate(step * 0.1);
+    for (let i = 0; i < sheepRoots.length; i++) {
+      for (let j = i + 1; j < sheepRoots.length; j++) {
+        const a = sheepRoots[i]!.position;
+        const b = sheepRoots[j]!.position;
+        const d = Math.hypot(a.x - b.x, a.z - b.z);
+        if (d < minPairDist) minPairDist = d;
+      }
+    }
+  }
+  // Fleece body + grazing head/tail combined clearance requires >= 0.36
+  expect(minPairDist).toBeGreaterThanOrEqual(0.36);
+  disposeObject3D(farm.group, collectBankMaterials(mats));
+  disposePaintedMaterialBank(mats);
+});

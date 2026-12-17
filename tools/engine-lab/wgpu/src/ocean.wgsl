@@ -119,9 +119,9 @@ fn lantern(offset: vec2f, sight: vec2f, ripple: f32, reach: f32) -> f32 {
     let ambient = live.hemi_sky.rgb * live.hemi_sky.w * .45;
     let key = live.key_color.rgb * sun;
     let shelf = mix(vec3f(.060,.285,.275),vec3f(.010,.128,.178),
-                    .5*smoothstep(.04,.5,depth) + .5*smoothstep(.2,3.2,off));
+                    .42*smoothstep(.04,.62,depth) + .58*smoothstep(.2,3.4,off));
     var body = mix(shelf,vec3f(.0045,.050,.100),
-                   .35*smoothstep(.25,.9,depth) + .65*smoothstep(1.,8.5,off+a.z*1.6));
+                   .30*smoothstep(.24,.95,depth) + .70*smoothstep(1.0,8.5,off+a.z*1.6));
     body *= mix(.8,1.16,gust);
     body += vec3f(.008,.058,.056) * smoothstep(0.,.34,a.z*.5+b.z*.8+c.z*.35) * lee;
     var col = body * (ambient + key * (.42 + .5*dot(n,live.sun_dir.xyz)));
@@ -175,5 +175,11 @@ fn lantern(offset: vec2f, sight: vec2f, ripple: f32, reach: f32) -> f32 {
             }
         }
     }
-    return vec4f(result,max(foam,mix(.6,.985,smoothstep(.03,.46,depth))));
+    let clarity = smoothstep(.03,.58,depth) * .55 + smoothstep(.08,2.2,off) * .45;
+    // Feather shallow cove beaches/banks softly across world-space coast distance `off` (~0.38 tiles)
+    // while keeping deep vertical quays/piers (depth >= 0.22) full-bodied right up to the masonry wall.
+    let shore_fade = smoothstep(0.0, 0.16, depth) * mix(smoothstep(0.0, 0.38, off), 1.0, smoothstep(0.10, 0.22, depth));
+    let body_alpha = mix(0.62, 0.985, clarity) * shore_fade;
+    let foam_alpha = foam * smoothstep(0.0, 0.04, depth) * mix(smoothstep(0.0, 0.14, off), 1.0, smoothstep(0.08, 0.18, depth));
+    return vec4f(result, max(foam_alpha, body_alpha));
 }

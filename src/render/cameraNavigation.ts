@@ -11,6 +11,26 @@ export function cameraPitch(cam: Camera3D): number {
   return Math.max(0.22, Math.min(1.22, base + cam.pitchOffset));
 }
 
+/** Unclamped ground-plane world intersection for precise road picking & sub-tile touch snapping. */
+export function groundWorld(cam: Camera3D, x: number, y: number, width: number, height: number) {
+  const pitch = cameraPitch(cam);
+  const rise = Math.sin(pitch) * cam.distance;
+  const run = Math.cos(pitch) * cam.distance;
+  const down = rise - CAMERA_AIM_HEIGHT;
+  const scale = 2 * HALF_VIEW / height;
+  const u = (x - width / 2) * scale;
+  const v = (y - height / 2) * scale;
+  const depth = rise / Math.max(down + v * run, 1e-4);
+  const right = u * Math.hypot(run, down) * depth;
+  const back = run + (v * down - run) * depth;
+  const c = Math.cos(cam.yaw);
+  const s = Math.sin(cam.yaw);
+  return {
+    x: cam.targetX + right * c + back * s,
+    z: cam.targetZ + back * c - right * s,
+  };
+}
+
 /** Ground hit relative to the camera target, without changing the renderer or its shadow frustum. */
 export function groundOffset(cam: Camera3D, x: number, y: number, width: number, height: number) {
   const pitch = cameraPitch(cam);

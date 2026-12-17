@@ -95,7 +95,7 @@ fn value_noise3(p: vec3f) -> f32 {
     return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
 }
 
-// 4-tap rotated Vogel-disk PCF with hardware 2x2 bilinear comparison sampling (16 depth taps).
+// 8-tap Vogel-disk PCF with hardware 2x2 bilinear comparison sampling (32 depth taps).
 // Always uses textureSampleCompareLevel so callers can skip back-lit / night pixels safely.
 fn sample_shadow(world_pos: vec3f, normal: vec3f) -> f32 {
     if live.sun_dir.w <= 0.001 {
@@ -103,8 +103,8 @@ fn sample_shadow(world_pos: vec3f, normal: vec3f) -> f32 {
     }
     let sun_l = live.sun_dir.xyz;
     let ndl = max(dot(normal, sun_l), 0.0);
-    let slope_bias = live.fog_color.w * (0.45 + 0.85 * (1.0 - ndl));
-    let biased = world_pos + normal * slope_bias + sun_l * (live.fog_color.w * 0.2);
+    let slope_bias = live.fog_color.w * (0.35 + 0.75 * (1.0 - ndl));
+    let biased = world_pos + normal * slope_bias;
     let clip = live.light_vp * vec4f(biased, 1.0);
     let inv_w = 1.0 / max(abs(clip.w), 1e-5);
     let ndc = clip.xyz * inv_w;
@@ -116,13 +116,20 @@ fn sample_shadow(world_pos: vec3f, normal: vec3f) -> f32 {
     }
 
     let texel = live.water_emissive.w;
-    let radius = 1.35 * texel;
+    let radius = 1.15 * texel;
     let clamped_d = clamp(depth, 0.0, 1.0);
-    let s0 = textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(0.85, 0.35) * radius, vec2f(0.0005), vec2f(0.9995)), clamped_d);
-    let s1 = textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(-0.35, 0.85) * radius, vec2f(0.0005), vec2f(0.9995)), clamped_d);
-    let s2 = textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(-0.85, -0.35) * radius, vec2f(0.0005), vec2f(0.9995)), clamped_d);
-    let s3 = textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(0.35, -0.85) * radius, vec2f(0.0005), vec2f(0.9995)), clamped_d);
-    let pcf = (s0 + s1 + s2 + s3) * 0.25;
+    let lo = vec2f(0.0005);
+    let hi = vec2f(0.9995);
+    var acc = 0.0;
+    acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(0.25, 0.0) * radius, lo, hi), clamped_d);
+    acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(-0.32, 0.29) * radius, lo, hi), clamped_d);
+    acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(0.05, -0.56) * radius, lo, hi), clamped_d);
+    acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(0.49, 0.45) * radius, lo, hi), clamped_d);
+    acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(-0.74, -0.14) * radius, lo, hi), clamped_d);
+    acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(0.55, -0.63) * radius, lo, hi), clamped_d);
+    acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(-0.18, 0.88) * radius, lo, hi), clamped_d);
+    acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(-0.52, -0.82) * radius, lo, hi), clamped_d);
+    let pcf = acc * 0.125;
 
     // Smoothly fade shadows out at the outer edge of the orthographic shadow box.
     let fade = 1.0 - smoothstep(0.44, 0.50, edge);
@@ -160,8 +167,14 @@ fn shade_surface(
     let hemi_t = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
     let ambient = mix(live.hemi_ground.rgb, live.hemi_sky.rgb, hemi_t) * live.hemi_sky.w * 0.33;
 
-    // Diffuse response (balanced sun-vs-shadow contrast matching Three.js)
-    let diff_color = albedo * (1.0 - 0.78 * metallic);
+    // Diffuse response (balanced sun-vs-shadow contrast matching Three.js; cool moonlit foliage grading at night)
+    var diff_color = albedo * (1.0 - 0.78 * metallic);
+    let night_mix = live.key_color.w;
+    if wrap_foliage > 0.5 && night_mix > 0.01 {
+        let luma = dot(diff_color, vec3f(0.299, 0.587, 0.114));
+        let moon_foliage = vec3f(luma * 0.64, luma * 0.78, luma * 0.96);
+        diff_color = mix(diff_color, moon_foliage, night_mix * 0.56);
+    }
     let key_diff = live.key_color.rgb * (live.sun_dir.w * 0.44 * ndl * shadow);
     let fill_diff = live.fill_color.rgb * (live.fill_dir.w * 0.22 * fill_ndl);
 
@@ -1061,9 +1074,10 @@ fn deform_walker(v: FigureVertIn, inst: WalkerInstIn) -> FigureGeom {
         }
     }
 
-    // Articulated limb swing (legs + counter-swinging arms & hand props)
+    // Articulated limb swing (legs + counter-swinging arms & hand props; calmer stride for long dresses)
     if part == 0u || part == 2u || part == 6u {
-        let amp = select(0.56, 0.48, part == 2u || part == 6u);
+        let leg_amp = select(0.56, 0.28, torso_style == 1u);
+        let amp = select(leg_amp, 0.48, part == 2u || part == 6u);
         var angle = v.joint.y * sin(phase) * amp * stride;
         // Hold right arm steadily forward when carrying lantern or basket
         if (part == 2u && v.joint.y < 0.0) || part == 6u {
@@ -1080,10 +1094,12 @@ fn deform_walker(v: FigureVertIn, inst: WalkerInstIn) -> FigureGeom {
         n = rot_x(n, ca, sa);
     }
 
-    // Subtle upper-body stride bob & forward lean
+    // Grounded stride-synced hip drop keeps planted boot flush at y=0 across stride cycle
+    let stride_drop = 0.195 * (1.0 - cos(abs(sin(phase)) * 0.56 * stride)) * 0.85;
+    p.y -= stride_drop;
+
+    // Subtle upper-body forward lean while walking (no upward float off soles)
     if part >= 1u {
-        let bob = abs(cos(phase)) * 0.015 * stride;
-        p.y += bob;
         if part == 1u || part == 7u {
             let lean = 0.06 * stride;
             let cl = cos(lean);
@@ -1180,20 +1196,28 @@ fn deform_cart(v: FigureVertIn, inst: CartInstIn) -> FigureGeom {
         let cargo_h = clamp(inst.motion.w, 0.55, 1.35);
         p.y = 0.22 + (p.y - 0.22) * cargo_h;
     } else if part == 3u {
-        // Carrier pusher striding legs (frozen when cart stops at a crossing)
-        let angle = v.joint.y * sin(wheel_phase * 5.2) * 0.48 * moving;
+        // Carrier pusher striding legs synced to detailed 8.2 cadence with grounded hip drop
+        let step_a = sin(wheel_phase * 8.2) * 0.48 * moving;
+        let angle = v.joint.y * step_a;
         let ca = cos(angle);
         let sa = sin(angle);
         let pivot = vec3f(0.0, v.joint.x, -0.44);
         p = pivot + rot_x(p - pivot, ca, sa);
+        p.y -= 0.19 * (1.0 - cos(abs(step_a))) * 0.85;
         n = rot_x(n, ca, sa);
     } else if part == 4u {
-        // Subtle pusher stride bob
-        p.y += abs(cos(wheel_phase * 5.2)) * 0.014 * moving;
+        // Matching hip drop + tiny torso lift so pusher stays locked to legs and ground
+        let step_a = sin(wheel_phase * 8.2) * 0.48 * moving;
+        p.y += abs(cos(wheel_phase * 8.2)) * 0.007 * moving - 0.19 * (1.0 - cos(abs(step_a))) * 0.85;
     }
 
     let scale = inst.motion.x;
     p *= scale;
+    // Apply independent world-space carrier ground offset (encoded in top byte of colors.y: 127 = 0.0, range [-0.25, +0.25])
+    if part == 3u || part == 4u {
+        let lift_u8 = f32((inst.colors.y >> 24u) & 0xffu);
+        p.y += (lift_u8 / 254.0 - 0.5) * 0.5;
+    }
     let cy = cos(inst.origin_yaw.w);
     let sy = sin(inst.origin_yaw.w);
     let wp = inst.origin_yaw.xyz + rot_y(p, cy, sy);
