@@ -154,12 +154,16 @@ fn lantern(offset: vec2f, sight: vec2f, ripple: f32, reach: f32) -> f32 {
     }
     lit = mix(lit,(ambient*.8 + key*.58)*mix(1.,.42,night),foam);
     var result = aces_srgb(apply_fog(lit,i.world_pos));
+    let clarity = smoothstep(.03,.58,depth) * .55 + smoothstep(.08,2.2,off) * .45;
+    // Feather shallow cove beaches/banks softly across world-space coast distance `off` (~0.38 tiles)
+    // while keeping deep vertical quays/piers (depth >= 0.22) full-bodied right up to the masonry wall.
+    let shore_fade = smoothstep(0.0, 0.16, depth) * mix(smoothstep(0.0, 0.38, off), 1.0, smoothstep(0.10, 0.22, depth));
     if weather.tide.x > 0. && off < 32.0 {
         // Reproject with the exact camera that drew the cached reflection.
         let clip = weather.mirror_vp * vec4f(p.x,0.,p.y,1.);
         let uv = vec2f(.5) + vec2f(.5,-.5)*clip.xy/max(.0001,clip.w);
         let rim = smoothstep(vec2f(0.),vec2f(.05),min(uv,vec2f(1.)-uv));
-        let weight = rim.x*rim.y*weather.tide.x*(1.-foam);
+        let weight = rim.x*rim.y*weather.tide.x*(1.-foam)*shore_fade;
         if weight > 0.001 {
             let bend = slope*vec2f(.045,-.12)*smoothstep(0.,.45,off)*min(1.,22./dist);
             let streak = vec2f(0.,min(.026,.42/dist));
@@ -175,10 +179,6 @@ fn lantern(offset: vec2f, sight: vec2f, ripple: f32, reach: f32) -> f32 {
             }
         }
     }
-    let clarity = smoothstep(.03,.58,depth) * .55 + smoothstep(.08,2.2,off) * .45;
-    // Feather shallow cove beaches/banks softly across world-space coast distance `off` (~0.38 tiles)
-    // while keeping deep vertical quays/piers (depth >= 0.22) full-bodied right up to the masonry wall.
-    let shore_fade = smoothstep(0.0, 0.16, depth) * mix(smoothstep(0.0, 0.38, off), 1.0, smoothstep(0.10, 0.22, depth));
     let body_alpha = mix(0.62, 0.985, clarity) * shore_fade;
     let foam_alpha = foam * smoothstep(0.0, 0.04, depth) * mix(smoothstep(0.0, 0.14, off), 1.0, smoothstep(0.08, 0.18, depth));
     return vec4f(result, max(foam_alpha, body_alpha));

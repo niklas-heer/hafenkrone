@@ -588,6 +588,7 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
   let forestKeys = new Set();
   let natureKeys = new Set();
   let layout, forestHash, occupancyHash, terrainRef, siteSig, fixtures;
+  let canopyColorSig = "";
   let motionTick, motionState, planning;
   let shipRoot, sailPosition, mooring, sailVersion, tied;
   const traderInst = new Float32Array(20);
@@ -717,9 +718,10 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
       splitGroups.set(baseKey, { version, entries });
     }
 
-    // 1. Terrain, Water & Coastal Surf/Foam (synced on terrain rebuild)
+    // 1. Terrain, Water & Coastal Surf/Foam (synced on terrain rebuild or seasonal recolor)
     if (t) {
-      syncWorldSplit(TERRAIN_KEY_BASE, t, ROLE_TERRAIN, () => {
+      const terrainColorVersion = t.terrainMesh?.geometry?.attributes?.color?.version ?? 0;
+      syncWorldSplit(TERRAIN_KEY_BASE, terrainColorVersion, ROLE_TERRAIN, () => {
         const full = t.terrainChunks?.fullIndices ?? t.terrainMesh.geometry.index.array;
         return richGeometry([[t.terrainMesh, full, { kind: KIND_TERRAIN }]], textureLayer);
       });
@@ -809,7 +811,18 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
     }
 
     // 7. Real sculpted GPU-instanced forest trees & natural ground details
-    const forestChanged = terrainRef !== t || forestHash !== r.forestHash || planning !== r.forestPlanning;
+    let curCanopySig = "";
+    const canopies = r.forestLayer?.canopyGroup?.children;
+    if (canopies) {
+      for (let i = 0; i < canopies.length; i++) {
+        curCanopySig += `${canopies[i].geometry?.attributes?.color?.version ?? 0},`;
+      }
+    }
+    const forestChanged =
+      terrainRef !== t ||
+      forestHash !== r.forestHash ||
+      planning !== r.forestPlanning ||
+      canopyColorSig !== curCanopySig;
     const natureChanged = terrainRef !== t || occupancyHash !== r.occupancyHash;
     if (forestChanged) {
       const all = { intersectsBox: () => true };
@@ -841,6 +854,7 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
       forestKeys = nextForest;
       forestHash = r.forestHash;
       planning = r.forestPlanning;
+      canopyColorSig = curCanopySig;
     }
 
     if (natureChanged) {

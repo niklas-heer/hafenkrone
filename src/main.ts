@@ -1517,8 +1517,8 @@ function traderNear(grid: GridPos): boolean {
   return state.trader.phase === "docked" && Math.hypot(grid.x - state.trader.x, grid.y - state.trader.y) <= 2.8;
 }
 
-function worldAt(clientX: number, clientY: number): { x: number; z: number } {
-  return groundWorld(camera, clientX, clientY, innerWidth, innerHeight);
+function worldAt(p: CanvasPoint): { x: number; z: number } {
+  return groundWorld(camera, p.x, p.y, p.w, p.h);
 }
 
 function nearbyByProximity(worldX: number, worldZ: number, origin: GridPos): GridPos[] {
@@ -1544,7 +1544,7 @@ function resolveRoadAnchor(clientX: number, clientY: number, allowSnap: boolean)
   let point: GridPos = building && building.type !== "road" ? { x: building.x, y: building.y } : grid;
   if (roadAccess(state, point).length > 0) return { point, valid: true };
   if (allowSnap) {
-    const world = worldAt(clientX, clientY);
+    const world = worldAt(p);
     const snapped = nearbyByProximity(world.x, world.z, grid).find((cand) => roadAccess(state, cand).length > 0);
     if (snapped) return { point: snapped, valid: true };
   }
@@ -1558,7 +1558,7 @@ function planRoadToCursor(from: GridPos, clientX: number, clientY: number, allow
   let point: GridPos = building && building.type !== "road" ? { x: building.x, y: building.y } : grid;
   let nextPlan = planRoad(state, from, point, roadKind);
   if (allowSnap && nextPlan.to && !nextPlan.path.length) {
-    const world = worldAt(clientX, clientY);
+    const world = worldAt(p);
     for (const cand of nearbyByProximity(world.x, world.z, grid)) {
       const alt = planRoad(state, from, cand, roadKind);
       if (alt.path.length > 0) {
@@ -1772,10 +1772,11 @@ function resetGesture(): void {
 
 function updateRoadDragAt(clientX: number, clientY: number, isTouch: boolean, force = false): void {
   if (!roadDragFrom) return;
-  const rawGrid = gridAt(canvasPoint(clientX, clientY));
+  const p = canvasPoint(clientX, clientY);
+  const rawGrid = gridAt(p);
   let key = `${rawGrid.x},${rawGrid.y}`;
   if (isTouch) {
-    const world = worldAt(clientX, clientY);
+    const world = worldAt(p);
     const nearest = nearbyByProximity(world.x, world.z, rawGrid)[0]!;
     key += `:${nearest.x},${nearest.y}`;
   }

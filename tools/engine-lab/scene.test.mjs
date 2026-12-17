@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Mesh, MeshStandardMaterial, PlaneGeometry, Texture } from "three";
-import { richGeometry, splitWorldGeometry, splitInstances } from "./scene.mjs";
+import { BufferAttribute, Group, InstancedMesh, Mesh, MeshStandardMaterial, PlaneGeometry, Texture } from "three";
+import { richGeometry, splitWorldGeometry, splitInstances, stream } from "./scene.mjs";
 
 test("splitting a mesh preserves winding, shared corners and packed material bits", () => {
   const vertices = new Float32Array(6 * 12).subarray(12);
@@ -68,4 +68,104 @@ test("stone relief shares the material word without changing metalness or transp
   material.transparent = false;
   mesh.geometry.deleteAttribute("uv");
   assert.equal(pack(()=>5).flags,1);
+});
+
+test("seasonal terrain and forest canopy vertex-color updates re-upload to the renderer", () => {
+  const worldUploads = [];
+  const instancedUploads = [];
+  const viewer = {
+    upload_world(key, verts, indices, role) { worldUploads.push({ key, verts: verts.slice(), indices, role }); },
+    remove_world() {},
+    upload_instanced(key, verts, indices, data) { instancedUploads.push({ key, verts: verts.slice(), indices, data }); },
+    remove_instanced() {},
+    upload_ground_wear() {},
+    upload_texture() {},
+  };
+
+  const terrainGeo = new PlaneGeometry(1, 1);
+  const terrainColors = new BufferAttribute(new Float32Array(terrainGeo.attributes.position.count * 3).fill(0.4), 3);
+  terrainGeo.setAttribute("color", terrainColors);
+  const terrainMesh = new Mesh(terrainGeo, new MeshStandardMaterial({ vertexColors: true }));
+  const waterMesh = new Mesh(new PlaneGeometry(1, 1), new MeshStandardMaterial());
+
+  const canopyGeo = new PlaneGeometry(1, 1);
+  const canopyColors = new BufferAttribute(new Float32Array(canopyGeo.attributes.position.count * 3).fill(0.3), 3);
+  canopyGeo.setAttribute("color", canopyColors);
+  const canopy = new InstancedMesh(canopyGeo, new MeshStandardMaterial({ vertexColors: true }), 1);
+  canopy.name = "tree-oak-foliage";
+  const canopyGroup = new Group();
+  canopyGroup.add(canopy);
+  const forestGroup = new Group();
+
+  const r = {
+    terrainRig: { terrainMesh, waterMesh },
+    roadTopologyVersion: 1,
+    roadNetworks: new Map(),
+    blocks: new Map(),
+    buildingEntries: new Map(),
+    buildingGroup: new Group(),
+    lastBuildingLayoutHash: 1,
+    honorMask: 0,
+    hasConstructionSites: false,
+    forestHash: 1,
+    forestPlanning: false,
+    occupancyHash: 1,
+    forestLayer: { group: forestGroup, canopyGroup },
+    natureLayer: null,
+  };
+  const state = { tick: 0, tiles: [], buildings: [] };
+
+  const previousDoc = globalThis.document;
+  globalThis.document = {
+    createElement() {
+      return {
+        width: 0,
+        height: 0,
+        getContext() {
+          return {
+            clearRect() {},
+            drawImage() {},
+            fillRect() {},
+            getImageData: () => ({ data: new Uint8ClampedArray(4) }),
+          };
+        },
+      };
+    },
+  };
+  try {
+    const { update } = stream(viewer, false, false, false);
+    const frame = new Float32Array(128);
+
+    update(r, state, frame, false);
+    const initialTerrainUploads = worldUploads.filter(u => u.role === 1).length;
+    const initialForestUploads = instancedUploads.length;
+    assert.equal(initialTerrainUploads, 1);
+    assert.equal(initialForestUploads, 1);
+
+    // Unchanged frame performs zero redundant uploads.
+    update(r, state, frame, false);
+    assert.equal(worldUploads.filter(u => u.role === 1).length, 1);
+    assert.equal(instancedUploads.length, 1);
+
+    // Simulate colourSeasons repainting meadow and oak canopy vertex colors.
+    terrainColors.setXYZ(0, 0.82, 0.55, 0.25);
+    terrainColors.needsUpdate = true;
+    canopyColors.setXYZ(0, 0.91, 0.42, 0.18);
+    canopyColors.needsUpdate = true;
+
+    update(r, state, frame, false);
+    const terrainAfter = worldUploads.filter(u => u.role === 1);
+    assert.equal(terrainAfter.length, 2);
+    assert.equal(instancedUploads.length, 2);
+    assert.ok(Math.abs(terrainAfter[1].verts[8] - 0.82) < 1e-4);
+    assert.ok(Math.abs(instancedUploads[1].verts[8] - 0.91) < 1e-4);
+
+    // Subsequent frame at same season step stays cached.
+    update(r, state, frame, false);
+    assert.equal(worldUploads.filter(u => u.role === 1).length, 2);
+    assert.equal(instancedUploads.length, 2);
+  } finally {
+    if (previousDoc === undefined) delete globalThis.document;
+    else globalThis.document = previousDoc;
+  }
 });

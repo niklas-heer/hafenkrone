@@ -329,7 +329,7 @@ async function play(browser, url, layout) {
     await page.evaluate((raw) => __hk.import(raw), withRules);
     assert.equal(await page.evaluate(() => __hk.state().trader.rules.wool.buy), 15);
     await tap(".ctl-trader");
-    assert.equal(await page.locator(act("trade-amount") + '[aria-pressed="true"]').getAttribute("data-amount"), "5");
+    assert.equal(await page.locator(act("trade-amount") + '[aria-pressed="true"]').getAttribute("data-amount"), "10");
     if (!(await buy.isVisible())) await tap(act("trade-rules"));
     await buy.selectOption("");
     assert.equal(await page.evaluate(() => __hk.state().trader.rules?.wool?.buy), undefined);

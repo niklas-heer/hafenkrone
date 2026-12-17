@@ -246,4 +246,57 @@ mod tests {
         frame[29] = 7.;
         assert!(!coast.visible(&frame));
     }
+
+    fn decode_half(bits: u16) -> f32 {
+        let sign = if bits & 0x8000 != 0 { -1.0_f32 } else { 1.0 };
+        let exp = ((bits >> 10) & 0x1f) as i32;
+        let frac = (bits & 0x03ff) as f32;
+        if exp == 0 {
+            sign * frac * 2_f32.powi(-24)
+        } else {
+            sign * (1.0 + frac / 1024.0) * 2_f32.powi(exp - 15)
+        }
+    }
+
+    #[test]
+    fn smoothed_depth_keeps_deep_quay_walls_and_feathers_sloping_beaches() {
+        let w = 24;
+        let h = 24;
+        // Left half: deep quay drop (-0.9 right against +0.5 wall).
+        let mut quay = vec![-0.9_f32; w * h];
+        for y in 0..h {
+            for x in 0..12 {
+                quay[y * w + x] = 0.5;
+            }
+        }
+        let coast_quay = Coast::new(w, 4., &quay);
+        // Raw land flags stay exact on the wall boundary.
+        assert!(coast_quay.land[12 * w + 11]);
+        assert!(!coast_quay.land[12 * w + 12]);
+        // Just seaward of the wall, display depth (-height) stays full-bodied (>= 0.22).
+        let quay_depth = -decode_half(coast_quay.pixels[2 * (12 * w + 12)]);
+        assert!(
+            quay_depth >= 0.22,
+            "expected quay wall water depth >= 0.22, got {quay_depth}"
+        );
+
+        // Sloping beach crossing from +0.35 down to -0.35 across x = 6..18.
+        let mut beach = vec![0.0_f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                beach[y * w + x] = (12.0 - x as f32) * 0.06;
+            }
+        }
+        let coast_beach = Coast::new(w, 4., &beach);
+        let waterline_depth = (-decode_half(coast_beach.pixels[2 * (12 * w + 12)])).max(0.0);
+        let seaward_depth = (-decode_half(coast_beach.pixels[2 * (12 * w + 15)])).max(0.0);
+        assert!(
+            waterline_depth < 0.05,
+            "expected sloping beach to reach near-zero depth at waterline, got {waterline_depth}"
+        );
+        assert!(
+            seaward_depth > 0.12 && seaward_depth < 0.30,
+            "expected beach depth to rise gently offshore, got {seaward_depth}"
+        );
+    }
 }

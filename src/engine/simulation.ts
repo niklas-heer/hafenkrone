@@ -899,6 +899,7 @@ function dispatchCarriers(state: GameState, services?: TownServices): void {
     const take = Math.min(2, source.outputBuffer);
     source.outputBuffer -= take;
     targetedSupply.add(workshop.id);
+    busy.add(source.id);
     spawnCart(state, "supply", source, workshop, good, take, pick.path);
   }
 
