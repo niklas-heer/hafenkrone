@@ -707,6 +707,8 @@ export interface SmokeEmitterSpec {
 }
 
 const SMOKE_COLOR = new THREE.Color();
+/** Pool puffs per authored puff. A plume needs overlap. */
+const PLUME_PUFFS = 3;
 
 export class SmokePool {
   readonly group = new THREE.Group();
@@ -803,7 +805,7 @@ export class SmokePool {
   }
 
   emit(spec: SmokeEmitterSpec, timeSec: number): void {
-    this.ensureCapacity(this.cursor + spec.count);
+    this.ensureCapacity(this.cursor + spec.count * PLUME_PUFFS);
 
     const e = spec.host.matrixWorld.elements;
     const e0 = e[0]!, e1 = e[1]!, e2 = e[2]!;
@@ -824,46 +826,32 @@ export class SmokePool {
       cb = spec.cb = SMOKE_COLOR.b;
     }
 
-    const count = spec.count;
+    const count = spec.count * PLUME_PUFFS;
     const ox = spec.originX;
     const oy = spec.originY;
     const oz = spec.originZ;
     const r = spec.baseRadius;
 
+    const wx0 = e0 * ox + e4 * oy + e8 * oz + e12;
+    const wy0 = e1 * ox + e5 * oy + e9 * oz + e13;
+    const wz0 = e2 * ox + e6 * oy + e10 * oz + e14;
+    const pace = timeSec * spec.speed * 0.42 + spec.phaseOffset;
+
+    // Puffs follow one bent path, so neighbours overlap into a single plume.
     for (let i = 0; i < count; i++) {
-      let lx: number;
-      let ly: number;
-      let lz: number;
-      let sx: number;
-      let sy: number;
-      let sz: number;
-      let opacity: number;
-
-      if (spec.kind === "house") {
-        const phase = (((timeSec * spec.speed + spec.phaseOffset + i * 0.25) % 1) + 1) % 1;
-        lx = ox + Math.sin(phase * 4.6 + i) * 0.13 + phase * 0.08;
-        ly = oy + phase * spec.maxRise;
-        lz = oz + Math.cos(phase * 3.8 + i) * 0.09;
-        const s = (0.5 + phase * 1.45) * r;
-        sx = s * 1.1;
-        sy = s * 0.88;
-        sz = s;
-        opacity = Math.sin(phase * Math.PI) * spec.maxOpacity;
-      } else {
-        const phase = (((timeSec * spec.speed + spec.phaseOffset + i / count) % 1) + 1) % 1;
-        lx = ox + Math.sin(phase * 5.2 + i * 1.3) * 0.13;
-        ly = oy + phase * spec.maxRise;
-        lz = oz + Math.cos(phase * 4.1 + i * 0.9) * 0.09;
-        const s = (0.55 + phase * 1.35) * r;
-        sx = s;
-        sy = s;
-        sz = s;
-        opacity = Math.sin(phase * Math.PI) * spec.maxOpacity;
-      }
-
-      const wx = e0 * lx + e4 * ly + e8 * lz + e12;
-      const wy = e1 * lx + e5 * ly + e9 * lz + e13;
-      const wz = e2 * lx + e6 * ly + e10 * lz + e14;
+      const age = (((pace + i / count) % 1) + 1) % 1;
+      // Where the wind stood when this puff left the chimney.
+      const born = (pace - age) * 5.3 + spec.phaseOffset * 2.1;
+      const drift = age * (0.35 + age * 0.95);
+      const sway = 0.16 * age;
+      const wx = wx0 + drift * 0.92 + Math.sin(born) * sway;
+      const wy = wy0 + spec.maxRise * 1.45 * (age * 1.35 - age * age * 0.45);
+      const wz = wz0 - drift * 0.38 + Math.cos(born * 0.8) * sway;
+      const s = (0.62 + Math.sqrt(age) * 1.1 + age * 2.1) * r;
+      const sx = s * 1.08;
+      const sy = s;
+      const sz = s * 1.08;
+      const opacity = Math.min(1, age * 9) * Math.pow(1 - age, 1.35) * spec.maxOpacity * 1.15;
 
       const idx = this.cursor++;
       const o = idx * 16;

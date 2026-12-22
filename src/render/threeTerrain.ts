@@ -121,6 +121,7 @@ export interface TerrainRig {
   groundWear: THREE.DataTexture;
   harbourLight: THREE.Vector3;
   waterMesh: THREE.Mesh;
+  seabedMesh: THREE.Mesh;
   waterBaseY: Float32Array;
   waterAnimatedIndices: Uint32Array;
   updateWaves: ReturnType<typeof waveGrid>;
@@ -922,7 +923,7 @@ export function buildThreeTerrain(state: GameState, paving?: THREE.Texture | nul
     return {
       sparkleMesh: sparkles?.mesh, sparkleSpecs: sparkles?.specs, sparkleTexture: sparkles?.texture,
       group, terrainMesh, terrainChunks, skyMesh: sky.mesh, starsMesh, terrainBumpTexture,
-      groundWear, harbourLight, waterMesh, waterBaseY, waterAnimatedIndices, updateWaves, sampleHeight,
+      groundWear, harbourLight, waterMesh, seabedMesh, waterBaseY, waterAnimatedIndices, updateWaves, sampleHeight,
     };
   }
 
@@ -1050,6 +1051,7 @@ export function buildThreeTerrain(state: GameState, paving?: THREE.Texture | nul
     groundWear,
     harbourLight,
     waterMesh,
+    seabedMesh,
     waterBaseY,
     waterAnimatedIndices,
     updateWaves,

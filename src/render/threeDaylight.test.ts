@@ -14,7 +14,7 @@ import {
   normalizeLightHour,
   sampleDaylight,
 } from "./threeDaylight.ts";
-import { HORIZON_FOG_COLOR, LAND_ELEVATION, type TerrainRig } from "./threeTerrain.ts";
+import { LAND_ELEVATION, type TerrainRig } from "./threeTerrain.ts";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
 
 const { capturedRendererConfig } = vi.hoisted(() => ({
@@ -100,7 +100,7 @@ describe("Daylight sampling, phases, and 24-hour continuity", () => {
     expect(getDaylightPhase(23.99)).toBe("night");
   });
 
-  it("matches the original 10:00 daylight look and shadow angle closely", () => {
+  it("keeps the 10:00 baseline: clear pale haze, unlit windows and the original shadow angle", () => {
     const s = sampleDaylight(10);
     expect(s.phase).toBe("day");
     expect(s.nightFactor).toBe(0);
@@ -110,8 +110,8 @@ describe("Daylight sampling, phases, and 24-hour continuity", () => {
     expect(s.keyIntensity).toBeCloseTo(2.05, 3);
     expect(s.hemiIntensity).toBeCloseTo(0.96, 3);
     expect(s.fillIntensity).toBeCloseTo(0.63, 3);
-    expect(s.windowEmissiveIntensity).toBeCloseTo(0.42, 3);
-    expect(s.fogColor.getHex()).toBe(HORIZON_FOG_COLOR);
+    expect(s.windowEmissiveIntensity).toBeCloseTo(0.06, 3);
+    expect(s.fogColor.getHex()).toBe(0xc6dce6);
     expect(s.keyOffset.x).toBeCloseTo(-18, 1);
     expect(s.keyOffset.y).toBeCloseTo(27.5, 1);
     expect(s.keyOffset.z).toBeCloseTo(-14, 1);

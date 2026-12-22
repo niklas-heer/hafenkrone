@@ -16,6 +16,27 @@ type Surface = keyof typeof colours;
 const STEPS_PER_SEASON = 96;
 const originals = new WeakMap<THREE.BufferAttribute, { rgb: Float32Array; step: number }>();
 
+const seasonStep = (tick: number) =>
+  Math.floor((tick + START_HOUR * TICKS_PER_HOUR) * STEPS_PER_SEASON / (DAYS_PER_SEASON * TICKS_PER_DAY))
+    % (SEASONS_PER_YEAR * STEPS_PER_SEASON);
+
+/** Colour multipliers and frost for one surface. The GPU renderer reads the meadow. */
+function seasonAt(surface: Surface, step: number) {
+  const when = (step / STEPS_PER_SEASON + (surface === "oak" ? -0.07 : 0) + SEASONS_PER_YEAR) % SEASONS_PER_YEAR;
+  const season = Math.floor(when);
+  const t = THREE.MathUtils.smoothstep(when - season, 0.48, 1);
+  const current = colours[surface][season]!;
+  const next = colours[surface][(season + 1) % SEASONS_PER_YEAR]!;
+  return {
+    red: THREE.MathUtils.lerp(current[0], next[0], t),
+    green: THREE.MathUtils.lerp(current[1], next[1], t),
+    blue: THREE.MathUtils.lerp(current[2], next[2], t),
+    frost: (season === 2 ? t : season === 3 ? 1 - t : 0) * (surface === "meadow" ? 0.38 : 0.76),
+  };
+}
+
+export const meadowSeason = (tick: number) => seasonAt("meadow", seasonStep(tick));
+
 function paint(mesh: THREE.Mesh, surface: Surface, step: number) {
   const attr = mesh.geometry.getAttribute("color") as THREE.BufferAttribute;
   if (!attr) return;
@@ -27,15 +48,7 @@ function paint(mesh: THREE.Mesh, surface: Surface, step: number) {
   if (source.step === step) return;
   source.step = step;
 
-  const when = (step / STEPS_PER_SEASON + (surface === "oak" ? -0.07 : 0) + SEASONS_PER_YEAR) % SEASONS_PER_YEAR;
-  const season = Math.floor(when);
-  const t = THREE.MathUtils.smoothstep(when - season, 0.48, 1);
-  const current = colours[surface][season]!;
-  const next = colours[surface][(season + 1) % SEASONS_PER_YEAR]!;
-  const red = THREE.MathUtils.lerp(current[0], next[0], t);
-  const green = THREE.MathUtils.lerp(current[1], next[1], t);
-  const blue = THREE.MathUtils.lerp(current[2], next[2], t);
-  const frost = (season === 2 ? t : season === 3 ? 1 - t : 0) * (surface === "meadow" ? 0.38 : 0.76);
+  const { red, green, blue, frost } = seasonAt(surface, step);
   const { rgb } = source;
   const normal = mesh.geometry.getAttribute("normal");
   const pos = mesh.geometry.getAttribute("position");
@@ -53,8 +66,7 @@ function paint(mesh: THREE.Mesh, surface: Surface, step: number) {
 
 /** At most one buffer update per 11 simulated seconds. Always tint from the painted original. */
 export function colourSeasons(tick: number, ground: TerrainRig, trees: InstancedForestLayer) {
-  const step = Math.floor((tick + START_HOUR * TICKS_PER_HOUR) * STEPS_PER_SEASON / (DAYS_PER_SEASON * TICKS_PER_DAY))
-    % (SEASONS_PER_YEAR * STEPS_PER_SEASON);
+  const step = seasonStep(tick);
   paint(ground.terrainMesh, "meadow", step);
   for (const tree of trees.canopyGroup.children) {
     const kind = tree.name.includes("-oak-") ? "oak" : tree.name.includes("-beech-") ? "beech" : "fir";
