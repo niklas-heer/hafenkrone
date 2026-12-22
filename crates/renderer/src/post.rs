@@ -28,6 +28,8 @@ pub(super) struct Post {
     _textures: Vec<Owned<Texture>>,
     half: f32,
     size: (u32, u32),
+    /// Which pass writes the canvas: 0 enlarges, 1 grades, 2 smooths edges.
+    last: f32,
 }
 
 /// Pipelines depend on formats only, so a resize keeps them.
@@ -35,6 +37,7 @@ pub(super) struct Post {
 pub(super) struct PostPipelines {
     layout: BindGroupLayout,
     depth_layout: BindGroupLayout,
+    grade_layout: BindGroupLayout,
     depth: Option<RenderPipeline>,
     occlusion: RenderPipeline,
     blur_x: RenderPipeline,
@@ -72,25 +75,33 @@ impl PostPipelines {
         };
         let smooth = TextureSampleType::Float { filterable: true };
         let exact = TextureSampleType::Float { filterable: false };
+        let scene_depth = texture(6, TextureSampleType::Depth, samples > 1);
+        let maps = [
+            uniform(0),
+            BindGroupLayoutEntry {
+                binding: 1,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                count: None,
+            },
+            texture(2, smooth, false),
+            texture(3, exact, false),
+            texture(4, smooth, false),
+            texture(5, smooth, false),
+            scene_depth,
+        ];
         let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("post layout"),
-            entries: &[
-                uniform(0),
-                BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: ShaderStages::FRAGMENT,
-                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
-                    count: None,
-                },
-                texture(2, smooth, false),
-                texture(3, exact, false),
-                texture(4, smooth, false),
-                texture(5, smooth, false),
-            ],
+            entries: &maps[..6],
+        });
+        // The grade also reads the scene depth. WebGL has none to offer.
+        let grade_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("grade layout"),
+            entries: if webgl { &maps[..6] } else { &maps },
         });
         let depth_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("post depth layout"),
-            entries: &[uniform(0), texture(6, TextureSampleType::Depth, samples > 1)],
+            entries: &[uniform(0), scene_depth],
         });
         let module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("post"),
@@ -132,7 +143,7 @@ impl PostPipelines {
                 cache: None,
             })
         };
-        let depth = (!webgl).then(|| {
+        let deep = (!webgl).then(|| {
             let kind = if samples > 1 {
                 "texture_depth_multisampled_2d"
             } else {
@@ -143,11 +154,10 @@ impl PostPipelines {
                 include_str!("shaders/post.wgsl"),
                 include_str!("shaders/post_depth.wgsl")
             );
-            let module = device.create_shader_module(ShaderModuleDescriptor {
+            device.create_shader_module(ShaderModuleDescriptor {
                 label: Some("post depth"),
                 source: ShaderSource::Wgsl(source.into()),
-            });
-            pipe(&module, &depth_layout, "fs_depth", TextureFormat::R32Float, None)
+            })
         });
         let add = BlendState {
             color: BlendComponent {
@@ -159,14 +169,19 @@ impl PostPipelines {
         };
         let r8 = TextureFormat::R8Unorm;
         Self {
-            depth,
+            depth: deep
+                .as_ref()
+                .map(|m| pipe(m, &depth_layout, "fs_depth", TextureFormat::R32Float, None)),
             occlusion: pipe(&module, &layout, "fs_occlusion", r8, None),
             blur_x: pipe(&module, &layout, "fs_blur_x", r8, None),
             blur_y: pipe(&module, &layout, "fs_blur_y", r8, None),
             bright: pipe(&module, &layout, "fs_bright", SCENE_FORMAT, None),
             down: pipe(&module, &layout, "fs_down", SCENE_FORMAT, None),
             up: pipe(&module, &layout, "fs_up", SCENE_FORMAT, Some(add)),
-            grade: pipe(&module, &layout, "fs_grade", canvas, None),
+            grade: match &deep {
+                Some(m) => pipe(m, &grade_layout, "fs_grade_deep", canvas, None),
+                None => pipe(&module, &grade_layout, "fs_grade", canvas, None),
+            },
             edges: pipe(&module, &layout, "fs_edges", canvas, None),
             enlarge: pipe(
                 &module,
@@ -183,6 +198,7 @@ impl PostPipelines {
             }),
             layout,
             depth_layout,
+            grade_layout,
         }
     }
 }
@@ -249,29 +265,30 @@ impl Post {
             }),
             explicit_destroy,
         );
-        let bind = |source: &TextureView, shade: &TextureView, glow: &TextureView, z: &TextureView| {
+        let maps = |layout: &BindGroupLayout, views: &[&TextureView]| {
             let view = |binding, v| BindGroupEntry {
                 binding,
                 resource: BindingResource::TextureView(v),
             };
+            let mut entries = vec![
+                BindGroupEntry {
+                    binding: 0,
+                    resource: lens.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::Sampler(&pipes.sampler),
+                },
+            ];
+            entries.extend((2..).zip(views).map(|(binding, v)| view(binding, *v)));
             device.create_bind_group(&BindGroupDescriptor {
                 label: Some("post maps"),
-                layout: &pipes.layout,
-                entries: &[
-                    BindGroupEntry {
-                        binding: 0,
-                        resource: lens.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 1,
-                        resource: BindingResource::Sampler(&pipes.sampler),
-                    },
-                    view(2, source),
-                    view(3, z),
-                    view(4, shade),
-                    view(5, glow),
-                ],
+                layout,
+                entries: &entries,
             })
+        };
+        let bind = |source: &TextureView, shade: &TextureView, glow: &TextureView, z: &TextureView| {
+            maps(&pipes.layout, &[source, z, shade, glow])
         };
         // Any texture a pass doesn't read still needs a view that isn't its target.
         let spare = make("spare", 1, 1, SCENE_FORMAT);
@@ -333,10 +350,11 @@ impl Post {
                 &bloom_views[m],
             ));
         }
-        let grade = (
-            pipes.grade.clone(),
-            bind(&scene, &shade_a, &bloom_views[0], &flat),
-        );
+        let mut picture = vec![&scene, &flat, &shade_a, &bloom_views[0]];
+        if with_ao {
+            picture.push(depth);
+        }
+        let grade = (pipes.grade.clone(), maps(&pipes.grade_layout, &picture));
         let finish = finish_with
             .into_iter()
             .map(|(view, pipeline)| {
@@ -354,6 +372,11 @@ impl Post {
             _textures: textures,
             half: hh as f32,
             size: (width, height),
+            last: match (enlarge, samples) {
+                (true, _) => 0.,
+                (_, 1) => 2.,
+                _ => 1.,
+            },
         }
     }
 
@@ -385,7 +408,7 @@ impl Post {
         let golden = ((frame[56] - frame[58]) / frame[56].max(1e-3)).clamp(0., 1.) * (1. - night);
         let mut lens = [0f32; LENS_FLOATS];
         lens[..16].copy_from_slice(inv);
-        lens[16..20].copy_from_slice(&[eye[0], eye[1], eye[2], frame[51]]);
+        lens[16..20].copy_from_slice(&[eye[0], eye[1], eye[2], self.last]);
         lens[20..24].copy_from_slice(&[
             forward[0],
             forward[1],

@@ -188,4 +188,15 @@ html { background: #064676; }
   font: bold 24px Georgia, serif;
   background: radial-gradient(ellipse at center, #245f69, #0d2a30 78%);
 }
-.voyage-loading button { min-height: 44px; padding: 0 16px; font-size: 16px; }
+.voyage-loading button {
+  min-height: 44px;
+  padding: 0 22px;
+  border: 1px solid #8c6a34;
+  border-radius: 10px;
+  background: linear-gradient(#f0d592, #dfb661);
+  color: #2b1d0d;
+  font: 700 16px/1 system-ui, sans-serif;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.voyage-loading button:focus-visible { outline: 3px solid #fff6df; outline-offset: 3px; }

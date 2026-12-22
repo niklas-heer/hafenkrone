@@ -2,7 +2,7 @@
 // tone mapping, a light grade and edge smoothing for single-sampled displays.
 struct Lens {
     inv_vp: mat4x4f,
-    eye: vec4f,     // xyz = camera, w = seconds
+    eye: vec4f,     // xyz = camera, w = last pass: 1 grade, 2 edges, 0 enlarge
     forward: vec4f, // xyz = view axis, w = half-res pixels per world unit at depth 1
     size: vec4f,    // full width, height and their reciprocals
     grade: vec4f,   // exposure, night, occlusion strength, bloom strength
@@ -171,15 +171,14 @@ fn encode(c: vec3f) -> vec3f {
     return select(1.055 * pow(c, vec3f(1. / 2.4)) - .055, 12.92 * c, c <= vec3f(.0031308));
 }
 
-fn occlusion(uv: vec2f, pixel: vec2i) -> f32 {
-    if lens.grade.z <= 0. { return 1.; }
+// `z` is the depth of the pixel itself. A half-resolution stand-in would give
+// pixels along an outline the shade of the wrong side and leave them serrated.
+fn occlusion(uv: vec2f, z: f32) -> f32 {
     // Pick the half-resolution neighbours that lie on the same surface.
     let size = vec2f(textureDimensions(shade));
     let q = uv * size - .5;
     let b = vec2i(floor(q));
     let f = fract(q);
-    // Reference depth from the nearest half-res texel to this pixel.
-    let z = depth_at(vec2i(uv * size));
     var sum = 0.;
     var weight = 1e-4;
     for (var k = 0; k < 4; k++) {
@@ -193,10 +192,10 @@ fn occlusion(uv: vec2f, pixel: vec2i) -> f32 {
     return sum / weight;
 }
 
-@fragment fn fs_grade(i: Screen) -> @location(0) vec4f {
+@fragment fn fs_grade(i: Screen) -> @location(0) vec4f { return graded(i, 1.); }
+fn graded(i: Screen, ao: f32) -> vec4f {
     let raw = textureLoad(source, vec2i(i.at.xy), 0);
     // Alpha holds the share of skylight in the pixel. Sunlight ignores occlusion.
-    let ao = occlusion(i.uv, vec2i(i.at.xy));
     let dark = pow(ao, 1. + lens.grade.z);
     var c = raw.rgb * mix(vec3f(1.), vec3f(dark, mix(dark, 1., .025), mix(dark, 1., .06)), saturate(raw.a));
     c *= lens.grade.x * 1.07;
@@ -212,8 +211,9 @@ fn occlusion(uv: vec2f, pixel: vec2i) -> f32 {
     g = mix(vec3f(luma(g)), g, 1.05);
     // Half a code value of fixed noise hides banding in the evening sky.
     g += (grain(i.at.xy) - .5) / 255.;
-    // The passes that follow read the brightness from here. The canvas ignores it.
-    return vec4f(g, luma(clamp(g, vec3f(0.), vec3f(1.))));
+    // The passes that follow read the brightness from here. The canvas must be
+    // opaque: WebGL would let the page shine through.
+    return vec4f(g, select(luma(clamp(g, vec3f(0.), vec3f(1.))), 1., lens.eye.w == 1.));
 }
 
 // ---------------------------------------------------------------------------
@@ -221,6 +221,10 @@ fn occlusion(uv: vec2f, pixel: vec2i) -> f32 {
 // ---------------------------------------------------------------------------
 fn ink(uv: vec2f) -> f32 { return textureSampleLevel(source, smooth_sampler, uv, 0.).a; }
 @fragment fn fs_edges(i: Screen) -> @location(0) vec4f {
+    let c = smoothed(i);
+    return vec4f(c.rgb, select(c.a, 1., lens.eye.w == 2.));
+}
+fn smoothed(i: Screen) -> vec4f {
     let t = lens.size.zw;
     let at = vec2i(i.at.xy);
     let here = textureLoad(source, at, 0);

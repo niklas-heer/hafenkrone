@@ -11,3 +11,7 @@ fn flatten(d: f32, at: vec2f) -> f32 {
     let d = textureLoad(scene_depth, q, 0);
     return vec4f(min(flatten(d, vec2f(q) + .5), 4000.), 0., 0., 1.);
 }
+@fragment fn fs_grade_deep(i: Screen) -> @location(0) vec4f {
+    let d = textureLoad(scene_depth, vec2i(i.at.xy), 0);
+    return graded(i, occlusion(i.uv, min(flatten(d, i.at.xy), 4000.)));
+}
