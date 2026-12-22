@@ -350,6 +350,8 @@ describe("ThreeIslandRenderer daylight integration, selection invariance, and re
       return { geos, mats };
     };
 
+    // The market people arrive one per frame.
+    for (let i = 1; i < 6; i++) renderer.render(state, cam, emptyOverlay, 1000 + i, 10);
     const initial = snapshotResources();
     const initialWindowMat = internal.mats.windowGlow;
     const initialSkyGeo = internal.terrainRig.skyMesh!.geometry;

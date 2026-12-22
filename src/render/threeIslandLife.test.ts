@@ -95,6 +95,7 @@ describe("street life", () => {
     const camera = new THREE.PerspectiveCamera(42, 1.4);
     const shapes = life.getObjectByName("island-miniatures")!.children as THREE.InstancedMesh[];
     expect(shapes.length).toBeLessThanOrEqual(6);
+    const folk = life.getObjectByName("festival-folk")!;
     const paint = (reset = false) => {
       life.begin(s, (s.tick * TICK_MS) / 1000, cam, camera, () => 0.5, reset);
       life.yard(b, 0.5, 0, cam);
@@ -104,6 +105,8 @@ describe("street life", () => {
     for (const tick of [60, 330, 385, 2020, 6400, 10650, 15000, 53500]) {
       s.tick = tick;
       const before = JSON.stringify(s);
+      // The people of a festival arrive one per frame.
+      for (let i = 0; i < 14; i++) paint(i === 0);
       const first = paint(true);
       expect(first.flat().every(Number.isFinite)).toBe(true);
       expect(paint()).toEqual(first);
@@ -111,9 +114,17 @@ describe("street life", () => {
       expect(life.getObjectByName("rainbow")!.visible).toBe(tick === 385);
       expect(JSON.stringify(s)).toEqual(before);
     }
+    // Two musicians, two sellers, two children and eight lantern bearers at most
+    expect(folk.children.length).toBeGreaterThan(4);
+    expect(folk.children.length).toBeLessThanOrEqual(14);
+    let people = 0;
+    const clothes: THREE.Mesh[] = [];
+    folk.traverse((o) => { if (o instanceof THREE.Mesh) clothes.push(o); });
+    for (const m of clothes) m.geometry.addEventListener("dispose", () => people++);
     let disposed = 0;
     for (const m of shapes) m.geometry.addEventListener("dispose", () => disposed++);
     life.dispose();
     expect(disposed).toBe(shapes.length);
+    expect(people).toBe(clothes.length);
   });
 });

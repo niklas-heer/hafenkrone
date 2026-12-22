@@ -3,9 +3,13 @@ import * as THREE from "#island-scene";
 const oak = 0x784226,
   ivory = 0xfff0cc,
   trim = 0xffbf43,
-  dark = 0x442d28,
-  skin = 0xedb388;
-export const coats = [0xc54335, 0x298485, 0x335580, 0xc97822, 0x894872, 0x5e8039];
+  dark = 0x442d28;
+/** What is ripe in spring, summer, autumn and winter */
+const PRODUCE = [[0x8fa65a, 0xe8dac0, 0xb45a4a], [0xc8503a, 0xe1aa37, 0x7f9a44], [0xac2433, 0x9daf43, 0xe8891a], [0xa86028, 0x7c4a5c, 0xc9b27c]];
+/** Paper that candle light shines through */
+const LANTERN_PAPER = [0xffd065, 0xffa552, 0xffe09a, 0xf58a5a];
+type Point = readonly [x: number, y: number, z: number];
+const coats = [0xc54335, 0x298485, 0x335580, 0xc97822, 0x894872, 0x5e8039];
 const tau = Math.PI * 2;
 
 function instances(geometry: THREE.BufferGeometry, max: number, glow = false) {
@@ -35,7 +39,7 @@ export class LifeArt extends THREE.Group {
     new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.29, depthWrite: false }),
     16,
   );
-  private lamp = instances(new THREE.SphereGeometry(0.5, 8, 5), 64, true);
+  private lamp = instances(new THREE.SphereGeometry(0.5, 14, 9), 64, true);
   private pools = [this.ball, this.box, this.cone, this.tube, this.lamp, this.shade];
   private base = new THREE.Matrix4();
   private local = new THREE.Matrix4();
@@ -211,79 +215,28 @@ export class LifeArt extends THREE.Group {
     }
   }
 
-  figure(t: number, index: number, gait: number, role: "child" | "lantern" | "lute" | "pipe" | "seller") {
-    const child = role === "child",
-      color = coats[index % coats.length]!;
+  /** The soft shadow under a person. */
+  footing() {
     this.draw(this.shade, 0x291e18, 0, -0.01, 0.01, 0.41, 1, 0.24);
-    const rise = Math.abs(gait) * 0.023,
-      y = 0.34 + rise;
-    for (const side of [-1, 1]) {
-      const swing = gait * side;
-      this.draw(
-        this.tube,
-        0x514056,
-        0.057 * side,
-        0.136 + rise,
-        0.049 * swing,
-        0.07,
-        0.215,
-        0.074,
-        0.52 * swing,
-      );
-      this.draw(
-        this.ball,
-        dark,
-        0.057 * side,
-        0.042 + 0.046 * Math.max(0, swing),
-        0.109 * swing + 0.026,
-        0.087,
-        0.082,
-        0.15,
-      );
-      const hand = role === "lute" ? (side < 0 ? 0.06 : 0.18) : role === "pipe" ? 0.045 : 0.146;
-      const arm =
-        role === "lantern" && side === 1
-          ? 0.13
-          : role === "pipe"
-            ? 0.124
-            : role === "lute"
-              ? side * 0.043 + 0.064 + Math.sin(t * 12) * 0.022
-              : -0.056 + 0.04 * Math.sin(t * 2 + index);
-      this.draw(
-        this.tube,
-        color,
-        0.135 * side,
-        y + 0.045,
-        0.046 - swing * 0.052,
-        0.074,
-        0.19,
-        0.08,
-        -0.65 - swing * 0.57,
-        side * 0.25,
-      );
-      this.draw(this.ball, skin, side * hand, y + arm, 0.144 - swing * 0.1, 0.074, 0.075, 0.08);
+  }
+
+  /** A paper lantern on a pole, next to the hand of someone who walks in the procession. */
+  paperLantern(index: number, [x, y, z]: Point, sway: number) {
+    const top = y + 0.41, paper = LANTERN_PAPER[index % LANTERN_PAPER.length]!;
+    this.draw(this.tube, oak, x, y + 0.13, z, 0.017, 0.58, 0.017);
+    this.draw(this.tube, oak, x, top, z + 0.06, 0.013, 0.15, 0.013, Math.PI / 2);
+    const swing = 0.1 * sway, hang = z + 0.125;
+    this.draw(this.box, dark, x + swing * 0.02, top - 0.03, hang, 0.004, 0.06, 0.004, 0, swing);
+    const drop = (by: number): Point => [x + Math.sin(swing) * by, top - Math.cos(swing) * by, hang];
+    // Two short cones of paper around a round belly, held by dark rings.
+    const [bx, by, bz] = drop(0.155);
+    this.draw(this.lamp, paper, bx, by, bz, 0.158, 0.17, 0.158, 0, swing);
+    for (const [at, wide] of [[0.074, 0.088], [0.236, 0.076]] as const) {
+      const [cx, cy, cz] = drop(at);
+      this.draw(this.tube, dark, cx, cy, cz, wide, 0.02, wide, 0, swing);
     }
-    this.draw(this.tube, color, 0, y, 0, 0.275, 0.265, 0.183);
-    this.draw(this.tube, oak, 0, y - 0.042, 0, 0.271, 0.041, 0.187);
-    this.draw(this.ball, ivory, 0, y + 0.117, 0, 0.27, 0.064, 0.2);
-    const head = y + 0.218 + 0.009 * Math.sin(t * 4.2 + index);
-    this.draw(this.ball, skin, 0, head, 0.01, child ? 0.235 : 0.2, 0.226, 0.196);
-    this.draw(this.ball, dark, 0, head + 0.04, -0.026, 0.23, 0.203, 0.206);
-    for (const side of [-1, 1]) this.draw(this.ball, dark, 0.043 * side, head, 0.099, 0.019, 0.023, 0.016);
-    this.draw(this.ball, skin, 0, head - 0.019, 0.107, 0.04, 0.04, 0.041);
-    this.draw(this.ball, child ? trim : color, -0.022, head + 0.101, 0, 0.285, 0.103, 0.251, 0, 0.14);
-    if (role === "lute") {
-      this.draw(this.ball, 0xe89c41, -0.066, y + 0.011, 0.153, 0.201, 0.235, 0.1, 0, -0.71);
-      this.draw(this.box, oak, 0.11, y + 0.115, 0.173, 0.385, 0.049, 0.056, 0, 0.54);
-      this.draw(this.ball, dark, -0.043, y + 0.026, 0.204, 0.055, 0.055, 0.012);
-      this.draw(this.box, ivory, 0.079, y + 0.094, 0.203, 0.364, 0.012, 0.012, 0, 0.54);
-    } else if (role === "pipe") {
-      this.draw(this.tube, trim, 0, y + 0.105, 0.175, 0.043, 0.259, 0.043, -0.77);
-    } else if (role === "lantern") {
-      this.draw(this.box, oak, 0.155, y + 0.199, 0.125, 0.021, 0.42, 0.021);
-      this.draw(this.lamp, 0xffd065, 0.155, y + 0.46, 0.125, 0.155, 0.195, 0.155);
-      this.draw(this.tube, 0xc54622, 0.155, y + 0.561, 0.125, 0.126, 0.04, 0.126);
-    }
+    const [tx, ty, tz] = drop(0.275);
+    this.draw(this.cone, trim, tx, ty, tz, 0.026, 0.06, 0.026, Math.PI, swing);
   }
 
   gull(t: number) {
@@ -514,7 +467,7 @@ export class LifeArt extends THREE.Group {
         );
       this.draw(
         this.ball,
-        autumn ? [0xac2433, 0x9daf43, 0xe8891a][i % 3]! : [0xe8dac0, 0xe1aa37, 0x9daf43, 0xa86028][season]!,
+        PRODUCE[autumn ? 2 : season]![(i * 2) % 3]!,
         ((i % 6) - 2.5) * 0.127,
         0.416 + 0.019 * (i % 2),
         i < 6 ? 0.03 : 0.179,

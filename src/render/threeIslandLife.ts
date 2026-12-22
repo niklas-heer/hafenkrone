@@ -14,6 +14,7 @@ import {
 import { TICK_MS } from "../engine/buildings.ts";
 import type { Building, GameState } from "../engine/types.ts";
 import type { Camera3D } from "./threeRenderer.ts";
+import { FestivalFolk, POLE_HAND } from "./threeFestivalFolk.ts";
 import { LifeArt } from "./threeLifeArt.ts";
 import { places, stroll, swing, type Places } from "./lifePlaces.ts";
 import type { LanternPools } from "./threeLanterns.ts";
@@ -23,6 +24,7 @@ type Height = (x: number, z: number) => number;
 
 export class IslandLife extends THREE.Group {
   private art = new LifeArt();
+  private folk = new FestivalFolk();
   private sky = new Shower();
   private reduced =
     typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -45,7 +47,7 @@ export class IslandLife extends THREE.Group {
   constructor() {
     super();
     this.name = "life-on-the-island";
-    this.add(this.art, this.sky);
+    this.add(this.art, this.folk, this.sky);
   }
 
   begin(
@@ -58,6 +60,7 @@ export class IslandLife extends THREE.Group {
     lamps?: LanternPools,
   ) {
     this.art.begin();
+    this.folk.begin();
     this.homes = 0;
     this.now = this.reduced ? 0 : time;
     const clock = (time * 1000) / TICK_MS;
@@ -134,6 +137,7 @@ export class IslandLife extends THREE.Group {
 
   private gather(p: Places, kind: Gathering, sample: Height, lamps?: LanternPools) {
     const t = this.now,
+      folk = this.folk,
       art = this.art,
       { x, y: z } = p.stage,
       h = sample(x, z);
@@ -149,15 +153,19 @@ export class IslandLife extends THREE.Group {
         lamps?.at(sx, sample(sx, sz), sz);
         art.stall(t, Math.max(0.06, f), kind === "harvest" || this.season === 2, this.season,
           !p.second && kind==="market" ? this.specialty : undefined);
-        art.at(sx - 0.085 * Math.sin(yaw), sample(sx, sz) + 0.04, sz - 0.085 * Math.cos(yaw), yaw, 0.95);
-        art.figure(t, 3, 0, "seller");
+        const seller = [sx - 0.115 * Math.sin(yaw), sample(sx, sz) + 0.04, sz - 0.115 * Math.cos(yaw), yaw, 0.95] as const;
+        art.at(...seller);
+        art.footing();
+        folk.sell("greengrocer", t, ...seller);
         if (kind==="market" && p.second && this.hasHomes){
           const {x:bx,y:bz}=p.second, ground=sample(bx,bz);
           const wares = this.specialty==="cloth" || this.specialty==="bread" ? this.specialty : this.season%2 ? "cloth":"bread";
           art.at(bx,ground,bz,yaw);
           art.stall(t, Math.max(.06,Math.min(1,f*1.35)),false,this.season,wares);
-          art.at(bx-.085*Math.sin(yaw),ground+.04,bz-.085*Math.cos(yaw),yaw,.92);
-          art.figure(t+1, 4,0,"seller");
+          const baker = [bx-.115*Math.sin(yaw),ground+.04,bz-.115*Math.cos(yaw),yaw,.95] as const;
+          art.at(...baker);
+          art.footing();
+          folk.sell("baker",t+4,...baker);
         }
       }
     }
@@ -171,20 +179,26 @@ export class IslandLife extends THREE.Group {
       for (let i = 0; i < count; i++) {
         const pos = stroll(p.lane, Math.min(phase, 2 * run - phase) + i * 0.7)!;
         lamps?.at(pos.x, sample(pos.x, pos.y), pos.y);
-        art.at(pos.x, sample(pos.x, pos.y), pos.y, pos.yaw + back, i % 2 ? 0.79 : 1);
-        art.figure(t, i, Math.sin(t * 8 + i), "lantern");
+        const walker = [pos.x, sample(pos.x, pos.y), pos.y, pos.yaw + back, i % 2 ? 0.68 : 1] as const;
+        const step = t * (i % 2 ? 11 : 8) + i;
+        if (!folk.carry(i, step, ...walker)) continue;
+        art.at(...walker);
+        art.footing();
+        art.paperLantern(i, POLE_HAND, Math.sin(t * 2.6 + i));
       }
     } else {
       for (let i = 0; i < 2; i++) {
         const side = i ? 0.235 : -0.235;
-        art.at(
+        const player = [
           x + side * Math.cos(yaw),
           h,
           z - side * Math.sin(yaw),
           yaw + (i ? -0.38 : 0.38) + Math.sin(t * 2 + i) * 0.09,
           0.94,
-        );
-        art.figure(t, i + 1, 0, i ? "pipe" : "lute");
+        ] as const;
+        art.at(...player);
+        art.footing();
+        folk.play(i ? "piper" : "lutenist", t + i, ...player);
       }
     }
   }
@@ -212,15 +226,19 @@ export class IslandLife extends THREE.Group {
 
   private runner(p: Places, t: number, i: number, age: number, sample: Height) {
     const pos = stroll(p.lane, t * 1.03 + i * 0.7)!;
-    this.art.at(pos.x + (i ? 0.13 : -0.13), sample(pos.x, pos.y), pos.y, pos.yaw, 0.53 + 0.073 * age);
-    this.art.figure(t, i === 1 ? 2 : 0, Math.sin(t * 13 + i), "child");
+    const child = [pos.x + (i ? 0.13 : -0.13), sample(pos.x, pos.y), pos.y, pos.yaw, 0.5 + 0.06 * age] as const;
+    this.art.at(...child);
+    this.art.footing();
+    this.folk.run(i ? "girl" : "boy", t, t * 13 + i, ...child);
   }
 
   finish() {
     this.art.finish();
+    this.folk.finish();
   }
   dispose() {
     this.art.dispose();
+    this.folk.dispose();
     this.sky.dispose();
   }
 }
