@@ -15,7 +15,7 @@ import {
   linearRgbFromHex,
   packCartRig,
   packRig,
-  splitRichGeometryByUndyed,
+  splitRichGeometryByDye,
 } from "./characters.mjs";
 import { FigureBuffer, packLiveCarts, packLiveWalkers } from "./pack.mjs";
 
@@ -103,7 +103,7 @@ function composeWalkers(inputs, rig) {
         break;
       }
       case 2:
-        composeLocal(0.115, 0.165, 0.038, 0.14, 0.18, -0.22);
+        composeLocal(0.128, 0.165, 0.038, 0.14, 0.18, -0.22);
         parent = torsoMat;
         break;
       case 3:
@@ -198,52 +198,27 @@ function makeViewer(withBulk = true) {
   return viewer;
 }
 
-test("splitRichGeometryByUndyed preserves every triangle and separates dyed cloth from undyed trim", () => {
-  const crowd = residentsMod.createResidents(mats);
+test("splitRichGeometryByDye keeps every triangle and gives each dye a mesh of its own", () => {
+  const crowd = residentsMod.createResidents(mats, false);
+  const { geos } = crowd.art;
   try {
-    const namesWithUndyed = [
-      "residents-legs",
-      "residents-torso-0",
-      "residents-torso-1",
-      "residents-torso-2",
-      "residents-torso-3",
-      "residents-sleeves",
-      "residents-hat-0",
-      "residents-hat-1",
-      "residents-hat-3",
-      "residents-baskets",
-      "residents-satchels",
-    ];
-    for (const name of namesWithUndyed) {
-      const mesh = crowd.group.getObjectByName(name);
-      assert.ok(mesh, `missing ${name}`);
-      const totalTris = (mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count) / 3;
-      const split = splitRichGeometryByUndyed(mesh, () => 0);
-      assert.ok(split.dyed && split.undyed, `${name} should split into dyed and undyed sub-meshes`);
-      assert.equal(
-        (split.dyed.indices.length + split.undyed.indices.length) / 3,
-        totalTris,
-        `${name} triangle count mismatch`,
-      );
-      for (const sub of [split.dyed, split.undyed]) {
-        const vCount = sub.verts.length / 12;
-        for (const idx of sub.indices) assert.ok(idx < vCount);
-        for (let i = 0; i < sub.verts.length; i += 12) {
-          for (let k = 0; k < 11; k++) assert.ok(Number.isFinite(sub.verts[i + k]));
-        }
+    const worn = [...geos.legs, ...geos.torsos, ...geos.necks, ...geos.arms.flat(), ...geos.heads, ...geos.hairs, ...geos.hats, geos.basket, geos.sack, geos.satchel];
+    for (const [i, geometry] of worn.entries()) {
+      const lots = splitRichGeometryByDye(new THREE.Mesh(geometry, crowd.art.matBank.cloth), () => 0);
+      const expected = new Set(geometry.attributes.dye.array);
+      assert.deepEqual(new Set(lots.map((lot) => lot.dye)), expected, `part ${i}`);
+      assert.equal(lots.length, expected.size);
+      assert.equal(lots.reduce((sum, lot) => sum + lot.indices.length, 0), geometry.index.count, `part ${i} lost triangles`);
+      for (const { verts, indices } of lots) {
+        for (const idx of indices) assert.ok(idx < verts.length / 12);
+        for (let v = 0; v < verts.length; v += 12) for (let k = 0; k < 11; k++) assert.ok(Number.isFinite(verts[v + k]));
       }
     }
 
     // Lantern glass vertices get emissive mask = 100 while dark metal cap/base stay 0 even at midday.
-    const lantern = crowd.group.getObjectByName("residents-lanterns");
     mats.windowGlow.emissiveIntensity = 0;
-    const lanternSplit = splitRichGeometryByUndyed(lantern, () => 0, { emissiveGlass: true });
-    assert.ok(lanternSplit.dyed);
-    const u32 = new Uint32Array(
-      lanternSplit.dyed.verts.buffer,
-      lanternSplit.dyed.verts.byteOffset,
-      lanternSplit.dyed.verts.length,
-    );
+    const [{ verts }] = splitRichGeometryByDye(new THREE.Mesh(geos.lantern, mats.windowGlow), () => 0, { emissiveGlass: true });
+    const u32 = new Uint32Array(verts.buffer, verts.byteOffset, verts.length);
     let emissiveVerts = 0;
     let darkVerts = 0;
     for (let i = 0; i < u32.length; i += 12) {
@@ -258,7 +233,7 @@ test("splitRichGeometryByUndyed preserves every triangle and separates dyed clot
   }
 });
 
-test("near walkers match Three.js resident transforms, dyed tints and undyed trim across all styles", () => {
+test("near walkers match Three.js resident transforms, with dyed cloth and undyed trim across all styles", () => {
   const crowd = residentsMod.createResidents(mats);
   const viewer = makeViewer(true);
   const chars = createCharacters(viewer, () => 0, {
@@ -286,9 +261,9 @@ test("near walkers match Three.js resident transforms, dyed tints and undyed tri
       a.prop = props[i % props.length];
       a.appearance = {
         ...residentsGeo.generateResidentAppearance(100 + i * 17, (i % 3) + 1),
-        torsoStyle: i % 4,
-        hairStyle: i % 5,
-        hatStyle: i < 4 ? i : null,
+        torsoStyle: i,
+        hairStyle: i % 7,
+        hatStyle: i < 6 ? i : null,
       };
       agents.push(a);
     }

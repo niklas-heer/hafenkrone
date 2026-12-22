@@ -1,9 +1,9 @@
 import * as THREE from "#island-scene";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
-import { apron, coat, collar, type Dyes, dress, hand, leg, lifted, LINEN, neck, pouch, sleeve, tunic, vest } from "./figureBody.ts";
+import { arm, blouse, coat, craftsman, dress, jacket, labourer, leg, lifted, neck, neckwear, type Neckwear, pouch, type Sleeve, waistcoat } from "./figureBody.ts";
 import { FIGURE } from "./figureRig.ts";
-import { face, type Hair, hair, type Hat, hat } from "./figureHead.ts";
-import { assemble, type Part, roughly } from "./figureSculpt.ts";
+import { face, type Hair, hair, type Hat, hat, sized } from "./figureHead.ts";
+import { assemble, type Dye, type Palette, type Part, roughly } from "./figureSculpt.ts";
 
 export type VillagerRole =
   | "harbormaster"
@@ -17,25 +17,38 @@ export type VillagerRole =
   | "carpenter"
   | "carrier";
 
-export type GarmentStyle = "tunic" | "vest" | "coat" | "apron" | "gown";
-export type HatStyle = "brimmed" | "captain" | "watchcap" | "flatcap" | "coif" | "none";
-export type HairStyle = "cropped" | "wavy" | "bun" | "braids";
+export type GarmentStyle = "shirt" | "vest" | "coat" | "jacket" | "apron" | "gown" | "blouse";
+export type HatStyle = "brimmed" | "straw" | "bowler" | "captain" | "watchcap" | "flatcap" | "coif" | "scarf" | "none";
+export type HairStyle = "cropped" | "tail" | "bun" | "braids";
+export type BeardStyle = "none" | "beard" | "moustache" | "whiskers";
 
-export interface VillagerOptions {
+/** Everything about a figure's looks. A role fills in what the caller leaves out. */
+interface Look {
+  garmentStyle: GarmentStyle;
+  hatStyle: HatStyle;
+  hairStyle: HairStyle;
+  beard: BeardStyle;
+  neckwear: Neckwear | "none";
+  /** A lean old face with grey hair */
+  old: boolean;
+  /** The soft face and big head of a child */
+  young: boolean;
+  hasPouch: boolean;
+  hairColor: number;
+  skinColor: number;
+  shirtColor: number;
+  trouserColor: number;
+  bootColor: number;
+  /** Kerchief, shawl, waistcoat under a coat */
+  accentColor: number;
+  scale: number;
+}
+
+export interface VillagerOptions extends Partial<Look> {
   role?: VillagerRole;
   seed?: number;
-  garmentStyle?: GarmentStyle;
-  hatStyle?: HatStyle;
-  hairStyle?: HairStyle;
-  hairColor?: number;
-  skinColor?: number;
-  trouserColor?: number;
-  bootColor?: number;
-  accentColor?: number;
-  hasBeard?: boolean;
-  hasPouch?: boolean;
-  rolledSleeves?: boolean;
-  scale?: number;
+  /** Always in full detail, for the few people of a scene that the camera visits. */
+  closeUp?: boolean;
 }
 
 export interface VillagerRig {
@@ -74,9 +87,12 @@ export const VILLAGER_HIP_Y = FIGURE.hip;
 const SHOULDER_LOCAL_Y = FIGURE.shoulder;
 const NECK_LOCAL_Y = FIGURE.neck;
 
-const SKIN_PALETTE = [0xf2cca4, 0xe8bc91, 0xf6d5b2, 0xdca97d, 0xebc29a] as const;
-const HAIR_PALETTE = [0x4a311e, 0x2c2017, 0x7b4b28, 0xa87c43, 0x6b5c50, 0x5c361e] as const;
-const TROUSER_PALETTE = [0x7a6a58, 0x5e6c7d, 0x8b7058, 0x6a7a68, 0x805f54] as const;
+const SKIN_PALETTE = [0xe6b68e, 0xdba67c, 0xefc8a4, 0xcb9268, 0xe2ae84] as const;
+const HAIR_PALETTE = [0x46301f, 0x2a201a, 0x7b4b28, 0xa87c43, 0x8a4526, 0x583c25] as const;
+const GREY_PALETTE = [0xb4ada2, 0x8f887f, 0xd2ccc0] as const;
+const TROUSER_PALETTE = [0x7a6650, 0x63666e, 0x8a7558, 0x586674, 0x6c5947] as const;
+const SHIRT_PALETTE = [0xe2d6bc, 0xd6c8a8, 0x9aa7ab, 0xcbbb9a] as const;
+const ACCENT_PALETTE = [0xb84434, 0xcf9c48, 0x54809a, 0x6c8a64, 0xa85c42] as const;
 
 function hashUnit(seed: number, salt: number): number {
   let n = Math.imul((seed | 0) + 17, 374761393) + Math.imul(salt + 31, 668265263);
@@ -106,195 +122,118 @@ function lerpAngle(a: number, b: number, t: number): number {
   return a + shortestAngleDelta(a, b) * clamp(t, 0, 1);
 }
 
-interface ResolvedProfile {
-  garmentStyle: GarmentStyle;
-  hatStyle: HatStyle;
-  hairStyle: HairStyle;
-  tunicColor: number;
-  hatColor: number;
-  hairColor: number;
-  skinColor: number;
-  trouserColor: number;
-  bootColor: number;
-  accentColor: number;
-  shirtColor: number;
-  beltColor: number;
-  buckleColor: number;
-  hasBeard: boolean;
-  hasPouch: boolean;
-  rolledSleeves: boolean;
-  scale: number;
-}
+const isWoman = (garment: GarmentStyle): boolean => garment === "gown" || garment === "blouse";
 
-function resolveProfile(
-  tunicColor: number,
-  hatColor: number,
-  options?: VillagerOptions,
-): ResolvedProfile {
-  const seed = options?.seed ?? ((tunicColor * 13 + hatColor * 7) & 0xffff);
-  const role = options?.role ?? "townsfolk";
-  const r0 = hashUnit(seed, 1);
-  const r1 = hashUnit(seed, 2);
-  const r2 = hashUnit(seed, 3);
-
-  let garmentStyle: GarmentStyle = "tunic";
-  let hatStyle: HatStyle = "brimmed";
-  let hairStyle: HairStyle = "cropped";
-  let hasBeard = false;
-  let hasPouch = false;
-  let rolledSleeves = false;
-  let accentColor = 0xf2e8d2; // warm unbleached linen
-  let bootColor = 0x5c3f28;
-
+/** What people wear to work. `r` holds three random numbers between 0 and 1. */
+function dressFor(role: VillagerRole, r: readonly [number, number, number]): Partial<Look> & { garmentStyle: GarmentStyle } {
+  const woman = (garmentStyle: GarmentStyle): Partial<Look> & { garmentStyle: GarmentStyle } => ({
+    garmentStyle, hatStyle: r[1] < 0.35 ? "coif" : r[1] < 0.6 ? "scarf" : "none", hairStyle: r[2] < 0.4 ? "bun" : r[2] < 0.72 ? "tail" : "braids",
+  });
+  const face: BeardStyle = r[2] < 0.3 ? "beard" : r[2] < 0.66 ? "moustache" : r[2] < 0.76 ? "whiskers" : "none";
   switch (role) {
     case "harbormaster":
-      garmentStyle = "coat";
-      hatStyle = "captain";
-      hairStyle = "cropped";
-      hasBeard = true;
-      hasPouch = true;
-      accentColor = 0xe2b64b; // brass/gold trim
-      bootColor = 0x4a3222;
-      break;
+      return { garmentStyle: "coat", hatStyle: "captain", beard: "whiskers", old: true, neckwear: "cravat", accentColor: 0x9c7434, trouserColor: 0x565c66 };
     case "woodcutter":
-      garmentStyle = "vest";
-      hatStyle = r0 < 0.72 ? "brimmed" : "watchcap";
-      hairStyle = "cropped";
-      hasBeard = r1 < 0.75;
-      hasPouch = true;
-      rolledSleeves = true;
-      accentColor = 0x6e4b2c;
-      bootColor = 0x5c3d25;
-      break;
+      return { garmentStyle: "shirt", hatStyle: r[0] < 0.7 ? "brimmed" : "flatcap", beard: "beard", neckwear: "kerchief", shirtColor: 0xb0543e };
     case "fisher":
-      garmentStyle = "apron";
-      hatStyle = "watchcap";
-      hairStyle = "cropped";
-      hasBeard = r0 < 0.8;
-      rolledSleeves = true;
-      accentColor = 0xb88b4a; // oiled canvas apron
-      bootColor = 0x4d3b2f;
-      break;
+      return { garmentStyle: "jacket", hatStyle: "watchcap", beard: "beard", neckwear: "kerchief", old: r[0] < 0.5 };
     case "carpenter":
-      garmentStyle = "apron";
-      hatStyle = "flatcap";
-      hairStyle = "cropped";
-      hasBeard = r0 < 0.5;
-      hasPouch = true;
-      rolledSleeves = true;
-      accentColor = 0xa98252; // leather carpentry apron
-      bootColor = 0x5e4028;
-      break;
+      return { garmentStyle: "apron", hatStyle: "flatcap", beard: "moustache", neckwear: "collar", hasPouch: true };
     case "carrier":
-      garmentStyle = "vest";
-      hatStyle = "flatcap";
-      hairStyle = "cropped";
-      hasBeard = false;
-      hasPouch = true;
-      rolledSleeves = true;
-      accentColor = 0x705136;
-      bootColor = 0x5a3e28;
-      break;
+      return { garmentStyle: "vest", hatStyle: "flatcap", beard: "moustache", neckwear: "kerchief" };
     case "pioneer":
-      garmentStyle = r0 < 0.45 ? "gown" : r0 < 0.78 ? "vest" : "tunic";
-      hatStyle = garmentStyle === "gown" ? (r1 < 0.65 ? "coif" : "none") : r1 < 0.6 ? "brimmed" : "flatcap";
-      hairStyle = garmentStyle === "gown" ? (r2 < 0.55 ? "bun" : "braids") : "cropped";
-      hasBeard = garmentStyle !== "gown" && r2 < 0.35;
-      rolledSleeves = garmentStyle === "vest";
-      accentColor = garmentStyle === "gown" ? 0xf3ead6 : 0x7d5837;
-      break;
+      return r[0] < 0.45 ? woman("blouse") : { garmentStyle: r[0] < 0.78 ? "shirt" : "vest", hatStyle: r[1] < 0.5 ? "straw" : "flatcap", beard: face };
     case "settler":
-      garmentStyle = r0 < 0.45 ? "gown" : r0 < 0.75 ? "tunic" : "apron";
-      hatStyle = garmentStyle === "gown" ? (r1 < 0.58 ? "coif" : "none") : r1 < 0.5 ? "brimmed" : "flatcap";
-      hairStyle = garmentStyle === "gown" ? (r2 < 0.5 ? "bun" : "wavy") : "cropped";
-      hasBeard = garmentStyle !== "gown" && r2 < 0.28;
-      hasPouch = garmentStyle === "tunic";
-      accentColor = garmentStyle === "apron" ? 0xede2c9 : 0xf4ecd8;
-      break;
+      return r[0] < 0.45 ? woman(r[1] < 0.5 ? "gown" : "blouse") : { garmentStyle: r[0] < 0.75 ? "vest" : "apron", hatStyle: r[1] < 0.5 ? "flatcap" : "bowler", beard: face };
     case "citizen":
-      garmentStyle = r0 < 0.48 ? "gown" : "coat";
-      hatStyle = garmentStyle === "gown" ? (r1 < 0.5 ? "coif" : "none") : r1 < 0.65 ? "brimmed" : "captain";
-      hairStyle = garmentStyle === "gown" ? (r2 < 0.55 ? "bun" : "wavy") : "cropped";
-      hasBeard = garmentStyle === "coat" && r2 < 0.4;
-      accentColor = 0xdfb44f; // patrician gold trim
-      bootColor = 0x4a3324;
-      break;
+      return r[0] < 0.48 ? woman("gown") : { garmentStyle: "coat", hatStyle: "bowler", beard: face, neckwear: "cravat", old: r[2] > 0.5 };
     case "market_vendor":
-      garmentStyle = r0 < 0.55 ? "gown" : "apron";
-      hatStyle = garmentStyle === "gown" ? "coif" : "flatcap";
-      hairStyle = garmentStyle === "gown" ? "bun" : "cropped";
-      hasPouch = true;
-      accentColor = 0xf5edda;
-      break;
+      return r[0] < 0.55 ? { ...woman("blouse"), hatStyle: "coif", hasPouch: true } : { garmentStyle: "apron", hatStyle: "straw", beard: face, hasPouch: true };
     default:
-      garmentStyle = r0 < 0.45 ? "gown" : r0 < 0.75 ? "tunic" : "vest";
-      hatStyle = garmentStyle === "gown" ? (r1 < 0.55 ? "coif" : "none") : r1 < 0.55 ? "brimmed" : "flatcap";
-      hairStyle = garmentStyle === "gown" ? (r2 < 0.5 ? "bun" : "wavy") : "cropped";
-      hasBeard = garmentStyle !== "gown" && r2 < 0.25;
-      hasPouch = r1 > 0.6;
-      accentColor = 0xf3ead6;
-      break;
+      return r[0] < 0.45 ? woman("blouse") : { garmentStyle: r[0] < 0.75 ? "shirt" : "vest", hatStyle: r[1] < 0.55 ? "flatcap" : "straw", beard: face, hasPouch: r[1] > 0.6 };
   }
+}
 
-  return {
-    garmentStyle: options?.garmentStyle ?? garmentStyle,
-    hatStyle: options?.hatStyle ?? hatStyle,
-    hairStyle: options?.hairStyle ?? hairStyle,
+interface ResolvedProfile extends Look {
+  tunicColor: number;
+  hatColor: number;
+}
+
+function resolveProfile(tunicColor: number, hatColor: number, options: VillagerOptions = {}): ResolvedProfile {
+  const { role = "townsfolk", seed = (tunicColor * 13 + hatColor * 7) & 0xffff, closeUp: _closeUp, ...chosen } = options;
+  const suggested = dressFor(role, [hashUnit(seed, 1), hashUnit(seed, 2), hashUnit(seed, 3)]);
+  const woman = isWoman(chosen.garmentStyle ?? suggested.garmentStyle);
+  const old = chosen.old ?? suggested.old ?? false;
+  const profile: ResolvedProfile = {
+    hatStyle: "none",
+    hairStyle: woman ? "bun" : "cropped",
+    beard: "none",
+    neckwear: hashUnit(seed, 13) < 0.6 ? "kerchief" : "collar",
+    old,
+    young: false,
+    hasPouch: false,
+    hairColor: pickPalette(old ? GREY_PALETTE : HAIR_PALETTE, seed, 5),
+    skinColor: pickPalette(SKIN_PALETTE, seed, 7),
+    shirtColor: woman ? 0xebe0c8 : pickPalette(SHIRT_PALETTE, seed, 15),
+    trouserColor: pickPalette(TROUSER_PALETTE, seed, 9),
+    bootColor: 0x4a3021,
+    accentColor: pickPalette(ACCENT_PALETTE, seed, 17),
+    scale: 0.96 + hashUnit(seed, 11) * 0.08,
+    ...suggested,
+    ...chosen,
     tunicColor,
     hatColor,
-    hairColor: options?.hairColor ?? pickPalette(HAIR_PALETTE, seed, 5),
-    skinColor: options?.skinColor ?? pickPalette(SKIN_PALETTE, seed, 7),
-    trouserColor: options?.trouserColor ?? pickPalette(TROUSER_PALETTE, seed, 9),
-    bootColor: options?.bootColor ?? bootColor,
-    accentColor: options?.accentColor ?? accentColor,
-    shirtColor: 0xf4ead4,
-    beltColor: 0x3b2617,
-    buckleColor: 0xd9ad46,
-    hasBeard: options?.hasBeard ?? hasBeard,
-    hasPouch: options?.hasPouch ?? hasPouch,
-    rolledSleeves: options?.rolledSleeves ?? rolledSleeves,
-    scale: options?.scale ?? (0.96 + hashUnit(seed, 11) * 0.08),
   };
+  // The cut of the clothes decides what goes with them.
+  if (woman) Object.assign(profile, { beard: "none", neckwear: "none" });
+  if (profile.young) profile.beard = "none";
+  if (woman === (profile.hairStyle === "cropped")) profile.hairStyle = woman ? "bun" : "cropped";
+  return profile;
 }
 
 interface Figure {
-  leg: THREE.BufferGeometry;
+  leftLeg: THREE.BufferGeometry;
+  rightLeg: THREE.BufferGeometry;
   torso: THREE.BufferGeometry;
   head: THREE.BufferGeometry;
-  arm: THREE.BufferGeometry;
+  leftArm: THREE.BufferGeometry;
+  rightArm: THREE.BufferGeometry;
 }
+const LIMBS = ["leftLeg", "rightLeg", "torso", "head", "leftArm", "rightArm"] as const satisfies readonly (keyof Figure)[];
 
 const HATS: Record<Exclude<HatStyle, "none">, Hat> = {
-  brimmed: "felt",
-  captain: "captain",
-  watchcap: "knit",
-  flatcap: "flat",
-  coif: "coif",
+  brimmed: "felt", straw: "straw", bowler: "bowler", captain: "captain", watchcap: "knit", flatcap: "flat", coif: "coif", scarf: "scarf",
+};
+const OUTFITS: Record<GarmentStyle, { torso: () => Part[]; sleeve: Sleeve; dye: Dye; pouch: "trousers" | "skirt" | "coat" }> = {
+  shirt: { torso: labourer, sleeve: "rolled", dye: "shirt", pouch: "trousers" },
+  vest: { torso: waistcoat, sleeve: "rolled", dye: "shirt", pouch: "trousers" },
+  coat: { torso: coat, sleeve: "long", dye: "cloth", pouch: "coat" },
+  jacket: { torso: jacket, sleeve: "long", dye: "cloth", pouch: "trousers" },
+  apron: { torso: craftsman, sleeve: "rolled", dye: "shirt", pouch: "trousers" },
+  gown: { torso: dress, sleeve: "fitted", dye: "cloth", pouch: "skirt" },
+  blouse: { torso: blouse, sleeve: "puff", dye: "shirt", pouch: "skirt" },
 };
 
-function torsoParts(p: ResolvedProfile, dye: Dyes): Part[] {
-  switch (p.garmentStyle) {
-    case "gown": return dress(dye);
-    case "coat": return coat(dye, p.trouserColor, p.accentColor);
-    case "vest": return vest(dye);
-    case "apron": return apron(dye, p.accentColor);
-    case "tunic": return tunic(dye);
-  }
-}
-
 function sculpt(p: ResolvedProfile): Figure {
-  const dye: Dyes = { cloth: p.tunicColor, legs: p.trouserColor, skin: p.skinColor };
-  const torso = [...torsoParts(p, dye), neck(p.skinColor), ...lifted(collar(p.shirtColor, true), FIGURE.collar)];
-  if (p.hasPouch) torso.push(...pouch(p.garmentStyle === "gown" ? "dress" : p.garmentStyle === "coat" ? "coat" : "tunic"));
-  const locks: Hair = p.hairStyle === "cropped" ? (p.hasBeard ? "beard" : "crop") : p.hairStyle === "wavy" ? "waves" : p.hairStyle;
-  const head = [...face(p.skinColor, p.hairColor, true), ...hair(locks, p.hairColor, true)];
-  if (p.hatStyle !== "none") head.push(...hat(HATS[p.hatStyle], p.hatStyle === "coif" ? LINEN : p.hatColor, true, p.beltColor));
-  const shirt = p.garmentStyle === "vest" ? { color: p.shirtColor } : {};
+  const woman = isWoman(p.garmentStyle), outfit = OUTFITS[p.garmentStyle];
+  const palette: Palette = {
+    cloth: p.tunicColor, legs: p.trouserColor, skin: p.skinColor, trim: p.accentColor, shirt: p.shirtColor, hair: p.hairColor,
+    hat: p.hatStyle === "coif" ? 0xf0e6d0 : p.hatStyle === "scarf" ? p.accentColor : p.hatStyle === "straw" ? 0xd9b974 : p.hatColor, prop: 0xffffff,
+  };
+  const make = (parts: Part[]): THREE.BufferGeometry => assemble(parts, palette);
+  const torso = [...outfit.torso(), neck(woman || p.young)];
+  if (p.neckwear !== "none") torso.push(...lifted(neckwear(p.neckwear), FIGURE.collar));
+  if (p.hasPouch) torso.push(...pouch(outfit.pouch));
+  const locks: Hair = p.hairStyle !== "cropped" ? p.hairStyle : p.beard === "none" ? "crop" : p.beard;
+  const head = [...face(woman || p.young ? "woman" : p.old ? "elder" : "man"), ...hair(locks)];
+  if (p.hatStyle !== "none") head.push(...hat(HATS[p.hatStyle], 0x2e2119));
   return {
-    leg: assemble(leg(dye, p.bootColor)),
-    torso: assemble(torso),
-    head: assemble(head),
-    arm: assemble([...sleeve(dye, { rolled: p.rolledSleeves, cuff: p.shirtColor, ...shirt }), ...hand(p.skinColor)]),
+    leftLeg: make(leg(-1, p.bootColor)),
+    rightLeg: make(leg(1, p.bootColor)),
+    torso: make(torso),
+    head: make(sized(head)),
+    leftArm: make(arm(-1, outfit.sleeve, outfit.dye)),
+    rightArm: make(arm(1, outfit.sleeve, outfit.dye)),
   };
 }
 
@@ -303,15 +242,15 @@ function sculpt(p: ResolvedProfile): Figure {
 const wardrobe = new Map<string, Figure>();
 const WARDROBE_SIZE = 96;
 
-function figureFor(profile: ResolvedProfile): Figure {
+function figureFor(profile: ResolvedProfile, closeUp = false): Figure {
   const { scale: _scale, ...look } = profile;
-  const key = JSON.stringify(look);
+  const key = JSON.stringify([look, closeUp]);
   let figure = wardrobe.get(key);
   if (!figure) {
     if (wardrobe.size >= WARDROBE_SIZE) wardrobe.clear();
-    figure = roughly(() => sculpt(profile));
+    figure = closeUp ? sculpt(profile) : roughly(() => sculpt(profile));
     let fine: Figure | undefined;
-    for (const limb of ["leg", "torso", "head", "arm"] as const) {
+    if (!closeUp) for (const limb of LIMBS) {
       figure[limb].userData.fine = (): THREE.BufferGeometry => (fine ??= sculpt(profile))[limb];
     }
     wardrobe.set(key, figure);
@@ -320,27 +259,22 @@ function figureFor(profile: ResolvedProfile): Figure {
 }
 
 /**
- * Sculpted, characterful medieval Hanseatic townsperson with believable human proportions,
- * layered clothing, facial features, sculpted hair, varied hats, hip-grounded forward boots,
- * and articulated body/head/arm/leg pivots.
- *
- * Uses 6 merged vertex-colored meshes (1 material) so draw calls are half of the legacy
- * 12-mesh figure while remaining 100% compatible with CarrierFleet instancing and disposeObject3D.
+ * A person at work, sculpted with the same tools as the town's residents. Six merged
+ * meshes share one material, so CarrierFleet can instance them and disposeObject3D frees them.
  */
-export function createVillager3D(
-  _mats: PaintedMaterialBank,
-  tunicColor: number,
-  hatColor = 0x5c3e24,
-  options?: VillagerOptions,
-): VillagerRig {
+export const createVillager3D = (
+  _mats: PaintedMaterialBank, tunicColor: number, hatColor?: number, options?: VillagerOptions,
+): VillagerRig => createPerson(tunicColor, hatColor, options);
+
+export function createPerson(tunicColor: number, hatColor = 0x5c3e24, options?: VillagerOptions): VillagerRig {
   const profile = resolveProfile(tunicColor, hatColor, options);
 
   // Each person owns copies, since the owner of a building disposes them with it.
-  const figure = figureFor(profile);
+  const figure = figureFor(profile, options?.closeUp);
 
   const group = new THREE.Group();
   group.userData.isVillager = true;
-  group.userData.skirt = profile.garmentStyle === "gown";
+  group.userData.skirt = isWoman(profile.garmentStyle);
   const personMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
@@ -349,13 +283,13 @@ export function createVillager3D(
   });
 
   // Hip-pivoted sculpted legs with forward-pointing leather boots resting flush on y = 0
-  const leftLeg = new THREE.Mesh(figure.leg.clone(), personMat);
+  const leftLeg = new THREE.Mesh(figure.leftLeg.clone(), personMat);
   leftLeg.castShadow = true;
   leftLeg.receiveShadow = false;
   leftLeg.position.set(-FIGURE.hipHalf, VILLAGER_HIP_Y, 0);
   group.add(leftLeg);
 
-  const rightLeg = new THREE.Mesh(figure.leg.clone(), personMat);
+  const rightLeg = new THREE.Mesh(figure.rightLeg.clone(), personMat);
   rightLeg.castShadow = true;
   rightLeg.receiveShadow = false;
   rightLeg.position.set(FIGURE.hipHalf, VILLAGER_HIP_Y, 0);
@@ -372,6 +306,7 @@ export function createVillager3D(
   // Neck-pivoted head + face + hair + hat
   const head = new THREE.Group();
   head.position.set(0, NECK_LOCAL_Y, 0);
+  if (profile.young) head.scale.setScalar(1.24);
   const headMesh = new THREE.Mesh(figure.head.clone(), personMat);
   headMesh.castShadow = true;
   headMesh.receiveShadow = false;
@@ -381,7 +316,7 @@ export function createVillager3D(
   // Shoulder-pivoted arms with natural elbow bend & sculpted hands
   const leftArm = new THREE.Group();
   leftArm.position.set(-FIGURE.shoulderX, SHOULDER_LOCAL_Y, 0);
-  const leftArmMesh = new THREE.Mesh(figure.arm.clone(), personMat);
+  const leftArmMesh = new THREE.Mesh(figure.leftArm.clone(), personMat);
   leftArmMesh.castShadow = true;
   leftArmMesh.receiveShadow = false;
   leftArm.add(leftArmMesh);
@@ -389,7 +324,7 @@ export function createVillager3D(
 
   const rightArm = new THREE.Group();
   rightArm.position.set(FIGURE.shoulderX, SHOULDER_LOCAL_Y, 0);
-  const rightArmMesh = new THREE.Mesh(figure.arm.clone(), personMat);
+  const rightArmMesh = new THREE.Mesh(figure.rightArm.clone(), personMat);
   rightArmMesh.castShadow = true;
   rightArmMesh.receiveShadow = false;
   rightArm.add(rightArmMesh);

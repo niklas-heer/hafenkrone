@@ -226,7 +226,7 @@ const KONTOR_QUAY_LAYOUTS: Record<Facing, KontorQuayLayout> = {
     ],
     buntingLeft: [-0.56, 2.36, 0.51],
     buntingRight: [0.16, 2.36, 0.51],
-    master: { axis: "x", baseX: 0.85, baseZ: 0.98, span: 0.18 },
+    master: { axis: "x", baseX: 0.86, baseZ: 0.98, span: 0.165 },
   },
   1: {
     pivot: [-0.22, -0.2],
@@ -524,7 +524,7 @@ function buildKontor3D(mats: PaintedMaterialBank, shoreTurn: Facing = 0): Animat
   );
 
   // Harbor master checking cargo manifests and surveying the quay
-  const master = createVillager3D(mats, 0x2c4e73, 0x223347, {
+  const master = createVillager3D(mats, 0x4a5e7a, 0x3a4c66, {
     role: "harbormaster",
     seed: 101 + turn * 7,
     scale: 1.0,
@@ -1117,13 +1117,13 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
 
   // Resident strolling peacefully along the clear front yard, tending garden or greeting street
   const tierColors: Record<CitizenTier, readonly number[]> = {
-    1: [0x5c7d42, 0x7c5a38, 0x4e7054, 0x8a643b],
-    2: [0x3f6e99, 0xa8553b, 0x4c7c68, 0x6b5882],
-    3: [0x99352b, 0x2d4f78, 0x3b6648, 0x6e3b5c],
+    1: [0x7d8768, 0x8a7256, 0x6e7f7d, 0x9c6248],
+    2: [0x5f7a90, 0xa05446, 0x64837f, 0x866a7c],
+    3: [0x8f4746, 0x4d617c, 0x53766a, 0x745a74],
   };
   const palette = tierColors[tier];
   const tunicHex = palette[Math.abs(seedId) % palette.length]!;
-  const hatHex = tier === 3 ? 0x3b2618 : tier === 2 ? 0x523b26 : 0x614428;
+  const hatHex = tier === 3 ? 0x443c36 : tier === 2 ? 0x6a5544 : 0x7c6a54;
   const resident = createVillager3D(mats, tunicHex, hatHex, {
     role: tier === 3 ? "citizen" : tier === 2 ? "settler" : "pioneer",
     seed: 200 + tier * 37 + (Math.abs(seedId) % 4) * 13,
@@ -1278,7 +1278,7 @@ function buildWoodcutter3D(mats: PaintedMaterialBank, seedId: number): AnimatedM
   }
 
   // Animated lumberjack swinging a bearded woodcutter's axe with weighted strikes & rest beats
-  const worker = createVillager3D(mats, 0x456e38, 0x5c3e24, {
+  const worker = createVillager3D(mats, 0x7d8768, 0x7a5a3c, {
     role: "woodcutter",
     seed: 300 + (Math.abs(seedId) % 2) * 11,
   });
@@ -1480,7 +1480,7 @@ function buildFishery3D(
   g.add(boat);
 
   // Animated fisherman casting a tapered fishing rod from the seaward deck edge
-  const fisher = createVillager3D(mats, 0x3b6e8c, 0x8f6b3a, {
+  const fisher = createVillager3D(mats, 0x56728c, 0xa85c42, {
     role: "fisher",
     seed: 400 + (Math.abs(seedId) % 2) * 11,
     scale: 1.0,
@@ -1898,22 +1898,22 @@ function buildMarket3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel
   g.add(harborModel("market", mats));
 
   // 3 lively villagers browsing stalls, tending the well, and strolling obstacle-free plaza lanes
-  const v1 = createVillager3D(mats, 0xc24836, 0x4f3520, {
+  const v1 = createVillager3D(mats, 0xa05446, 0x4f3520, {
     role: "market_vendor",
-    garmentStyle: "gown",
+    garmentStyle: "blouse",
     hatStyle: "coif",
     seed: 501 + (Math.abs(seedId) % 2) * 7,
   });
-  const v2 = createVillager3D(mats, 0x3b6e9e, 0x6b4b2b, {
+  const v2 = createVillager3D(mats, 0x5f7a90, 0x7c6a54, {
     role: "townsfolk",
     garmentStyle: "vest",
     hatStyle: "flatcap",
     seed: 502 + (Math.abs(seedId) % 2) * 7,
   });
-  const v3 = createVillager3D(mats, 0x628c42, 0x452d1a, {
+  const v3 = createVillager3D(mats, 0x7d8768, 0x452d1a, {
     role: "townsfolk",
-    garmentStyle: "tunic",
-    hatStyle: "brimmed",
+    garmentStyle: "shirt",
+    hatStyle: "straw",
     seed: 503 + (Math.abs(seedId) % 2) * 7,
   });
   v1.group.name = "market-villager-1";
@@ -2351,7 +2351,7 @@ export function buildConstructionSite3D(
   g.add(frameGroup);
 
   // Animated carpenter swinging a wooden-handled iron mallet with sighting pauses
-  const builder = createVillager3D(mats, 0x8a5b2b, 0x5c3e24, {
+  const builder = createVillager3D(mats, 0x96693f, 0x6b5e4e, {
     role: "carpenter",
     seed: 600 + footprint * 11,
   });
@@ -2621,7 +2621,7 @@ export function buildCarrier3D(mats: PaintedMaterialBank): Carrier3D {
   }
 
   // Animated medieval carrier villager pushing the handcart
-  const pusher = createVillager3D(mats, 0x3f6e99, 0x5c4228, {
+  const pusher = createVillager3D(mats, 0x6c7d58, 0x7c6a54, {
     role: "carrier",
     seed: 707,
     scale: 1.0,

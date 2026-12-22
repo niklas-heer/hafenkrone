@@ -69,28 +69,25 @@ test("temporary placement pads leave the cached fixtures unchanged", () => {
   assert.deepEqual([...base],fixtures);
 });
 
-test("walker wardrobe packing encodes torso and hat styles without NaN bit patterns", () => {
+test("walker wardrobe packing encodes clothes, hair and beards without NaN bit patterns", () => {
   const buf = new FigureBuffer(8);
-  for (let torso = 0; torso < 4; torso++) {
-    for (let hat = 0; hat < 4; hat++) {
-      buf.pushWalker(
-        1, 2, 3, 0.5, 1, 1, 0.2, 1,
-        0xffffff, 0xffffff, 0xffffff, 0xffffff,
-        4, 1, 0.45, 0x7e, torso, hat,
-      );
-    }
+  const hair = [0x2a201a, 0x8a4526, 0xb98a48, 0xb4ada2];
+  const people = [];
+  for (let torso = 0; torso < 8; torso++) for (let hat = 0; hat < 6; hat++) for (let tone = 0; tone < 4; tone++) people.push([torso, hat, tone, torso % 2]);
+  for (const [torso, hat, tone, beard] of people) {
+    buf.pushWalker(1, 2, 3, 0.5, 1, 1, 0.2, 1, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 4, 1, 0.45, 0x7e, torso, hat, hair[tone], !!beard);
   }
   const view = buf.view();
   const u32 = new Uint32Array(view.buffer, view.byteOffset, view.length);
   for (let i = 0; i < view.length; i++) {
     assert.ok(Number.isFinite(view[i]), `word ${i} produced non-finite float`);
   }
-  for (let k = 0; k < 16; k++) {
-    const o = k * 12;
-    const torso = Math.floor(k / 4);
-    const hat = k % 4;
-    assert.equal((u32[o + 8] >>> 28) & 3, torso);
-    assert.equal((u32[o + 10] >>> 24) & 3, hat);
+  for (const [k, [torso, hat, tone, beard]] of people.entries()) {
+    const x = u32[k * 12 + 8], z = u32[k * 12 + 10];
+    assert.equal(((x >>> 28) & 3) | (((z >>> 27) & 1) << 2), torso);
+    assert.equal((z >>> 24) & 7, hat);
+    assert.equal((z >>> 28) & 1, beard);
+    assert.equal(((z >>> 29) & 1) | ((z >>> 31) << 1), tone);
   }
 });
 

@@ -13,7 +13,7 @@ import { islandDateTimeLabel } from "../i18n/calendar.ts";
 import { icon } from "./icons.ts";
 
 export function portrait(index: number) {
-  const [coat, , hair, skin] = OUTFITS[index]!.map((color) => "#" + color.toString(16).padStart(6, "0"));
+  const [coat, , hair, skin] = OUTFITS[index]!.slice(0, 4).map((color) => "#" + color.toString(16).padStart(6, "0"));
   const sky = ["#76bab4", "#e7ad54", "#e8c878", "#96c8c0", "#d0aa67", "#83b6af"][index]!;
   const hat = [
     '<path fill="#f3c35f" d="M9 29Q15 23 19 23Q20 4 41 6Q59 7 61 24L72 29Q46 35 9 29"/><path fill="#ab3b2b" d="M18 22Q40 18 61 23L61 26Q41 22 17 26"/>',

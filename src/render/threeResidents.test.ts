@@ -158,6 +158,12 @@ function getPool(group: THREE.Group, name: string): THREE.InstancedMesh {
   return found as THREE.InstancedMesh;
 }
 
+const poolsOf = (group: THREE.Group, prefix: string): THREE.InstancedMesh[] =>
+  group.children.filter((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh && c.name.startsWith(prefix));
+/** Everyone has exactly one head, and one lot of its geometry is dyed like their skin. */
+const countPeople = (group: THREE.Group): number =>
+  poolsOf(group, "residents-head-").filter((p) => p.name.endsWith("-skin")).reduce((sum, p) => sum + p.count, 0);
+
 function extractPositions(pool: THREE.InstancedMesh): Array<{ x: number; y: number; z: number }> {
   const out: Array<{ x: number; y: number; z: number }> = [];
   const m = new THREE.Matrix4();
@@ -186,9 +192,9 @@ describe("threeResidents — instanced Hanseatic population", () => {
     crowd.update(state, 1, () => 0, 11);
     expect(crowd.agents).toBe(people);
     expect(crowd.group.children).toHaveLength(count);
-    const heads = getPool(crowd.group, "residents-heads");
-    expect(heads.count).toBeGreaterThan(0);
-    expect(heads.geometry).toBe(crowd.art.geos.head);
+    expect(countPeople(crowd.group)).toBeGreaterThan(0);
+    const head = getPool(crowd.group, "residents-head-0-skin");
+    expect(head.geometry.getAttribute("position")).toBe(crowd.art.geos.heads[0]!.getAttribute("position"));
     crowd.dispose();
     crowd.enableWebGL();
     expect(crowd.group.children).toHaveLength(0);
@@ -214,14 +220,16 @@ describe("threeResidents — instanced Hanseatic population", () => {
       return mesh as THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshLambertMaterial>;
     };
     crowd.update(state,5,()=>0,11,undefined,true,frame,camera);
-    const heads = getPool(crowd.group,"residents-heads");
+    const heads = { get count() { return countPeople(crowd.group); } };
     let distant = getDistant();
     expect(heads.count).toBe(MAX_RESIDENTS);
     expect(heads.count+distant.geometry.instanceCount).toBe(400);
     // The last commuter would otherwise be reduced to the GPU distant walker draw.
     crowd.update(state,5,()=>0,11,undefined,true,{...frame,focus:{x:24.125,z:24,walkerId:399}},camera);
     const pose = new THREE.Matrix4();
-    heads.getMatrixAt(0,pose);
+    // One resident is left, so only one of the heads is in use.
+    const followed = poolsOf(crowd.group,"residents-head-").find(p=>p.count>0)!;
+    followed.getMatrixAt(0,pose);
     expect(pose.elements[12]).toBeCloseTo(24.125,1);
     expect(pose.elements[14]).toBeCloseTo(24,1);
     expect(heads.count).toBe(MAX_RESIDENTS);
@@ -392,13 +400,13 @@ describe("threeResidents — instanced Hanseatic population", () => {
     const sampleHeight = (x: number, z: number) => 0.57 + Math.sin(x * 0.2) * 0.04 + Math.cos(z * 0.2) * 0.03;
     crowd.update(state, 1.0, sampleHeight, 11);
 
-    // All children are InstancedMeshes within an iPad-friendly draw-call ceiling
+    // One pool for each part and dye. Only the development view draws them, the game itself batches people in Rust.
     const pools: THREE.InstancedMesh[] = [];
     crowd.group.traverse((obj) => {
       if (obj instanceof THREE.InstancedMesh) pools.push(obj);
     });
     expect(pools.length).toBeGreaterThan(10);
-    expect(pools.length).toBeLessThanOrEqual(23);
+    expect(pools.length).toBeLessThanOrEqual(110);
 
     // Validate geometry attributes, normals, UVs, triangle budget, and instance matrix determinants
     const m = new THREE.Matrix4();
@@ -435,27 +443,25 @@ describe("threeResidents — instanced Hanseatic population", () => {
         expect(m.determinant()).toBeGreaterThan(0);
       }
     }
-    // Lean combined prototype triangle budget across all 21 part geometries for iPad Safari
-    expect(totalPrototypeTris).toBeLessThan(20_000);
+    // The rough figures share these limits, so all parts together stay small
+    expect(totalPrototypeTris).toBeLessThan(60_000);
 
     // Confirm diverse silhouettes, hair, hats, and bundles appear in a bustling village
-    const heads = getPool(crowd.group, "residents-heads");
-    expect(heads.count).toBeGreaterThanOrEqual(16);
-    expect(heads.count).toBeLessThanOrEqual(MAX_RESIDENTS);
+    expect(countPeople(crowd.group)).toBeGreaterThanOrEqual(16);
+    expect(countPeople(crowd.group)).toBeLessThanOrEqual(MAX_RESIDENTS);
+    const worn = (part: string, styles: number): number =>
+      Array.from({ length: styles }, (_, i) => i).filter((i) => poolsOf(crowd.group, `residents-${part}-${i}-`).some((p) => p.count > 0)).length;
 
-    const activeTorsos = [0, 1, 2, 3].filter((i) => getPool(crowd.group, `residents-torso-${i}`).count > 0);
-    expect(activeTorsos.length).toBeGreaterThanOrEqual(3);
+    expect(worn("torso", 8)).toBeGreaterThanOrEqual(5);
 
-    const activeHairs = [0, 1, 2].filter((i) => getPool(crowd.group, `residents-hair-${i}`).count > 0);
-    expect(activeHairs.length).toBeGreaterThanOrEqual(2);
+    expect(worn("hair", 7)).toBeGreaterThanOrEqual(4);
 
-    const activeHats = [0, 1, 2, 3].filter((i) => getPool(crowd.group, `residents-hat-${i}`).count > 0);
-    expect(activeHats.length).toBeGreaterThanOrEqual(2);
+    expect(worn("hat", 6)).toBeGreaterThanOrEqual(3);
 
     const propCount =
-      getPool(crowd.group, "residents-baskets").count +
-      getPool(crowd.group, "residents-sacks").count +
-      getPool(crowd.group, "residents-satchels").count;
+      getPool(crowd.group, "residents-basket-prop").count +
+      getPool(crowd.group, "residents-sack-prop").count +
+      getPool(crowd.group, "residents-satchel-prop").count;
     expect(propCount).toBeGreaterThan(0);
 
     // Verify disposal frees owned geometries & materials while preserving PaintedMaterialBank
@@ -561,13 +567,13 @@ describe("threeResidents — instanced Hanseatic population", () => {
 
     const dayCrowd = createResidents(mats);
     dayCrowd.update(state, 1.0, sampleHeight, 11.0);
-    const dayCount = getPool(dayCrowd.group, "residents-heads").count;
-    const dayLanterns = getPool(dayCrowd.group, "residents-lanterns").count;
+    const dayCount = countPeople(dayCrowd.group);
+    const dayLanterns = getPool(dayCrowd.group, "residents-lantern-own").count;
 
     const nightCrowd = createResidents(mats);
     nightCrowd.update(state, 1.0, sampleHeight, 2.0);
-    const nightCount = getPool(nightCrowd.group, "residents-heads").count;
-    const nightLanterns = getPool(nightCrowd.group, "residents-lanterns").count;
+    const nightCount = countPeople(nightCrowd.group);
+    const nightLanterns = getPool(nightCrowd.group, "residents-lantern-own").count;
 
     expect(dayCount).toBeGreaterThan(nightCount * 2);
     expect(nightCount).toBeGreaterThanOrEqual(1);
@@ -588,21 +594,21 @@ describe("threeResidents — instanced Hanseatic population", () => {
     const emptyTown = makeTestTown(36, 99);
     addTestBuilding(emptyTown, "kontor", 12, 26);
     crowd.update(emptyTown, 0.5, sampleHeight, 11);
-    expect(getPool(crowd.group, "residents-heads").count).toBe(0);
-    expect(getPool(crowd.group, "residents-heads").visible).toBe(false);
+    expect(countPeople(crowd.group)).toBe(0);
+    expect(poolsOf(crowd.group, "residents-").every((p) => !p.visible)).toBe(true);
 
     // Grow town: small hamlet -> medium village -> dense city
     addRoadLine(emptyTown, 6, 12, 28, 12, "stone");
     addTestBuilding(emptyTown, "house", 8, 9, { residents: 6, tier: 1 });
     crowd.update(emptyTown, 1.0, sampleHeight, 11);
-    const smallCount = getPool(crowd.group, "residents-heads").count;
+    const smallCount = countPeople(crowd.group);
     expect(smallCount).toBeGreaterThanOrEqual(3);
 
     for (let i = 0; i < 6; i++) {
       addTestBuilding(emptyTown, "house", 11 + i * 3, 9, { residents: 14, tier: 2 });
     }
     crowd.update(emptyTown, 1.5, sampleHeight, 11);
-    const mediumCount = getPool(crowd.group, "residents-heads").count;
+    const mediumCount = countPeople(crowd.group);
     expect(mediumCount).toBeGreaterThan(smallCount);
 
     // Massive city with 600+ house residents still respects bounded iPad pool
@@ -614,7 +620,7 @@ describe("threeResidents — instanced Hanseatic population", () => {
       }
     }
     crowd.update(megaCity, 2.0, sampleHeight, 11);
-    const megaCount = getPool(crowd.group, "residents-heads").count;
+    const megaCount = countPeople(crowd.group);
     expect(megaCount).toBeGreaterThan(mediumCount);
     expect(megaCount).toBeLessThanOrEqual(MAX_RESIDENTS);
 
@@ -680,8 +686,8 @@ describe("threeResidents — instanced Hanseatic population", () => {
       visible.update(town, i / 10, ground, 10);
       hidden.update(town, i / 10, ground, 10, () => false);
     }
-    const before = getPool(visible.group, "residents-legs");
-    const after = getPool(hidden.group, "residents-legs");
+    const before = getPool(visible.group, "residents-leg-0-legs");
+    const after = getPool(hidden.group, "residents-leg-0-legs");
     expect(before.count).toBeGreaterThan(0);
     expect(after.count).toBe(0);
     hidden.update(town, 8, ground, 10, () => true);
@@ -714,8 +720,8 @@ describe("threeResidents — instanced Hanseatic population", () => {
     expect(stateA.rngState).toBe(initialRng);
 
     // Bit-for-bit determinism across independent runs
-    const legsA = getPool(crowdA.group, "residents-legs");
-    const legsB = getPool(crowdB.group, "residents-legs");
+    const legsA = getPool(crowdA.group, "residents-leg-0-legs");
+    const legsB = getPool(crowdB.group, "residents-leg-0-legs");
     expect(legsA.count).toBe(legsB.count);
     expect(Array.from(legsA.instanceMatrix.array)).toEqual(Array.from(legsB.instanceMatrix.array));
 

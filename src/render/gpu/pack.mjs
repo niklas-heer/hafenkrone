@@ -25,6 +25,13 @@ export const COMMUTER_SKINS = [0xf2ccb0, 0xe7bc98, 0xd8a37c, 0xf6d8be, 0xc98e67]
 export const COMMUTER_HATS = [0x4b3322, 0x7a5432, 0xc89b52, 0x3e4d5e, 0x6e4d30, 0x8b4236];
 export const COMMUTER_LEGS = [0x4c3a2c, 0x3b383c, 0x5d4530, 0x364352];
 
+/** Someone far away has dark, brown, fair or grey hair (0 to 3). */
+function hairTone(rgb) {
+  const r = rgb >> 16, b = rgb & 0xff;
+  if (r > 120 && r - b < 45) return 3;
+  return r > 150 ? 2 : r > 95 ? 1 : 0;
+}
+
 export class FigureBuffer {
   constructor(initialCapacity = 128) {
     this.capacity = initialCapacity;
@@ -69,6 +76,8 @@ export class FigureBuffer {
     propTint,
     torsoStyle = 0,
     hatStyle = 0,
+    hairRgb = 0x46301f,
+    beard = false,
   ) {
     if (this.count >= this.capacity) this.grow(this.count + 1);
     const o = this.count++ * FIGURE_STRIDE;
@@ -84,6 +93,7 @@ export class FigureBuffer {
     // Clamp top bytes to <= 0x7e (bit 30 = 0 on RGB+flags words) so packed u32 values never produce NaN patterns via Float32Array.
     const headU7 = Math.max(0, Math.min(126, Math.round((headYaw / 0.9 + 0.5) * 126)));
     const tintU7 = propTint & 0x7e;
+    const hair = hairTone(hairRgb);
     u32[o + 8] = (
       (garmentRgb & 0xffffff) |
       ((propCode & 7) << 24) |
@@ -91,7 +101,8 @@ export class FigureBuffer {
       ((torsoStyle & 3) << 28)
     ) >>> 0;
     u32[o + 9] = ((skinRgb & 0xffffff) | (headU7 << 24)) >>> 0;
-    u32[o + 10] = ((hatRgb & 0xffffff) | ((hatStyle & 3) << 24)) >>> 0;
+    u32[o + 10] = ((hatRgb & 0xffffff) | ((hatStyle & 7) << 24) | (((torsoStyle >> 2) & 1) << 27) |
+      ((beard ? 1 : 0) << 28) | ((hair & 1) << 29) | ((hair >> 1) << 31)) >>> 0;
     u32[o + 11] = ((legRgb & 0xffffff) | (tintU7 << 24)) >>> 0;
   }
 
@@ -350,16 +361,19 @@ export function packLiveWalkers(r, walkers, heightCache = null, detail = null, t
       heightScale,
       p.gaitPhase,
       strideAmp,
-      app.garmentColor,
+      // A shirt is all there is to see of a labourer, and a shawl hides more than the legs.
+      app.torsoStyle === 0 ? app.shirtColor ?? app.garmentColor : app.garmentColor,
       app.skinColor,
       hatRgb,
-      app.legColor,
+      app.torsoStyle === 6 ? app.trimColor : app.legColor,
       propCode,
       hasHat,
       p.headYaw ?? 0,
       p.seed & 0x7e,
       app.torsoStyle ?? 0,
       hasHat ? (app.hatStyle ?? 0) : 0,
+      app.hairColor,
+      app.hairStyle === 3 || app.hairStyle === 6,
     );
   }
 }

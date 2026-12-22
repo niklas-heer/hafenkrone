@@ -11,11 +11,11 @@ import {
   createResidentMaterials,
   disposeResidentGeometries,
   disposeResidentMaterials,
-  HAIR_STYLE_COUNT,
+  dyeLots,
+  type ResidentAppearance,
   type ResidentGeometryBank,
-  HAT_STYLE_COUNT,
   RESIDENT_RIG,
-  TORSO_STYLE_COUNT,
+  SLEEVES_OF,
 } from "./threeResidentsGeo.ts";
 import {
   computeResidentPose,
@@ -87,6 +87,12 @@ function makeInstancedPool(
   return mesh;
 }
 
+const DYE_COLORS = {
+  cloth: "garmentColor", own: null, legs: "legColor", skin: "skinColor", trim: "trimColor", shirt: "shirtColor", hair: "hairColor", hat: "hatColor", prop: "propColor",
+} as const satisfies Record<ReturnType<typeof dyeLots>[number]["dye"], keyof ResidentAppearance | null>;
+/** The pools of one body part, one for each dye in it. */
+type Lots = { color: keyof ResidentAppearance | null; pool: THREE.InstancedMesh }[];
+
 interface ResidentArt {
   readonly geos: ResidentGeometryBank;
   /** The same people with a quarter of the triangles, for a few steps further away. */
@@ -149,66 +155,25 @@ export function createResidents(mats: PaintedMaterialBank, webgl = true): Reside
 
 function createWebGLPools(group: THREE.Group, {geos, matBank}: ResidentArt, streetLife: StreetLife) {
   // Instanced pools: fixed bounded capacities suitable for iPad Safari
-  const legs = makeInstancedPool("residents-legs", geos.leg, matBank.cloth, MAX_RESIDENTS * 2, true, false, true);
-  const torsos: THREE.InstancedMesh[] = [];
-  for (let i = 0; i < TORSO_STYLE_COUNT; i++) {
-    torsos.push(
-      makeInstancedPool(`residents-torso-${i}`, geos.torsos[i]!, matBank.cloth, MAX_RESIDENTS, true, true, true),
-    );
-  }
-  const collars = makeInstancedPool("residents-collars", geos.collar, matBank.cloth, MAX_RESIDENTS, false, false, true);
-  const sleeves = makeInstancedPool(
-    "residents-sleeves",
-    geos.sleeve,
-    matBank.cloth,
-    MAX_RESIDENTS * 2,
-    true,
-    false,
-    true,
-  );
-  const hands = makeInstancedPool(
-    "residents-hands",
-    geos.hand,
-    matBank.skin,
-    MAX_RESIDENTS * 2,
-    false,
-    false,
-    true,
-  );
-  const heads = makeInstancedPool("residents-heads", geos.head, matBank.skin, MAX_RESIDENTS, true, false, true);
-  const hairs: THREE.InstancedMesh[] = [];
-  for (let i = 0; i < HAIR_STYLE_COUNT; i++) {
-    hairs.push(
-      makeInstancedPool(`residents-hair-${i}`, geos.hairs[i]!, matBank.hair, MAX_RESIDENTS, true, false, true),
-    );
-  }
-  const hats: THREE.InstancedMesh[] = [];
-  for (let i = 0; i < HAT_STYLE_COUNT; i++) {
-    hats.push(
-      makeInstancedPool(`residents-hat-${i}`, geos.hats[i]!, matBank.cloth, MAX_RESIDENTS, true, false, true),
-    );
-  }
-  const baskets = makeInstancedPool("residents-baskets", geos.basket, matBank.cloth, MAX_RESIDENTS, true, false, true);
-  const sacks = makeInstancedPool("residents-sacks", geos.sack, matBank.cloth, MAX_RESIDENTS, true, false, true);
-  const satchels = makeInstancedPool(
-    "residents-satchels",
-    geos.satchel,
-    matBank.cloth,
-    MAX_RESIDENTS,
-    true,
-    false,
-    true,
-  );
+  const partPools: THREE.InstancedMesh[] = [];
+  const sew = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, castShadow = true, receiveShadow = false): Lots =>
+    dyeLots(geo).map(({ dye, geo: lot }) => {
+      const pool = makeInstancedPool(`residents-${name}-${dye}`, lot, mat, MAX_RESIDENTS, castShadow, receiveShadow, dye !== "own");
+      partPools.push(pool);
+      return { color: DYE_COLORS[dye], pool };
+    });
+  const legs = geos.legs.map((g, i) => sew(`leg-${i}`, g, matBank.cloth));
+  const torsos = geos.torsos.map((g, i) => sew(`torso-${i}`, g, matBank.cloth, true, true));
+  const necks = geos.necks.map((g, i) => sew(`neck-${i}`, g, matBank.cloth, false));
+  const arms = geos.arms.map((pair, i) => pair.map((g, side) => sew(`arm-${i}-${side}`, g, matBank.cloth)));
+  const heads = geos.heads.map((g, i) => sew(`head-${i}`, g, matBank.skin));
+  const hairs = geos.hairs.map((g, i) => sew(`hair-${i}`, g, matBank.hair));
+  const hats = geos.hats.map((g, i) => sew(`hat-${i}`, g, matBank.cloth));
+  const baskets = sew("basket", geos.basket, matBank.cloth);
+  const sacks = sew("sack", geos.sack, matBank.cloth);
+  const satchels = sew("satchel", geos.satchel, matBank.cloth);
   // Uses shared mats.windowGlow so carried evening lanterns glow warmly in sync with the town's daylight cycle
-  const lanterns = makeInstancedPool(
-    "residents-lanterns",
-    geos.lantern,
-    matBank.lanternGlow,
-    MAX_RESIDENTS,
-    false,
-    false,
-    false,
-  );
+  const lanterns = sew("lantern", geos.lantern, matBank.lanternGlow, false);
   const shadows = makeInstancedPool(
     "residents-shadows",
     geos.shadow,
@@ -220,21 +185,7 @@ function createWebGLPools(group: THREE.Group, {geos, matBank}: ResidentArt, stre
   );
   shadows.renderOrder = 1;
 
-  const allPools: THREE.InstancedMesh[] = [
-    shadows,
-    legs,
-    ...torsos,
-    collars,
-    sleeves,
-    hands,
-    heads,
-    ...hairs,
-    ...hats,
-    baskets,
-    sacks,
-    satchels,
-    lanterns,
-  ];
+  const allPools = [shadows, ...partPools];
   for (let i = 0; i < allPools.length; i++) {
     group.add(allPools[i]!);
   }
@@ -293,6 +244,10 @@ function createWebGLPools(group: THREE.Group, {geos, matBank}: ResidentArt, stre
     }
   };
 
+  const pushPart = (lots: Lots | undefined, matrix: THREE.Matrix4, app: ResidentAppearance): void => {
+    if (lots) for (const { color, pool } of lots) pushInstance(pool, matrix, color ? (app[color] as number) : undefined);
+  };
+
   const distant = new DistantWalkers(group);
   return {
     draw(
@@ -330,7 +285,7 @@ function createWebGLPools(group: THREE.Group, {geos, matBank}: ResidentArt, stre
         // Movement and conversations continue beyond the camera. Only
         // assemble a pose when it or its shadow can enter the picture.
         if (inView && !inView(a.x, groundY, a.z)) continue;
-        if (heads.count >= MAX_RESIDENTS || (scheduled && i !== focused && camera &&
+        if (shadows.count >= MAX_RESIDENTS || (scheduled && i !== focused && camera &&
             (camera.x-a.x)**2 + (camera.z-a.z)**2 + (camera.y-groundY)**2 > detailRangeSq)) {
           distant.add(a,groundY);
           continue;
@@ -357,33 +312,32 @@ function createWebGLPools(group: THREE.Group, {geos, matBank}: ResidentArt, stre
         // Left & right hip-pivoted booted legs
         composeLocal(-RESIDENT_RIG.hipHalfWidth, hipY, 0, pose.leftLegX, 0, 0);
         partMat.multiplyMatrices(rootMat, localMat);
-        pushInstance(legs, partMat, app.legColor);
+        pushPart(legs[0], partMat, app);
 
         composeLocal(RESIDENT_RIG.hipHalfWidth, hipY, 0, pose.rightLegX, 0, 0);
         partMat.multiplyMatrices(rootMat, localMat);
-        pushInstance(legs, partMat, app.legColor);
+        pushPart(legs[1], partMat, app);
 
         // Articulated upper torso (leans, sways, and counter-rotates against hip stride)
         composeLocal(0, hipY, 0, pose.torsoPitch, pose.torsoYaw, pose.torsoRoll);
         torsoMat.multiplyMatrices(rootMat, localMat);
-        pushInstance(torsos[app.torsoStyle]!, torsoMat, app.garmentColor);
+        pushPart(torsos[app.torsoStyle], torsoMat, app);
 
-        // Crisp collar / kerchief accent
+        // Kerchief, collar or cravat
         composeLocal(0, RESIDENT_RIG.collarY, 0, 0, 0, 0);
         partMat.multiplyMatrices(torsoMat, localMat);
-        pushInstance(collars, partMat, app.collarColor);
+        if (app.neckStyle !== null) pushPart(necks[app.neckStyle], partMat, app);
 
         // Left sleeve & hand
+        const sleeves = arms[SLEEVES_OF[app.torsoStyle]!]!;
         composeLocal(-RESIDENT_RIG.shoulderX, RESIDENT_RIG.shoulderY, 0, pose.leftArmX, 0, pose.leftArmZ);
         armMat.multiplyMatrices(torsoMat, localMat);
-        pushInstance(sleeves, armMat, app.garmentColor);
-        pushInstance(hands, armMat, app.skinColor);
+        pushPart(sleeves[0], armMat, app);
 
         // Right sleeve & hand
         composeLocal(RESIDENT_RIG.shoulderX, RESIDENT_RIG.shoulderY, 0, pose.rightArmX, 0, pose.rightArmZ);
         armMat.multiplyMatrices(torsoMat, localMat);
-        pushInstance(sleeves, armMat, app.garmentColor);
-        pushInstance(hands, armMat, app.skinColor);
+        pushPart(sleeves[1], armMat, app);
 
         // Carried bundle / market basket / satchel / glowing evening lantern
         if (a.prop === "basket") {
@@ -392,32 +346,32 @@ function createWebGLPools(group: THREE.Group, {geos, matBank}: ResidentArt, stre
           composeLocal(.022, RESIDENT_RIG.handOffsetY - .056 * Math.cos(tilt),
             RESIDENT_RIG.handOffsetZ - .056 * Math.sin(tilt), tilt, 0, .14);
           partMat.multiplyMatrices(armMat, localMat);
-          pushInstance(baskets, partMat, app.propColor);
+          pushPart(baskets, partMat, app);
         } else if (a.prop === "sack") {
-          composeLocal(0.115, 0.165, 0.038, 0.14, 0.18, -0.22);
+          composeLocal(0.128, 0.165, 0.038, 0.14, 0.18, -0.22);
           partMat.multiplyMatrices(torsoMat, localMat);
-          pushInstance(sacks, partMat, app.propColor);
+          pushPart(sacks, partMat, app);
         } else if (a.prop === "satchel") {
           composeLocal(0.032, RESIDENT_RIG.handOffsetY + 0.008, RESIDENT_RIG.handOffsetZ, -pose.rightArmX * 0.5, 0, 0);
           partMat.multiplyMatrices(armMat, localMat);
-          pushInstance(satchels, partMat, app.propColor);
+          pushPart(satchels, partMat, app);
         } else if (a.prop === "lantern") {
           composeLocal(0, RESIDENT_RIG.handOffsetY, RESIDENT_RIG.handOffsetZ + 0.014, -pose.rightArmX * 0.85, 0, 0);
           partMat.multiplyMatrices(armMat, localMat);
-          pushInstance(lanterns, partMat);
+          pushPart(lanterns, partMat, app);
         }
 
         // Articulated head (independent glance yaw & nod pitch)
         composeLocal(0, RESIDENT_RIG.neckY, RESIDENT_RIG.neckZ, pose.headPitch, pose.headYaw, 0);
         headMat.multiplyMatrices(torsoMat, localMat);
-        pushInstance(heads, headMat, app.skinColor);
+        pushPart(heads[app.headStyle], headMat, app);
 
         // Hair style follows head orientation
-        pushInstance(hairs[app.hairStyle]!, headMat, app.hairColor);
+        pushPart(hairs[app.hairStyle], headMat, app);
 
-        // Optional headgear (straw hat, Hanseatic beret, linen coif, mariner cap)
+        // Optional headgear
         if (app.hatStyle !== null) {
-          pushInstance(hats[app.hatStyle]!, headMat, app.hatColor);
+          pushPart(hats[app.hatStyle], headMat, app);
         }
       }
 
@@ -437,6 +391,7 @@ function createWebGLPools(group: THREE.Group, {geos, matBank}: ResidentArt, stre
     dispose(): void {
       distant.dispose();
       for (const pool of allPools) pool.dispose();
+      for (const pool of partPools) pool.geometry.dispose();
     },
   };
 }

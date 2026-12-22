@@ -23,17 +23,21 @@ export const FINE_RANGE_SQ = 7 * 7;
 
 const INSTANCE_FLOATS = 20;
 const WHITE_RGB = [1, 1, 1];
+// Keep the order in step with `DYES` in `figureSculpt.ts`. Lot 1 keeps its own colours.
+const DYE_COLORS = ["garmentColor", null, "legColor", "skinColor", "trimColor", "shirtColor", "hairColor", "hatColor", "propColor"];
+// The sleeves that go with each outfit, as in `SLEEVES_OF`.
+const SLEEVES = [0, 3, 1, 0, 0, 2, 3, 1];
 
 const DEFAULT_RIG = {
-  hipY: 0.265,
-  hipHalfWidth: 0.041,
-  shoulderX: 0.098,
-  shoulderY: 0.194,
-  neckY: 0.238,
+  hipY: 0.272,
+  hipHalfWidth: 0.045,
+  shoulderX: 0.1,
+  shoulderY: 0.177,
+  neckY: 0.228,
   neckZ: 0.002,
-  collarY: 0.214,
-  handOffsetY: -0.196,
-  handOffsetZ: 0.028,
+  collarY: 0.207,
+  handOffsetY: -0.189,
+  handOffsetZ: 0.04,
 };
 
 // Keep this layout in step with `wgpu/src/poses.rs`.
@@ -132,18 +136,15 @@ function compactRichMesh(srcVerts, rawIndices) {
 }
 
 /**
- * Converts a Three.js character mesh into wgpu `WorldIn` vertex/index buffers,
- * splitting `undyed` trim triangles (belts, buckles, aprons, cuffs, ribbons,
- * feathers, leather soles, basket covers) into an untinted sub-mesh so cloth
- * dyes match `threeResidentsGeo.ts`'s `undyed` shader hook bit-for-bit.
+ * Converts a character mesh into wgpu `WorldIn` vertex/index buffers, one for each
+ * dye the wearer chooses the colour of. Eyes, buttons and leather form a lot of their own.
  */
-export function splitRichGeometryByUndyed(mesh, textureLayer, opts = {}) {
+export function splitRichGeometryByDye(mesh, textureLayer, opts = {}) {
   const g = mesh?.geometry;
   const pos = g?.attributes?.position;
-  if (!pos || !pos.count) return { dyed: null, undyed: null };
+  if (!pos || !pos.count) return [];
 
-  const raw = richGeometry([[mesh, null]], textureLayer);
-  const verts = raw.verts;
+  const { verts } = richGeometry([[mesh, null]], textureLayer);
   const vertCount = pos.count;
 
   if (opts.emissiveGlass) {
@@ -155,40 +156,16 @@ export function splitRichGeometryByUndyed(mesh, textureLayer, opts = {}) {
     }
   }
 
-  const indexArr = g.index?.array ?? null;
-  const idxCount = indexArr ? indexArr.length : vertCount;
-  const undyedAttr = g.attributes.undyed;
-
-  if (!undyedAttr) {
-    const indices = indexArr
-      ? new Uint32Array(indexArr)
-      : Uint32Array.from({ length: vertCount }, (_, i) => i);
-    return { dyed: { verts, indices }, undyed: null };
+  const index = g.index?.array ?? Uint32Array.from({ length: vertCount }, (_, i) => i);
+  const dye = g.attributes.dye;
+  const lots = new Map();
+  for (let i = 0; i + 2 < index.length; i += 3) {
+    const lot = dye ? dye.getX(index[i]) : 1;
+    let corners = lots.get(lot);
+    if (!corners) lots.set(lot, (corners = []));
+    corners.push(index[i], index[i + 1], index[i + 2]);
   }
-
-  const dyedIdx = [];
-  const undyedIdx = [];
-  for (let i = 0; i + 2 < idxCount; i += 3) {
-    const a = indexArr ? indexArr[i] : i;
-    const b = indexArr ? indexArr[i + 1] : i + 1;
-    const c = indexArr ? indexArr[i + 2] : i + 2;
-    if (undyedAttr.getX(a) > 0.5) {
-      undyedIdx.push(a, b, c);
-    } else {
-      dyedIdx.push(a, b, c);
-    }
-  }
-
-  if (undyedIdx.length === 0) {
-    return { dyed: { verts, indices: new Uint32Array(dyedIdx) }, undyed: null };
-  }
-  if (dyedIdx.length === 0) {
-    return { dyed: null, undyed: { verts, indices: new Uint32Array(undyedIdx) } };
-  }
-  return {
-    dyed: compactRichMesh(verts, dyedIdx),
-    undyed: compactRichMesh(verts, undyedIdx),
-  };
+  return [...lots].map(([lot, corners]) => ({ dye: lot, ...compactRichMesh(verts, corners) }));
 }
 
 function makeBatch(key, meshData, initialCapacity = 8) {
@@ -315,12 +292,11 @@ export function createCharacters(viewer, textureLayer, options = {}) {
   }
 
   function registerPart(geometry, material, capacity, opts) {
-    const split = splitRichGeometryByUndyed({geometry, material}, textureLayer, opts);
-    const dyed = split.dyed ? makeBatch(allocKey(), split.dyed, capacity) : null;
-    const undyed = split.undyed ? makeBatch(allocKey(), split.undyed, capacity) : null;
-    if (dyed) residentBatches.push(dyed);
-    if (undyed) residentBatches.push(undyed);
-    return dyed || undyed ? { dyed, undyed } : null;
+    return splitRichGeometryByDye({ geometry, material }, textureLayer, opts).map(lot => {
+      const batch = makeBatch(allocKey(), lot, capacity);
+      residentBatches.push(batch);
+      return { dye: lot.dye, batch };
+    });
   }
 
   function syncResidentRig(art) {
@@ -336,19 +312,19 @@ export function createCharacters(viewer, textureLayer, options = {}) {
   }
 
   function sewParts(geos, mats) {
+    const all = (list, material, capacity) => list.map(g => registerPart(g, material, capacity));
     return {
-      leg: registerPart(geos.leg,mats.cloth,64),
-      torsos: geos.torsos.map(g => registerPart(g,mats.cloth,32)),
-      collar: registerPart(geos.collar,mats.cloth,32),
-      sleeve: registerPart(geos.sleeve,mats.cloth,64),
-      hand: registerPart(geos.hand,mats.skin,64),
-      head: registerPart(geos.head,mats.skin,32),
-      hairs: geos.hairs.map(g => registerPart(g,mats.hair,32)),
-      hats: geos.hats.map(g => registerPart(g,mats.cloth,24)),
-      basket: registerPart(geos.basket,mats.cloth,24),
-      sack: registerPart(geos.sack,mats.cloth,24),
-      satchel: registerPart(geos.satchel,mats.cloth,24),
-      lantern: registerPart(geos.lantern,mats.lanternGlow,24,{emissiveGlass:true}),
+      legs: all(geos.legs, mats.cloth, 32),
+      torsos: all(geos.torsos, mats.cloth, 16),
+      necks: all(geos.necks, mats.cloth, 32),
+      arms: geos.arms.map(pair => all(pair, mats.cloth, 16)),
+      heads: all(geos.heads, mats.skin, 32),
+      hairs: all(geos.hairs, mats.hair, 16),
+      hats: all(geos.hats, mats.cloth, 16),
+      basket: registerPart(geos.basket, mats.cloth, 24),
+      sack: registerPart(geos.sack, mats.cloth, 24),
+      satchel: registerPart(geos.satchel, mats.cloth, 24),
+      lantern: registerPart(geos.lantern, mats.lanternGlow, 24, { emissiveGlass: true }),
     };
   }
 
@@ -399,13 +375,10 @@ export function createCharacters(viewer, textureLayer, options = {}) {
     cartRig = { rig: fleet.rig, rigInput: packCartRig(fleet.rig), slots, loads: new Map() };
   }
 
-  function pushPart(part, source, colorHex) {
-    if (!part) return;
-    if (part.dyed) {
-      pushInstance(part.dyed, source, colorHex !== undefined ? linearRgb(colorHex) : WHITE_RGB);
-    }
-    if (part.undyed) {
-      pushInstance(part.undyed, source, WHITE_RGB);
+  function pushPart(part, source, appearance) {
+    for (let i = 0; i < part.length; i++) {
+      const color = appearance[DYE_COLORS[part[i].dye]];
+      pushInstance(part[i].batch, source, color === undefined ? WHITE_RGB : linearRgb(color));
     }
   }
 
@@ -469,26 +442,17 @@ export function createCharacters(viewer, textureLayer, options = {}) {
 
     // `commit` fills in the matrices once every near walker is known.
     const o = walker * WALKER_TRANSFORM_FLOATS;
-    pushPart(rr.leg, o + LEFT_LEG * 16, app.legColor);
-    pushPart(rr.leg, o + RIGHT_LEG * 16, app.legColor);
-    pushPart(rr.torsos[app.torsoStyle] ?? rr.torsos[0], o + TORSO * 16, app.garmentColor);
-    pushPart(rr.collar, o + COLLAR * 16, app.collarColor ?? 0xf5ecda);
-    pushPart(rr.sleeve, o + LEFT_ARM * 16, app.garmentColor);
-    pushPart(rr.hand, o + LEFT_ARM * 16, app.skinColor);
-    pushPart(rr.sleeve, o + RIGHT_ARM * 16, app.garmentColor);
-    pushPart(rr.hand, o + RIGHT_ARM * 16, app.skinColor);
-
-    const propColor = app.propColor ?? 0xc89d60;
-    if (agent.prop === "basket") pushPart(rr.basket, o + PROP * 16, propColor);
-    else if (agent.prop === "sack") pushPart(rr.sack, o + PROP * 16, propColor);
-    else if (agent.prop === "satchel") pushPart(rr.satchel, o + PROP * 16, propColor);
-    else if (agent.prop === "lantern") pushPart(rr.lantern, o + PROP * 16);
-
-    pushPart(rr.head, o + HEAD * 16, app.skinColor);
-    pushPart(rr.hairs[app.hairStyle] ?? rr.hairs[0], o + HEAD * 16, app.hairColor);
-    if (app.hatStyle !== null && app.hatStyle !== undefined) {
-      pushPart(rr.hats[app.hatStyle], o + HEAD * 16, app.hatColor);
-    }
+    const arms = rr.arms[SLEEVES[app.torsoStyle] ?? 0];
+    pushPart(rr.legs[0], o + LEFT_LEG * 16, app);
+    pushPart(rr.legs[1], o + RIGHT_LEG * 16, app);
+    pushPart(rr.torsos[app.torsoStyle] ?? rr.torsos[0], o + TORSO * 16, app);
+    if (rr.necks[app.neckStyle]) pushPart(rr.necks[app.neckStyle], o + COLLAR * 16, app);
+    pushPart(arms[0], o + LEFT_ARM * 16, app);
+    pushPart(arms[1], o + RIGHT_ARM * 16, app);
+    if (PROP_CODES[agent.prop]) pushPart(rr[agent.prop], o + PROP * 16, app);
+    pushPart(rr.heads[app.headStyle] ?? rr.heads[0], o + HEAD * 16, app);
+    pushPart(rr.hairs[app.hairStyle] ?? rr.hairs[0], o + HEAD * 16, app);
+    if (rr.hats[app.hatStyle]) pushPart(rr.hats[app.hatStyle], o + HEAD * 16, app);
 
     return true;
   }

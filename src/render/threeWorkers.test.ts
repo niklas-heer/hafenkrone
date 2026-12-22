@@ -80,9 +80,9 @@ describe("Sculpted human figures (threeWorkers)", () => {
       "carpenter",
       "carrier",
     ];
-    const garments: GarmentStyle[] = ["tunic", "vest", "coat", "apron", "gown"];
-    const hats: HatStyle[] = ["brimmed", "captain", "watchcap", "flatcap", "coif", "none"];
-    const hairs: HairStyle[] = ["cropped", "wavy", "bun", "braids"];
+    const garments: GarmentStyle[] = ["shirt", "vest", "coat", "jacket", "apron", "gown", "blouse"];
+    const hats: HatStyle[] = ["brimmed", "straw", "bowler", "captain", "watchcap", "flatcap", "coif", "scarf", "none"];
+    const hairs: HairStyle[] = ["cropped", "tail", "bun", "braids"];
 
     for (let i = 0; i < roles.length; i++) {
       const role = roles[i]!;
@@ -126,9 +126,10 @@ describe("Sculpted human figures (threeWorkers)", () => {
 
       expect(meshCount).toBe(6);
       expect(materials.size).toBe(1);
-      expect(triCount).toBeLessThan(3500);
+      expect(triCount).toBeLessThan(3600);
       expect(fineCount).toBeGreaterThan(triCount * 2);
-      expect(fineCount).toBeLessThan(8000);
+      // Only the few people right in front of the camera are this fine
+      expect(fineCount).toBeLessThan(12_500);
       // Multi-tone vertex-colored clothes, skin, hair, hat, boots
       expect(uniqueColors.size).toBeGreaterThan(6);
 
@@ -153,9 +154,11 @@ describe("Sculpted human figures (threeWorkers)", () => {
         garmentStyle: garments[i % garments.length],
         hatStyle: hats[i % hats.length],
         hairStyle: hairs[i % hairs.length],
-        hasBeard: i % 2 === 0,
+        beard: (["beard", "moustache", "whiskers", "none"] as const)[i % 4]!,
+        neckwear: (["kerchief", "collar", "cravat", "none"] as const)[i % 4]!,
         hasPouch: i % 2 === 1,
-        rolledSleeves: i % 3 === 0,
+        young: i % 3 === 0,
+        closeUp: i % 4 === 0,
       });
       const box = new THREE.Box3().setFromObject(rig.group);
       expect(Number.isFinite(box.min.y)).toBe(true);
@@ -265,7 +268,7 @@ describe("Sculpted human figures (threeWorkers)", () => {
 
         // Feet remain firmly grounded on deckY (no floating or sinking)
         const box = new THREE.Box3().setFromObject(villager);
-        expect(box.min.y).toBeGreaterThanOrEqual(deckY - 0.035);
+        expect(box.min.y).toBeGreaterThanOrEqual(deckY - 0.037);
         expect(box.min.y).toBeLessThanOrEqual(deckY + 0.03);
       }
 

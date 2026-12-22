@@ -10,6 +10,7 @@ import type { Building, BuildingType, Cart, CitizenTier, Facing, GameState, Grid
 import {
   generateResidentAppearance,
   RESIDENT_RIG,
+  STRIDE_OF,
   type PropKind,
   type ResidentAppearance,
 } from "./residentAppearance.ts";
@@ -914,8 +915,8 @@ export function computeResidentPose(agent: ResidentAgent, out: ResidentPose, tra
   const cosG = Math.cos(g);
 
   // Grounded stride: drop hips as legs swing apart so the planted sole stays flush on the surface.
-  // Keep ankle-length dresses (torsoStyle === 1) at a gentler stride swing so boots peek naturally beneath the hem instead of piercing cloth.
-  const strideAmp = (agent.appearance.torsoStyle === 1 ? 0.30 : 0.62) * walkBlend;
+  // Boots peek out beneath a hem and never pierce it.
+  const strideAmp = (STRIDE_OF[agent.appearance.torsoStyle] ?? 0.62) * walkBlend;
   out.leftLegX = sinG * strideAmp;
   out.rightLegX = -sinG * strideAmp;
 
@@ -941,9 +942,9 @@ export function computeResidentPose(agent: ResidentAgent, out: ResidentPose, tra
     rightArmX = -0.44 + cosG * 0.08 * walkBlend;
     rightArmZ = -0.22;
   } else if (agent.prop === "sack") {
-    // Right arm tucked up steadying cloth bundle against shoulder/chest, slight lean
-    rightArmX = -1.08 + cosG * 0.05 * walkBlend;
-    rightArmZ = -0.18;
+    // The right hand reaches up and holds the sack on the shoulder.
+    rightArmX = -2.3 + cosG * 0.04 * walkBlend;
+    rightArmZ = 0.04;
     torsoPitch += 0.055;
   } else if (agent.prop === "satchel") {
     // Right arm carries artisan satchel close to hip with minimal swing
@@ -1036,8 +1037,8 @@ export class ResidentSimulation {
     const index=agent.neighbor;
     if(index===undefined) return;
     const appearance=generateResidentAppearance(1492+index*73,agent.homeTier);
-    const [coat,hat,hair,skin,style,torso] = OUTFITS[index]!;
-    Object.assign(appearance,{garmentColor:coat,hatColor:hat,hairColor:hair,skinColor:skin,hatStyle:style,torsoStyle:torso,hairStyle:index%2===0?1:0});
+    const [coat,hat,hair,skin,cut] = OUTFITS[index]!;
+    Object.assign(appearance,{garmentColor:coat,hatColor:hat,hairColor:hair,skinColor:skin,...cut});
     agent.appearance=appearance;
   }
 

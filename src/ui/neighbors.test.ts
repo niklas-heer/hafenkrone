@@ -340,7 +340,7 @@ describe("letters from the neighborhood", () => {
     const guide = { pedestrians: crowd.agents, carrierPosition: () => undefined, podPosition: () => ({ x: 0, z: 0 }) };
     tour.update(s, guide, cam, 0);
     expect(renderVisit(tour.getView(false))).toContain("Jette");
-    expect(jette.appearance.garmentColor).toBe(0xad4532);
+    expect(jette.appearance.garmentColor).toBe(0xa3432f);
     const positions = new Set<number | null>();
     for (let i = 1; i <= 2400; i++) {
       s.tick++;

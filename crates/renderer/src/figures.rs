@@ -40,6 +40,8 @@ pub const WALKER_SWATCH_COLLAR: f32 = 4.0;
 pub const WALKER_SWATCH_PROP: f32 = 5.0;
 pub const WALKER_SWATCH_BOOT: f32 = 6.0;
 pub const WALKER_SWATCH_BELT: f32 = 7.0;
+pub const WALKER_SWATCH_HIPS: f32 = 8.0; // trousers, skirt or coat tails
+pub const WALKER_SWATCH_FOREARM: f32 = 9.0; // bare or in a sleeve
 
 // Cart part IDs (matched in live.wgsl)
 pub const CART_PART_CHASSIS: f32 = 0.0;
@@ -409,192 +411,199 @@ impl MeshBuilder {
     }
 }
 
-/// Builds a smooth-shaded sculpted Hanseatic townsperson matching `RESIDENT_RIG` proportions
-/// (feet at y = 0, facing +Z, total height ~0.66 in canonical resident units).
+/// Builds a smooth-shaded townsperson for the middle distance, in the proportions of
+/// `figureRig.ts` (feet at y = 0, facing +Z). The shader gives it one of eight outfits.
 pub fn build_walker_mesh() -> FigureMesh {
     let mut b = MeshBuilder::new();
-    let hip_y = 0.265;
-    let shoulder_y = 0.459;
+    let hip_y = 0.272;
+    let shoulder_y = 0.449;
+    let neck_y = 0.5;
 
-    // Sculpted legs, cuffed leather boots, and forward-pointing shoes (swing around hip_y)
+    // Wide trousers over heavy boots
     for side in [-1.0_f32, 1.0] {
-        let leg_x = 0.041 * side;
+        let leg_x = 0.045 * side;
         let boot_j = [hip_y, side, WALKER_PART_LEG, WALKER_SWATCH_BOOT];
         let leg_j = [hip_y, side, WALKER_PART_LEG, WALKER_SWATCH_LEG];
-        // Forward-pointing leather boot foot resting strictly at y = 0.0
-        b.add_box_pitched(leg_x, 0.016, 0.016, 0.048, 0.032, 0.088, 0.0, boot_j);
-        // Sculpted calf boot shaft with rolled leather cuff
+        b.add_box_pitched(leg_x + 0.014 * side, 0.019, 0.022, 0.058, 0.038, 0.116, 0.0, boot_j);
         b.add_lathe_smooth(
-            leg_x,
-            0.002,
-            &[
-                (0.022, 0.024, 0.026),
-                (0.080, 0.028, 0.030),
-                (0.110, 0.036, 0.039),
-                (0.130, 0.036, 0.039),
-            ],
+            leg_x + 0.0085 * side,
+            -0.002,
+            &[(0.030, 0.028, 0.030), (0.074, 0.030, 0.032)],
             8,
             boot_j,
         );
-        // Tapered trouser thigh up to hip
         b.add_lathe_smooth(
-            leg_x,
-            0.0,
+            leg_x + 0.004 * side,
+            0.001,
             &[
-                (0.120, 0.031, 0.033),
-                (0.200, 0.034, 0.036),
-                (0.273, 0.029, 0.031),
+                (0.064, 0.041, 0.043),
+                (0.090, 0.0395, 0.041),
+                (0.150, 0.0390, 0.042),
+                (0.215, 0.0440, 0.052),
+                (0.285, 0.0430, 0.058),
             ],
             8,
             leg_j,
         );
     }
 
-    // Tailored Hanseatic coat/tunic torso: flared hem -> cinched waist -> broad chest -> shoulders
+    // Seat, skirt or coat tails up to the waist
+    let hips_j = [hip_y, 0.0, WALKER_PART_TORSO, WALKER_SWATCH_HIPS];
     b.add_lathe_smooth(
         0.0,
         0.0,
         &[
-            (0.171, 0.111, 0.100),
-            (0.265, 0.087, 0.070),
-            (0.306, 0.078, 0.060),
-            (0.395, 0.094, 0.067),
-            (0.433, 0.099, 0.066),
-            (0.457, 0.091, 0.059),
-            (0.478, 0.060, 0.046),
+            (0.244, 0.062, 0.050),
+            (0.262, 0.086, 0.064),
+            (0.285, 0.0895, 0.068),
+            (0.326, 0.0850, 0.067),
         ],
-        10,
-        [hip_y, 0.0, WALKER_PART_TORSO, WALKER_SWATCH_GARMENT],
+        12,
+        hips_j,
     );
-    // Cinched leather waist belt + brass buckle front accent
     b.add_lathe_smooth(
         0.0,
-        0.0,
+        0.002,
         &[
-            (0.291, 0.084, 0.065),
-            (0.306, 0.086, 0.067),
-            (0.321, 0.084, 0.065),
+            (0.316, 0.086, 0.069),
+            (0.322, 0.090, 0.073),
+            (0.336, 0.090, 0.073),
+            (0.342, 0.086, 0.069),
         ],
-        10,
+        12,
         [hip_y, 0.0, WALKER_PART_TORSO, WALKER_SWATCH_BELT],
     );
-    b.add_box_pitched(
-        0.0,
-        0.306,
-        0.065,
-        0.028,
-        0.026,
-        0.014,
-        0.0,
-        [hip_y, 0.0, WALKER_PART_TORSO, WALKER_SWATCH_COLLAR],
-    );
-    // Draped cream linen shoulder collar / kerchief & slender neck
+    // Deep chest and sloping shoulders
     b.add_lathe_smooth(
         0.0,
         0.002,
         &[
-            (0.450, 0.094, 0.074),
-            (0.470, 0.077, 0.063),
-            (0.488, 0.046, 0.043),
+            (0.332, 0.087, 0.071),
+            (0.346, 0.097, 0.083),
+            (0.397, 0.103, 0.084),
+            (0.430, 0.103, 0.075),
+            (0.452, 0.098, 0.062),
+            (0.469, 0.080, 0.051),
+            (0.487, 0.047, 0.042),
+        ],
+        12,
+        [hip_y, 0.0, WALKER_PART_TORSO, WALKER_SWATCH_GARMENT],
+    );
+    b.add_lathe_smooth(
+        0.0,
+        0.001,
+        &[
+            (0.471, 0.060, 0.055),
+            (0.486, 0.051, 0.048),
+            (0.497, 0.037, 0.037),
         ],
         10,
         [hip_y, 0.0, WALKER_PART_TORSO, WALKER_SWATCH_COLLAR],
     );
     b.add_lathe_smooth(
         0.0,
-        0.002,
-        &[(0.478, 0.031, 0.030), (0.522, 0.028, 0.028)],
+        -0.002,
+        &[(0.478, 0.034, 0.034), (0.524, 0.033, 0.033)],
         8,
         [hip_y, 0.0, WALKER_PART_TORSO, WALKER_SWATCH_SKIN],
     );
 
-    // Sculpted arms with rounded shoulder cap, tapered sleeves, cuff & rounded hands
+    // Arms that stand off the body, with thick forearms and big hands
     for side in [-1.0_f32, 1.0] {
-        let arm_x = 0.098 * side;
-        let arm_garment = [shoulder_y, -side, WALKER_PART_ARM, WALKER_SWATCH_GARMENT];
-        let arm_cuff = [shoulder_y, -side, WALKER_PART_ARM, WALKER_SWATCH_COLLAR];
-        let arm_skin = [shoulder_y, -side, WALKER_PART_ARM, WALKER_SWATCH_SKIN];
+        let arm = |swatch| [shoulder_y, -side, WALKER_PART_ARM, swatch];
         b.add_lathe_smooth(
-            arm_x,
-            0.005,
+            0.111 * side,
+            -0.002,
             &[
-                (0.285, 0.0265, 0.028),
-                (0.360, 0.031, 0.031),
-                (0.428, 0.0355, 0.0355),
-                (0.450, 0.026, 0.026),
-                (0.458, 0.012, 0.012),
+                (0.346, 0.0310, 0.032),
+                (0.375, 0.0310, 0.032),
+                (0.412, 0.0345, 0.036),
+                (0.438, 0.0345, 0.036),
+                (0.456, 0.0240, 0.025),
+                (0.463, 0.0100, 0.011),
             ],
             8,
-            arm_garment,
+            arm(WALKER_SWATCH_GARMENT),
         );
-        // Crisp sleeve cuff
         b.add_lathe_smooth(
-            arm_x,
-            0.012,
-            &[(0.270, 0.031, 0.031), (0.294, 0.032, 0.032)],
+            0.115 * side,
+            0.014,
+            &[
+                (0.276, 0.0185, 0.021),
+                (0.310, 0.0250, 0.026),
+                (0.354, 0.0265, 0.027),
+            ],
             8,
-            arm_cuff,
+            arm(WALKER_SWATCH_FOREARM),
         );
-        // Smooth rounded hand
-        b.add_ellipsoid_smooth(arm_x, 0.256, 0.022, 0.014, 0.027, 0.020, 8, 3, arm_skin);
+        b.add_ellipsoid_smooth(
+            0.106 * side,
+            0.258,
+            0.040,
+            0.0165,
+            0.027,
+            0.023,
+            8,
+            3,
+            arm(WALKER_SWATCH_SKIN),
+        );
     }
 
-    // Smooth sculpted oval head + subtle nose bridge (glances cleanly via head_yaw)
-    b.add_ellipsoid_smooth(
-        0.0,
-        0.580,
-        0.002,
-        0.0655,
-        0.075,
-        0.069,
-        10,
-        4,
-        [0.503, 0.0, WALKER_PART_HEAD, WALKER_SWATCH_SKIN],
-    );
+    // Head with a proper nose
+    let head = |part, swatch| [neck_y, 0.0, part, swatch];
     b.add_ellipsoid_smooth(
         0.0,
         0.569,
-        0.072,
-        0.010,
-        0.013,
+        0.002,
+        0.0585,
+        0.069,
+        0.061,
+        10,
+        5,
+        head(WALKER_PART_HEAD, WALKER_SWATCH_SKIN),
+    );
+    b.add_ellipsoid_smooth(
+        0.0,
+        0.559,
+        0.066,
+        0.0105,
         0.014,
+        0.0135,
         6,
         2,
-        [0.503, 0.0, WALKER_PART_HEAD, WALKER_SWATCH_SKIN],
+        head(WALKER_PART_HEAD, WALKER_SWATCH_SKIN),
     );
-
-    // Sculpted domed hair / hat crown
+    // Hair, or the crown of a hat
     b.add_lathe_smooth(
         0.0,
-        -0.002,
+        -0.004,
         &[
-            (0.603, 0.073, 0.076),
-            (0.632, 0.071, 0.074),
-            (0.662, 0.054, 0.057),
-            (0.676, 0.022, 0.024),
+            (0.592, 0.0650, 0.068),
+            (0.618, 0.0640, 0.067),
+            (0.641, 0.0490, 0.052),
+            (0.652, 0.0200, 0.022),
         ],
         10,
-        [0.503, 0.0, WALKER_PART_HAT_CROWN, WALKER_SWATCH_HAT],
+        head(WALKER_PART_HAT_CROWN, WALKER_SWATCH_HAT),
     );
-
-    // Sculpted curved hat brim (collapsed in WGSL when bareheaded)
+    // Brim, folded away in the shader when there is none
     b.add_lathe_smooth(
         0.0,
         0.002,
         &[
-            (0.618, 0.116, 0.116),
-            (0.628, 0.112, 0.112),
-            (0.634, 0.070, 0.072),
+            (0.605, 0.102, 0.102),
+            (0.613, 0.099, 0.099),
+            (0.618, 0.062, 0.064),
         ],
-        10,
-        [0.503, 0.0, WALKER_PART_HAT_BRIM, WALKER_SWATCH_HAT],
+        12,
+        head(WALKER_PART_HAT_BRIM, WALKER_SWATCH_HAT),
     );
 
     // Sculpted carried hand prop (woven market basket / leather satchel / evening lantern).
     // Collapsed to zero in WGSL when prop_kind == 0 or == 2 (sack).
     b.add_lathe_smooth(
         0.130,
-        0.030,
+        0.044,
         &[
             (0.159, 0.050, 0.046),
             (0.200, 0.063, 0.056),
@@ -607,13 +616,14 @@ pub fn build_walker_mesh() -> FigureMesh {
 
     // Sculpted pinched-neck shoulder grain sack (collapsed in WGSL unless prop_kind == 2).
     b.add_lathe_smooth(
-        0.112,
+        0.118,
         0.036,
         &[
-            (0.396, 0.048, 0.052),
-            (0.442, 0.070, 0.074),
-            (0.499, 0.058, 0.062),
-            (0.522, 0.028, 0.030),
+            (0.396, 0.042, 0.040),
+            (0.442, 0.066, 0.058),
+            (0.499, 0.055, 0.050),
+            (0.522, 0.022, 0.022),
+            (0.545, 0.030, 0.028),
         ],
         8,
         [hip_y, 0.0, WALKER_PART_PROP_SACK, WALKER_SWATCH_PROP],
@@ -726,116 +736,112 @@ pub fn build_cart_mesh() -> FigureMesh {
 
     // Smooth sculpted pushing carrier standing at z = -0.44 behind the handles
     let pz = -0.44;
-    let pusher_hip_y = 0.265;
+    let pusher_hip_y = 0.272;
     for side in [-1.0_f32, 1.0] {
-        let boot_j = [pusher_hip_y, side, CART_PART_PUSHER_LEG, CART_SWATCH_WHEEL];
-        let leg_j = [
-            pusher_hip_y,
-            side,
-            CART_PART_PUSHER_LEG,
-            CART_SWATCH_TROUSERS,
-        ];
-        // Forward leather boot resting at y = 0.0
+        let leg = |swatch| [pusher_hip_y, side, CART_PART_PUSHER_LEG, swatch];
         b.add_box_pitched(
-            0.041 * side,
-            0.015,
-            pz + 0.016,
-            0.044,
-            0.030,
-            0.082,
+            0.056 * side,
+            0.019,
+            pz + 0.022,
+            0.056,
+            0.038,
+            0.112,
             0.0,
-            boot_j,
+            leg(CART_SWATCH_WHEEL),
         );
         b.add_lathe_smooth(
-            0.041 * side,
-            pz + 0.002,
-            &[(0.022, 0.024, 0.026), (0.130, 0.036, 0.039)],
-            8,
-            boot_j,
-        );
-        b.add_lathe_smooth(
-            0.041 * side,
+            0.049 * side,
             pz,
-            &[(0.120, 0.031, 0.033), (0.273, 0.031, 0.033)],
+            &[
+                (0.036, 0.029, 0.031),
+                (0.064, 0.041, 0.043),
+                (0.150, 0.039, 0.042),
+                (0.215, 0.044, 0.052),
+                (0.300, 0.042, 0.058),
+            ],
             8,
-            leg_j,
+            leg(CART_SWATCH_TROUSERS),
         );
     }
-    // Forward-leaning sculpted carrier torso + crisp linen apron
+    // Leaning into the handles in a waistcoat and rolled shirt sleeves
+    let body = |swatch| [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, swatch];
     b.add_lathe_smooth(
         0.0,
         pz + 0.035,
         &[
-            (0.185, 0.106, 0.092),
-            (0.306, 0.080, 0.062),
-            (0.430, 0.099, 0.068),
-            (0.457, 0.091, 0.059),
-            (0.478, 0.056, 0.046),
+            (0.290, 0.095, 0.079),
+            (0.346, 0.100, 0.086),
+            (0.397, 0.104, 0.085),
+            (0.430, 0.103, 0.075),
+            (0.452, 0.096, 0.062),
+            (0.472, 0.074, 0.050),
         ],
-        10,
-        [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, CART_SWATCH_COAT],
+        12,
+        body(CART_SWATCH_COAT),
     );
-    b.add_box_pitched(
+    b.add_lathe_smooth(
         0.0,
-        0.305,
-        pz + 0.098,
-        0.120,
-        0.225,
-        0.032,
-        0.14,
-        [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, CART_SWATCH_APRON],
+        pz + 0.046,
+        &[(0.462, 0.066, 0.052), (0.500, 0.036, 0.036)],
+        10,
+        body(CART_SWATCH_APRON),
     );
-    // Reaching sculpted arms & rounded hands gripping the twin push handles
     for side in [-1.0_f32, 1.0] {
         b.add_box_pitched(
-            0.110 * side,
-            0.378,
-            pz + 0.140,
-            0.046,
-            0.046,
-            0.250,
+            0.112 * side,
+            0.412,
+            pz + 0.090,
+            0.064,
+            0.064,
+            0.120,
             0.58,
-            [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, CART_SWATCH_COAT],
+            body(CART_SWATCH_APRON),
+        );
+        b.add_box_pitched(
+            0.118 * side,
+            0.348,
+            pz + 0.188,
+            0.046,
+            0.046,
+            0.130,
+            0.58,
+            body(CART_SWATCH_SKIN),
         );
         b.add_ellipsoid_smooth(
             0.125 * side,
             0.312,
             pz + 0.245,
-            0.024,
-            0.024,
             0.026,
+            0.026,
+            0.028,
             8,
             3,
-            [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, CART_SWATCH_SKIN],
+            body(CART_SWATCH_SKIN),
         );
     }
-    // Smooth oval carrier head & Hanseatic flat cap
     b.add_ellipsoid_smooth(
         0.0,
-        0.575,
+        0.566,
         pz + 0.062,
-        0.0655,
-        0.075,
+        0.0585,
         0.069,
+        0.061,
         10,
-        4,
-        [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, CART_SWATCH_SKIN],
+        5,
+        body(CART_SWATCH_SKIN),
     );
+    // Flat cap
     b.add_lathe_smooth(
         0.0,
-        pz + 0.062,
+        pz + 0.068,
         &[
-            (0.606, 0.078, 0.082),
-            (0.632, 0.076, 0.080),
-            (0.656, 0.042, 0.044),
+            (0.590, 0.070, 0.074),
+            (0.606, 0.084, 0.094),
+            (0.622, 0.080, 0.084),
+            (0.638, 0.030, 0.034),
         ],
         10,
-        [
-            pusher_hip_y,
-            0.0,
-            CART_PART_PUSHER_BODY,
-            CART_SWATCH_WOOD_DARK,
-        ],
+        body(CART_SWATCH_WOOD_DARK),
     );
 
     b.build()

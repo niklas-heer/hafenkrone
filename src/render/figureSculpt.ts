@@ -8,15 +8,20 @@ export type Point = readonly [x: number, y: number, z: number];
 export const STUFF = { cloth: 0, skin: 1, hair: 2, metal: 3 } as const;
 export type Stuff = keyof typeof STUFF;
 
+/** What a wearer chooses the colour of. Everything else keeps its own colour. */
+export const DYES = ["cloth", "own", "legs", "skin", "trim", "shirt", "hair", "hat", "prop"] as const;
+export type Dye = Exclude<(typeof DYES)[number], "own">;
+export type Palette = Record<Dye, number>;
+
 /** Brightness, or one factor per colour channel. */
 export type Light = number | readonly [r: number, g: number, b: number];
 
 export interface Part {
   geo: THREE.BufferGeometry;
-  color: number;
+  color: Dye | number;
   stuff: Stuff;
-  /** Keeps its own colour whatever the wearer's dye. */
-  own: boolean;
+  /** Matters at any distance, however small it is. */
+  key?: boolean;
 }
 
 export const TURN = Math.PI * 2;
@@ -53,8 +58,8 @@ export function roughly<T>(make: () => T): T {
 /** A grid of points: u runs around, v runs along. */
 export function sheet(wantedCols: number, wantedRows: number, at: (u: number, v: number) => Point, o: SheetOptions = {}): THREE.BufferGeometry {
   const closed = o.closed ?? true;
-  const cols = rough ? Math.max(Math.min(wantedCols, closed ? 5 : 2), Math.round(wantedCols * 0.5)) : wantedCols;
-  const rows = rough && wantedRows > 3 ? Math.max(3, Math.round(wantedRows * 0.55)) : wantedRows;
+  const cols = rough ? Math.max(Math.min(wantedCols, closed ? 4 : 2), Math.round(wantedCols * 0.42)) : wantedCols;
+  const rows = rough && wantedRows > 3 ? Math.max(2, Math.round(wantedRows * 0.46)) : wantedRows;
   const wide = cols + 1;
   const points: Point[] = [];
   const colors: number[] = [];
@@ -247,7 +252,8 @@ export class Garment {
     light?: SheetOptions["light"], drop: (u: number) => number = () => 0): THREE.BufferGeometry {
     const geo = sheet(cols, rows, (u, v) => {
       const y = mix(low - drop(u), high, v);
-      return this.at(mix(from(y), to(y), u), y, off);
+      // A coarse garment cuts its corners, so what lies on or under it needs more room.
+      return this.at(mix(from(y), to(y), u), y, rough ? off + 0.0014 * Math.sign(off) : off);
     }, { closed: false, ...(light ? { light } : {}) });
     return geo;
   }
@@ -266,19 +272,33 @@ export class Garment {
 /** Buttons, laces and lids that a figure at a distance can do without. */
 function tiny(geo: THREE.BufferGeometry): boolean {
   geo.computeBoundingSphere();
-  return geo.boundingSphere!.radius < 0.007;
+  return geo.boundingSphere!.radius < 0.009;
 }
 
-/** Joins the parts into one mesh. Dyed parts take their colour from `dye`. */
-export function assemble(parts: readonly Part[]): THREE.BufferGeometry {
+/** The other hand, foot or sleeve. */
+export function mirrored(parts: Part[]): Part[] {
+  for (const { geo } of parts) {
+    for (const name of ["position", "normal"] as const) {
+      const a = geo.getAttribute(name).array;
+      for (let i = 0; i < a.length; i += 3) a[i] = -a[i]!;
+    }
+    const index = Array.from(geo.getIndex()!.array);
+    for (let i = 0; i < index.length; i += 3) [index[i], index[i + 1]] = [index[i + 1]!, index[i]!];
+    geo.setIndex(index);
+  }
+  return parts;
+}
+
+/** Joins the parts into one mesh. Without a palette the dyed parts stay white, and the game tints them. */
+export function assemble(parts: readonly Part[], palette?: Palette): THREE.BufferGeometry {
   let vertices = 0, corners = 0;
-  const kept = rough ? parts.filter(({ geo }) => !tiny(geo)) : parts;
+  const kept = rough ? parts.filter(({ geo, key }) => key || !tiny(geo)) : parts;
   for (const { geo } of kept) {
     vertices += geo.getAttribute("position").count;
     corners += geo.getIndex()!.count;
   }
   const position = new Float32Array(vertices * 3), normal = new Float32Array(vertices * 3), color = new Float32Array(vertices * 3);
-  const uv = new Float32Array(vertices * 2), undyed = new Uint8Array(vertices), stuff = new Uint8Array(vertices);
+  const uv = new Float32Array(vertices * 2), dye = new Uint8Array(vertices), stuff = new Uint8Array(vertices);
   const index: number[] = [];
   const tint = new THREE.Color();
   let at = 0;
@@ -289,14 +309,15 @@ export function assemble(parts: readonly Part[]): THREE.BufferGeometry {
     position.set(geo.getAttribute("position").array, at * 3);
     normal.set(n.array, at * 3);
     uv.set(geo.getAttribute("uv").array, at * 2);
-    tint.setHex(part.color);
+    tint.setHex(typeof part.color === "number" ? part.color : palette?.[part.color] ?? 0xffffff);
+    const lot = DYES.indexOf(typeof part.color === "number" ? "own" : part.color);
     for (let i = 0; i < count; i++) {
       const k = (at + i) * 3;
       color[k] = tint.r * c.getX(i);
       color[k + 1] = tint.g * c.getY(i);
       color[k + 2] = tint.b * c.getZ(i);
       if (Math.abs(normal[k]!) + Math.abs(normal[k + 1]!) + Math.abs(normal[k + 2]!) < 1e-6) normal[k + 1] = 1;
-      undyed[at + i] = part.own ? 1 : 0;
+      dye[at + i] = lot;
       stuff[at + i] = STUFF[part.stuff];
     }
     const source = geo.getIndex()!;
@@ -309,7 +330,7 @@ export function assemble(parts: readonly Part[]): THREE.BufferGeometry {
   out.setAttribute("normal", new THREE.BufferAttribute(normal, 3));
   out.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
   out.setAttribute("color", new THREE.BufferAttribute(color, 3));
-  out.setAttribute("undyed", new THREE.Uint8BufferAttribute(undyed, 1));
+  out.setAttribute("dye", new THREE.Uint8BufferAttribute(dye, 1));
   out.setAttribute("stuff", new THREE.Uint8BufferAttribute(stuff, 1));
   out.setIndex(index);
   out.computeBoundingBox();

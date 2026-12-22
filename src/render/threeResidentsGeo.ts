@@ -1,25 +1,30 @@
 import * as THREE from "#island-scene";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
-import { basket, cape, coat, collar, type Dyes, dress, hand, lantern, leg, lifted, neck, sack, satchel, sleeve, tunic } from "./figureBody.ts";
+import { arm, basket, blouse, coat, craftsman, dress, jacket, labourer, lantern, leg, lifted, neck, neckwear, sack, satchel, shawl, waistcoat } from "./figureBody.ts";
 import { FIGURE } from "./figureRig.ts";
-import { face, hair, hat } from "./figureHead.ts";
-import { assemble, roughly } from "./figureSculpt.ts";
+import { face, hair, hat, sized } from "./figureHead.ts";
+import { assemble, DYES, type Part, roughly } from "./figureSculpt.ts";
 export * from "./residentAppearance.ts";
 
+type Geo = THREE.BufferGeometry;
+/** One for each side of the body. */
+type Pair = [left: Geo, right: Geo];
+
+/** Every vertex names its dye in the `dye` attribute. The lists follow the styles in `residentAppearance.ts`. */
 export interface ResidentGeometryBank {
-  leg: THREE.BufferGeometry;
-  torsos: [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry];
-  collar: THREE.BufferGeometry;
-  sleeve: THREE.BufferGeometry;
-  hand: THREE.BufferGeometry;
-  head: THREE.BufferGeometry;
-  hairs: [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry];
-  hats: [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry];
-  basket: THREE.BufferGeometry;
-  sack: THREE.BufferGeometry;
-  satchel: THREE.BufferGeometry;
-  lantern: THREE.BufferGeometry;
-  shadow: THREE.BufferGeometry;
+  legs: Pair;
+  torsos: Geo[];
+  necks: Geo[];
+  /** Sleeves with their hands. */
+  arms: Pair[];
+  heads: Geo[];
+  hairs: Geo[];
+  hats: Geo[];
+  basket: Geo;
+  sack: Geo;
+  satchel: Geo;
+  lantern: Geo;
+  shadow: Geo;
 }
 
 export interface ResidentMaterialBank {
@@ -44,34 +49,27 @@ function buildShadowDiscGeometry(): THREE.BufferGeometry {
   return disc;
 }
 
-const WHITE = 0xffffff;
-/** The game tints every finished mesh with the colours of its wearer. */
-const PLAIN: Dyes = { cloth: WHITE, legs: WHITE, skin: WHITE };
-
 /** For people a little further away. */
 export const createRoughResidentGeometries = (): ResidentGeometryBank => roughly(createResidentGeometries);
 
 export function createResidentGeometries(): ResidentGeometryBank {
+  // Left and right are the wearer's own. A person who faces +Z has the left hand at -X here, as the pose solver does.
+  const pair = (make: (side: 1 | -1) => Part[]): Pair => [assemble(make(-1)), assemble(make(1))];
+  const head = (kind: "man" | "elder" | "woman"): Geo =>
+    assemble([...sized(face(kind)), ...lifted([neck(kind === "woman")], -FIGURE.neck)]);
   return {
-    leg: assemble(leg(PLAIN)),
-    torsos: [assemble(tunic(PLAIN)), assemble(dress(PLAIN)), assemble(coat(PLAIN)), assemble(cape(PLAIN))],
-    collar: assemble(collar(WHITE, false)),
-    sleeve: assemble(sleeve(PLAIN)),
-    hand: assemble(hand(WHITE)),
-    head: assemble([...face(WHITE, 0x4a3023, false), ...lifted([neck(WHITE)], -FIGURE.neck)]),
-    hairs: [
-      assemble(hair("crop", WHITE, false)),
-      assemble(hair("bun", WHITE, false)),
-      assemble(hair("waves", WHITE, false)),
-      assemble(hair("beard", WHITE, false)),
-      assemble(hair("braids", WHITE, false)),
+    legs: pair((side) => leg(side)),
+    torsos: [labourer(), dress(), coat(), waistcoat(), craftsman(), blouse(), shawl(), jacket()].map((parts) => assemble(parts)),
+    necks: (["kerchief", "collar", "cravat"] as const).map((kind) => assemble(neckwear(kind))),
+    arms: [
+      pair((side) => arm(side, "rolled", "shirt")),
+      pair((side) => arm(side, "long", "cloth")),
+      pair((side) => arm(side, "puff", "shirt")),
+      pair((side) => arm(side, "fitted", "cloth")),
     ],
-    hats: [
-      assemble(hat("straw", WHITE, false)),
-      assemble(hat("beret", WHITE, false)),
-      assemble(hat("coif", WHITE, false)),
-      assemble(hat("knit", WHITE, false)),
-    ],
+    heads: (["man", "elder", "woman"] as const).map(head),
+    hairs: (["crop", "bun", "tail", "beard", "braids", "moustache", "whiskers"] as const).map((kind) => assemble(sized(hair(kind)))),
+    hats: (["straw", "flat", "coif", "knit", "bowler", "scarf"] as const).map((kind) => assemble(sized(hat(kind)))),
     basket: assemble(basket()),
     sack: assemble(sack()),
     satchel: assemble(satchel()),
@@ -80,20 +78,26 @@ export function createResidentGeometries(): ResidentGeometryBank {
   };
 }
 
+/** Splits a mesh by dye, so each lot can be tinted in its own colour. The lots share their vertices. */
+export function dyeLots(geo: Geo): { dye: (typeof DYES)[number]; geo: Geo }[] {
+  const dye = geo.getAttribute("dye"), index = geo.getIndex()!;
+  const lots = new Map<number, number[]>();
+  for (let i = 0; i < index.count; i += 3) {
+    const lot = dye.getX(index.getX(i));
+    let corners = lots.get(lot);
+    if (!corners) lots.set(lot, (corners = []));
+    corners.push(index.getX(i), index.getX(i + 1), index.getX(i + 2));
+  }
+  return [...lots].map(([lot, corners]) => {
+    const part = new THREE.BufferGeometry();
+    for (const name of ["position", "normal", "uv", "color"] as const) part.setAttribute(name, geo.getAttribute(name));
+    part.setIndex(corners);
+    return { dye: DYES[lot]!, geo: part };
+  });
+}
+
 export function disposeResidentGeometries(geos: ResidentGeometryBank): void {
-  geos.leg.dispose();
-  for (const g of geos.torsos) g.dispose();
-  geos.collar.dispose();
-  geos.sleeve.dispose();
-  geos.hand.dispose();
-  geos.head.dispose();
-  for (const g of geos.hairs) g.dispose();
-  for (const g of geos.hats) g.dispose();
-  geos.basket.dispose();
-  geos.sack.dispose();
-  geos.satchel.dispose();
-  geos.lantern.dispose();
-  geos.shadow.dispose();
+  for (const g of Object.values(geos).flat(2) as Geo[]) g.dispose();
 }
 
 export function createResidentMaterials(mats: PaintedMaterialBank): ResidentMaterialBank {
@@ -103,14 +107,6 @@ export function createResidentMaterials(mats: PaintedMaterialBank): ResidentMate
     roughness: 0.88,
     metalness: 0.02,
   });
-  // Trim, eyes and ribbons share a geometry and a draw with the part they sit on.
-  const keepTrim = (shader: { vertexShader: string }): void => {
-    shader.vertexShader = "attribute float undyed;\n" + shader.vertexShader.replace(
-      "#include <color_vertex>",
-      `#include <color_vertex>
-       vColor.rgb = mix(vColor.rgb, color.rgb, undyed);`,
-    );
-  };
   const skin = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
@@ -123,7 +119,6 @@ export function createResidentMaterials(mats: PaintedMaterialBank): ResidentMate
     roughness: 0.92,
     metalness: 0,
   });
-  for (const mat of [cloth, skin, hairs]) mat.onBeforeCompile = keepTrim;
   const shadow = new THREE.MeshBasicMaterial({
     color: 0x1a222b,
     transparent: true,
