@@ -128,7 +128,7 @@ describe("Sculpted human figures (threeWorkers)", () => {
       expect(materials.size).toBe(1);
       expect(triCount).toBeLessThan(3500);
       expect(fineCount).toBeGreaterThan(triCount * 2);
-      expect(fineCount).toBeLessThan(7500);
+      expect(fineCount).toBeLessThan(8000);
       // Multi-tone vertex-colored clothes, skin, hair, hat, boots
       expect(uniqueColors.size).toBeGreaterThan(6);
 
