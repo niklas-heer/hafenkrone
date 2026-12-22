@@ -664,10 +664,11 @@ export function buildBeacon3D(mats: PaintedMaterialBank): AnimatedModel {
     [2.9, -0.85],
   ] as const) {
     const t = (wy - 1.1) / shaftH;
-    const r = 0.36 + (0.55 - 0.36) * Math.pow(1 - t, 1.22) + 0.01;
+    const r = 0.36 + (0.55 - 0.36) * Math.pow(1 - t, 1.22) - 0.002;
     const win = createFramedWindow(0.11, 0.22, mats.stoneDark, mats.windowGlow);
     win.position.set(Math.sin(ang) * r, wy, Math.cos(ang) * r);
-    win.rotation.y = ang;
+    // Lean back with the taper of the shaft, so neither end stands off the wall.
+    win.rotation.set(-Math.atan((0.19 * 1.22 * Math.pow(1 - t, 0.22)) / shaftH), ang, 0, "YXZ");
     g.add(win);
   }
 
@@ -820,11 +821,11 @@ export function buildBeacon3D(mats: PaintedMaterialBank): AnimatedModel {
 
   const makeBeamArm = (dirSign: 1 | -1): THREE.Group => {
     const arm = new THREE.Group();
-    const outerCone = new THREE.Mesh(makeFadingBeamGeo(0.7, 4.2, 14, dirSign), outerBeamMat);
+    const outerCone = new THREE.Mesh(makeFadingBeamGeo(1.25, 11, 24, dirSign), outerBeamMat);
     outerCone.userData.ignorePick = true;
     arm.add(outerCone);
 
-    const innerCone = new THREE.Mesh(makeFadingBeamGeo(0.28, 2.6, 10, dirSign), innerBeamMat);
+    const innerCone = new THREE.Mesh(makeFadingBeamGeo(0.5, 7.5, 20, dirSign), innerBeamMat);
     innerCone.userData.ignorePick = true;
     arm.add(innerCone);
     return arm;

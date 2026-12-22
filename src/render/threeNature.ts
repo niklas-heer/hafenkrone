@@ -531,6 +531,7 @@ export function buildGroundDetails(
       vertexColors: true,
       roughness: 0.94,
       metalness: 0.02,
+      userData: { rock: true },
     });
     const rockMesh = new THREE.InstancedMesh(rockGeo, rockMat, rocks.length);
     rockMesh.castShadow = true;
@@ -572,6 +573,7 @@ export function buildGroundDetails(
       vertexColors: true,
       roughness: 0.9,
     });
+    shrubMat.userData.leaves = "broad";
     const shrubMesh = new THREE.InstancedMesh(shrubGeo, shrubMat, shrubs.length);
     shrubMesh.castShadow = true;
     shrubMesh.receiveShadow = true;

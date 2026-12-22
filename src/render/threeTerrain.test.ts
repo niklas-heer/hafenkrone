@@ -349,7 +349,7 @@ describe("Painterly terrain, coastal shallows, tide foam/ripples, and disposal",
 describe("Sculpted painterly botanical & rock geometries", () => {
   it("keeps every ground-nature mesh compact, finite, and tonally shaded", () => {
     const specs = [
-      { name: "rock", geo: createCoastalRockGeometry(), maxTris: 64 },
+      { name: "rock", geo: createCoastalRockGeometry(), maxTris: 180 },
       { name: "shrub", geo: createBotanicalShrubGeometry(), maxTris: 96 },
       { name: "grass", geo: createGrassTuftGeometry(), maxTris: 32 },
       { name: "flowerStem", geo: createFlowerStemGeometry(), maxTris: 36 },
@@ -459,7 +459,8 @@ describe("Large 128x128 and 160x160 island workloads and planning mode", () => {
         }
       });
       expect(natureDrawCalls).toBeLessThanOrEqual(5);
-      expect(natureTris).toBeLessThan(180_000);
+      // Rounded field stones use 180 triangles each.
+      expect(natureTris).toBeLessThan(210_000);
       expect(nature.rockCount).toBeGreaterThan(50);
       expect(nature.shrubCount).toBeGreaterThan(20);
       expect(nature.grassCount).toBeGreaterThan(100);

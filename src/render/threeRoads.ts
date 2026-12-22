@@ -52,8 +52,8 @@ function makeRoadCanvasTexture(
 
 function makeWarmDirtTexture(): THREE.CanvasTexture | null {
   return makeRoadCanvasTexture(256, (ctx, s) => {
-    // Sun-warmed packed coastal loam base
-    ctx.fillStyle = "#c9a676";
+    // Packed gravel and dust, close in tone to the setts beside it
+    ctx.fillStyle = "#b3a48e";
     ctx.fillRect(0, 0, s, s);
 
     // Organic painterly clay & sandy dust mottling
@@ -65,12 +65,12 @@ function makeWarmDirtTexture(): THREE.CanvasTexture | null {
       const pick = i % 4;
       ctx.fillStyle =
         pick === 0
-          ? "rgba(226, 200, 156, 0.28)"
+          ? "rgba(214, 202, 180, 0.34)"
           : pick === 1
-            ? "rgba(154, 118, 74, 0.22)"
+            ? "rgba(126, 108, 86, 0.26)"
             : pick === 2
-              ? "rgba(182, 146, 98, 0.24)"
-              : "rgba(130, 96, 58, 0.16)";
+              ? "rgba(158, 138, 110, 0.26)"
+              : "rgba(98, 86, 72, 0.22)";
       ctx.beginPath();
       ctx.ellipse(rx, ry, w * 0.5, h * 0.5, hash2D(i, 71, 103) * Math.PI, 0, Math.PI * 2);
       ctx.fill();
@@ -81,7 +81,7 @@ function makeWarmDirtTexture(): THREE.CanvasTexture | null {
       const x = hash2D(i, 5, 211) * s;
       const y = hash2D(i, 17, 211) * s;
       const r = 1 + hash2D(i, 29, 211) * 2.2;
-      ctx.fillStyle = i % 3 === 0 ? "rgba(242, 224, 188, 0.38)" : "rgba(108, 82, 52, 0.3)";
+      ctx.fillStyle = i % 3 === 0 ? "rgba(236, 230, 216, 0.55)" : "rgba(88, 78, 66, 0.42)";
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
@@ -186,7 +186,7 @@ export function createRoadMaterials(): RoadMaterialSet {
   return {
     dirtSurface: new THREE.MeshStandardMaterial({
       map: dirtMap,
-      color: dirtMap ? 0xffffff : 0xc9a676,
+      color: dirtMap ? 0xd6cdc0 : 0xa08f78,
       bumpMap: dirtBump,
       bumpScale: 0.014,
       vertexColors: true,
@@ -195,7 +195,7 @@ export function createRoadMaterials(): RoadMaterialSet {
     }),
     dirtRuts: new THREE.MeshStandardMaterial({
       map: dirtMap,
-      color: dirtMap ? 0xc29e74 : 0x8f6b43,
+      color: dirtMap ? 0xc2b6a6 : 0x7a6a56,
       bumpMap: dirtBump,
       bumpScale: 0.02,
       vertexColors: true,
@@ -207,7 +207,7 @@ export function createRoadMaterials(): RoadMaterialSet {
     }),
     stoneSurface: new THREE.MeshStandardMaterial({
       map: stoneMap,
-      color: stoneMap ? 0xffffff : 0xc6c3b8,
+      color: stoneMap ? 0xd8d1c4 : 0xc6c3b8,
       bumpMap: stoneBump,
       bumpScale: 0.032,
       vertexColors: true,
@@ -302,10 +302,10 @@ function pushRutRibbon(
     }
     const w = halfWidth * endScale;
     const offsets: ReadonlyArray<readonly [number, number, number, number, number]> = [
-      [-w, 0.96, 0.87, 0.72, lift - 0.002],
-      [-w * 0.42, 0.58, 0.46, 0.34, lift + 0.002],
-      [w * 0.42, 0.58, 0.46, 0.34, lift + 0.002],
-      [w, 0.96, 0.87, 0.72, lift - 0.002],
+      [-w, 1.12, 1.07, 0.99, lift - 0.002],
+      [-w * 0.42, 0.78, 0.72, 0.65, lift + 0.002],
+      [w * 0.42, 0.78, 0.72, 0.65, lift + 0.002],
+      [w, 1.12, 1.07, 0.99, lift - 0.002],
     ];
     for (const [off, cr, cg, cb, l] of offsets) {
       const vx = px + nx * off;
@@ -427,7 +427,7 @@ function appendTileSurface(
   } else {
     // Warm sunlit worn earth center crown
     const centerVar = 1.0 + (hash2D(x * 7, y * 11, seed) - 0.5) * 0.08;
-    point(x, y, 1.08 * centerVar, 0.96 * centerVar, 0.77 * centerVar, 0.047);
+    point(x, y, 1.06 * centerVar, 1.01 * centerVar, 0.93 * centerVar, 0.047);
   }
 
   const pieces = 8;
@@ -474,9 +474,9 @@ function appendTileSurface(
     } else {
       const lane = 0.96 + 0.12 * noise;
       for (const [scale, rMul, gMul, bMul, lift] of [
-        [0.54, lane * 1.03, lane * 0.91, lane * 0.72, 0.045],
-        [0.88, verge ? 0.82 : lane * 0.97, verge ? 0.73 : lane * 0.86, verge ? 0.55 : lane * 0.67, 0.039],
-        [1.0, verge ? 0.56 : lane * 0.96, verge ? 0.54 : lane * 0.85, verge ? 0.38 : lane * 0.66, verge ? 0.012 : 0.039],
+        [0.54, lane * 1.02, lane * 0.97, lane * 0.89, 0.045],
+        [0.88, verge ? 0.82 : lane * 0.97, verge ? 0.77 : lane * 0.91, verge ? 0.69 : lane * 0.82, 0.039],
+        [1.0, verge ? 0.56 : lane * 0.96, verge ? 0.54 : lane * 0.90, verge ? 0.48 : lane * 0.81, verge ? 0.012 : 0.039],
       ] as const) {
         point(x + dx * scale, y + dz * scale, rMul, gMul, bMul, lift);
       }

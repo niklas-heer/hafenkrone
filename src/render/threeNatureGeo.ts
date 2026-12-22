@@ -5,87 +5,74 @@ function clamp(v: number, lo: number, hi: number): number {
 }
 
 /**
- * Builds a chiseled, layered coastal boulder / rocky outcrop with a broad anchored base,
- * weathered stratified ledges, and painterly vertex-colored ambient occlusion (56 tris).
+ * A glacial boulder: a sphere cut by a few planes, with worn edges between the
+ * faces. The normals follow the cuts, so a small mesh still reads as hard stone.
+ * Freshly `broken` rock has deeper cuts and sharp edges.
  */
-export function createCoastalRockGeometry(): THREE.BufferGeometry {
-  const segs = 7;
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const indices: number[] = [];
-
-  const pushVert = (x: number, y: number, z: number, shade: number, mossHint = 0): number => {
-    const idx = positions.length / 3;
-    positions.push(x, y, z);
-    const r = clamp(shade * (1 - mossHint * 0.14), 0.35, 1.18);
-    const g = clamp(shade * (1 + mossHint * 0.05), 0.38, 1.18);
-    const b = clamp(shade * (0.97 - mossHint * 0.16), 0.34, 1.15);
-    colors.push(r, g, b);
-    return idx;
+export function createFieldStoneGeometry(
+  radius: number,
+  seed: number,
+  detail = 2,
+  broken = false,
+): THREE.BufferGeometry {
+  const geo = new THREE.IcosahedronGeometry(1, detail);
+  const pos = geo.getAttribute("position") as THREE.BufferAttribute;
+  let state = (Math.imul(seed | 0, 0x9e3779b1) ^ 0x5bd1e995) >>> 0;
+  const random = (): number => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-
-  // Anchored buried bottom center so rocks seat solidly on sloping coastal bluffs
-  const botIdx = pushVert(0, -0.52, 0, 0.48, 0.25);
-
-  const ringSpecs = [
-    { y: -0.32, rad: 1.08, tiltX: 0.0, tiltZ: 0.0, shade: 0.62, moss: 0.32, phase: 0.15 },
-    { y: 0.14, rad: 0.96, tiltX: 0.06, tiltZ: -0.04, shade: 0.88, moss: 0.14, phase: 0.55 },
-    { y: 0.58, rad: 0.62, tiltX: 0.14, tiltZ: -0.08, shade: 1.06, moss: 0.05, phase: 1.05 },
-  ];
-
-  const ringStarts: number[] = [];
-  for (let r = 0; r < ringSpecs.length; r++) {
-    const spec = ringSpecs[r]!;
-    ringStarts.push(positions.length / 3);
-    for (let k = 0; k < segs; k++) {
-      const theta = (k / segs) * Math.PI * 2 + spec.phase * 0.3;
-      const ux = Math.cos(theta);
-      const uz = -Math.sin(theta);
-      // Angular weathered rock strata perturbation
-      const facet =
-        1 +
-        0.16 * Math.cos(theta * 3 + r * 1.3 + 0.4) +
-        0.09 * Math.sin(theta * 2 - r * 0.9);
-      const ledge = 0.08 * Math.sin(theta * 2 + 0.8) + ux * spec.tiltX + uz * spec.tiltZ;
-      const vx = ux * spec.rad * facet;
-      const vy = spec.y + ledge;
-      const vz = uz * spec.rad * facet * 0.92;
-      const sunLift = Math.max(0, -ux * 0.08 + 0.08);
-      pushVert(vx, vy, vz, spec.shade + sunLift, spec.moss);
+  const cuts: Array<[number, number, number, number]> = [];
+  const CUTS = 11;
+  for (let i = 0; i < CUTS; i++) {
+    // Spread the cuts evenly over the sphere, then push each off its place.
+    const y = 1 - (2 * (i + 0.5)) / CUTS + (random() - 0.5) * 0.3;
+    const a = i * 2.39996 + random() * 0.9;
+    const flat = Math.sqrt(Math.max(0, 1 - y * y));
+    const length = Math.hypot(flat, y);
+    cuts.push([(Math.cos(a) * flat) / length, y / length, (Math.sin(a) * flat) / length, (broken ? 0.42 : 0.68) + random() * 0.26]);
+  }
+  const edge = broken ? 70 : 26;
+  const normals = new Float32Array(pos.count * 3);
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    let reach = 1;
+    for (const [nx, ny, nz, h] of cuts) {
+      const along = x * nx + y * ny + z * nz;
+      if (along > 1e-3) reach = Math.min(reach, h / along);
     }
-  }
-
-  // Sloping weathered sunlit crest
-  const topIdx = pushVert(0.12, 0.74, -0.08, 1.14, 0.02);
-
-  // Bottom fan (downward outward winding)
-  const firstRing = ringStarts[0]!;
-  for (let k = 0; k < segs; k++) {
-    const kn = (k + 1) % segs;
-    indices.push(botIdx, firstRing + kn, firstRing + k);
-  }
-  // Side strata bands
-  for (let r = 0; r < ringStarts.length - 1; r++) {
-    const r0 = ringStarts[r]!;
-    const r1 = ringStarts[r + 1]!;
-    for (let k = 0; k < segs; k++) {
-      const kn = (k + 1) % segs;
-      indices.push(r0 + k, r0 + kn, r1 + kn, r0 + k, r1 + kn, r1 + k);
+    const round = Math.exp((reach - 1) * edge);
+    let nx = x * round;
+    let ny = y * round;
+    let nz = z * round;
+    for (const [cx, cy, cz, h] of cuts) {
+      const along = x * cx + y * cy + z * cz;
+      if (along <= 1e-3) continue;
+      const weight = Math.exp((reach - h / along) * edge);
+      nx += cx * weight;
+      ny += cy * weight;
+      nz += cz * weight;
     }
+    const length = Math.hypot(nx, ny, nz) || 1;
+    normals.set([nx / length, ny / length, nz / length], i * 3);
+    pos.setXYZ(i, x * reach * radius, y * reach * radius, z * reach * radius);
+    // Little light reaches the foot of the stone.
+    const shade = 0.6 + 0.46 * clamp(y * reach * 0.7 + 0.55, 0, 1);
+    colors.set([shade, shade, shade * 0.99], i * 3);
   }
-  // Top weathered cap
-  const lastRing = ringStarts[ringStarts.length - 1]!;
-  for (let k = 0; k < segs; k++) {
-    const kn = (k + 1) % segs;
-    indices.push(lastRing + k, lastRing + kn, topIdx);
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
+  geo.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   return geo;
+}
+
+/** Boulder for the shore and meadow. */
+export function createCoastalRockGeometry(): THREE.BufferGeometry {
+  return createFieldStoneGeometry(1.06, 7);
 }
 
 /**

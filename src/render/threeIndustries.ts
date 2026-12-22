@@ -229,7 +229,7 @@ function buildGrainFarm3D(mats: PaintedMaterialBank, seedId: number): AnimatedMo
         const jx = (rng() - 0.5) * 0.06;
         const jz = (rng() - 0.5) * 0.05;
         const sc = 0.88 + rng() * 0.26;
-        const mat = (r + s) % 3 === 0 ? mats.ropeHemp : mats.pennantOchre;
+        const mat = (r + s) % 3 === 0 ? mats.wheatPale : mats.wheatRipe;
         wb.add(tuftGeo, mat, {
           pos: [rx + jx, 0, tz + jz],
           rot: [0, rng() * Math.PI * 2, 0],
@@ -565,12 +565,12 @@ function buildIronMine3D(mats: PaintedMaterialBank, seedId: number): AnimatedMod
 
   // Sculpted layered craggy iron-ore cliff face occupying rear half
   const cliffSpecs: ReadonlyArray<readonly [number, number, number, number, THREE.Material, readonly [number, number, number]]> = [
-    [-0.2, 0.62, -0.44, 0.66, mats.stoneDark, [1.45, 1.15, 0.95]],
-    [0.42, 0.5, -0.48, 0.52, mats.stoneMasonry, [1.1, 1.05, 0.9]],
-    [-0.64, 0.46, -0.36, 0.46, mats.stoneMasonry, [0.95, 1.1, 0.95]],
-    [-0.12, 1.08, -0.58, 0.44, mats.stoneDark, [1.35, 0.85, 0.82]],
-    [0.54, 0.24, -0.06, 0.3, mats.stoneDark, [1.0, 0.8, 0.9]],
-    [-0.72, 0.24, 0.12, 0.28, mats.stoneDark, [0.95, 0.75, 0.95]],
+    [-0.2, 0.62, -0.44, 0.66, mats.fieldStoneDark, [1.45, 1.15, 0.95]],
+    [0.42, 0.5, -0.48, 0.52, mats.fieldStone, [1.1, 1.05, 0.9]],
+    [-0.64, 0.46, -0.36, 0.46, mats.fieldStone, [0.95, 1.1, 0.95]],
+    [-0.12, 1.08, -0.58, 0.44, mats.fieldStoneDark, [1.35, 0.85, 0.82]],
+    [0.54, 0.24, -0.06, 0.3, mats.fieldStoneDark, [1.0, 0.8, 0.9]],
+    [-0.72, 0.24, 0.12, 0.28, mats.fieldStoneDark, [0.95, 0.75, 0.95]],
   ];
   for (let i = 0; i < cliffSpecs.length; i++) {
     const [cx, cy, cz, r, mat, sc] = cliffSpecs[i]!;
@@ -582,15 +582,10 @@ function buildIronMine3D(mats: PaintedMaterialBank, seedId: number): AnimatedMod
 
   // Exposed dark metallic iron-ore veins & rusty hematite patches on the cliff
   const oreGeo = createBoulderGeo(0.15, seedId + 71);
-  sb.add(oreGeo, mats.roofSlate, { pos: [0.36, 0.78, -0.14], scale: [1.2, 0.8, 0.9], keepGeometry: true });
-  sb.add(oreGeo, mats.roofTerracotta, { pos: [-0.56, 0.82, -0.1], scale: [1.1, 0.75, 0.85], keepGeometry: true });
-  sb.add(oreGeo, mats.roofSlate, { pos: [-0.66, 0.16, 0.64], scale: [1.35, 0.9, 1.15], keepGeometry: true });
-  sb.add(oreGeo, mats.stoneDark, { pos: [-0.52, 0.14, 0.74], scale: [1.1, 0.8, 1.0] });
-
-  // Alpine pine perched atop the left crag shoulder
-  sb.addCylinder(0.035, 0.055, 0.26, 6, mats.bark, { pos: [-0.62, 0.92, -0.44] });
-  sb.addCone(0.24, 0.42, 7, mats.foliagePineDark, { pos: [-0.62, 1.18, -0.44] });
-  sb.addCone(0.17, 0.34, 7, mats.foliagePineLight, { pos: [-0.62, 1.42, -0.44] });
+  sb.add(oreGeo, mats.fieldStoneDark, { pos: [0.36, 0.78, -0.14], scale: [1.2, 0.8, 0.9], keepGeometry: true });
+  sb.add(oreGeo, mats.fieldStoneRust, { pos: [-0.56, 0.82, -0.1], scale: [1.1, 0.75, 0.85], keepGeometry: true });
+  sb.add(oreGeo, mats.fieldStoneDark, { pos: [-0.66, 0.16, 0.64], scale: [1.35, 0.9, 1.15], keepGeometry: true });
+  sb.add(oreGeo, mats.fieldStoneDark, { pos: [-0.52, 0.14, 0.74], scale: [1.1, 0.8, 1.0] });
 
   // Heavy timber-shored mine adit tunnel portal
   const ax = -0.2;
@@ -1084,18 +1079,18 @@ function buildOrchard3D(mats: PaintedMaterialBank, seedId: number): AnimatedMode
       scale: [0.76 * sc, 0.68 * sc, 0.74 * sc],
       keepGeometry: true,
     });
-    cb.add(crownGeo, mats.foliagePineLight, {
+    cb.add(crownGeo, mats.foliageOak, {
       pos: [tx + 0.17 * sc, cy - 0.04 * sc, tz + 0.14 * sc],
       scale: [0.7 * sc, 0.62 * sc, 0.68 * sc],
       keepGeometry: true,
     });
 
-    // 7 bright crimson & golden apples studded visibly around the outer crown
+    // 7 bright crimson apples studded visibly around the outer crown
     for (let a = 0; a < 7; a++) {
       const ang = (a / 7) * Math.PI * 2 + rng() * 0.4;
       const elev = (a % 3 - 1) * 0.14 * sc;
       const rad = (0.37 + (a % 2) * 0.04) * sc;
-      cb.add(appleGeo, a % 4 === 0 ? mats.pennantOchre : mats.pennantRed, {
+      cb.add(appleGeo, mats.hangingFruit, {
         pos: [tx + Math.cos(ang) * rad, cy + elev, tz + Math.sin(ang) * rad],
         castShadow: false,
         keepGeometry: true,

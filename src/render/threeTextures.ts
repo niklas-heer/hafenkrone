@@ -37,6 +37,13 @@ export interface PaintedMaterialBank {
   pennantBlue: THREE.MeshStandardMaterial;
   pennantCream: THREE.MeshStandardMaterial;
   ironDark: THREE.MeshStandardMaterial;
+  /** Crops leave the fields and trees in winter. */
+  fieldStone: THREE.MeshStandardMaterial;
+  fieldStoneDark: THREE.MeshStandardMaterial;
+  fieldStoneRust: THREE.MeshStandardMaterial;
+  wheatPale: THREE.MeshStandardMaterial;
+  wheatRipe: THREE.MeshStandardMaterial;
+  hangingFruit: THREE.MeshStandardMaterial;
 }
 
 /** Deterministic integer hash in [0, 1) for painterly procedural textures. */
@@ -552,35 +559,77 @@ function paintQuay(ctx: CanvasRenderingContext2D) {
   }
 }
 
+/**
+ * Hand-laid setts for a seamless square: rows of uneven height filled with
+ * stones of uneven width. The colour and the relief draw the same stones.
+ */
+function forEachSett(s: number, draw: (outline: Array<[number, number]>, hash: number, hash2: number) => void): void {
+  const rows = 12;
+  const heights = Array.from({ length: rows }, (_, r) => 0.82 + texHash(r, 3, 41) * 0.36);
+  const total = heights.reduce((sum, h) => sum + h, 0);
+  let top = 0;
+  for (let row = 0; row < rows; row++) {
+    const height = (heights[row]! / total) * s;
+    const count = 10 + Math.floor(texHash(row, 5, 43) * 4);
+    const widths = Array.from({ length: count }, (_, c) => 0.72 + texHash(c, row, 47) * 0.62);
+    const sum = widths.reduce((all, w) => all + w, 0);
+    let left = texHash(row, 9, 53) * s;
+    for (let c = 0; c < count; c++) {
+      const width = (widths[c]! / sum) * s;
+      const gap = s * 0.0052;
+      const jitter = (k: number) => (texHash(c * 8 + k, row, 59) - 0.5) * s * 0.011;
+      const x0 = left + gap, x1 = left + width - gap, y0 = top + gap, y1 = top + height - gap;
+      const cut = Math.min(width, height) * 0.2;
+      const outline: Array<[number, number]> = [
+        [x0 + cut + jitter(0), y0], [x1 - cut + jitter(1), y0 + Math.abs(jitter(2)) * 0.7],
+        [x1, y0 + cut + jitter(3)], [x1 - Math.abs(jitter(4)) * 0.7, y1 - cut],
+        [x1 - cut + jitter(5), y1], [x0 + cut + jitter(6), y1 - Math.abs(jitter(7)) * 0.7],
+        [x0, y1 - cut + jitter(2)], [x0 + Math.abs(jitter(5)) * 0.7, y0 + cut],
+      ];
+      for (const shift of [0, -s]) {
+        if (left + width + shift < 0 || left + shift > s) continue;
+        draw(outline.map(([x, y]) => [x + shift, y]), texHash(c, row, 61), texHash(c, row, 67));
+      }
+      left += width;
+    }
+    top += height;
+  }
+}
+
+function pathSett(ctx: CanvasRenderingContext2D, outline: Array<[number, number]>, shrink = 0): void {
+  const mx = outline.reduce((sum, p) => sum + p[0], 0) / outline.length;
+  const my = outline.reduce((sum, p) => sum + p[1], 0) / outline.length;
+  const at = outline.map(([x, y]) => [x + (mx - x) * shrink, y + (my - y) * shrink] as const);
+  ctx.beginPath();
+  // Curves through the middles of the edges round every corner.
+  for (let k = 0; k <= at.length; k++) {
+    const p = at[k % at.length]!;
+    const n = at[(k + 1) % at.length]!;
+    const x = (p[0] + n[0]) / 2, y = (p[1] + n[1]) / 2;
+    if (k === 0) ctx.moveTo(x, y);
+    else ctx.quadraticCurveTo(p[0], p[1], x, y);
+  }
+  ctx.fill();
+}
+
 function makeCobbleTexture(): THREE.CanvasTexture | null {
   return makeCanvasTexture(512, (ctx, s) => {
-    // Clean sandy-grey mortar bed with sunlit coastal granite setts (no muddy brown spots)
-    ctx.fillStyle = "#a89f8d";
+    ctx.fillStyle = "#8f8676";
     ctx.fillRect(0, 0, s, s);
-    const step = s / 12;
-    const colors = ["#e6decb", "#dcd3be", "#ece5d5", "#d3cab5", "#e1d8c4"];
-    for (let row = 0; row * step < s + step; row++) {
-      const y = row * step;
-      const off = (row & 1) * (step * 0.5);
-      for (let col = -1; col * step < s + step; col++) {
-        const x = col * step + off;
-        const h = texHash(col + 10, row + 10, 41);
-        const pad = step * 0.12;
-        const w = step - pad * 2 + (h - 0.5) * (step * 0.09);
-        const hh = step - pad * 2;
-        ctx.fillStyle = colors[Math.floor(h * colors.length)] ?? "#e1d8c4";
-        ctx.beginPath();
-        ctx.roundRect(x + pad, y + pad, w, hh, step * 0.22);
-        ctx.fill();
-        // Crisp sunlit pebble highlight & subtle mortar seam
-        ctx.fillStyle = "rgba(255, 252, 244, 0.30)";
-        ctx.beginPath();
-        ctx.ellipse(x + pad + w * 0.44, y + pad + hh * 0.32, w * 0.3, hh * 0.17, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = "rgba(82, 74, 62, 0.18)";
-        ctx.lineWidth = Math.max(1, step * 0.04);
-        ctx.stroke();
-      }
+    // Mostly pale granite, with some warm, some blue and a few dark stones.
+    const colors = ["#ddd5c4", "#d2cabb", "#e4dccb", "#cbc6bb", "#d8cbb2", "#c3c4c0", "#dfd8ca", "#b9b2a5"];
+    forEachSett(s, (outline, hash, hash2) => {
+      ctx.fillStyle = "rgba(70, 62, 50, 0.45)";
+      pathSett(ctx, outline.map(([x, y]) => [x + s * 0.0014, y + s * 0.0024]));
+      ctx.fillStyle = colors[Math.floor(hash * colors.length)] ?? colors[0]!;
+      pathSett(ctx, outline);
+      ctx.fillStyle = `rgba(255, 251, 240, ${0.1 + hash2 * 0.16})`;
+      pathSett(ctx, outline.map(([x, y]) => [x - s * 0.0012, y - s * 0.0016]), 0.24);
+    });
+    for (let k = 0; k < 900; k++) {
+      ctx.fillStyle = k % 2 ? "rgba(66, 58, 48, 0.13)" : "rgba(255, 252, 244, 0.14)";
+      const size = 1 + texHash(k, 5, 73) * 1.8;
+      ctx.fillRect(texHash(k, 1, 71) * s, texHash(k, 2, 71) * s, size, size);
     }
   });
 }
@@ -591,19 +640,13 @@ function makeCobbleBumpTexture(): THREE.CanvasTexture | null {
     (ctx, s) => {
       ctx.fillStyle = "#222222";
       ctx.fillRect(0, 0, s, s);
-      const step = s / 12;
-      const pad = step * 0.14;
-      for (let row = 0; row * step < s + step; row++) {
-        const y = row * step;
-        const off = (row & 1) * (step * 0.5);
-        for (let col = -1; col * step < s + step; col++) {
-          const x = col * step + off;
-          ctx.fillStyle = "#dfdfdf";
-          ctx.beginPath();
-          ctx.roundRect(x + pad, y + pad, step - pad * 2, step - pad * 2, step * 0.22);
-          ctx.fill();
+      forEachSett(s, (outline, hash) => {
+        for (const [shrink, base] of [[0, 120], [0.16, 172], [0.34, 200]] as const) {
+          const v = Math.round(base + hash * 42);
+          ctx.fillStyle = `rgb(${v}, ${v}, ${v})`;
+          pathSett(ctx, outline, shrink);
         }
-      }
+      });
     },
     1,
     true,
@@ -1310,6 +1353,7 @@ export function createPaintedMaterialBank(): PaintedMaterialBank {
       roughness: 0.84,
     }),
     foliagePineDark: new THREE.MeshStandardMaterial({
+      userData: { leaves: "needle" },
       color: 0x2e6432,
       roughness: 0.9,
       ...(() => {
@@ -1318,6 +1362,7 @@ export function createPaintedMaterialBank(): PaintedMaterialBank {
       })(),
     }),
     foliagePineLight: new THREE.MeshStandardMaterial({
+      userData: { leaves: "needle" },
       color: 0x4b8a42,
       roughness: 0.88,
       ...(() => {
@@ -1326,6 +1371,7 @@ export function createPaintedMaterialBank(): PaintedMaterialBank {
       })(),
     }),
     foliageOak: new THREE.MeshStandardMaterial({
+      userData: { leaves: "broad" },
       color: 0x5d9640,
       roughness: 0.88,
       ...(() => {
@@ -1334,6 +1380,7 @@ export function createPaintedMaterialBank(): PaintedMaterialBank {
       })(),
     }),
     foliageOakSun: new THREE.MeshStandardMaterial({
+      userData: { leaves: "broad" },
       color: 0x90ba52,
       roughness: 0.86,
       ...(() => {
@@ -1356,6 +1403,17 @@ export function createPaintedMaterialBank(): PaintedMaterialBank {
       roughness: 0.85,
     }),
     ropeHemp: new THREE.MeshStandardMaterial({ color: 0xc2a26b, roughness: 0.95 }),
+    fieldStone: new THREE.MeshStandardMaterial({ color: 0xa39b8c, roughness: 0.94, vertexColors: true, userData: { rock: true } }),
+    fieldStoneDark: new THREE.MeshStandardMaterial({ color: 0x79736a, roughness: 0.94, vertexColors: true, userData: { rock: true } }),
+    fieldStoneRust: new THREE.MeshStandardMaterial({ color: 0x9a6246, roughness: 0.94, vertexColors: true, userData: { rock: true } }),
+    wheatPale: new THREE.MeshStandardMaterial({ color: 0xc2a26b, roughness: 0.95, userData: { harvest: true } }),
+    wheatRipe: new THREE.MeshStandardMaterial({
+      color: 0xdba83e,
+      side: THREE.DoubleSide,
+      roughness: 0.78,
+      userData: { harvest: true },
+    }),
+    hangingFruit: new THREE.MeshStandardMaterial({ color: 0xc93f2e, roughness: 0.6, userData: { harvest: true } }),
     pennantRed: new THREE.MeshStandardMaterial({
       color: 0xc93f2e,
       side: THREE.DoubleSide,

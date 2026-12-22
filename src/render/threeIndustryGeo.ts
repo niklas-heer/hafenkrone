@@ -1,3 +1,4 @@
+import { createFieldStoneGeometry } from "./threeNatureGeo";
 import * as THREE from "#island-scene";
 
 export interface AddPartOptions {
@@ -588,111 +589,65 @@ export function createWheatSheafGeo(radius = 0.14, height = 0.42): THREE.BufferG
 }
 
 /**
- * Low-poly golden wheat tuft (3 angled slender tapered grain stalks, 24 triangles total).
+ * Tuft of ripe wheat: seven thin stalks with nodding ears (77 triangles).
  * Resting on y=0 so it pivots naturally when swaying in the wind.
  */
 export function createWheatTuftGeo(height = 0.34, spread = 0.075): THREE.BufferGeometry {
   const positions: number[] = [];
-  const normals: number[] = [];
   const uvs: number[] = [];
-  const indices: number[] = [];
-
-  const stalks = [
-    { angle: 0.2, lean: spread, h: height, w: 0.032, ox: 0, oz: 0 },
-    { angle: 2.3, lean: spread * 1.08, h: height * 0.92, w: 0.03, ox: 0.025, oz: 0.015 },
-    { angle: 4.35, lean: spread * 0.95, h: height * 1.04, w: 0.031, ox: -0.022, oz: 0.02 },
-  ];
-
-  let base = 0;
-  for (const st of stalks) {
-    const ca = Math.cos(st.angle);
-    const sa = Math.sin(st.angle);
-    const midX = st.ox + ca * st.lean * 0.45;
-    const midZ = st.oz + sa * st.lean * 0.45;
-    const midY = st.h * 0.62;
-    const tipX = st.ox + ca * st.lean;
-    const tipZ = st.oz + sa * st.lean;
-    const tipY = st.h;
-
-    // Triangular prism stalk base + nodding grain head pyramid
-    const b0 = [st.ox + ca * st.w, 0, st.oz + sa * st.w] as const;
-    const b1 = [
-      st.ox + (-0.5 * ca - 0.866 * sa) * st.w,
-      0,
-      st.oz + (0.866 * ca - 0.5 * sa) * st.w,
-    ] as const;
-    const b2 = [
-      st.ox + (-0.5 * ca + 0.866 * sa) * st.w,
-      0,
-      st.oz + (-0.866 * ca - 0.5 * sa) * st.w,
-    ] as const;
-
-    const ew = st.w * 1.18;
-    const m0 = [midX + ca * ew, midY, midZ + sa * ew] as const;
-    const m1 = [
-      midX + (-0.5 * ca - 0.866 * sa) * ew,
-      midY,
-      midZ + (0.866 * ca - 0.5 * sa) * ew,
-    ] as const;
-    const m2 = [
-      midX + (-0.5 * ca + 0.866 * sa) * ew,
-      midY,
-      midZ + (-0.866 * ca - 0.5 * sa) * ew,
-    ] as const;
-
-    const pts = [b0, b1, b2, m0, m1, m2, [tipX, tipY, tipZ] as const];
-    for (let i = 0; i < pts.length; i++) {
-      const p = pts[i]!;
-      positions.push(p[0], p[1], p[2]);
-      normals.push(ca * 0.25, 0.94, sa * 0.25);
-      uvs.push(i % 2, p[1] / st.h);
+  type Point = readonly [number, number, number];
+  // Flat faces, wound away from the axis of the stalk they belong to.
+  const face = (axis: Point, ...corners: [Point, Point, Point]) => {
+    const [a, b, c] = corners;
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as const;
+    const v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]] as const;
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]] as const;
+    const out = [0, 1, 2].reduce((sum, k) => sum + n[k]! * ((a[k]! + b[k]! + c[k]!) / 3 - axis[k]!), 0);
+    for (const p of out < 0 ? [a, c, b] : corners) {
+      positions.push(...p);
+      uvs.push(p[0] * 4 + 0.5, Math.min(1, Math.max(0, p[1] / height)));
     }
+  };
+  const ring = (center: Point, radius: number, sides: number, turn: number): Point[] =>
+    Array.from({ length: sides }, (_, k) => {
+      const angle = turn + (k / sides) * Math.PI * 2;
+      return [center[0] + Math.cos(angle) * radius, center[1], center[2] + Math.sin(angle) * radius] as const;
+    });
 
-    // 3 outward-wound side quads (base -> mid) + 3 upper ear triangles (mid -> tip)
-    indices.push(
-      base + 0, base + 4, base + 1,
-      base + 0, base + 3, base + 4,
-      base + 1, base + 5, base + 2,
-      base + 1, base + 4, base + 5,
-      base + 2, base + 3, base + 0,
-      base + 2, base + 5, base + 3,
-      base + 3, base + 6, base + 4,
-      base + 4, base + 6, base + 5,
-      base + 5, base + 6, base + 3,
-    );
-    base += 7;
+  // Seven thin stalks lean apart and end in heavy, nodding ears.
+  for (let i = 0; i < 7; i++) {
+    const angle = i * 2.39996;
+    const reach = spread * Math.sqrt((i + 0.3) / 7);
+    const [ca, sa] = [Math.cos(angle), Math.sin(angle)];
+    const tall = height * (0.74 + 0.2 * ((i * 0.618) % 1));
+    const root: Point = [ca * reach * 0.6, 0, sa * reach * 0.6];
+    const neck: Point = [ca * reach, tall, sa * reach];
+    const stem = ring(root, 0.0085, 3, angle);
+    for (let k = 0; k < 3; k++) face([root[0], tall / 3, root[2]], stem[k]!, stem[(k + 1) % 3]!, neck);
+    const belly: Point = [neck[0] + ca * 0.012, tall + height * 0.1, neck[2] + sa * 0.012];
+    const tip: Point = [neck[0] + ca * 0.04, tall + height * 0.27, neck[2] + sa * 0.04];
+    const ear = ring(belly, 0.021, 4, angle);
+    for (let k = 0; k < 4; k++) {
+      face(belly, ear[k]!, ear[(k + 1) % 4]!, tip);
+      face(belly, ear[k]!, ear[(k + 1) % 4]!, neck);
+    }
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
   geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
+  geo.setIndex(positions.filter((_, k) => k % 3 === 0).map((_, k) => k));
   geo.computeVertexNormals();
   return geo;
 }
 
 /**
- * Deterministically faceted craggy boulder resting near y=0.
+ * Broken rock resting near y=0, with a flattened foot.
  */
 export function createBoulderGeo(radius: number, seed: number): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(radius, 1);
+  const geo = createFieldStoneGeometry(radius * 1.4, seed, radius > 0.2 ? 3 : 1, true);
   const pos = geo.getAttribute("position") as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    // Quantize direction so seam vertices receive identical displacement
-    const qx = Math.round(x * 100);
-    const qy = Math.round(y * 100);
-    const qz = Math.round(z * 100);
-    let h = Math.imul(qx * 73856093 ^ qy * 19349663 ^ qz * 83492791 ^ (seed * 2654435761), 0x45d9f3b);
-    h = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-    const scale = 0.78 + h * 0.38;
-    const ny = y < 0 ? y * 0.58 : y * scale;
-    pos.setXYZ(i, x * scale, ny, z * scale);
-  }
-  geo.computeVertexNormals();
+  for (let i = 0; i < pos.count; i++) if (pos.getY(i) < 0) pos.setY(i, pos.getY(i) * 0.58);
   return geo;
 }
 

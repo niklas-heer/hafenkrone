@@ -31,6 +31,8 @@ export interface WoodlandPlacement {
   foliageTint: [number, number, number];
   barkTint: [number, number, number];
   crownRadius: number;
+  /** Bushes stand partly in the ground, so their crowns touch the grass. */
+  sunk?: number;
 }
 
 export interface TreeArchetypeGeometry {
@@ -61,22 +63,6 @@ interface CurvedTubeOptions {
   flarePhase?: number;
   capTip?: boolean;
   vScale?: number;
-}
-
-interface DroopingBoughOptions {
-  origin: readonly [number, number, number];
-  azimuth: number;
-  length: number;
-  width: number;
-  thickness: number;
-  droop: number;
-  tipLift: number;
-  tierFrac: number;
-  detailed: boolean;
-  palette: FoliagePalette;
-  crownCenterY: number;
-  crownSpanY: number;
-  crownRadius: number;
 }
 
 interface LeafCushionOptions {
@@ -320,166 +306,6 @@ function sampleTonalColor(palette: FoliagePalette, tone: number, out: THREE.Colo
 }
 
 /**
- * Adds a sculpted, arching and gracefully drooping conifer bough with a tented
- * 3D needle-frond cross-section, upturned feathered tip, and painterly vertex tones.
- */
-function addDroopingBough(builder: WoodlandGeoBuilder, opts: DroopingBoughOptions): void {
-  const {
-    origin,
-    azimuth,
-    length,
-    width,
-    thickness,
-    droop,
-    tipLift,
-    tierFrac,
-    detailed,
-    palette,
-    crownCenterY,
-    crownSpanY,
-    crownRadius,
-  } = opts;
-
-  const fx = Math.cos(azimuth);
-  const fz = Math.sin(azimuth);
-  // R = F x U = (-sin a, 0, cos a)
-  const rx = -fz;
-  const rz = fx;
-
-  const tSamples = detailed ? [0.0, 0.36, 0.72] : [0.0, 0.52];
-  const widthProfile = detailed ? [0.34, 1.0, 0.74] : [0.36, 0.94];
-  const thickProfile = detailed ? [0.72, 1.0, 0.68] : [0.74, 0.88];
-
-  const evalY = (t: number): number =>
-    origin[1] - droop * Math.sin(t * Math.PI * 0.76) + tipLift * Math.pow(t, 2.5);
-
-  const ringStarts: number[] = [];
-  const col = new THREE.Color();
-
-  for (let i = 0; i < tSamples.length; i++) {
-    const t = tSamples[i]!;
-    const dist = length * t;
-    const cx = origin[0] + fx * dist;
-    const cy = evalY(t);
-    const cz = origin[2] + fz * dist;
-
-    const w = width * widthProfile[i]!;
-    const h = thickness * thickProfile[i]!;
-
-    // 4-point tented needle frond: top ridge, right feathered wing, shaded bottom keel, left wing
-    const ringPts: Array<{
-      x: number;
-      y: number;
-      z: number;
-      gnx: number;
-      gny: number;
-      gnz: number;
-      envBlend: number;
-      tone: number;
-    }> = [
-      {
-        x: cx,
-        y: cy + h * 0.62,
-        z: cz,
-        gnx: fx * 0.16,
-        gny: 0.98,
-        gnz: fz * 0.16,
-        envBlend: 0.38,
-        tone: 0.44 + 0.34 * tierFrac + 0.2 * t,
-      },
-      {
-        x: cx + rx * w,
-        y: cy - h * 0.18,
-        z: cz + rz * w,
-        gnx: rx * 0.96 + fx * 0.12,
-        gny: 0.14,
-        gnz: rz * 0.96 + fz * 0.12,
-        envBlend: 0.28,
-        tone: 0.28 + 0.26 * tierFrac + 0.2 * t,
-      },
-      {
-        x: cx,
-        y: cy - h * 0.48,
-        z: cz,
-        gnx: fx * 0.08,
-        gny: -0.99,
-        gnz: fz * 0.08,
-        envBlend: 0.14,
-        tone: 0.06 + 0.14 * tierFrac + 0.08 * t,
-      },
-      {
-        x: cx - rx * w,
-        y: cy - h * 0.18,
-        z: cz - rz * w,
-        gnx: -rx * 0.96 + fx * 0.12,
-        gny: 0.14,
-        gnz: -rz * 0.96 + fz * 0.12,
-        envBlend: 0.28,
-        tone: 0.28 + 0.26 * tierFrac + 0.2 * t,
-      },
-    ];
-
-    ringStarts.push(builder.vertexCount);
-    for (const pt of ringPts) {
-      // Blend geometric frond normal with soft crown-envelope normal for painterly shading
-      const envX = pt.x / Math.max(0.25, crownRadius);
-      const envY = (pt.y - crownCenterY) / Math.max(0.4, crownSpanY * 0.55) + 0.22;
-      const envZ = pt.z / Math.max(0.25, crownRadius);
-      const envLen = Math.hypot(envX, envY, envZ) || 1;
-
-      const wGeo = 1 - pt.envBlend;
-      const nx = pt.gnx * wGeo + (envX / envLen) * pt.envBlend;
-      const ny = pt.gny * wGeo + (envY / envLen) * pt.envBlend;
-      const nz = pt.gnz * wGeo + (envZ / envLen) * pt.envBlend;
-
-      sampleTonalColor(palette, pt.tone, col);
-      builder.pushVertex(pt.x, pt.y, pt.z, nx, ny, nz, 0, 0, col.r, col.g, col.b);
-    }
-  }
-
-  // Feathered upturned outer tip
-  const tipX = origin[0] + fx * length;
-  const tipY = evalY(1.0);
-  const tipZ = origin[2] + fz * length;
-  sampleTonalColor(palette, 0.54 + 0.42 * tierFrac, col);
-  const tipIdx = builder.pushVertex(
-    tipX,
-    tipY,
-    tipZ,
-    fx * 0.92,
-    0.38,
-    fz * 0.92,
-    0,
-    0,
-    col.r,
-    col.g,
-    col.b,
-  );
-
-  // Side quads between cross-section rings (verified CCW outward winding)
-  for (let i = 0; i < ringStarts.length - 1; i++) {
-    const r0 = ringStarts[i]!;
-    const r1 = ringStarts[i + 1]!;
-    for (let k = 0; k < 4; k++) {
-      const kn = (k + 1) & 3;
-      const a = r0 + k;
-      const b = r0 + kn;
-      const c = r1 + kn;
-      const d = r1 + k;
-      builder.pushTri(a, b, c);
-      builder.pushTri(a, c, d);
-    }
-  }
-
-  // Outer tip pyramid
-  const lastRing = ringStarts[ringStarts.length - 1]!;
-  for (let k = 0; k < 4; k++) {
-    const kn = (k + 1) & 3;
-    builder.pushTri(lastRing + k, lastRing + kn, tipIdx);
-  }
-}
-
-/**
  * Adds a sculpted, scalloped 3D painterly leaf cushion (not a sphere) with
  * tucked shaded underside, billowing crown dome, blended canopy normals, and
  * three-stop tonal vertex colors.
@@ -628,158 +454,90 @@ function makePalette(
 }
 
 /**
- * Archetype 1: Coastal Spruce — flared tapered trunk, lower branch stubs, and
- * 4 staggered tiers of gracefully drooping boughs with upturned needle tips.
+ * One whorl of spruce boughs: a closed skirt whose hem alternates between
+ * hanging bough tips and the gaps between them.
  */
-function buildSpruceArchetype(mats: PaintedMaterialBank): TreeArchetypeGeometry {
+function addBoughSkirt(
+  builder: WoodlandGeoBuilder,
+  palette: FoliagePalette,
+  opts: { top: number; hem: number; radius: number; boughs: number; turn: number; height: number; leader?: boolean },
+): void {
+  const { top, hem, radius, boughs, turn, height, leader = false } = opts;
+  // The renderer pulls the crown in along its normals. Upright ones keep the leader a point.
+  const lean = leader ? 0.2 : 1;
+  const neck = leader ? 0.02 : 0.16;
+  const col = new THREE.Color();
+  const push = (x: number, y: number, z: number, nx: number, ny: number, nz: number, tone: number) => {
+    sampleTonalColor(palette, tone, col);
+    return builder.pushVertex(x, y, z, nx, ny, nz, 0, 0, col.r, col.g, col.b);
+  };
+  const segs = boughs * 2;
+  const rise = 0.2 * (top / height);
+  const outer: number[] = [];
+  const under: number[] = [];
+  const crest: number[] = [];
+  for (let k = 0; k < segs; k++) {
+    const tip = k % 2 === 0;
+    const wild = hash2D(k + Math.round(turn * 10), Math.round(hem * 100), 107);
+    const theta = turn + ((k + (wild - 0.5) * 0.5) / segs) * Math.PI * 2;
+    // (cos, -sin) winds counter-clockwise when seen from above.
+    const ox = Math.cos(theta);
+    const oz = -Math.sin(theta);
+    const r = radius * (tip ? 0.92 + wild * 0.2 : 0.66 + wild * 0.1);
+    const y = hem + (tip ? (wild - 0.5) * 0.07 : 0.07 + wild * 0.04);
+    crest.push(push(ox * radius * neck, top, oz * radius * neck, ox * lean, 0.8, oz * lean, 0.08 + rise));
+    outer.push(push(ox * r, y, oz * r, ox * lean, 0.62, oz * lean, (tip ? 0.74 : 0.36) + rise));
+    under.push(push(ox * r * 0.98, y - 0.012, oz * r * 0.98, ox * 0.35, -1, oz * 0.35, 0.04));
+  }
+  const hub = push(0, hem + (top - hem) * 0.3, 0, 0, -1, 0, 0);
+  for (let k = 0; k < segs; k++) {
+    const n = (k + 1) % segs;
+    builder.pushTri(outer[k]!, outer[n]!, crest[n]!);
+    builder.pushTri(outer[k]!, crest[n]!, crest[k]!);
+    builder.pushTri(hub, under[n]!, under[k]!);
+  }
+}
+
+/**
+ * Archetype 1: Norway spruce — a dense dark cone of overlapping bough skirts
+ * from just above the ground to a slim pointed leader.
+ */
+function buildSpruceArchetype(): TreeArchetypeGeometry {
   const bark = new WoodlandGeoBuilder({ hasUvs: true });
   const foliage = new WoodlandGeoBuilder({ hasColors: true });
-
-  // Tapered trunk extending high enough to peek warmly through gaps between tiers
   addCurvedTube(
     bark,
     [
-      { x: 0, y: -0.09, z: 0, r: 0.138 },
-      { x: 0.015, y: 0.42, z: -0.01, r: 0.094 },
-      { x: 0.025, y: 1.05, z: -0.015, r: 0.062 },
-      { x: 0.01, y: 1.72, z: 0.005, r: 0.03 },
-      { x: 0, y: 2.08, z: 0, r: 0.014 },
+      { x: 0, y: -0.09, z: 0, r: 0.105 },
+      { x: 0.005, y: 0.4, z: -0.004, r: 0.07 },
+      { x: 0, y: 1.3, z: 0, r: 0.04 },
     ],
-    { radialSegs: 5, rootFlare: 0.34, flareLobes: 4, flarePhase: 0.3, capTip: true, vScale: 1.5 },
+    { radialSegs: 5, rootFlare: 0.34, flareLobes: 4, flarePhase: 0.3, vScale: 1.5 },
   );
 
-  // Visible weathered lower limb stubs supporting the bottom bough skirt
-  for (let i = 0; i < 3; i++) {
-    const a = i * 2.12 + 0.5;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    const y0 = 0.48 + i * 0.05;
-    addCurvedTube(
-      bark,
-      [
-        { x: ca * 0.04, y: y0, z: sa * 0.04, r: 0.034 },
-        { x: ca * 0.24, y: y0 - 0.06, z: sa * 0.24, r: 0.018 },
-      ],
-      { radialSegs: 3, capTip: true, vScale: 1.8 },
-    );
-  }
-
+  // Cool blue-green, clearly darker than any broadleaf crown.
   const palette = makePalette(
-    mats.foliagePineDark.color.clone().offsetHSL(0.02, 0.04, -0.02),
-    mats.foliagePineDark.color.clone().lerp(mats.foliagePineLight.color, 0.62),
-    mats.foliagePineLight.color.clone().lerp(mats.foliageOakSun.color, 0.48),
-    0.58,
-    1.12,
+    new THREE.Color(0x1c3a30),
+    new THREE.Color(0x35624c),
+    new THREE.Color(0x5c9064),
+    0.8,
+    1.0,
   );
-
-  const tiers: Array<{
-    count: number;
-    yBase: number;
-    len: number;
-    width: number;
-    thick: number;
-    droop: number;
-    lift: number;
-    angleOffset: number;
-    tierFrac: number;
-    detailed: boolean;
-  }> = [
-    {
-      count: 5,
-      yBase: 0.72,
-      len: 0.72,
-      width: 0.31,
-      thick: 0.2,
-      droop: 0.27,
-      lift: 0.1,
-      angleOffset: 0.18,
-      tierFrac: 0.1,
-      detailed: true,
-    },
-    {
-      count: 4,
-      yBase: 1.16,
-      len: 0.61,
-      width: 0.29,
-      thick: 0.18,
-      droop: 0.22,
-      lift: 0.1,
-      angleOffset: 0.82,
-      tierFrac: 0.4,
-      detailed: false,
-    },
-    {
-      count: 3,
-      yBase: 1.56,
-      len: 0.45,
-      width: 0.23,
-      thick: 0.15,
-      droop: 0.14,
-      lift: 0.09,
-      angleOffset: 0.42,
-      tierFrac: 0.72,
-      detailed: false,
-    },
-    {
-      count: 3,
-      yBase: 1.9,
-      len: 0.28,
-      width: 0.16,
-      thick: 0.12,
-      droop: 0.06,
-      lift: 0.08,
-      angleOffset: 1.15,
-      tierFrac: 0.92,
-      detailed: false,
-    },
-  ];
-
-  for (let ti = 0; ti < tiers.length; ti++) {
-    const tier = tiers[ti]!;
-    for (let bi = 0; bi < tier.count; bi++) {
-      const h1 = hash2D(ti * 13 + bi, 7, 101);
-      const h2 = hash2D(ti * 17 + bi, 19, 103);
-      const azimuth = tier.angleOffset + (bi / tier.count) * Math.PI * 2 + (h1 - 0.5) * 0.28;
-      const yJitter = (h2 - 0.5) * 0.09;
-      const lenVar = 0.88 + h1 * 0.24;
-
-      addDroopingBough(foliage, {
-        origin: [Math.cos(azimuth) * 0.02, tier.yBase + yJitter, Math.sin(azimuth) * 0.02],
-        azimuth,
-        length: tier.len * lenVar,
-        width: tier.width * (0.9 + h2 * 0.22),
-        thickness: tier.thick,
-        droop: tier.droop * (0.86 + h2 * 0.26),
-        tipLift: tier.lift * (0.85 + h1 * 0.3),
-        tierFrac: tier.tierFrac,
-        detailed: tier.detailed,
-        palette,
-        crownCenterY: 1.38,
-        crownSpanY: 1.75,
-        crownRadius: 0.74,
-      });
-    }
+  const HEIGHT = 2.5;
+  const whorls = 8;
+  for (let i = 0; i < whorls; i++) {
+    const t = i / (whorls - 1);
+    const hem = 0.2 + Math.pow(t, 0.94) * 1.82;
+    addBoughSkirt(foliage, palette, {
+      hem,
+      top: i === whorls - 1 ? HEIGHT + 0.14 : Math.min(HEIGHT, hem + 0.58 - t * 0.12),
+      radius: 0.085 + 0.52 * Math.pow(1 - t, 0.86),
+      boughs: t < 0.5 ? 6 : t < 0.8 ? 5 : 4,
+      turn: i * 2.4,
+      height: HEIGHT,
+      leader: i === whorls - 1,
+    });
   }
-
-  // Sculpted apical leader tuft (feathered spire crest, not a geometric cone)
-  addLeafCushion(foliage, {
-    cx: 0.01,
-    cy: 2.15,
-    cz: 0,
-    rx: 0.14,
-    ry: 0.26,
-    rz: 0.14,
-    seed: 1.7,
-    rings: 2,
-    segs: 5,
-    sunBias: 0.36,
-    flatBottom: 0.45,
-    palette,
-    crownCenter: [0, 1.4, 0],
-    crownRadii: [0.7, 0.95, 0.7],
-    crownMinY: 0.45,
-    crownSpanY: 1.9,
-  });
 
   return {
     species: "spruce",
@@ -790,85 +548,61 @@ function buildSpruceArchetype(mats: PaintedMaterialBank): TreeArchetypeGeometry 
 }
 
 /**
- * Archetype 2: Coastal Scots Pine — wind-swept curving reddish trunk, exposed
- * arching upper limbs, and layered wind-sculpted needle pads.
+ * Archetype 2: Scots pine, a bare red stem under a lopsided crown of needle
+ * clouds. The two low boughs keep it from looking like a palm.
  */
-function buildScotsPineArchetype(mats: PaintedMaterialBank): TreeArchetypeGeometry {
+function buildScotsPineArchetype(): TreeArchetypeGeometry {
   const bark = new WoodlandGeoBuilder({ hasUvs: true });
   const foliage = new WoodlandGeoBuilder({ hasColors: true });
-
-  // Tall, wind-characterful curved trunk with bare lower stem and flared roots
   addCurvedTube(
     bark,
     [
-      { x: 0, y: -0.09, z: 0, r: 0.132 },
-      { x: 0.045, y: 0.42, z: -0.025, r: 0.095 },
-      { x: 0.09, y: 0.96, z: -0.02, r: 0.072 },
-      { x: 0.05, y: 1.44, z: 0.02, r: 0.045 },
+      { x: 0, y: -0.09, z: 0, r: 0.1 },
+      { x: 0.03, y: 0.5, z: -0.02, r: 0.066 },
+      { x: 0.05, y: 1.1, z: -0.01, r: 0.052 },
+      { x: 0.02, y: 1.75, z: 0.01, r: 0.036 },
     ],
     { radialSegs: 5, rootFlare: 0.32, flareLobes: 3, flarePhase: 0.9, capTip: true, vScale: 1.5 },
   );
-
-  // Three gracefully arching upper limbs carrying layered needle clouds
   const limbs: SpinePoint[][] = [
     [
-      { x: 0.08, y: 0.98, z: -0.01, r: 0.056 },
-      { x: 0.28, y: 1.2, z: 0.1, r: 0.036 },
-      { x: 0.46, y: 1.38, z: 0.18, r: 0.018 },
+      { x: 0.04, y: 0.84, z: -0.01, r: 0.036 },
+      { x: 0.34, y: 1.0, z: 0.17, r: 0.016 },
     ],
     [
-      { x: 0.07, y: 1.12, z: 0.0, r: 0.052 },
-      { x: -0.18, y: 1.36, z: 0.14, r: 0.034 },
-      { x: -0.4, y: 1.54, z: 0.24, r: 0.017 },
-    ],
-    [
-      { x: 0.05, y: 1.28, z: 0.01, r: 0.048 },
-      { x: -0.04, y: 1.56, z: -0.2, r: 0.03 },
-      { x: -0.1, y: 1.76, z: -0.34, r: 0.016 },
+      { x: 0.05, y: 1.0, z: 0, r: 0.036 },
+      { x: -0.3, y: 1.18, z: -0.17, r: 0.016 },
     ],
   ];
-  for (const limb of limbs) {
-    addCurvedTube(bark, limb, { radialSegs: 4, capTip: true, vScale: 1.7 });
-  }
+  for (const limb of limbs) addCurvedTube(bark, limb, { radialSegs: 3, capTip: true, vScale: 1.7 });
 
   const palette = makePalette(
-    mats.foliagePineDark.color.clone().offsetHSL(0.055, 0.04, -0.01),
-    mats.foliagePineLight.color.clone().lerp(mats.foliagePineDark.color, 0.26).offsetHSL(0.035, -0.02, 0.0),
-    mats.foliagePineLight.color.clone().lerp(mats.foliageOakSun.color, 0.52),
-    0.62,
-    1.1,
+    new THREE.Color(0x24402a),
+    new THREE.Color(0x436a3e),
+    new THREE.Color(0x6f9250),
+    0.8,
+    1.0,
   );
-
-  // Layered flattened pine needle clouds perched on each limb and at the crown apex
-  const pads: Array<[number, number, number, number, number, number, number, number, 5 | 6]> = [
-    // [cx, cy, cz, rx, ry, rz, seed, sunBias, segs]
-    [0.44, 1.42, 0.18, 0.37, 0.16, 0.33, 0.5, 0.04, 6],
-    [0.35, 1.56, 0.12, 0.27, 0.14, 0.25, 1.6, 0.24, 5],
-    [-0.38, 1.58, 0.24, 0.39, 0.17, 0.35, 2.7, 0.08, 6],
-    [-0.29, 1.74, 0.18, 0.28, 0.14, 0.26, 3.8, 0.28, 5],
-    [-0.1, 1.78, -0.32, 0.37, 0.16, 0.34, 4.9, 0.14, 5],
-    [0.14, 1.68, -0.12, 0.34, 0.16, 0.32, 6.1, 0.16, 5],
-    [0.02, 1.92, -0.02, 0.39, 0.18, 0.37, 7.2, 0.3, 6],
+  // [cx, cy, cz, rx, ry, rz, seed, sunBias]
+  const clouds: Array<[number, number, number, number, number, number, number, number]> = [
+    [0.4, 1.08, 0.2, 0.27, 0.19, 0.25, 3.4, -0.02],
+    [-0.36, 1.26, -0.2, 0.31, 0.21, 0.29, 5.6, 0.0],
+    [0.3, 1.44, 0.1, 0.36, 0.25, 0.34, 0.5, 0.0],
+    [-0.24, 1.56, 0.2, 0.37, 0.26, 0.35, 2.7, 0.02],
+    [0.04, 1.62, -0.27, 0.38, 0.26, 0.34, 4.9, 0.04],
+    [0.13, 1.84, 0.06, 0.35, 0.25, 0.34, 6.1, 0.1],
+    [-0.08, 2.04, -0.03, 0.25, 0.22, 0.25, 7.2, 0.14],
   ];
-
-  for (const [cx, cy, cz, rx, ry, rz, seed, sunBias, segs] of pads) {
+  for (const [cx, cy, cz, rx, ry, rz, seed, sunBias] of clouds) {
     addLeafCushion(foliage, {
-      cx,
-      cy,
-      cz,
-      rx,
-      ry,
-      rz,
-      seed,
+      cx, cy, cz, rx, ry, rz, seed, sunBias, palette,
       rings: 2,
-      segs,
-      sunBias,
-      flatBottom: 0.44,
-      palette,
-      crownCenter: [0.02, 1.68, 0],
-      crownRadii: [0.72, 0.46, 0.72],
-      crownMinY: 1.24,
-      crownSpanY: 0.96,
+      segs: 5,
+      flatBottom: 0.5,
+      crownCenter: [0.02, 1.52, 0],
+      crownRadii: [0.62, 0.68, 0.62],
+      crownMinY: 0.92,
+      crownSpanY: 1.28,
     });
   }
 
@@ -1078,8 +812,8 @@ export function createWoodlandArchetypes(
   mats: PaintedMaterialBank,
 ): Record<WoodlandSpecies, TreeArchetypeGeometry> {
   return {
-    spruce: buildSpruceArchetype(mats),
-    scotsPine: buildScotsPineArchetype(mats),
+    spruce: buildSpruceArchetype(),
+    scotsPine: buildScotsPineArchetype(),
     oak: buildGrandOakArchetype(mats),
     beech: buildWoodlandBeechArchetype(mats),
   };
@@ -1384,7 +1118,7 @@ export function planWoodlandPlacements(
         const barkWarm = (hash2D(tx + k * 5, ty + 23, seed + 701) - 0.5) * 0.16;
         const barkTint: [number, number, number] =
           species === "scotsPine"
-            ? [1.06 + barkWarm, 0.92 + barkWarm * 0.6, 0.84 + barkWarm * 0.4]
+            ? [1.24 + barkWarm, 0.94 + barkWarm * 0.6, 0.74 + barkWarm * 0.4]
             : species === "beech"
               ? [1.02 + barkWarm, 1.0 + barkWarm * 0.7, 0.98 + barkWarm * 0.5]
               : [0.95 + barkWarm, 0.92 + barkWarm * 0.6, 0.88 + barkWarm * 0.5];
@@ -1402,6 +1136,49 @@ export function planWoodlandPlacements(
           foliageTint,
           barkTint,
           crownRadius: baseCrown * scaleXZ,
+        });
+      }
+    }
+  }
+
+  // Bushes and saplings close the open sides of each wood.
+  for (let ty = 0; ty < mh; ty++) {
+    for (let tx = 0; tx < mw; tx++) {
+      if (!isFreeForest(tx, ty)) continue;
+      for (let side = 0; side < 4; side++) {
+        const dx = side === 0 ? -1 : side === 1 ? 1 : 0;
+        const dz = side === 2 ? -1 : side === 3 ? 1 : 0;
+        if (isFreeForest(tx + dx, ty + dz) || hasBuiltAt(tx + dx, ty + dz)) continue;
+        const roll = hash2D(tx * 7 + side * 13, ty * 11 + side * 5, seed + 811);
+        if (roll > 0.5 * largeFactor) continue;
+        const slide = (hash2D(tx * 3 + side, ty * 5 + side * 7, seed + 823) - 0.5) * 0.8;
+        const reach = 0.3 + hash2D(tx * 17 + side, ty * 3 + side, seed + 827) * 0.26;
+        const wx = tx + dx * reach + (dx ? 0 : slide);
+        const wz = ty + dz * reach + (dz ? 0 : slide);
+        const rawH = sampleHeight(wx, wz);
+        if (rawH < 0.42) continue;
+        const grow = hash2D(tx + side * 19, ty * 23, seed + 829);
+        const sapling = grow > 0.74;
+        const species: WoodlandSpecies = sapling ? "spruce" : "beech";
+        const scale = sapling ? 0.26 + roll * 0.3 : 0.34 + grow * 0.24;
+        const crownRadius = baseCrownRadii[species] * scale;
+        if (nearestBuiltEdge(wx, wz) < crownRadius + 0.7 || hasCloseTree(wx, wz, 0.3)) continue;
+        recordTree(wx, wz, 0.3);
+        const luma = 0.8 + hash2D(tx, ty + side * 3, seed + 839) * 0.2;
+        placements.push({
+          species,
+          x: wx,
+          y: Math.max(LAND_ELEVATION, sculptedSurfaceY(rawH)),
+          z: wz,
+          scaleXZ: scale,
+          scaleY: scale * 0.92,
+          rotY: grow * Math.PI * 14,
+          leanX: 0,
+          leanZ: 0,
+          foliageTint: [luma * 0.94, luma, luma * 0.96],
+          barkTint: [0.95, 0.92, 0.88],
+          crownRadius,
+          sunk: sapling ? 0.03 : scale * 0.86,
         });
       }
     }
@@ -1535,7 +1312,7 @@ export function buildWoodlandForest(
 
     for (let i = 0; i < list.length; i++) {
       const p = list[i]!;
-      TMP_DUMMY.position.set(p.x, p.y, p.z);
+      TMP_DUMMY.position.set(p.x, p.y - (p.sunk ?? 0), p.z);
       TMP_DUMMY.rotation.set(p.leanX, p.rotY, p.leanZ, "YXZ");
       TMP_DUMMY.scale.set(p.scaleXZ, p.scaleY, p.scaleXZ);
       TMP_DUMMY.updateMatrix();
