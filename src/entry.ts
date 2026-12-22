@@ -5,6 +5,7 @@ import { ENTRANCE } from "./i18n/entrance.ts";
 import { startAuthentication } from "@simplewebauthn/browser";
 import { checkAccess, offlineAccess } from "./account/admission.ts";
 import { countVisiblePage } from "./metrics.ts";
+import { launchProgress, restHarbour, wakeHarbour } from "./ui/launch.ts";
 
 countVisiblePage();
 document.documentElement.lang = language;
@@ -20,7 +21,10 @@ if (isLanguage(new URLSearchParams(location.search).get("lang"))) {
 
 // On a cold connection the small ship can arrive before the sea beneath it.
 const harbor = document.querySelector<HTMLImageElement>("#launch picture img")!;
-const showHarbor = () => harbor.closest(".launch-scene")!.classList.add("ready");
+const showHarbor = () => {
+  harbor.closest(".launch-scene")!.classList.add("ready");
+  void wakeHarbour(harbor).catch(() => { /* The still painting remains. */ });
+};
 if (harbor.naturalWidth) showHarbor();
 else harbor.addEventListener("load", showHarbor, { once: true });
 
@@ -56,6 +60,7 @@ async function start(pendingCode = "") {
   const { showEntrance } = await import("./ui/entrance.ts");
   const root = document.getElementById("hud-root")!;
   launch.hidden = true;
+  restHarbour();
   document.getElementById("game-canvas")!.hidden = true;
   showEntrance(root, {
     code,
@@ -80,7 +85,7 @@ async function play() {
   // Register only after admission. The production Worker protects the main
   // module separately even if someone skips this page.
   document.getElementById("game-canvas")!.hidden = false;
-  document.querySelector("#launch .launch-name span")!.textContent = ENTRANCE.island;
+  launchProgress(0.08);
   await import("./main.ts");
 }
 

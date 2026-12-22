@@ -20,6 +20,8 @@ Use the same harbor scene for the iPad launch image and the animated loading scr
 
 ## Consequences
 
+The page moves the painting without the main thread, which is busy building the island. A [worker](../src/ui/harbour.worker.ts) draws the sea and clouds, and the compositor moves the mill, ship, gulls and beam. The ship is a render of the game's own trader. The title is an outline, so the still and the page match on every device. The bar shows the share of the [building steps](../src/main.ts) that is done.
+
 Run `mise run launch-images` after changing the scene, its text or the [iPad sizes](../src/pwa/ipad.ts). Commit the resulting JPEGs with the change. This keeps browser tooling out of production builds.
 
-The service worker caches the two paintings and the ship for offline play. It skips the device-specific stills to save about 7.6 MiB per install. The [release check](../tools/release.mjs) covers both orientations and reduced motion. Check the Home Screen icon and cold launch on a physical iPad separately.
+The service worker caches the two paintings, the ship and its wake for offline play. It skips the device-specific stills to save about 7.6 MiB per install. The [release check](../tools/release.mjs) covers both orientations and reduced motion. Check the Home Screen icon and cold launch on a physical iPad separately.

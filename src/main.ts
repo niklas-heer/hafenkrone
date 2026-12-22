@@ -4,7 +4,7 @@ import { language } from "./i18n/locale.ts";
 import { switchLanguage } from "./ui/language.ts";
 import { checkAccess, forgetAccess, offlineAccess } from "./account/admission.ts";
 import { initSimulation, setSimulationBackendMode } from "./simulation/init.ts";
-import { revealIsland } from "./ui/launch.ts";
+import { breathe, launchProgress, revealIsland } from "./ui/launch.ts";
 import { registerServiceWorker } from "./pwa/register.ts";
 import { Recorder } from "./recording/recorder.ts";
 import { previewHouseMove } from "./engine/housing.ts";
@@ -2405,6 +2405,18 @@ function loop(nowMs: number): void {
   if (overlay.mode !== "off") overlay.frame(nowMs, drawn, !!stopped, started, renderer.getTelemetry());
   requestAnimationFrame(loop);
 }
+
+// Build the island in steps, so the harbour stays alive and its bar tells the truth.
+launchProgress(0.3);
+await breathe();
+let painted = performance.now();
+for (const share of renderer.prepare(state)) {
+  launchProgress(0.3 + 0.65 * share);
+  if (performance.now() - painted < 24) continue;
+  await breathe();
+  painted = performance.now();
+}
+await renderer.settled();
 
 // Let the entry module offer a retry if even the first draw fails.
 await new Promise<void>((resolve, reject) => {

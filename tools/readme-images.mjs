@@ -12,7 +12,7 @@ await withLab(async (browser, url) => {
   await banner.evaluate(() => Promise.all(Array.from(document.images, (img) => img.decode())));
   await banner.locator(".launch-scene").evaluate((scene) => scene.classList.add("ready"));
   await banner.addStyleTag({ content: `
-    .launch-name span, .launch-glints i:not(:first-child) { display: none; }
+    .launch-name span, .launch-course, .launch-gulls { display: none; }
     .launch-name { top: 6%; font-size: 7vw; }
     .launch-scene { width: 100%; height: 56.28vw; top: 31%; }
   ` });

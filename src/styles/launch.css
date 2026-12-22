@@ -21,8 +21,23 @@ html { background: #064676; }
   width: clamp(100%, 177.68vh, 118%);
   height: clamp(100%, 56.28vw, 119%);
 }
-.launch-scene img { display: block; width: 100%; height: 100%; }
-.launch-scene:not(.ready) > div { visibility: hidden; }
+.launch-scene picture img, .launch-scene canvas { display: block; width: 100%; height: 100%; }
+.launch-scene canvas { position: absolute; inset: 0; }
+.launch-scene:not(.ready) > :not(picture) { visibility: hidden; }
+
+/* Two cones turn around the lamp. Seen from the sea they narrow, then swing over. */
+.launch-beam {
+  position: absolute;
+  top: 49.4%;
+  left: 83.25%;
+  width: 96%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  opacity: 0.5;
+  background: conic-gradient(from 270deg, #ffefb8 0deg, #ffefb84d 3deg, transparent 10deg 170deg, #ffefb84d 177deg, #ffefb8 180deg, #ffefb84d 183deg, transparent 190deg 350deg, #ffefb84d 357deg, #ffefb8);
+  mask: radial-gradient(closest-side, #000, #0009 30%, #0003 68%, transparent);
+  mix-blend-mode: screen;
+}
 .launch-light {
   position: absolute;
   top: 49.6%;
@@ -32,82 +47,133 @@ html { background: #064676; }
   translate: -50% -50%;
   background: radial-gradient(closest-side, #fffde2 2%, #ffdc79b0 13%, #ffbd4933 54%, transparent);
 }
+
+/* The painting has a bare hub. The blades turn at a slight angle to us. */
+.launch-mill {
+  position: absolute;
+  left: 14.23%;
+  top: 43.15%;
+  width: 10.3%;
+  overflow: visible;
+  transform: translate(-50%, -50%) skewY(5deg) scaleX(0.86);
+}
+.launch-mill g { transform: rotate(-41deg); }
+.launch-mill defs g { transform: none; }
+
+.launch-gulls {
+  position: absolute;
+  left: 40%;
+  top: 43%;
+  width: 22%;
+  height: 10%;
+}
+.launch-gulls svg { position: absolute; width: 14%; fill: #21304d; overflow: visible; }
+.launch-gulls svg:nth-child(2) { left: 17%; top: 34%; width: 10.5%; }
+.launch-gulls svg:nth-child(3) { left: 38%; top: -8%; width: 9%; }
+.launch-gulls path { transform-origin: 0 0; }
+
 .launch-ship {
   position: absolute;
-  width: 10%;
-  left: 38%;
-  bottom: 12%;
+  width: 13.5%;
+  left: 36%;
+  bottom: 17.5%;
 }
-.launch-ship img {
-  position: relative;
-  filter: drop-shadow(0 3px 2px #00233999);
-}
-.launch-ship::before {
-  content: "";
-  position: absolute;
-  inset: 78% 6% 10% -16%;
-  transform: rotate(-12deg);
-  background: radial-gradient(ellipse, #002535 20%, #c3fff8a8 50%, transparent 70%);
-  clip-path: polygon(0 40%, 39% 3%, 100% 26%, 82% 65%, 96% 61%, 63% 88%, 10% 100%, 32% 75%);
-}
-.launch-glints i {
-  position: absolute;
-  left: 48%;
-  top: 81%;
-  width: min(2vw, 23px);
-  aspect-ratio: 1;
-  background: #fffce0;
-  clip-path: polygon(50% 0, 57% 43%, 100% 50%, 57% 57%, 50% 100%, 43% 57%, 0 50%, 43% 43%);
-}
-.launch-glints i:nth-child(2) { left: 52%; top: 89%; animation-delay: -1s; }
-.launch-glints i:nth-child(3) { left: 49%; top: 93%; animation-delay: -1.8s; }
+.launch-ship img { position: relative; display: block; width: 100%; }
+.launch-ship img:first-child { position: absolute; width: 111.5%; left: -5.8%; top: 97.5%; opacity: 0.92; }
+
 .launch-name {
   position: absolute;
   top: max(env(safe-area-inset-top), 9%);
   width: 100%;
   display: grid;
   justify-items: center;
-  font: bold min(9vw, 11vh, 108px)/1.15 Georgia, "Iowan Old Style", serif;
-  text-shadow: 0 0.035em #553617, 0 0.06em 0.14em #021b3b;
+  font-size: min(9vw, 11vh, 108px);
 }
-.launch-name svg {
+.launch-crown {
   width: 3.65em;
   filter: drop-shadow(0 2px 2px #061d36);
 }
-.launch-name strong { font-weight: 700; letter-spacing: 0.015em; }
+.launch-title {
+  width: 5.7em;
+  margin-top: 0.2em;
+  overflow: visible;
+  filter: drop-shadow(0 0.02em 0 #5b3413) drop-shadow(0 0.05em 0.07em #021836b0);
+}
 .launch-name span {
-  margin-top: 0.7em;
+  min-height: 1.4em;
+  margin-top: 0.9em;
   font: 500 clamp(15px, 2.3vh, 23px)/1.4 system-ui, sans-serif;
   letter-spacing: 0.04em;
   text-shadow: 0 1px 5px #002444, 0 1px 2px #002444;
 }
+/* The bar follows the real steps. Between two steps the compositor keeps it moving. */
+.launch-course {
+  position: relative;
+  width: min(300px, 58vw);
+  height: 6px;
+  margin-top: 14px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: #03203f8c;
+  box-shadow: 0 0 0 1px #ffe2a04d, 0 1px 8px #00183a80;
+}
+.launch-course i {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(#fff3c4, #ffc95c 55%, #e79a3c);
+  transform: translateX(-100%);
+  transition: transform 0.7s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
 @media (orientation: portrait) {
   .launch-scene { width: clamp(100%, 66.67vh, 120%); height: clamp(100%, 150vw, 119%); }
+  .launch-beam { left: 77.95%; top: 55.5%; width: 130%; }
   .launch-light { left: 77.95%; top: 55.65%; width: 16%; }
-  .launch-ship { width: 16%; left: 34%; bottom: 15%; }
+  .launch-mill { left: 16.84%; top: 52.36%; width: 13%; }
+  .launch-gulls { left: 34%; top: 47%; width: 36%; height: 6%; }
+  .launch-ship { width: 21%; left: 30%; bottom: 26%; }
   .launch-name { top: max(env(safe-area-inset-top), 15%); font-size: min(13vw, 9.5vh); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .launch-glints i { animation: glint 2.8s ease-in-out infinite; }
-  .launch-light { animation: beacon 3.4s ease-in-out infinite; }
-  .launch-ship { animation: crossing 18s ease-in-out infinite alternate; }
-  .launch-ship img { animation: swell 2.8s ease-in-out infinite; transform-origin: 50% 80%; }
-  .launch-name span { animation: tide 2.2s ease-in-out infinite; }
+  .launch-scene { animation: approach 26s ease-out forwards; }
+  .launch-beam { animation: sweep 7s linear infinite; }
+  .launch-light { animation: beacon 3.5s ease-in-out infinite; }
+  .launch-mill g { animation: mill 15s linear infinite; }
+  .launch-mill defs g { animation: none; }
+  .launch-gulls { animation: glide 34s linear infinite; }
+  .launch-gulls svg { animation: soar 5s ease-in-out infinite; }
+  .launch-gulls path { animation: flap 0.9s ease-in-out infinite; }
+  .launch-gulls svg:nth-child(2), .launch-gulls svg:nth-child(2) path { animation-delay: -0.35s; }
+  .launch-gulls svg:nth-child(3), .launch-gulls svg:nth-child(3) path { animation-delay: -0.62s; }
+  .launch-ship { animation: crossing 60s linear infinite alternate; }
+  .launch-ship img:last-child { animation: swell 4.6s ease-in-out infinite; transform-origin: 46% 94%; }
+  .launch-ship img:first-child { animation: ripple 3.1s ease-in-out infinite; transform-origin: 50% 0; }
 }
-@keyframes glint {
-  0%, 45%, 100% { opacity: 0; transform: scale(0.2); }
-  22% { opacity: 1; transform: scale(1.15); }
+@keyframes approach { to { scale: 1.045; } }
+@keyframes sweep {
+  0% { transform: scaleX(1); opacity: 0.5; }
+  25% { transform: scaleX(0.04); opacity: 0.75; }
+  50% { transform: scaleX(-1); opacity: 0.5; }
+  75% { transform: scaleX(-0.04); opacity: 0.75; }
+  100% { transform: scaleX(1); opacity: 0.5; }
 }
 @keyframes beacon {
-  0%, 100% { opacity: 0.4; transform: scale(0.7); }
-  40% { opacity: 1; transform: scale(1.35); }
+  0%, 100% { opacity: 0.62; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.3); }
 }
-@keyframes crossing { to { transform: translateX(14vw); } }
+@keyframes mill { from { transform: rotate(-41deg); } to { transform: rotate(319deg); } }
+@keyframes glide { from { transform: translate(-40%, 30%); } to { transform: translate(190%, -120%); } }
+@keyframes soar { 50% { transform: translateY(26%); } }
+@keyframes flap { 50% { transform: scaleY(-0.45); } }
+@keyframes crossing { to { transform: translateX(150%); } }
 @keyframes swell {
-  0%, 100% { transform: translateY(1.5%) rotate(-2deg); }
-  50% { transform: translateY(-2.5%) rotate(2deg); }
+  0%, 100% { transform: translateY(0.9%) rotate(-1.5deg); }
+  50% { transform: translateY(-1%) rotate(1.4deg); }
 }
-@keyframes tide { 50% { opacity: 0.72; } }
+@keyframes ripple {
+  0%, 100% { transform: scaleY(0.94) skewX(-1.6deg); opacity: 0.86; }
+  50% { transform: scaleY(1.05) skewX(1.8deg); opacity: 0.96; }
+}
 
 .voyage-loading {
   position: fixed;
