@@ -410,15 +410,15 @@ impl MeshBuilder {
 }
 
 /// Builds a smooth-shaded sculpted Hanseatic townsperson matching `RESIDENT_RIG` proportions
-/// (feet at y = 0, facing +Z, total height ~0.62 in canonical resident units).
+/// (feet at y = 0, facing +Z, total height ~0.66 in canonical resident units).
 pub fn build_walker_mesh() -> FigureMesh {
     let mut b = MeshBuilder::new();
-    let hip_y = 0.195;
-    let shoulder_y = 0.405;
+    let hip_y = 0.265;
+    let shoulder_y = 0.459;
 
     // Sculpted legs, cuffed leather boots, and forward-pointing shoes (swing around hip_y)
     for side in [-1.0_f32, 1.0] {
-        let leg_x = 0.052 * side;
+        let leg_x = 0.041 * side;
         let boot_j = [hip_y, side, WALKER_PART_LEG, WALKER_SWATCH_BOOT];
         let leg_j = [hip_y, side, WALKER_PART_LEG, WALKER_SWATCH_LEG];
         // Forward-pointing leather boot foot resting strictly at y = 0.0
@@ -428,10 +428,10 @@ pub fn build_walker_mesh() -> FigureMesh {
             leg_x,
             0.002,
             &[
-                (0.022, 0.026, 0.030),
-                (0.068, 0.032, 0.036),
-                (0.086, 0.036, 0.040),
-                (0.092, 0.031, 0.035),
+                (0.022, 0.024, 0.026),
+                (0.080, 0.028, 0.030),
+                (0.110, 0.036, 0.039),
+                (0.130, 0.036, 0.039),
             ],
             8,
             boot_j,
@@ -441,9 +441,9 @@ pub fn build_walker_mesh() -> FigureMesh {
             leg_x,
             0.0,
             &[
-                (0.084, 0.031, 0.035),
-                (0.145, 0.037, 0.042),
-                (0.205, 0.039, 0.044),
+                (0.120, 0.031, 0.033),
+                (0.200, 0.034, 0.036),
+                (0.273, 0.029, 0.031),
             ],
             8,
             leg_j,
@@ -455,12 +455,13 @@ pub fn build_walker_mesh() -> FigureMesh {
         0.0,
         0.0,
         &[
-            (0.148, 0.112, 0.088),
-            (0.215, 0.096, 0.075),
-            (0.252, 0.088, 0.070),
-            (0.355, 0.106, 0.080),
-            (0.402, 0.104, 0.076),
-            (0.422, 0.068, 0.056),
+            (0.171, 0.111, 0.100),
+            (0.265, 0.087, 0.070),
+            (0.306, 0.078, 0.060),
+            (0.395, 0.094, 0.067),
+            (0.433, 0.099, 0.066),
+            (0.457, 0.091, 0.059),
+            (0.478, 0.060, 0.046),
         ],
         10,
         [hip_y, 0.0, WALKER_PART_TORSO, WALKER_SWATCH_GARMENT],
@@ -470,17 +471,17 @@ pub fn build_walker_mesh() -> FigureMesh {
         0.0,
         0.0,
         &[
-            (0.236, 0.094, 0.076),
-            (0.252, 0.097, 0.078),
-            (0.268, 0.094, 0.076),
+            (0.291, 0.084, 0.065),
+            (0.306, 0.086, 0.067),
+            (0.321, 0.084, 0.065),
         ],
         10,
         [hip_y, 0.0, WALKER_PART_TORSO, WALKER_SWATCH_BELT],
     );
     b.add_box_pitched(
         0.0,
-        0.252,
-        0.078,
+        0.306,
+        0.065,
         0.028,
         0.026,
         0.014,
@@ -492,9 +493,9 @@ pub fn build_walker_mesh() -> FigureMesh {
         0.0,
         0.002,
         &[
-            (0.396, 0.106, 0.078),
-            (0.418, 0.076, 0.062),
-            (0.436, 0.052, 0.048),
+            (0.450, 0.094, 0.074),
+            (0.470, 0.077, 0.063),
+            (0.488, 0.046, 0.043),
         ],
         10,
         [hip_y, 0.0, WALKER_PART_TORSO, WALKER_SWATCH_COLLAR],
@@ -502,25 +503,26 @@ pub fn build_walker_mesh() -> FigureMesh {
     b.add_lathe_smooth(
         0.0,
         0.002,
-        &[(0.428, 0.032, 0.032), (0.458, 0.028, 0.028)],
+        &[(0.478, 0.031, 0.030), (0.522, 0.028, 0.028)],
         8,
         [hip_y, 0.0, WALKER_PART_TORSO, WALKER_SWATCH_SKIN],
     );
 
     // Sculpted arms with rounded shoulder cap, tapered sleeves, cuff & rounded hands
     for side in [-1.0_f32, 1.0] {
-        let arm_x = 0.118 * side;
+        let arm_x = 0.098 * side;
         let arm_garment = [shoulder_y, -side, WALKER_PART_ARM, WALKER_SWATCH_GARMENT];
         let arm_cuff = [shoulder_y, -side, WALKER_PART_ARM, WALKER_SWATCH_COLLAR];
         let arm_skin = [shoulder_y, -side, WALKER_PART_ARM, WALKER_SWATCH_SKIN];
         b.add_lathe_smooth(
             arm_x,
-            0.004,
+            0.005,
             &[
-                (0.238, 0.026, 0.028),
-                (0.315, 0.031, 0.033),
-                (0.390, 0.037, 0.038),
-                (0.410, 0.028, 0.029),
+                (0.285, 0.0265, 0.028),
+                (0.360, 0.031, 0.031),
+                (0.428, 0.0355, 0.0355),
+                (0.450, 0.026, 0.026),
+                (0.458, 0.012, 0.012),
             ],
             8,
             arm_garment,
@@ -528,37 +530,37 @@ pub fn build_walker_mesh() -> FigureMesh {
         // Crisp sleeve cuff
         b.add_lathe_smooth(
             arm_x,
-            0.006,
-            &[(0.228, 0.028, 0.030), (0.244, 0.029, 0.031)],
+            0.012,
+            &[(0.270, 0.031, 0.031), (0.294, 0.032, 0.032)],
             8,
             arm_cuff,
         );
         // Smooth rounded hand
-        b.add_ellipsoid_smooth(arm_x, 0.208, 0.014, 0.022, 0.026, 0.024, 8, 3, arm_skin);
+        b.add_ellipsoid_smooth(arm_x, 0.256, 0.022, 0.014, 0.027, 0.020, 8, 3, arm_skin);
     }
 
     // Smooth sculpted oval head + subtle nose bridge (glances cleanly via head_yaw)
     b.add_ellipsoid_smooth(
         0.0,
-        0.502,
-        0.004,
-        0.062,
-        0.068,
-        0.065,
+        0.580,
+        0.002,
+        0.0655,
+        0.075,
+        0.069,
         10,
         4,
-        [0.442, 0.0, WALKER_PART_HEAD, WALKER_SWATCH_SKIN],
+        [0.503, 0.0, WALKER_PART_HEAD, WALKER_SWATCH_SKIN],
     );
     b.add_ellipsoid_smooth(
         0.0,
-        0.498,
-        0.068,
-        0.011,
-        0.015,
+        0.569,
+        0.072,
+        0.010,
+        0.013,
         0.014,
         6,
         2,
-        [0.442, 0.0, WALKER_PART_HEAD, WALKER_SWATCH_SKIN],
+        [0.503, 0.0, WALKER_PART_HEAD, WALKER_SWATCH_SKIN],
     );
 
     // Sculpted domed hair / hat crown
@@ -566,13 +568,13 @@ pub fn build_walker_mesh() -> FigureMesh {
         0.0,
         -0.002,
         &[
-            (0.526, 0.072, 0.075),
-            (0.558, 0.068, 0.071),
-            (0.592, 0.052, 0.055),
-            (0.608, 0.022, 0.024),
+            (0.603, 0.073, 0.076),
+            (0.632, 0.071, 0.074),
+            (0.662, 0.054, 0.057),
+            (0.676, 0.022, 0.024),
         ],
         10,
-        [0.442, 0.0, WALKER_PART_HAT_CROWN, WALKER_SWATCH_HAT],
+        [0.503, 0.0, WALKER_PART_HAT_CROWN, WALKER_SWATCH_HAT],
     );
 
     // Sculpted curved hat brim (collapsed in WGSL when bareheaded)
@@ -580,24 +582,24 @@ pub fn build_walker_mesh() -> FigureMesh {
         0.0,
         0.002,
         &[
-            (0.526, 0.118, 0.118),
-            (0.538, 0.112, 0.112),
-            (0.544, 0.068, 0.068),
+            (0.618, 0.116, 0.116),
+            (0.628, 0.112, 0.112),
+            (0.634, 0.070, 0.072),
         ],
         10,
-        [0.442, 0.0, WALKER_PART_HAT_BRIM, WALKER_SWATCH_HAT],
+        [0.503, 0.0, WALKER_PART_HAT_BRIM, WALKER_SWATCH_HAT],
     );
 
     // Sculpted carried hand prop (woven market basket / leather satchel / evening lantern).
     // Collapsed to zero in WGSL when prop_kind == 0 or == 2 (sack).
     b.add_lathe_smooth(
-        0.145,
-        0.048,
+        0.130,
+        0.030,
         &[
-            (0.108, 0.048, 0.054),
-            (0.145, 0.064, 0.070),
-            (0.194, 0.068, 0.074),
-            (0.204, 0.056, 0.062),
+            (0.159, 0.050, 0.046),
+            (0.200, 0.063, 0.056),
+            (0.243, 0.070, 0.062),
+            (0.252, 0.055, 0.050),
         ],
         8,
         [shoulder_y, -1.0, WALKER_PART_PROP_HAND, WALKER_SWATCH_PROP],
@@ -608,10 +610,10 @@ pub fn build_walker_mesh() -> FigureMesh {
         0.112,
         0.036,
         &[
-            (0.342, 0.048, 0.052),
-            (0.388, 0.070, 0.074),
-            (0.445, 0.058, 0.062),
-            (0.468, 0.028, 0.030),
+            (0.396, 0.048, 0.052),
+            (0.442, 0.070, 0.074),
+            (0.499, 0.058, 0.062),
+            (0.522, 0.028, 0.030),
         ],
         8,
         [hip_y, 0.0, WALKER_PART_PROP_SACK, WALKER_SWATCH_PROP],
@@ -724,7 +726,7 @@ pub fn build_cart_mesh() -> FigureMesh {
 
     // Smooth sculpted pushing carrier standing at z = -0.44 behind the handles
     let pz = -0.44;
-    let pusher_hip_y = 0.19;
+    let pusher_hip_y = 0.265;
     for side in [-1.0_f32, 1.0] {
         let boot_j = [pusher_hip_y, side, CART_PART_PUSHER_LEG, CART_SWATCH_WHEEL];
         let leg_j = [
@@ -735,7 +737,7 @@ pub fn build_cart_mesh() -> FigureMesh {
         ];
         // Forward leather boot resting at y = 0.0
         b.add_box_pitched(
-            0.050 * side,
+            0.041 * side,
             0.015,
             pz + 0.016,
             0.044,
@@ -745,16 +747,16 @@ pub fn build_cart_mesh() -> FigureMesh {
             boot_j,
         );
         b.add_lathe_smooth(
-            0.050 * side,
+            0.041 * side,
             pz + 0.002,
-            &[(0.022, 0.025, 0.028), (0.076, 0.032, 0.036)],
+            &[(0.022, 0.024, 0.026), (0.130, 0.036, 0.039)],
             8,
             boot_j,
         );
         b.add_lathe_smooth(
-            0.050 * side,
+            0.041 * side,
             pz,
-            &[(0.072, 0.030, 0.034), (0.198, 0.037, 0.042)],
+            &[(0.120, 0.031, 0.033), (0.273, 0.031, 0.033)],
             8,
             leg_j,
         );
@@ -764,20 +766,21 @@ pub fn build_cart_mesh() -> FigureMesh {
         0.0,
         pz + 0.035,
         &[
-            (0.185, 0.100, 0.076),
-            (0.255, 0.088, 0.068),
-            (0.365, 0.104, 0.078),
-            (0.418, 0.066, 0.054),
+            (0.185, 0.106, 0.092),
+            (0.306, 0.080, 0.062),
+            (0.430, 0.099, 0.068),
+            (0.457, 0.091, 0.059),
+            (0.478, 0.056, 0.046),
         ],
         10,
         [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, CART_SWATCH_COAT],
     );
     b.add_box_pitched(
         0.0,
-        0.30,
-        pz + 0.102,
-        0.132,
-        0.215,
+        0.305,
+        pz + 0.098,
+        0.120,
+        0.225,
         0.032,
         0.14,
         [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, CART_SWATCH_APRON],
@@ -785,13 +788,13 @@ pub fn build_cart_mesh() -> FigureMesh {
     // Reaching sculpted arms & rounded hands gripping the twin push handles
     for side in [-1.0_f32, 1.0] {
         b.add_box_pitched(
-            0.118 * side,
-            0.34,
-            pz + 0.135,
+            0.110 * side,
+            0.378,
+            pz + 0.140,
             0.046,
             0.046,
-            0.205,
-            0.25,
+            0.250,
+            0.58,
             [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, CART_SWATCH_COAT],
         );
         b.add_ellipsoid_smooth(
@@ -809,11 +812,11 @@ pub fn build_cart_mesh() -> FigureMesh {
     // Smooth oval carrier head & Hanseatic flat cap
     b.add_ellipsoid_smooth(
         0.0,
-        0.488,
-        pz + 0.065,
-        0.058,
-        0.064,
-        0.060,
+        0.575,
+        pz + 0.062,
+        0.0655,
+        0.075,
+        0.069,
         10,
         4,
         [pusher_hip_y, 0.0, CART_PART_PUSHER_BODY, CART_SWATCH_SKIN],
@@ -822,9 +825,9 @@ pub fn build_cart_mesh() -> FigureMesh {
         0.0,
         pz + 0.062,
         &[
-            (0.518, 0.074, 0.078),
-            (0.548, 0.066, 0.068),
-            (0.576, 0.038, 0.040),
+            (0.606, 0.078, 0.082),
+            (0.632, 0.076, 0.080),
+            (0.656, 0.042, 0.044),
         ],
         10,
         [
@@ -877,7 +880,7 @@ mod tests {
             "walker feet should rest at y=0, got {min_y}"
         );
         assert!(
-            (0.55..=0.68).contains(&max_y),
+            (0.62..=0.72).contains(&max_y),
             "canonical walker height should match resident rig, got {max_y}"
         );
         // Verify legs, torso, arms, head, hat, and carried props are all present
@@ -919,7 +922,7 @@ mod tests {
             "cart/pusher feet should ground at y=0, got {min_y}"
         );
         assert!(
-            (0.52..=0.65).contains(&max_y),
+            (0.60..=0.70).contains(&max_y),
             "cart+pusher height should match Carrier3D, got {max_y}"
         );
         for part in [

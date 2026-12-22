@@ -1,4 +1,4 @@
-import { Vector3, type PerspectiveCamera, type WebGLRenderer } from "three";
+import { Vector3, type PerspectiveCamera, type Scene, type WebGLRenderer } from "three";
 import { Profile } from "../account/profile.ts";
 import { activeTown, startArchive, type Archive } from "../account/archive.ts";
 import { type TownServices, createInitialState, stepSimulation, getKontor } from "../engine/simulation.ts";
@@ -9,6 +9,8 @@ import { productionStatus } from "../ui/advice.ts";
 import type { GameState, GoodType } from "../engine/types.ts";
 import type { HudController, ModalKind } from "../ui/hud.ts";
 import type { Camera3D, ThreeIslandRenderer } from "../render/threeRenderer.ts";
+import { generateResidentAppearance } from "../render/residentAppearance.ts";
+import type { ResidentAgent } from "../render/threeResidentsSim.ts";
 import { restore, snapshot, DEFAULT_SEED, inject, type Shot, type Scenario } from "./scenarios.ts";
 import { mount } from "./panel.ts";
 
@@ -278,6 +280,26 @@ export function attach(h: Host) {
           neighbor,
           destCategory,
         }));
+    },
+    /** Shows only these people, for close views of outfits and poses. Without a list the town's own return. */
+    parade(people?: Partial<ResidentAgent>[]) {
+      Reflect.deleteProperty(h.renderer, "pedestrians");
+      if (!people) return;
+      const agents = people.map((person, slot) => ({
+        slot, seed: slot * 73, active: true, activity: "walking", gesture: "walk", prop: "none", yaw: 0,
+        speed: 0, baseSpeed: 1, gaitPhase: 0, idleTime: 0, headYaw: 0, headPitch: 0,
+        appearance: generateResidentAppearance(person.seed ?? slot * 73, person.homeTier ?? 2), ...person,
+      }));
+      Object.defineProperty(h.renderer, "pedestrians", { configurable: true, value: agents });
+    },
+    /** Where a named figure or part of a building stands, and which way it faces. */
+    where(name: string) {
+      const { scene } = h.renderer as unknown as { scene: Scene };
+      const part = scene.getObjectByName(name);
+      if (!part) return null;
+      const { x, z } = part.getWorldPosition(new Vector3());
+      const { x: fx, z: fz } = part.getWorldDirection(new Vector3());
+      return { x, z, yaw: Math.atan2(fx, fz) };
     },
     flow(good: GoodType) {
       return goodFlow(h.state(), good);

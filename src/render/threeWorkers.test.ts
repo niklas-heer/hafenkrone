@@ -102,7 +102,7 @@ describe("Sculpted human figures (threeWorkers)", () => {
       expect(rig.head.isObject3D).toBe(true);
 
       let meshCount = 0;
-      let triCount = 0;
+      let triCount = 0, fineCount = 0;
       const materials = new Set<THREE.Material>();
       const uniqueColors = new Set<string>();
 
@@ -121,12 +121,14 @@ describe("Sculpted human figures (threeWorkers)", () => {
           );
         }
         triCount += geo.index ? geo.index.count / 3 : pos.count / 3;
+        fineCount += geo.userData.fine().index.count / 3;
       });
 
-      // Half the draw calls of the legacy 12-mesh villager and lean triangles
       expect(meshCount).toBe(6);
       expect(materials.size).toBe(1);
-      expect(triCount).toBeLessThan(750);
+      expect(triCount).toBeLessThan(3500);
+      expect(fineCount).toBeGreaterThan(triCount * 2);
+      expect(fineCount).toBeLessThan(7500);
       // Multi-tone vertex-colored clothes, skin, hair, hat, boots
       expect(uniqueColors.size).toBeGreaterThan(6);
 

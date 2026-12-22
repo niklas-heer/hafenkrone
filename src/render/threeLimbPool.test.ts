@@ -66,8 +66,18 @@ function separateCorners(rigs: readonly VillagerRig[]): number[][] {
   });
 }
 
-const order = (a: number[], b: number[]) => a.reduce((d, x, i) => d || x - b[i]!, 0);
-const rounded = (corners: number[][]) => corners.map((c) => c.map((x) => Math.round(x * 1e3) + 0)).sort(order);
+/** The pool draws whole workers in any order. Puts the expected workers in the order that was drawn. */
+function inDrawnOrder(drawn: number[][], rigs: readonly VillagerRig[]): number[][] {
+  const waiting = rigs.map((rig) => separateCorners([rig]));
+  const out: number[][] = [];
+  while (waiting.length) {
+    const next = waiting.findIndex((corners) => corners.slice(0, 9).every((c, i) =>
+      c.every((x, k) => Math.abs(x - (drawn[out.length + i]?.[k] ?? Infinity)) < 1e-4)));
+    expect(next).toBeGreaterThanOrEqual(0);
+    out.push(...waiting.splice(next, 1)[0]!);
+  }
+  return out;
+}
 
 function largestGap(a: number[][], b: number[][]): number {
   expect(a).toHaveLength(b.length);
@@ -91,7 +101,8 @@ it("draws only shown buildings through hiding, returning and demolition", () => 
   for (const shown of [[0, 1, 2, 3], [0, 2, 3], [3], [], [1, 3], [0, 1, 3]]) {
     frame(shown.length, (id) => shown.includes(id));
     expect(pool().visible).toBe(shown.length > 0);
-    expect(largestGap(rounded(drawnCorners(pool())), rounded(separateCorners(shown.map((id) => rigs[id]!))))).toBeLessThanOrEqual(1);
+    const drawn = drawnCorners(pool());
+    expect(largestGap(drawn, inDrawnOrder(drawn, shown.map((id) => rigs[id]!)))).toBeLessThan(1e-4);
   }
   batch.unregisterBuilding(1);
   frame(2, () => true);

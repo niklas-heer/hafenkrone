@@ -14,6 +14,9 @@ export const KIND_CORE = 6; // the dark inside of a crown, below its leaf cards
 export const ROCK_MARK = 2;
 /** Bedded rock with cracks, as in a cliff. */
 export const CLIFF_MARK = 2.2;
+// Cloth, skin, hair and leather of people, in the order of `STUFF` in figureSculpt.ts.
+const FIGURE_MARK = 230;
+const FIGURE_ROUGHNESS = [.92, .6, .5, .42];
 // Spare top bit of the kind nibble. Buildings dissolve in front of a followed traveller.
 export const SIGHTLINE_BIT = 1 << 27;
 
@@ -140,6 +143,9 @@ export function richGeometry(parts, textureLayer) {
     const packed = (packMaterial(layer, roughness, mat?.userData?.rock ? (mat.userData.rock === "cliff" ? CLIFF_MARK : ROCK_MARK) : hasEmissive ? 1.0 : 0.0, kind, metalness > 0.25) |
       (bumpBits << 29) | (opts.sightline ? SIGHTLINE_BIT : 0)) >>> 0;
 
+    const stuff = attrs.stuff?.array;
+    const dressed = FIGURE_ROUGHNESS.map((rough, i) => packMaterial(layer, rough, (FIGURE_MARK + i) / 100, kind, false));
+
     const wm = opts.worldMatrix ? opts.worldMatrix.elements : null;
     // Upper 3x3 for transforming normals (handles uniform/non-uniform scale safely via normalize in shader)
     const m00 = wm ? wm[0] : 1, m01 = wm ? wm[4] : 0, m02 = wm ? wm[8] : 0, m03 = wm ? wm[12] : 0;
@@ -183,7 +189,7 @@ export function richGeometry(parts, textureLayer) {
           f32[d + 9] = pg;
           f32[d + 10] = pb;
         }
-        u32[d + 11] = packed;
+        u32[d + 11] = stuff ? dressed[stuff[j]] : packed;
       }
     } else {
       for (let j = 0; j < p.count; j++) {
@@ -242,7 +248,7 @@ export function richGeometry(parts, textureLayer) {
         f32[d + 8] = (c ? c.getX(j) : 1) * pr;
         f32[d + 9] = (c ? c.getY(j) : 1) * pg;
         f32[d + 10] = (c ? c.getZ(j) : 1) * pb;
-        u32[d + 11] = packed;
+        u32[d + 11] = stuff ? dressed[stuff[j]] : packed;
       }
     }
 

@@ -18,20 +18,22 @@ export const MAX_DETAIL_CARTS = 32;
 export const WALKER_DETAIL_RANGE = 16;
 export const WALKER_FOCUS_DETAIL_RANGE = 14;
 export const CART_DETAIL_RANGE = 20;
+// People closer than this show their buttons, eyelids and every fold.
+export const FINE_RANGE_SQ = 7 * 7;
 
 const INSTANCE_FLOATS = 20;
 const WHITE_RGB = [1, 1, 1];
 
 const DEFAULT_RIG = {
-  hipY: 0.195,
-  hipHalfWidth: 0.052,
-  shoulderX: 0.124,
-  shoulderY: 0.212,
-  neckY: 0.268,
-  neckZ: 0.004,
-  collarY: 0.242,
-  handOffsetY: -0.194,
-  handOffsetZ: 0.022,
+  hipY: 0.265,
+  hipHalfWidth: 0.041,
+  shoulderX: 0.098,
+  shoulderY: 0.194,
+  neckY: 0.238,
+  neckZ: 0.002,
+  collarY: 0.214,
+  handOffsetY: -0.196,
+  handOffsetZ: 0.028,
 };
 
 // Keep this layout in step with `wgpu/src/poses.rs`.
@@ -149,8 +151,7 @@ export function splitRichGeometryByUndyed(mesh, textureLayer, opts = {}) {
     for (let j = 0; j < vertCount; j++) {
       const d = j * 12;
       // Lantern glass vertices are bright (0xffffff * windowGlow); cap & base are dark metal (0x4b4238).
-      const emissiveByte = verts[d + 8] > 0.35 ? 100 : 0;
-      u32[d + 11] = ((u32[d + 11] & 0xff00ffff) | (emissiveByte << 16)) >>> 0;
+      if (verts[d + 8] > 0.35) u32[d + 11] = ((u32[d + 11] & 0xff00ffff) | (100 << 16)) >>> 0;
     }
   }
 
@@ -329,8 +330,13 @@ export function createCharacters(viewer, textureLayer, options = {}) {
     residentRig = null;
     if (!art || typeof computePose !== "function" || typeof viewer.pose_walkers !== "function") return;
 
-    const {geos, matBank: mats} = art;
-    residentRig = {
+    const dress = geos => sewParts(geos, art.matBank);
+    const fine = dress(art.geos);
+    residentRig = { fine, rough: art.rough ? dress(art.rough) : fine };
+  }
+
+  function sewParts(geos, mats) {
+    return {
       leg: registerPart(geos.leg,mats.cloth,64),
       torsos: geos.torsos.map(g => registerPart(g,mats.cloth,32)),
       collar: registerPart(geos.collar,mats.cloth,32),
@@ -358,26 +364,31 @@ export function createCharacters(viewer, textureLayer, options = {}) {
     for (let i = 0; i < fleet.batchDefs.length; i++) {
       const def = fleet.batchDefs[i];
       if (!def?.geometry || !def.material || Array.isArray(def.material)) continue;
-      const meshLike = { geometry: def.geometry, material: def.material };
-      const baked = richGeometry([[meshLike, def.geometry.index?.array ?? null]], textureLayer);
-      if (!baked.indices.length) continue;
       const cap = Math.max(8, 8 * (def.perCartMultiplier ?? 1));
-      const batch = makeBatch(allocKey(), baked, cap);
-      cartBatches.push(batch);
-      byKey.set(def.key, batch);
+      const load = geometry => {
+        const baked = richGeometry([[{ geometry, material: def.material }, geometry.index?.array ?? null]], textureLayer);
+        if (!baked.indices.length) return null;
+        const batch = makeBatch(allocKey(), baked, cap);
+        cartBatches.push(batch);
+        return batch;
+      };
+      const rough = load(def.geometry);
+      if (!rough) continue;
+      byKey.set(def.key, { rough, fine: rough, dress: def.geometry.userData?.fine && (() => load(def.geometry.userData.fine())) });
     }
+    for (const batches of byKey.values()) if (batches.dress) batches.fine = batches.dress();
 
     const pivots = cartPivots(fleet.rig.group);
     const slots = [];
     for (let i = 0; i < fleet.slots.length; i++) {
       const slot = fleet.slots[i];
-      const batch = byKey.get(slot.batchKey);
-      if (!batch) continue;
+      const batches = byKey.get(slot.batchKey);
+      if (!batches) continue;
       // Meshes keep no offset of their own, so each one moves with its innermost pivot.
       // Nested pivots come later in the part order.
       let part = 0;
       for (const ancestor of slot.ancestors) part = Math.max(part, pivots.indexOf(ancestor));
-      slots.push({ offset: part * 16, ancestors: slot.ancestors, batch });
+      slots.push({ offset: part * 16, ancestors: slot.ancestors, rough: batches.rough, fine: batches.fine });
     }
 
     if (!slots.length) {
@@ -424,13 +435,13 @@ export function createCharacters(viewer, textureLayer, options = {}) {
     return cartRig !== null && cartCount < maxCarts;
   }
 
-  function addWalker(agent, groundY, scheduled, trader) {
-    const rr = residentRig;
-    if (!rr) return false;
+  function addWalker(agent, groundY, scheduled, trader, distSq = 0) {
+    if (!residentRig) return false;
+    const rr = distSq < FINE_RANGE_SQ ? residentRig.fine : residentRig.rough;
     const walker = walkerCount++;
 
     const app = agent.appearance;
-    const width = app.buildScale * (scheduled ? 0.58 : 1);
+    const width = app.buildScale * (scheduled ? 0.62 : 1);
     computePose(agent, pose, trader);
 
     const i = walker * WALKER_INPUT_FLOATS;
@@ -493,7 +504,7 @@ export function createCharacters(viewer, textureLayer, options = {}) {
     return slots;
   }
 
-  function addCart(x, y, z, yaw, cargoGood, phase, scale, moving, carrierLift = 0) {
+  function addCart(x, y, z, yaw, cargoGood, phase, scale, moving, carrierLift = 0, distSq = 0) {
     const cr = cartRig;
     if (!cr) return false;
     const cart = cartCount++;
@@ -512,7 +523,10 @@ export function createCharacters(viewer, textureLayer, options = {}) {
 
     const o = cart * CART_TRANSFORM_FLOATS;
     const slots = loadSlots(cr, cargoGood ?? null);
-    for (let s = 0; s < slots.length; s++) pushInstance(slots[s].batch, o + slots[s].offset, WHITE_RGB);
+    const close = distSq < FINE_RANGE_SQ;
+    for (let s = 0; s < slots.length; s++) {
+      pushInstance(close ? slots[s].fine : slots[s].rough, o + slots[s].offset, WHITE_RGB);
+    }
     return true;
   }
 

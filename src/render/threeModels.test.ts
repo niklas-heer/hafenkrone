@@ -188,7 +188,7 @@ describe("Existing Hafenkrone 3D models art pass", () => {
       // Vast majority of architectural meshes use shared PaintedMaterialBank for static batching
       expect(stats.bankMatMeshes).toBeGreaterThan(stats.customMatMeshes);
       // Keep every building lean enough for smooth iPad rendering even in large towns
-      expect(stats.triangleCount).toBeLessThan(7000);
+      expect(stats.triangleCount).toBeLessThan(10_500);
 
       // Animation runs smoothly across multiple timestamps without NaN transforms
       for (const t of [0, 1.25, 4.7]) {
@@ -391,7 +391,7 @@ describe("Shore-locked building rotation (Kontor & Fishery)", () => {
     for (const turn of facings) {
       const model = buildBuilding3D("kontor", 1, mats, 1, undefined, turn);
       const stats = inspectAndValidateSubtree(model.group, bankSet);
-      expect(stats.triangleCount).toBeLessThan(7000);
+      expect(stats.triangleCount).toBeLessThan(10_500);
 
       const arch = model.group.getObjectByName("kontor-architecture")!;
       expect(arch).toBeDefined();

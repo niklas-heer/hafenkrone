@@ -249,7 +249,7 @@ test("splitRichGeometryByUndyed preserves every triangle and separates dyed clot
     for (let i = 0; i < u32.length; i += 12) {
       const e = (u32[i + 11] >>> 16) & 0xff;
       if (e === 100) emissiveVerts++;
-      else if (e === 0) darkVerts++;
+      else if (e === 0 || e >= 230) darkVerts++;
       else assert.fail(`unexpected lantern emissive byte ${e}`);
     }
     assert.ok(emissiveVerts > 0 && darkVerts > 0, "lantern should separate emissive glass from dark frame");
@@ -287,7 +287,7 @@ test("near walkers match Three.js resident transforms, dyed tints and undyed tri
       a.appearance = {
         ...residentsGeo.generateResidentAppearance(100 + i * 17, (i % 3) + 1),
         torsoStyle: i % 4,
-        hairStyle: i % 3,
+        hairStyle: i % 5,
         hatStyle: i < 4 ? i : null,
       };
       agents.push(a);
@@ -380,7 +380,7 @@ test("near carts reuse CarrierFleet rig across cargo types and match Three.js ma
     fleet,
     street: { cartFraction: 0.5, carts: streetCarts },
     carrierEntries,
-    camera: { position: new THREE.Vector3(12, 6, 16) },
+    camera: { position: new THREE.Vector3(12, 12, 20) },
     sampleOverlayY: () => 0.5,
   };
   const carts = new FigureBuffer(16);

@@ -256,28 +256,28 @@ fn deform_walker(v: FigureVertIn, inst: WalkerInstIn) -> FigureGeom {
 
     // Shape distant torso silhouettes (0=tunic, 1=dress, 2=coat, 3=cape) so mid-range crowds match near rigs
     if part == 1u && swatch == 0u {
-        if torso_style == 1u && p.y < 0.24 {
+        if torso_style == 1u && p.y < 0.26 {
             // Ankle-length flared dress skirt
-            let hem = clamp((0.24 - p.y) / 0.085, 0.0, 1.0);
-            p.y = mix(p.y, 0.042, hem * 0.86);
-            p.x *= 1.0 + hem * 0.36;
-            p.z *= 1.0 + hem * 0.38;
+            let hem = clamp((0.265 - p.y) / 0.094, 0.0, 1.0);
+            p.y = mix(p.y, 0.041, hem);
+            p.x *= 1.0 + hem * 0.15;
+            p.z *= 1.0 + hem * 0.21;
         } else if torso_style == 2u {
             // Longer merchant overcoat with broader shoulders
-            if p.y < 0.24 {
-                let hem = clamp((0.24 - p.y) / 0.085, 0.0, 1.0);
-                p.y = mix(p.y, 0.095, hem * 0.72);
+            if p.y < 0.26 {
+                let hem = clamp((0.265 - p.y) / 0.094, 0.0, 1.0);
+                p.y = mix(p.y, 0.097, hem);
                 p.x *= 1.0 + hem * 0.16;
                 p.z *= 1.0 + hem * 0.14;
             } else {
-                p.x *= 1.07;
+                p.x *= 1.05;
                 p.z *= 1.04;
             }
-        } else if torso_style == 3u && p.y > 0.28 {
+        } else if torso_style == 3u && p.y > 0.34 {
             // Draped shoulder capelet
-            let cape = clamp((p.y - 0.28) / 0.14, 0.0, 1.0);
-            p.x *= 1.0 + cape * 0.16;
-            p.z *= 1.0 + cape * 0.14;
+            let cape = clamp((p.y - 0.34) / 0.08, 0.0, 1.0);
+            p.x *= 1.0 + cape * 0.34;
+            p.z *= 1.0 + cape * 0.24;
         }
     }
 
@@ -299,7 +299,7 @@ fn deform_walker(v: FigureVertIn, inst: WalkerInstIn) -> FigureGeom {
                 p.z *= 0.86;
             } else if hat_style == 1u {
                 p.x = p.x * 1.08 + 0.01;
-                p.y = 0.532 + (p.y - 0.532) * 0.72;
+                p.y = 0.612 + (p.y - 0.612) * 0.72;
             } else if hat_style == 2u {
                 p.z -= 0.016;
                 p.y -= 0.012;
@@ -309,7 +309,7 @@ fn deform_walker(v: FigureVertIn, inst: WalkerInstIn) -> FigureGeom {
 
     // Shape lantern & satchel slightly differently from market basket
     if part == 6u {
-        let center = vec3f(0.145, 0.155, 0.048);
+        let center = vec3f(0.130, 0.205, 0.030);
         if prop_kind == 4u {
             // Compact glowing evening lantern
             p = center + (p - center) * vec3f(0.68, 1.08, 0.68) + vec3f(0.0, 0.02, 0.025);
@@ -340,7 +340,7 @@ fn deform_walker(v: FigureVertIn, inst: WalkerInstIn) -> FigureGeom {
     }
 
     // Grounded stride-synced hip drop keeps planted boot flush at y=0 across stride cycle
-    let stride_drop = 0.195 * (1.0 - cos(abs(sin(phase)) * 0.56 * stride)) * 0.85;
+    let stride_drop = 0.265 * (1.0 - cos(abs(sin(phase)) * 0.56 * stride)) * 0.85;
     p.y -= stride_drop;
 
     // Subtle upper-body forward lean while walking (no upward float off soles)
@@ -349,7 +349,7 @@ fn deform_walker(v: FigureVertIn, inst: WalkerInstIn) -> FigureGeom {
             let lean = 0.06 * stride;
             let cl = cos(lean);
             let sl = sin(lean);
-            let pivot = vec3f(0.0, 0.195, 0.0);
+            let pivot = vec3f(0.0, 0.265, 0.0);
             p = pivot + rot_x(p - pivot, cl, sl);
             n = rot_x(n, cl, sl);
         }
@@ -388,15 +388,21 @@ fn deform_walker(v: FigureVertIn, inst: WalkerInstIn) -> FigureGeom {
     } else if prop_kind == 3u {
         prop_col = mix(vec3f(0.32, 0.16, 0.07), vec3f(0.22, 0.12, 0.06), tint_mix);
     } else if prop_kind == 4u {
-        prop_col = vec3f(1.0, 0.80, 0.36);
+        prop_col = mix(vec3f(.05, .055, .075), vec3f(1.0, 0.80, 0.36), saturate(live.window_emissive.w));
         if part == 6u {
             emissive = 1.0;
         }
     }
 
     var color = garment;
+    // A linen apron over the front of a skirt
+    if torso_style == 1u && part == 1u && swatch == 0u && v.pos.y < 0.30 && v.normal.z > 0.75 { color = collar; }
     if swatch == 1u {
         color = skin;
+        // Hair around the back of the head. Under a hat its colour is not known, a coif covers it.
+        if part == 3u && v.normal.z < 0.25 && v.pos.y > 0.545 {
+            color = select(vec3f(.10, .055, .03), hat, has_hat == 0u || hat_style == 2u);
+        }
     } else if swatch == 2u {
         color = hat;
     } else if swatch == 3u {
@@ -448,12 +454,12 @@ fn deform_cart(v: FigureVertIn, inst: CartInstIn) -> FigureGeom {
         let sa = sin(angle);
         let pivot = vec3f(0.0, v.joint.x, -0.44);
         p = pivot + rot_x(p - pivot, ca, sa);
-        p.y -= 0.19 * (1.0 - cos(abs(step_a))) * 0.85;
+        p.y -= 0.265 * (1.0 - cos(abs(step_a))) * 0.85;
         n = rot_x(n, ca, sa);
     } else if part == 4u {
         // Matching hip drop + tiny torso lift so pusher stays locked to legs and ground
         let step_a = sin(wheel_phase * 8.2) * 0.48 * moving;
-        p.y += abs(cos(wheel_phase * 8.2)) * 0.007 * moving - 0.19 * (1.0 - cos(abs(step_a))) * 0.85;
+        p.y += abs(cos(wheel_phase * 8.2)) * 0.007 * moving - 0.265 * (1.0 - cos(abs(step_a))) * 0.85;
     }
 
     let scale = inst.motion.x;
@@ -548,8 +554,7 @@ struct FigureOut {
     }
     var lit = shade_surface(i.color, n, i.world_pos, 0.86, 0.0, shadow, 0.0);
     if i.emissive > 0.5 {
-        let glow = max(live.window_emissive.w, 0.45);
-        lit += live.window_emissive.rgb * glow * 1.15;
+        lit += live.window_emissive.rgb * live.window_emissive.w * 1.15;
     }
     return solid(lit, i.world_pos);
 }

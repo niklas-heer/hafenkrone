@@ -1,29 +1,30 @@
 import type { CitizenTier } from "../engine/types.ts";
+import { FIGURE } from "./figureRig.ts";
 
 /** Body silhouette styles for distinguishable townsperson forms. */
 export type TorsoStyle = 0 | 1 | 2 | 3; // 0=tunic, 1=dress, 2=coat, 3=cape
 /** Hair styles worn under or without hats. */
-export type HairStyle = 0 | 1 | 2; // 0=short crop, 1=braided bun, 2=shoulder waves
+export type HairStyle = 0 | 1 | 2 | 3 | 4; // 0=short crop, 1=bun, 2=shoulder waves, 3=crop with beard, 4=braids
 /** Headgear variants (null = bareheaded). */
 export type HatStyle = 0 | 1 | 2 | 3 | null; // 0=straw sunhat, 1=hanseatic beret, 2=linen coif, 3=mariner cap
 /** Carried errand bundles and evening lantern. */
 export type PropKind = "none" | "basket" | "sack" | "satchel" | "lantern";
 
 export const TORSO_STYLE_COUNT = 4;
-export const HAIR_STYLE_COUNT = 3;
+export const HAIR_STYLE_COUNT = 5;
 export const HAT_STYLE_COUNT = 4;
 
 /** Joint anchors in resident local space (feet rest at y = 0, forward is +Z). */
 export const RESIDENT_RIG = {
-  hipY: 0.195,
-  hipHalfWidth: 0.052,
-  shoulderX: 0.124,
-  shoulderY: 0.212, // relative to hipY
-  neckY: 0.268, // relative to hipY
-  neckZ: 0.004,
-  collarY: 0.242, // relative to hipY
-  handOffsetY: -0.194,
-  handOffsetZ: 0.022,
+  hipY: FIGURE.hip,
+  hipHalfWidth: FIGURE.hipHalf,
+  shoulderX: FIGURE.shoulderX,
+  shoulderY: FIGURE.shoulder, // relative to hipY
+  neckY: FIGURE.neck, // relative to hipY
+  neckZ: 0.002,
+  collarY: FIGURE.collar, // relative to hipY
+  handOffsetY: FIGURE.hand,
+  handOffsetZ: FIGURE.handForward,
 } as const;
 
 export interface ResidentAppearance {
@@ -84,7 +85,7 @@ const GARMENT_BY_TIER: Record<CitizenTier, readonly number[]> = {
   ],
 };
 
-const LEG_PALETTE = [0x4c3a2c, 0x3b383c, 0x5d4530, 0x364352, 0x564c40, 0x453528] as const;
+const LEG_PALETTE = [0x7a6048, 0x66626a, 0x8a6a48, 0x56697e, 0x80735f, 0x6d5442] as const;
 const COLLAR_PALETTE = [0xf5ecda, 0xebe0c8, 0xe8d4a8, 0xdbe4ea, 0xebd3c5] as const;
 const HAT_PALETTE = [0x6e4d30, 0x3e4d5e, 0x8b4236, 0x4f6348, 0xc9a968, 0x453a36, 0x624558] as const;
 const COIF_PALETTE = [0xf6efe0, 0xefe5cf, 0xf2ead9] as const;
@@ -117,9 +118,9 @@ export function generateResidentAppearance(residentSeed: number, tier: CitizenTi
   const hairRoll = (h2 % 100) / 100;
   let hairStyle: HairStyle;
   if (torsoStyle === 1) {
-    hairStyle = hairRoll < 0.52 ? 1 : hairRoll < 0.90 ? 2 : 0;
+    hairStyle = hairRoll < 0.36 ? 1 : hairRoll < 0.66 ? 2 : hairRoll < 0.94 ? 4 : 0;
   } else {
-    hairStyle = hairRoll < 0.68 ? 0 : hairRoll < 0.88 ? 2 : 1;
+    hairStyle = hairRoll < 0.44 ? 0 : hairRoll < 0.78 ? 3 : hairRoll < 0.92 ? 2 : 1;
   }
 
   // ~66% wear hats/coifs; ~34% go bareheaded so hair styles shine

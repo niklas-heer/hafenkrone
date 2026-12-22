@@ -1,5 +1,9 @@
 import * as THREE from "#island-scene";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
+import { apron, coat, collar, type Dyes, dress, hand, leg, lifted, LINEN, neck, pouch, sleeve, tunic, vest } from "./figureBody.ts";
+import { FIGURE } from "./figureRig.ts";
+import { face, type Hair, hair, type Hat, hat } from "./figureHead.ts";
+import { assemble, type Part, roughly } from "./figureSculpt.ts";
 
 export type VillagerRole =
   | "harbormaster"
@@ -66,13 +70,13 @@ export interface PatrolStop {
 }
 
 /** Hip pivot height above ground (sole sits cleanly at local y = 0). */
-export const VILLAGER_HIP_Y = 0.265;
-const SHOULDER_LOCAL_Y = 0.194;
-const NECK_LOCAL_Y = 0.238;
+export const VILLAGER_HIP_Y = FIGURE.hip;
+const SHOULDER_LOCAL_Y = FIGURE.shoulder;
+const NECK_LOCAL_Y = FIGURE.neck;
 
 const SKIN_PALETTE = [0xf2cca4, 0xe8bc91, 0xf6d5b2, 0xdca97d, 0xebc29a] as const;
 const HAIR_PALETTE = [0x4a311e, 0x2c2017, 0x7b4b28, 0xa87c43, 0x6b5c50, 0x5c361e] as const;
-const TROUSER_PALETTE = [0x4b4036, 0x3b444f, 0x594838, 0x454f44, 0x563f38] as const;
+const TROUSER_PALETTE = [0x7a6a58, 0x5e6c7d, 0x8b7058, 0x6a7a68, 0x805f54] as const;
 
 function hashUnit(seed: number, salt: number): number {
   let n = Math.imul((seed | 0) + 17, 374761393) + Math.imul(salt + 31, 668265263);
@@ -100,177 +104,6 @@ export function shortestAngleDelta(a: number, b: number): number {
 
 function lerpAngle(a: number, b: number, t: number): number {
   return a + shortestAngleDelta(a, b) * clamp(t, 0, 1);
-}
-
-interface PartTransform {
-  pos?: readonly [number, number, number];
-  rot?: readonly [number, number, number];
-  scale?: number | readonly [number, number, number];
-  /** Vertical lighting shade multiplier range [bottom, top] for soft painted depth. */
-  shade?: readonly [number, number];
-  /** Optional subtle warm-cheek tint for sculpted heads. */
-  rosyCheeks?: boolean;
-}
-
-/**
- * Merges multiple small sculpted primitives into one indexed vertex-colored BufferGeometry
- * so each articulated limb/body part is a single low-draw-call THREE.Mesh.
- */
-class ColoredPartBuilder {
-  private readonly positions: number[] = [];
-  private readonly normals: number[] = [];
-  private readonly uvs: number[] = [];
-  private readonly colors: number[] = [];
-  private readonly indices: number[] = [];
-  private vertexCount = 0;
-
-  private readonly tmpMat = new THREE.Matrix4();
-  private readonly tmpPos = new THREE.Vector3();
-  private readonly tmpQuat = new THREE.Quaternion();
-  private readonly tmpEuler = new THREE.Euler();
-  private readonly tmpScale = new THREE.Vector3();
-  private readonly tmpNormMat = new THREE.Matrix3();
-  private readonly tmpVec = new THREE.Vector3();
-  private readonly tmpLocal = new THREE.Vector3();
-  private readonly tmpCol = new THREE.Color();
-  private readonly cheekCol = new THREE.Color(0xd87a6b);
-
-  public add(geo: THREE.BufferGeometry, hexColor: number, opts: PartTransform = {}): this {
-    const posAttr = geo.getAttribute("position");
-    if (!posAttr || posAttr.count === 0) {
-      geo.dispose();
-      return this;
-    }
-    if (!geo.getAttribute("normal")) {
-      geo.computeVertexNormals();
-    }
-    const normAttr = geo.getAttribute("normal");
-    const uvAttr = geo.getAttribute("uv");
-
-    const p = opts.pos;
-    const r = opts.rot;
-    const sc = opts.scale;
-    this.tmpPos.set(p ? p[0] : 0, p ? p[1] : 0, p ? p[2] : 0);
-    this.tmpEuler.set(r ? r[0] : 0, r ? r[1] : 0, r ? r[2] : 0, "XYZ");
-    this.tmpQuat.setFromEuler(this.tmpEuler);
-    if (typeof sc === "number") {
-      this.tmpScale.setScalar(sc);
-    } else if (sc) {
-      this.tmpScale.set(sc[0], sc[1], sc[2]);
-    } else {
-      this.tmpScale.set(1, 1, 1);
-    }
-    this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
-    this.tmpNormMat.getNormalMatrix(this.tmpMat);
-
-    // Find local Y bounds for smooth vertical painterly shading
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (let i = 0; i < posAttr.count; i++) {
-      const ly = posAttr.getY(i);
-      if (ly < minY) minY = ly;
-      if (ly > maxY) maxY = ly;
-    }
-    const spanY = Math.max(1e-4, maxY - minY);
-    const shadeBot = opts.shade ? opts.shade[0] : 0.88;
-    const shadeTop = opts.shade ? opts.shade[1] : 1.04;
-
-    this.tmpCol.setHex(hexColor);
-    const baseR = this.tmpCol.r;
-    const baseG = this.tmpCol.g;
-    const baseB = this.tmpCol.b;
-
-    const flip = this.tmpMat.determinant() < 0;
-    const baseVertex = this.vertexCount;
-
-    for (let i = 0; i < posAttr.count; i++) {
-      this.tmpLocal.fromBufferAttribute(posAttr, i);
-      const tY = clamp((this.tmpLocal.y - minY) / spanY, 0, 1);
-      const shade = shadeBot + (shadeTop - shadeBot) * tY;
-
-      this.tmpVec.copy(this.tmpLocal).applyMatrix4(this.tmpMat);
-      this.positions.push(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
-
-      if (normAttr) {
-        this.tmpVec.fromBufferAttribute(normAttr, i).applyMatrix3(this.tmpNormMat);
-        if (flip) this.tmpVec.negate();
-        const len = this.tmpVec.length();
-        if (len > 1e-6) {
-          this.tmpVec.divideScalar(len);
-        } else {
-          this.tmpVec.set(0, 1, 0);
-        }
-        this.normals.push(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
-      } else {
-        this.normals.push(0, 1, 0);
-      }
-
-      if (uvAttr) {
-        this.uvs.push(uvAttr.getX(i), uvAttr.getY(i));
-      } else {
-        this.uvs.push(0, 0);
-      }
-
-      let cr = clamp(baseR * shade, 0, 1);
-      let cg = clamp(baseG * shade, 0, 1);
-      let cb = clamp(baseB * shade, 0, 1);
-
-      if (opts.rosyCheeks && this.tmpLocal.z > 0.025) {
-        const ax = Math.abs(this.tmpLocal.x);
-        const dy = this.tmpLocal.y + 0.008;
-        const cheekWeight =
-          Math.exp(-((ax - 0.032) * (ax - 0.032)) / 0.00045) *
-          Math.exp(-(dy * dy) / 0.00045) *
-          0.26;
-        cr = cr * (1 - cheekWeight) + this.cheekCol.r * cheekWeight;
-        cg = cg * (1 - cheekWeight) + this.cheekCol.g * cheekWeight;
-        cb = cb * (1 - cheekWeight) + this.cheekCol.b * cheekWeight;
-      }
-
-      this.colors.push(cr, cg, cb);
-    }
-
-    const indexAttr = geo.getIndex();
-    if (indexAttr) {
-      for (let i = 0; i + 2 < indexAttr.count; i += 3) {
-        const a = baseVertex + indexAttr.getX(i);
-        const b = baseVertex + indexAttr.getX(i + 1);
-        const c = baseVertex + indexAttr.getX(i + 2);
-        if (flip) {
-          this.indices.push(a, c, b);
-        } else {
-          this.indices.push(a, b, c);
-        }
-      }
-    } else {
-      for (let i = 0; i + 2 < posAttr.count; i += 3) {
-        const a = baseVertex + i;
-        const b = baseVertex + i + 1;
-        const c = baseVertex + i + 2;
-        if (flip) {
-          this.indices.push(a, c, b);
-        } else {
-          this.indices.push(a, b, c);
-        }
-      }
-    }
-
-    this.vertexCount += posAttr.count;
-    geo.dispose();
-    return this;
-  }
-
-  public build(): THREE.BufferGeometry {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(this.positions, 3));
-    geo.setAttribute("normal", new THREE.Float32BufferAttribute(this.normals, 3));
-    geo.setAttribute("uv", new THREE.Float32BufferAttribute(this.uvs, 2));
-    geo.setAttribute("color", new THREE.Float32BufferAttribute(this.colors, 3));
-    geo.setIndex(this.indices);
-    geo.computeBoundingBox();
-    geo.computeBoundingSphere();
-    return geo;
-  }
 }
 
 interface ResolvedProfile {
@@ -311,7 +144,7 @@ function resolveProfile(
   let hasPouch = false;
   let rolledSleeves = false;
   let accentColor = 0xf2e8d2; // warm unbleached linen
-  let bootColor = 0x3b2718;
+  let bootColor = 0x5c3f28;
 
   switch (role) {
     case "harbormaster":
@@ -321,7 +154,7 @@ function resolveProfile(
       hasBeard = true;
       hasPouch = true;
       accentColor = 0xe2b64b; // brass/gold trim
-      bootColor = 0x2b1d13;
+      bootColor = 0x4a3222;
       break;
     case "woodcutter":
       garmentStyle = "vest";
@@ -331,7 +164,7 @@ function resolveProfile(
       hasPouch = true;
       rolledSleeves = true;
       accentColor = 0x6e4b2c;
-      bootColor = 0x3a2515;
+      bootColor = 0x5c3d25;
       break;
     case "fisher":
       garmentStyle = "apron";
@@ -340,7 +173,7 @@ function resolveProfile(
       hasBeard = r0 < 0.8;
       rolledSleeves = true;
       accentColor = 0xb88b4a; // oiled canvas apron
-      bootColor = 0x2e231c;
+      bootColor = 0x4d3b2f;
       break;
     case "carpenter":
       garmentStyle = "apron";
@@ -350,7 +183,7 @@ function resolveProfile(
       hasPouch = true;
       rolledSleeves = true;
       accentColor = 0xa98252; // leather carpentry apron
-      bootColor = 0x3c2718;
+      bootColor = 0x5e4028;
       break;
     case "carrier":
       garmentStyle = "vest";
@@ -360,7 +193,7 @@ function resolveProfile(
       hasPouch = true;
       rolledSleeves = true;
       accentColor = 0x705136;
-      bootColor = 0x392618;
+      bootColor = 0x5a3e28;
       break;
     case "pioneer":
       garmentStyle = r0 < 0.45 ? "gown" : r0 < 0.78 ? "vest" : "tunic";
@@ -384,7 +217,7 @@ function resolveProfile(
       hairStyle = garmentStyle === "gown" ? (r2 < 0.55 ? "bun" : "wavy") : "cropped";
       hasBeard = garmentStyle === "coat" && r2 < 0.4;
       accentColor = 0xdfb44f; // patrician gold trim
-      bootColor = 0x2c1e15;
+      bootColor = 0x4a3324;
       break;
     case "market_vendor":
       garmentStyle = r0 < 0.55 ? "gown" : "apron";
@@ -424,439 +257,66 @@ function resolveProfile(
   };
 }
 
-function buildLegGeometry(profile: ResolvedProfile): THREE.BufferGeometry {
-  const b = new ColoredPartBuilder();
-
-  // Hip-pivoted thigh / hose (y = 0 at hip down to -0.140)
-  const thighPts = [
-    new THREE.Vector2(0.036, 0.01),
-    new THREE.Vector2(0.037, -0.055),
-    new THREE.Vector2(0.03, -0.14),
-  ];
-  b.add(new THREE.LatheGeometry(thighPts, 6), profile.trouserColor, {
-    scale: [0.95, 1, 1.02],
-    shade: [0.85, 1.0],
-  });
-
-  // Boot cuff fold & calf shaft (y = -0.132 down to -0.238)
-  const bootShaftPts = [
-    new THREE.Vector2(0.033, -0.132),
-    new THREE.Vector2(0.031, -0.152),
-    new THREE.Vector2(0.025, -0.238),
-  ];
-  b.add(new THREE.LatheGeometry(bootShaftPts, 6), profile.bootColor, {
-    shade: [0.86, 1.06],
-  });
-
-  // Sculpted forward-pointing leather shoe/boot (sole rests strictly at y = -VILLAGER_HIP_Y = -0.265)
-  b.add(new THREE.BoxGeometry(0.046, 0.028, 0.084), profile.bootColor, {
-    pos: [0, -VILLAGER_HIP_Y + 0.017, 0.014],
-    shade: [0.78, 1.04],
-  });
-  b.add(new THREE.BoxGeometry(0.048, 0.007, 0.088), 0x221710, {
-    pos: [0, -VILLAGER_HIP_Y + 0.0035, 0.014],
-    shade: [0.88, 0.96],
-  });
-
-  return b.build();
+interface Figure {
+  leg: THREE.BufferGeometry;
+  torso: THREE.BufferGeometry;
+  head: THREE.BufferGeometry;
+  arm: THREE.BufferGeometry;
 }
 
-function buildTorsoGeometry(profile: ResolvedProfile): THREE.BufferGeometry {
-  const b = new ColoredPartBuilder();
+const HATS: Record<Exclude<HatStyle, "none">, Hat> = {
+  brimmed: "felt",
+  captain: "captain",
+  watchcap: "knit",
+  flatcap: "flat",
+  coif: "coif",
+};
 
-  if (profile.garmentStyle === "gown") {
-    // Gathered flared midi skirt (y_local -0.145 to +0.045 -> world y 0.12 to 0.31)
-    const skirtPts = [
-      new THREE.Vector2(0.01, -0.146),
-      new THREE.Vector2(0.118, -0.144),
-      new THREE.Vector2(0.098, -0.052),
-      new THREE.Vector2(0.072, 0.046),
-    ];
-    b.add(new THREE.LatheGeometry(skirtPts, 7), profile.tunicColor, {
-      scale: [1.06, 1, 0.86],
-      shade: [0.82, 1.02],
-    });
-
-    // Fitted bodice (waist +0.042 to shoulders +0.212)
-    const bodicePts = [
-      new THREE.Vector2(0.07, 0.042),
-      new THREE.Vector2(0.088, 0.148),
-      new THREE.Vector2(0.094, 0.186),
-      new THREE.Vector2(0.06, 0.214),
-      new THREE.Vector2(0.01, 0.214),
-    ];
-    b.add(new THREE.LatheGeometry(bodicePts, 7), profile.tunicColor, {
-      scale: [1.04, 1, 0.72],
-      shade: [0.88, 1.06],
-    });
-
-    // Crisp cream linen front apron over skirt
-    b.add(new THREE.CylinderGeometry(0.066, 0.096, 0.175, 5, 1, true, -0.78, 1.56), profile.accentColor, {
-      pos: [0, -0.046, 0.012],
-      scale: [1.04, 1, 0.92],
-      shade: [0.88, 1.04],
-    });
-
-    // Draped warm cream shoulder shawl / kerchief (fichu)
-    b.add(new THREE.CylinderGeometry(0.056, 0.104, 0.06, 7, 1, true), profile.shirtColor, {
-      pos: [0, 0.186, 0.002],
-      scale: [1.05, 1, 0.78],
-      shade: [0.92, 1.06],
-    });
-    // Front crossed shawl tip
-    b.add(new THREE.ConeGeometry(0.044, 0.074, 4), profile.shirtColor, {
-      pos: [0, 0.138, 0.064],
-      rot: [Math.PI, 0, 0],
-      scale: [1.05, 1, 0.35],
-      shade: [0.92, 1.04],
-    });
-  } else {
-    // Tunic / vest / coat / apron base torso silhouette
-    const isCoat = profile.garmentStyle === "coat";
-    const hemY = isCoat ? -0.1 : -0.064;
-    const hemR = isCoat ? 0.106 : 0.096;
-    const torsoBaseColor = profile.garmentStyle === "vest" ? profile.shirtColor : profile.tunicColor;
-
-    const tunicPts = [
-      new THREE.Vector2(0.01, hemY - 0.002),
-      new THREE.Vector2(hemR, hemY),
-      new THREE.Vector2(0.077, 0.044),
-      new THREE.Vector2(0.098, 0.16),
-      new THREE.Vector2(0.102, 0.194),
-      new THREE.Vector2(0.064, 0.216),
-      new THREE.Vector2(0.01, 0.218),
-    ];
-    b.add(new THREE.LatheGeometry(tunicPts, 7), torsoBaseColor, {
-      scale: [1.06, 1, 0.72],
-      shade: [0.84, 1.06],
-    });
-
-    if (profile.garmentStyle === "vest") {
-      // Open dyed wool/leather jerkin sides + back leaving linen shirt stripe down front
-      const vestPts = [
-        new THREE.Vector2(0.096, -0.056),
-        new THREE.Vector2(0.083, 0.044),
-        new THREE.Vector2(0.104, 0.192),
-        new THREE.Vector2(0.07, 0.214),
-      ];
-      b.add(new THREE.LatheGeometry(vestPts, 6, 0.38, Math.PI * 2 - 0.76), profile.tunicColor, {
-        scale: [1.07, 1, 0.75],
-        shade: [0.86, 1.06],
-      });
-      b.add(new THREE.BoxGeometry(0.042, 0.15, 0.018), profile.shirtColor, {
-        pos: [0, 0.125, 0.066],
-        shade: [0.92, 1.05],
-      });
-    } else if (profile.garmentStyle === "coat") {
-      // Tailored Hanseatic coat shoulder capelet/mantle + dark waistcoat placket + brass buttons
-      b.add(new THREE.CylinderGeometry(0.064, 0.114, 0.062, 7, 1, true), profile.tunicColor, {
-        pos: [0, 0.184, 0],
-        scale: [1.08, 1, 0.76],
-        shade: [0.9, 1.08],
-      });
-      b.add(new THREE.BoxGeometry(0.046, 0.165, 0.02), profile.trouserColor, {
-        pos: [0, 0.11, 0.065],
-        shade: [0.85, 1.0],
-      });
-      for (const by of [0.092, 0.148]) {
-        b.add(new THREE.BoxGeometry(0.013, 0.013, 0.008), profile.accentColor, {
-          pos: [0, by, 0.077],
-          shade: [0.95, 1.08],
-        });
-      }
-      // Cream cravat / neckerchief at throat
-      b.add(new THREE.BoxGeometry(0.044, 0.054, 0.024), profile.shirtColor, {
-        pos: [0, 0.196, 0.058],
-        shade: [0.94, 1.06],
-      });
-    } else if (profile.garmentStyle === "apron") {
-      // Heavy craft/fisherman bib apron across chest and thighs
-      b.add(new THREE.BoxGeometry(0.11, 0.125, 0.02), profile.accentColor, {
-        pos: [0, 0.112, 0.067],
-        shade: [0.9, 1.05],
-      });
-      b.add(new THREE.CylinderGeometry(0.074, 0.104, 0.155, 5, 1, true, -0.9, 1.8), profile.accentColor, {
-        pos: [0, -0.026, 0.012],
-        scale: [1.05, 1, 0.82],
-        shade: [0.86, 1.03],
-      });
-    }
-
-    // Cream linen collar / folded kerchief around neck base
-    b.add(new THREE.CylinderGeometry(0.054, 0.064, 0.022, 7, 1, true), profile.shirtColor, {
-      pos: [0, 0.214, 0.004],
-      scale: [1.06, 1, 0.88],
-      shade: [0.92, 1.06],
-    });
+function torsoParts(p: ResolvedProfile, dye: Dyes): Part[] {
+  switch (p.garmentStyle) {
+    case "gown": return dress(dye);
+    case "coat": return coat(dye, p.trouserColor, p.accentColor);
+    case "vest": return vest(dye);
+    case "apron": return apron(dye, p.accentColor);
+    case "tunic": return tunic(dye);
   }
-
-  // Cinched leather waist belt + brass buckle
-  b.add(new THREE.CylinderGeometry(0.082, 0.085, 0.028, 7, 1, true), profile.beltColor, {
-    pos: [0, 0.044, 0],
-    scale: [1.07, 1, 0.78],
-    shade: [0.84, 1.0],
-  });
-  b.add(new THREE.BoxGeometry(0.026, 0.024, 0.016), profile.buckleColor, {
-    pos: [0, 0.044, 0.068],
-    shade: [0.94, 1.1],
-  });
-
-  if (profile.hasPouch) {
-    b.add(new THREE.BoxGeometry(0.036, 0.048, 0.032), 0x5c3b20, {
-      pos: [-0.088, 0.008, 0.016],
-      rot: [0, 0.15, 0.1],
-      shade: [0.85, 1.04],
-    });
-  }
-
-  // Slender neck connecting torso to head pivot
-  b.add(new THREE.CylinderGeometry(0.027, 0.031, 0.046, 6, 1, true), profile.skinColor, {
-    pos: [0, 0.226, 0.002],
-    shade: [0.86, 1.0],
-  });
-
-  return b.build();
 }
 
-function buildHeadGeometry(profile: ResolvedProfile): THREE.BufferGeometry {
-  const b = new ColoredPartBuilder();
-  const headY = 0.068;
-
-  // Sculpted smooth head oval with subtle rosy cheeks & warm chin shadow
-  b.add(new THREE.SphereGeometry(0.063, 8, 5), profile.skinColor, {
-    pos: [0, headY, 0],
-    scale: [0.9, 1.08, 0.96],
-    shade: [0.88, 1.04],
-    rosyCheeks: true,
-  });
-
-  // Sculpted nose bridge (+Z) — crisp 3/4 & profile silhouette
-  b.add(new THREE.ConeGeometry(0.011, 0.024, 4), profile.skinColor, {
-    pos: [0, headY - 0.003, 0.062],
-    rot: [Math.PI * 0.44, 0, 0],
-    scale: [0.85, 1, 0.9],
-    shade: [0.9, 1.04],
-  });
-
-  // Keep the eyes proud of the cheek at a three-quarter view. The brow
-  // and smile follow the curve of the face without adding separate meshes.
-  for (const sx of [-1, 1]) {
-    b.add(new THREE.SphereGeometry(1, 5, 3), 0x261a14, {
-      pos: [sx * 0.021, headY + 0.005, 0.053],
-      rot: [0, sx * .36, 0],
-      scale: [.007, .01, .005],
-      shade: [0.9, 1.0],
-    });
-    b.add(new THREE.PlaneGeometry(.018, .0045), profile.hairColor, {
-      pos: [sx * .022, headY + .021, .054],
-      rot: [-.26, sx * .38, sx * -.17],
-      shade: [.64, .83],
-    });
-    if (!profile.hasBeard) {
-      b.add(new THREE.PlaneGeometry(.015, .0036), 0x883a2e, {
-        pos: [sx * .0065, headY - .022, .057],
-        rot: [.25, sx * .15, sx * .21],
-      });
-    }
-    if (profile.hatStyle !== "coif") {
-      b.add(new THREE.OctahedronGeometry(1), profile.skinColor, {
-        pos: [sx * .054, headY - .004, .002],
-        scale: [.01, .016, .012],
-        shade: [0.85, 0.98],
-      });
-    }
-  }
-
-  // Optional sculpted beard & mustache for seasoned artisans, sailors, harbor master
-  if (profile.hasBeard) {
-    b.add(new THREE.ConeGeometry(0.042, 0.054, 5), profile.hairColor, {
-      pos: [0, headY - 0.048, 0.026],
-      rot: [Math.PI, 0, 0],
-      scale: [0.96, 1, 0.85],
-      shade: [0.82, 1.0],
-    });
-    b.add(new THREE.BoxGeometry(0.048, 0.011, 0.016), profile.hairColor, {
-      pos: [0, headY - 0.019, 0.055],
-      shade: [0.86, 1.02],
-    });
-  }
-
-  // Hair cap hugging back, temples & nape so head never reads bald from behind
-  b.add(new THREE.SphereGeometry(0.065, 6, 4, 0, Math.PI * 2, 0, Math.PI * 0.68), profile.hairColor, {
-    pos: [0, headY + 0.008, -0.01],
-    rot: [-0.26, 0, 0],
-    scale: [0.93, 1.05, 0.96],
-    shade: [0.82, 1.02],
-  });
-
-  if (profile.hairStyle === "bun") {
-    b.add(new THREE.DodecahedronGeometry(0.03, 0), profile.hairColor, {
-      pos: [0, headY - 0.004, -0.068],
-      scale: [1.02, 0.94, 0.9],
-      shade: [0.82, 1.02],
-    });
-  } else if (profile.hairStyle === "wavy") {
-    for (const sx of [-1, 1]) {
-      b.add(new THREE.BoxGeometry(0.028, 0.072, 0.034), profile.hairColor, {
-        pos: [sx * 0.048, headY - 0.034, -0.022],
-        rot: [0.1, 0, sx * -0.14],
-        shade: [0.82, 1.0],
-      });
-    }
-    b.add(new THREE.BoxGeometry(0.076, 0.068, 0.034), profile.hairColor, {
-      pos: [0, headY - 0.036, -0.048],
-      shade: [0.8, 0.98],
-    });
-  } else if (profile.hairStyle === "braids") {
-    for (const sx of [-1, 1]) {
-      b.add(new THREE.CylinderGeometry(0.014, 0.01, 0.095, 5), profile.hairColor, {
-        pos: [sx * 0.042, headY - 0.05, -0.026],
-        rot: [0.18, 0, sx * -0.12],
-        shade: [0.84, 1.02],
-      });
-    }
-  }
-
-  // Characterful Hanseatic headgear (distinct small-screen silhouette!)
-  switch (profile.hatStyle) {
-    case "brimmed": {
-      b.add(new THREE.CylinderGeometry(0.104, 0.114, 0.014, 8), profile.hatColor, {
-        pos: [0, headY + 0.044, -0.004],
-        rot: [-0.08, 0, 0.04],
-        shade: [0.86, 1.05],
-      });
-      b.add(new THREE.CylinderGeometry(0.067, 0.07, 0.016, 7, 1, true), profile.beltColor, {
-        pos: [0, headY + 0.056, -0.005],
-        rot: [-0.08, 0, 0.04],
-        shade: [0.88, 1.02],
-      });
-      b.add(new THREE.CylinderGeometry(0.05, 0.068, 0.062, 8), profile.hatColor, {
-        pos: [0, headY + 0.088, -0.008],
-        rot: [-0.1, 0, 0.04],
-        shade: [0.88, 1.08],
-      });
-      break;
-    }
-    case "captain": {
-      b.add(new THREE.CylinderGeometry(0.095, 0.082, 0.024, 7, 1, true), profile.hatColor, {
-        pos: [0, headY + 0.048, -0.002],
-        rot: [-0.05, 0, 0],
-        scale: [1.08, 1, 0.94],
-        shade: [0.86, 1.06],
-      });
-      b.add(new THREE.CylinderGeometry(0.068, 0.068, 0.015, 7, 1, true), profile.accentColor, {
-        pos: [0, headY + 0.056, -0.002],
-        shade: [0.92, 1.1],
-      });
-      b.add(new THREE.CylinderGeometry(0.066, 0.064, 0.048, 7), profile.hatColor, {
-        pos: [0, headY + 0.084, -0.005],
-        rot: [-0.06, 0, 0],
-        shade: [0.88, 1.08],
-      });
-      b.add(new THREE.BoxGeometry(0.078, 0.01, 0.044), 0x221b16, {
-        pos: [0, headY + 0.036, 0.058],
-        rot: [0.16, 0, 0],
-        shade: [0.85, 1.0],
-      });
-      break;
-    }
-    case "watchcap": {
-      b.add(new THREE.CylinderGeometry(0.067, 0.069, 0.026, 7), profile.hatColor, {
-        pos: [0, headY + 0.038, -0.004],
-        rot: [-0.14, 0, 0],
-        scale: [0.96, 1, 1.02],
-        shade: [0.84, 1.04],
-      });
-      b.add(new THREE.SphereGeometry(0.064, 7, 4), profile.hatColor, {
-        pos: [0, headY + 0.06, -0.018],
-        rot: [-0.32, 0, 0],
-        scale: [0.94, 0.9, 1.12],
-        shade: [0.86, 1.08],
-      });
-      break;
-    }
-    case "flatcap": {
-      b.add(new THREE.CylinderGeometry(0.064, 0.06, 0.018, 7), profile.beltColor, {
-        pos: [0, headY + 0.04, -0.004],
-        rot: [-0.1, 0, -0.08],
-        shade: [0.86, 1.0],
-      });
-      b.add(new THREE.CylinderGeometry(0.076, 0.08, 0.036, 7), profile.hatColor, {
-        pos: [-0.006, headY + 0.064, -0.008],
-        rot: [-0.12, 0, -0.1],
-        scale: [1.06, 1, 1.02],
-        shade: [0.88, 1.08],
-      });
-      break;
-    }
-    case "coif": {
-      b.add(new THREE.SphereGeometry(0.072, 7, 4, 0, Math.PI * 2, 0, Math.PI * 0.72), 0xf6efe0, {
-        pos: [0, headY + 0.012, -0.012],
-        rot: [-0.22, 0, 0],
-        scale: [0.98, 1.06, 1.04],
-        shade: [0.9, 1.06],
-      });
-      b.add(new THREE.TorusGeometry(0.063, 0.014, 4, 7, Math.PI * 1.18), 0xfaf5e8, {
-        pos: [0, headY + 0.012, 0.022],
-        rot: [0.12, 0, -Math.PI * 0.09],
-        shade: [0.94, 1.08],
-      });
-      break;
-    }
-    case "none": {
-      b.add(new THREE.SphereGeometry(0.064, 7, 4), profile.hairColor, {
-        pos: [0, headY + 0.024, -0.006],
-        scale: [0.94, 0.82, 0.96],
-        shade: [0.86, 1.06],
-      });
-      break;
-    }
-  }
-
-  return b.build();
+function sculpt(p: ResolvedProfile): Figure {
+  const dye: Dyes = { cloth: p.tunicColor, legs: p.trouserColor, skin: p.skinColor };
+  const torso = [...torsoParts(p, dye), neck(p.skinColor), ...lifted(collar(p.shirtColor, true), FIGURE.collar)];
+  if (p.hasPouch) torso.push(...pouch(p.garmentStyle === "gown" ? "dress" : p.garmentStyle === "coat" ? "coat" : "tunic"));
+  const locks: Hair = p.hairStyle === "cropped" ? (p.hasBeard ? "beard" : "crop") : p.hairStyle === "wavy" ? "waves" : p.hairStyle;
+  const head = [...face(p.skinColor, p.hairColor, true), ...hair(locks, p.hairColor, true)];
+  if (p.hatStyle !== "none") head.push(...hat(HATS[p.hatStyle], p.hatStyle === "coif" ? LINEN : p.hatColor, true, p.beltColor));
+  const shirt = p.garmentStyle === "vest" ? { color: p.shirtColor } : {};
+  return {
+    leg: assemble(leg(dye, p.bootColor)),
+    torso: assemble(torso),
+    head: assemble(head),
+    arm: assemble([...sleeve(dye, { rolled: p.rolledSleeves, cuff: p.shirtColor, ...shirt }), ...hand(p.skinColor)]),
+  };
 }
 
-function buildArmGeometry(profile: ResolvedProfile, _side: -1 | 1): THREE.BufferGeometry {
-  const b = new ColoredPartBuilder();
-  const upperColor = profile.garmentStyle === "vest" ? profile.shirtColor : profile.tunicColor;
-  const forearmColor = profile.rolledSleeves ? profile.skinColor : upperColor;
+// A town dresses hundreds of people from a few dozen outfits.
+// Up close the renderer asks for the fine figure in `userData.fine`.
+const wardrobe = new Map<string, Figure>();
+const WARDROBE_SIZE = 96;
 
-  // Rounded shoulder cap
-  b.add(new THREE.OctahedronGeometry(0.031, 0), upperColor, {
-    pos: [0, -0.008, 0],
-    scale: [0.96, 1.04, 0.96],
-    shade: [0.88, 1.06],
-  });
-
-  // Upper arm sleeve (shoulder to elbow)
-  b.add(new THREE.CylinderGeometry(0.028, 0.024, 0.094, 5, 1, true), upperColor, {
-    pos: [0, -0.052, -0.003],
-    rot: [0.06, 0, 0],
-    shade: [0.86, 1.04],
-  });
-
-  // Rolled cuff / shirt trim ring at elbow
-  b.add(new THREE.CylinderGeometry(0.027, 0.025, 0.018, 5, 1, true), profile.shirtColor, {
-    pos: [0, -0.098, -0.002],
-    rot: [-0.22, 0, 0],
-    shade: [0.92, 1.06],
-  });
-
-  // Forearm with natural slight forward elbow bend (+Z)
-  b.add(new THREE.CylinderGeometry(0.022, 0.019, 0.088, 5, 1, true), forearmColor, {
-    pos: [0, -0.142, 0.012],
-    rot: [-0.26, 0, 0],
-    shade: [0.88, 1.04],
-  });
-
-  // Sculpted hand at local y ≈ -0.194, z ≈ +0.028
-  b.add(new THREE.IcosahedronGeometry(1), profile.skinColor, {
-    pos: [0, -0.194, 0.028],
-    scale: [.021, .025, .023],
-    shade: [0.88, 1.04],
-  });
-
-  return b.build();
+function figureFor(profile: ResolvedProfile): Figure {
+  const { scale: _scale, ...look } = profile;
+  const key = JSON.stringify(look);
+  let figure = wardrobe.get(key);
+  if (!figure) {
+    if (wardrobe.size >= WARDROBE_SIZE) wardrobe.clear();
+    figure = roughly(() => sculpt(profile));
+    let fine: Figure | undefined;
+    for (const limb of ["leg", "torso", "head", "arm"] as const) {
+      figure[limb].userData.fine = (): THREE.BufferGeometry => (fine ??= sculpt(profile))[limb];
+    }
+    wardrobe.set(key, figure);
+  }
+  return figure;
 }
 
 /**
@@ -875,8 +335,12 @@ export function createVillager3D(
 ): VillagerRig {
   const profile = resolveProfile(tunicColor, hatColor, options);
 
+  // Each person owns copies, since the owner of a building disposes them with it.
+  const figure = figureFor(profile);
+
   const group = new THREE.Group();
   group.userData.isVillager = true;
+  group.userData.skirt = profile.garmentStyle === "gown";
   const personMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
@@ -885,22 +349,22 @@ export function createVillager3D(
   });
 
   // Hip-pivoted sculpted legs with forward-pointing leather boots resting flush on y = 0
-  const leftLeg = new THREE.Mesh(buildLegGeometry(profile), personMat);
+  const leftLeg = new THREE.Mesh(figure.leg.clone(), personMat);
   leftLeg.castShadow = true;
   leftLeg.receiveShadow = false;
-  leftLeg.position.set(-0.044, VILLAGER_HIP_Y, 0);
+  leftLeg.position.set(-FIGURE.hipHalf, VILLAGER_HIP_Y, 0);
   group.add(leftLeg);
 
-  const rightLeg = new THREE.Mesh(buildLegGeometry(profile), personMat);
+  const rightLeg = new THREE.Mesh(figure.leg.clone(), personMat);
   rightLeg.castShadow = true;
   rightLeg.receiveShadow = false;
-  rightLeg.position.set(0.044, VILLAGER_HIP_Y, 0);
+  rightLeg.position.set(FIGURE.hipHalf, VILLAGER_HIP_Y, 0);
   group.add(rightLeg);
 
   // Pelvis-pivoted upper body so leaning, breathing, and torso twists feel grounded
   const body = new THREE.Group();
   body.position.set(0, VILLAGER_HIP_Y, 0);
-  const torsoMesh = new THREE.Mesh(buildTorsoGeometry(profile), personMat);
+  const torsoMesh = new THREE.Mesh(figure.torso.clone(), personMat);
   torsoMesh.castShadow = true;
   torsoMesh.receiveShadow = true;
   body.add(torsoMesh);
@@ -908,7 +372,7 @@ export function createVillager3D(
   // Neck-pivoted head + face + hair + hat
   const head = new THREE.Group();
   head.position.set(0, NECK_LOCAL_Y, 0);
-  const headMesh = new THREE.Mesh(buildHeadGeometry(profile), personMat);
+  const headMesh = new THREE.Mesh(figure.head.clone(), personMat);
   headMesh.castShadow = true;
   headMesh.receiveShadow = false;
   head.add(headMesh);
@@ -916,16 +380,16 @@ export function createVillager3D(
 
   // Shoulder-pivoted arms with natural elbow bend & sculpted hands
   const leftArm = new THREE.Group();
-  leftArm.position.set(-0.104, SHOULDER_LOCAL_Y, 0);
-  const leftArmMesh = new THREE.Mesh(buildArmGeometry(profile, -1), personMat);
+  leftArm.position.set(-FIGURE.shoulderX, SHOULDER_LOCAL_Y, 0);
+  const leftArmMesh = new THREE.Mesh(figure.arm.clone(), personMat);
   leftArmMesh.castShadow = true;
   leftArmMesh.receiveShadow = false;
   leftArm.add(leftArmMesh);
   body.add(leftArm);
 
   const rightArm = new THREE.Group();
-  rightArm.position.set(0.104, SHOULDER_LOCAL_Y, 0);
-  const rightArmMesh = new THREE.Mesh(buildArmGeometry(profile, 1), personMat);
+  rightArm.position.set(FIGURE.shoulderX, SHOULDER_LOCAL_Y, 0);
+  const rightArmMesh = new THREE.Mesh(figure.arm.clone(), personMat);
   rightArmMesh.castShadow = true;
   rightArmMesh.receiveShadow = false;
   rightArm.add(rightArmMesh);
@@ -943,8 +407,8 @@ export function createVillager3D(
 function resetPose(v: VillagerRig): void {
   v.leftLeg.rotation.set(0, 0, 0);
   v.rightLeg.rotation.set(0, 0, 0);
-  v.leftLeg.position.set(-0.044, VILLAGER_HIP_Y, 0);
-  v.rightLeg.position.set(0.044, VILLAGER_HIP_Y, 0);
+  v.leftLeg.position.set(-FIGURE.hipHalf, VILLAGER_HIP_Y, 0);
+  v.rightLeg.position.set(FIGURE.hipHalf, VILLAGER_HIP_Y, 0);
   v.body.position.set(0, VILLAGER_HIP_Y, 0);
   v.body.rotation.set(0, 0, 0);
   v.head.rotation.set(0, 0, 0);
@@ -958,14 +422,15 @@ function resetPose(v: VillagerRig): void {
  */
 export function applyWalkPose(v: VillagerRig, stridePhase: number, speedFactor = 1): void {
   const amp = clamp(speedFactor, 0, 1);
-  const legAngle = Math.sin(stridePhase) * 0.52 * amp;
+  // Short steps keep the boots inside a long skirt.
+  const legAngle = Math.sin(stridePhase) * (v.group.userData.skirt ? 0.3 : 0.52) * amp;
 
   // Drop hip height slightly as legs scissor so the planted boot stays grounded on the deck
   const strideDrop = VILLAGER_HIP_Y * (1 - Math.cos(legAngle)) * 0.85;
   const hipY = VILLAGER_HIP_Y - strideDrop;
 
-  v.leftLeg.position.set(-0.044, hipY, 0);
-  v.rightLeg.position.set(0.044, hipY, 0);
+  v.leftLeg.position.set(-FIGURE.hipHalf, hipY, 0);
+  v.rightLeg.position.set(FIGURE.hipHalf, hipY, 0);
   v.leftLeg.rotation.set(legAngle, 0, 0);
   v.rightLeg.rotation.set(-legAngle, 0, 0);
 
@@ -1362,8 +827,8 @@ export function animateCarrierPush(v: VillagerRig, timeSec: number, moving: bool
   const strideDrop = VILLAGER_HIP_Y * (1 - Math.cos(legAngle)) * 0.85;
   const hipY = VILLAGER_HIP_Y - strideDrop;
 
-  v.leftLeg.position.set(-0.044, hipY, 0);
-  v.rightLeg.position.set(0.044, hipY, 0);
+  v.leftLeg.position.set(-FIGURE.hipHalf, hipY, 0);
+  v.rightLeg.position.set(FIGURE.hipHalf, hipY, 0);
   v.leftLeg.rotation.set(legAngle, 0, 0);
   v.rightLeg.rotation.set(-legAngle, 0, 0);
 

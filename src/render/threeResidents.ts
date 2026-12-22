@@ -7,10 +7,12 @@ import { LAND_ELEVATION } from "./threeTerrain.ts";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
 import {
   createResidentGeometries,
+  createRoughResidentGeometries,
   createResidentMaterials,
   disposeResidentGeometries,
   disposeResidentMaterials,
   HAIR_STYLE_COUNT,
+  type ResidentGeometryBank,
   HAT_STYLE_COUNT,
   RESIDENT_RIG,
   TORSO_STYLE_COUNT,
@@ -86,7 +88,9 @@ function makeInstancedPool(
 }
 
 interface ResidentArt {
-  readonly geos: ReturnType<typeof createResidentGeometries>;
+  readonly geos: ResidentGeometryBank;
+  /** The same people with a quarter of the triangles, for a few steps further away. */
+  readonly rough: ResidentGeometryBank;
   readonly matBank: ReturnType<typeof createResidentMaterials>;
 }
 
@@ -96,13 +100,13 @@ export function createResidents(mats: PaintedMaterialBank, webgl = true): Reside
   const group = new THREE.Group();
   group.name = "town-residents";
 
-  const geos = createResidentGeometries();
+  const geos = createResidentGeometries(), rough = createRoughResidentGeometries();
   const matBank = createResidentMaterials(mats);
   const sim = new ResidentSimulation();
   const streetLife = new StreetLife();
   let agents = sim.agents;
 
-  const art = { geos, matBank };
+  const art = { geos, rough, matBank };
   let disposed = false;
   let pools = webgl ? createWebGLPools(group, art, streetLife) : undefined;
   return {
@@ -137,6 +141,7 @@ export function createResidents(mats: PaintedMaterialBank, webgl = true): Reside
       pools?.dispose();
       group.clear();
       disposeResidentGeometries(geos);
+      disposeResidentGeometries(rough);
       disposeResidentMaterials(matBank);
     },
   };

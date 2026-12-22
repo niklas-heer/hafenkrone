@@ -1135,19 +1135,19 @@ function buildHouse3D(tier: CitizenTier, mats: PaintedMaterialBank, seedId: numb
   if (tier === 1) {
     const hx = form === 1 ? -0.06 : 0.08;
     residentStops = [
-      { x: hx - 0.56, z: 0.98, dwellSec: 3.0, walkSec: 2.5, faceYaw: 0.25, gesture: "relax" },
-      { x: hx - 0.26, z: 1.0, dwellSec: 3.4, walkSec: 2.5, faceYaw: 1.35, gesture: "tend_garden" },
+      { x: hx - 0.56, z: 1.08, dwellSec: 3.0, walkSec: 2.5, faceYaw: 0.25, gesture: "relax" },
+      { x: hx - 0.26, z: 1.09, dwellSec: 3.4, walkSec: 2.5, faceYaw: 1.35, gesture: "tend_garden" },
     ];
   } else if (tier === 2) {
     residentStops = [
-      { x: -0.56, z: 0.99, dwellSec: 3.2, walkSec: 2.6, faceYaw: 0.28, gesture: "chat" },
-      { x: -0.1, z: 0.99, dwellSec: 3.0, walkSec: 2.6, faceYaw: -0.22, gesture: "relax" },
+      { x: -0.56, z: 1.07, dwellSec: 3.2, walkSec: 2.6, faceYaw: 0.28, gesture: "chat" },
+      { x: -0.1, z: 1.07, dwellSec: 3.0, walkSec: 2.6, faceYaw: -0.22, gesture: "relax" },
     ];
   } else {
     // Stay strictly clear of the twin wall lanterns (z <= 0.90) & boxwood planters (x = ±0.56)
     residentStops = [
-      { x: -0.24, z: 1.07, dwellSec: 3.4, walkSec: 2.5, faceYaw: 0.3, gesture: "relax" },
-      { x: 0.24, z: 1.07, dwellSec: 3.2, walkSec: 2.5, faceYaw: -0.26, gesture: "chat" },
+      { x: -0.24, z: 1.15, dwellSec: 3.4, walkSec: 2.5, faceYaw: 0.3, gesture: "relax" },
+      { x: 0.24, z: 1.15, dwellSec: 3.2, walkSec: 2.5, faceYaw: -0.26, gesture: "chat" },
     ];
   }
   if (look.mirrored) {

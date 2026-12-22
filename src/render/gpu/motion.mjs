@@ -12,6 +12,8 @@ const PHASES = [0, 0.37, 1.371, 2.9, 5.3, 9.7, 17.1, 31.3, 53.9, 97.7];
 const HOURS = [2.3, 7.15, 12.6, 18.85, 22.4];
 // Yard residents stay crisp up close and give way to street walkers further out.
 const RESIDENT_DISTANCE = 26;
+// Workers show their finest clothes when the camera is about this close to their building.
+const CLOSE_SQ = 9 * 9;
 const RESIDENT_DISTANCE_SQ = RESIDENT_DISTANCE * RESIDENT_DISTANCE;
 // Keep casters just outside the view, because their shadows can reach into it.
 const SHADOW_MARGIN = 4;
@@ -88,6 +90,29 @@ function bake(part, richGeometry, textureLayer) {
     [mesh, mesh.geometry.index?.array ?? null, { worldMatrix }]), textureLayer);
 }
 
+// Everyone in the same clothes shares the function that sculpts them.
+const outfits = new WeakMap();
+let outfitCount = 0;
+function outfitOf(part) {
+  const names = [];
+  for (const [{ geometry }, { elements }] of part.meshes) {
+    const { fine } = geometry.userData ?? {};
+    if (!fine) return null;
+    if (!outfits.has(fine)) outfits.set(fine, ++outfitCount);
+    names.push(outfits.get(fine), ...elements);
+  }
+  return names.join();
+}
+
+/** The same limb from the finely sculpted figure. */
+function bakeFine(part, richGeometry, textureLayer) {
+  return richGeometry(part.meshes.map(([mesh, worldMatrix]) => {
+    const geometry = mesh.geometry.userData.fine();
+    const { material, userData, name, parent } = mesh;
+    return [{ geometry, material, userData, name, parent }, geometry.index?.array ?? null, { worldMatrix }];
+  }), textureLayer);
+}
+
 export function createMotion(viewer, richGeometry, textureLayer, stats = {}, leavesOn = null) {
   const CELL_SIZE = 10;
   const records = new Map();
@@ -121,7 +146,8 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}, lea
     const parts = record.parts;
     for (let p = 0; p < parts.length; p++) {
       const part = parts[p];
-      setMemberActive(part, record.visible && (!part.villager || record.resident));
+      setMemberActive(part, record.visible && (!part.villager || record.resident) &&
+        (part.close === undefined || part.close === record.close));
       part.batch.dirty = true;
     }
   }
@@ -189,7 +215,7 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}, lea
     entry.setProgress?.(building.buildProgress);
     // Paused workshops never animate, so leave them in their resting pose.
     model.animate(entry.lastPose ?? 0);
-    const record = { id, group: model.group, entry, parts: [], chain: [], visible: false, resident: false,
+    const record = { id, group: model.group, entry, parts: [], chain: [], visible: false, resident: false, close: false,
       time: undefined, facing: undefined, progress: undefined, seen: true, cell: null, cellIndex: -1 };
     const inChain = new Set([model.group]);
     const chain = [];
@@ -202,28 +228,37 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}, lea
     for (const part of parts) {
       addAncestors(part.frame);
       for (const [mesh] of part.meshes) claimed.add(mesh);
-      const { verts, indices } = bake(part, richGeometry, textureLayer);
-      if (!indices.length) continue;
-      const batchId = hash(verts, indices);
-      let batch = batches.get(batchId);
-      if (!batch) {
-        batch = { id: batchId, key: freeKeys.pop() ?? nextKey++, verts, indices, members: [], active: [],
-          data: new Float32Array(FLOATS), count: 0, dirty: true, leaves: null };
-        const crowns = leavesOn ? part.meshes.filter(([mesh]) => mesh.material.userData?.leaves) : [];
-        if (crowns.length) batch.leaves = leavesOn(crowns.map(([mesh, worldMatrix]) =>
-          [mesh, mesh.geometry.index?.array ?? null, { worldMatrix }]));
-        batches.set(batchId, batch);
+      const outfit = part.villager && outfitOf(part);
+      if (outfit) {
+        enlist(record, { ...part, close: false }, `rough:${outfit}`, () => bake(part, richGeometry, textureLayer));
+        enlist(record, { ...part, close: true }, `fine:${outfit}`, () => bakeFine(part, richGeometry, textureLayer));
+      } else {
+        const mesh = bake(part, richGeometry, textureLayer);
+        if (mesh.indices.length) enlist(record, part, hash(mesh.verts, mesh.indices), () => mesh);
       }
-      const member = { ...part, record, batch, index: batch.members.length, activeIndex: -1 };
-      batch.members.push(member);
-      batch.dirty = true;
-      record.parts.push(member);
     }
     record.chain = chain;
     record.onlyResidents = record.parts.every(part => part.villager);
     records.set(id, record);
     if (record.parts.length) attachCell(record);
     return record;
+  }
+
+  /** Joins a rigid part with the equal parts of other buildings. The mesh is made when it is first seen. */
+  function enlist(record, part, batchId, mesh) {
+    let batch = batches.get(batchId);
+    if (!batch) {
+      batch = { id: batchId, key: freeKeys.pop() ?? nextKey++, mesh, members: [], active: [],
+        data: new Float32Array(FLOATS), count: 0, dirty: true, leaves: null };
+      const crowns = leavesOn ? part.meshes.filter(([mesh]) => mesh.material.userData?.leaves) : [];
+      if (crowns.length) batch.leaves = leavesOn(crowns.map(([mesh, worldMatrix]) =>
+        [mesh, mesh.geometry.index?.array ?? null, { worldMatrix }]));
+      batches.set(batchId, batch);
+    }
+    const member = { ...part, record, batch, index: batch.members.length, activeIndex: -1 };
+    batch.members.push(member);
+    batch.dirty = true;
+    record.parts.push(member);
   }
 
   function remove(id, record) {
@@ -306,10 +341,13 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}, lea
         const resident = !isHouse || distSq < RESIDENT_DISTANCE_SQ;
         const visible = distSq < 4900 && (resident || !record.onlyResidents) &&
           (sphereInPlanes(planes, x, y, z, -radius) || Boolean(r.castsIntoView?.(sphere)));
-        const visChanged = visible !== record.visible || resident !== record.resident;
+        // A little slack, so nobody changes back and forth at the border.
+        const close = distSq < (record.close ? CLOSE_SQ * 1.2 : CLOSE_SQ);
+        const visChanged = visible !== record.visible || resident !== record.resident || close !== record.close;
         const appeared = visible && !record.visible;
         record.visible = visible;
         record.resident = resident;
+        record.close = close;
         if (visible) anyVisible = true;
         let dirty = visChanged;
         if (visible) {
@@ -423,12 +461,13 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}, lea
       }
     } else if (at) {
       // Upload a mesh when it first comes into view, then only its transforms.
-      viewer.upload_instanced(batch.key, batch.verts, batch.indices, data);
+      const { verts, indices } = batch.mesh();
+      viewer.upload_instanced(batch.key, verts, indices, data);
       if (batch.leaves) {
         viewer.upload_instanced(batch.key + LEAF_KEY_OFFSET, batch.leaves.verts, batch.leaves.indices, data);
         batch.leaves = true;
       }
-      batch.verts = batch.indices = null;
+      batch.mesh = null;
       batch.uploaded = true;
       stats.uploads++;
     }

@@ -225,12 +225,42 @@ fn snow_on(up: f32) -> f32 {
     return smoothstep(1.02 - depth * .72, 1.22 - depth * .62, up) * .94 * saturate(depth * 12.);
 }
 
+// People. The coordinates measure the cloth in world units, so threads and
+// strands move with the body and stay equally fine on every garment.
+fn figure_grain(stuff: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> f32 {
+    let size = max(length(dx), length(dy));
+    if stuff == 2u {
+        let strands = value_noise3(vec3f(uv.x * 520., uv.y * 34., 3.)) - .5;
+        return 1. + strands * .55 * (1. - smoothstep(.0009, .0030, size));
+    }
+    if stuff != 0u { return 1.; }
+    let threads = sin(uv.x * 1500.) * sin(uv.y * 1500.) * (1. - smoothstep(.0004, .0011, size));
+    let nap = value_noise3(vec3f(uv * 95., 7.)) - .5;
+    return 1. + threads * .09 + nap * .16 * (1. - smoothstep(.004, .012, size));
+}
+
+// Wool catches light on its fuzz. Skin lets a little warm light through where the shade begins.
+fn figure_glow(stuff: u32, albedo: vec3f, n: vec3f, view: vec3f) -> vec3f {
+    let sun = dot(n, live.sun_dir.xyz);
+    let sky = live.hemi_sky.rgb * live.hemi_sky.w;
+    if stuff == 0u {
+        let rim = pow(1. - saturate(dot(n, view)), 3.);
+        return albedo * sky * rim * .30;
+    }
+    if stuff == 1u {
+        let edge = smoothstep(-.45, .05, sun) * (1. - smoothstep(.05, .55, sun));
+        return albedo * (live.key_color.rgb * live.sun_dir.w * vec3f(.10, .026, .012) * edge + sky * vec3f(.05, .022, .012));
+    }
+    return vec3f(0.);
+}
+
 fn shade_world(i: WorldOut, front: bool) -> vec4f {
     let tex_layer = i.packed & 0xffu;
     let roughness = f32((i.packed >> 8u) & 0xffu) * (1.0 / 255.0);
     let mark = (i.packed >> 16u) & 0xffu;
-    let is_rock = mark >= 200u;
-    let emissive_mask = select(f32(mark) * 0.01, 0., is_rock);
+    let is_rock = mark == 200u || mark == 220u;
+    let is_figure = mark >= 230u;
+    let emissive_mask = select(f32(mark) * 0.01, 0., mark >= 200u);
     let kind = (i.packed >> 24u) & 0x07u;
     let flags = (i.packed >> 28u) & 0x0fu;
     let metallic = select(0.0, 0.45, (flags & 1u) != 0u);
@@ -266,6 +296,7 @@ fn shade_world(i: WorldOut, front: bool) -> vec4f {
         if is_rock {
             let stone = field_stone(i.world_pos, geo_n, d_pos_dx, d_pos_dy, albedo, cam_d2, mark == 220u);
             albedo = stone.color; n = stone.n;
+        } else if is_figure { albedo *= figure_grain(mark - 230u, i.uv, d_uv_dx, d_uv_dy);
         } else if kind == 0u { albedo *= weathering(i.world_pos, geo_n, d_pos_dx, d_pos_dy); }
     } else if is_foliage > 0.5 {
         // Painterly 3D leaf-cluster breakup and dappled micro-relief on woodland canopies.
@@ -303,7 +334,7 @@ fn shade_world(i: WorldOut, front: bool) -> vec4f {
             bump_scale,
         );
     }
-    if live.season.w > .01 && (kind != 7u || is_rock) && emissive_mask < .005 && i.world_pos.y > .05 {
+    if live.season.w > .01 && (kind != 7u || is_rock) && !is_figure && emissive_mask < .005 && i.world_pos.y > .05 {
         let drift = textureSampleGrad(materials, tex_sampler, i.world_pos.xz * .42, CLOUDS, d_pos_dx.xz * .42, d_pos_dy.xz * .42);
         let cover = snow_on(geo_n.y + .06 + (drift.a - .5) * .34 + (drift.r - .45) * .16 + (select(luminance(texel.rgb), .45, is_rock) - .4) * .46);
         // Meltwater darkens the tiles where the blanket wears thin.
@@ -316,6 +347,8 @@ fn shade_world(i: WorldOut, front: bool) -> vec4f {
         shadow = sample_shadow(i.world_pos, geo_n);
     }
     var lit = shade_surface(albedo, n, i.world_pos, roughness, metallic, shadow, is_foliage);
+
+    if is_figure { lit += figure_glow(mark - 230u, albedo, geo_n, cam_delta / sqrt(cam_d2)); }
 
     // By day a window mirrors the sky. After dark it glows from within.
     if emissive_mask > 0.005 {

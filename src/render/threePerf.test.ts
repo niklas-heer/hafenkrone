@@ -249,8 +249,8 @@ describe("ThreeIslandRenderer large busy city rendering budgets", () => {
     expect(regular.totalGpuDraws).toBeLessThan(360);
     expect(regular.mainDraws).toBeLessThan(280);
     // Real 52×52 shadow frustum (after updating sun shadow projectionMatrix at startup)
-    expect(regular.totalGpuTris).toBeLessThan(660_000);
-    expect(regular.shadowTris).toBeLessThan(275_000);
+    expect(regular.totalGpuTris).toBeLessThan(1_050_000);
+    expect(regular.shadowTris).toBeLessThan(450_000);
     expect(regular.stats.forest!.shadowTris).toBeLessThan(75_000);
     expect(regular.stats.blocks!.draws).toBeLessThanOrEqual(60);
     expect(regular.stats.villagers!.draws).toBe(1);

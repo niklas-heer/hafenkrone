@@ -323,9 +323,9 @@ export function packLiveWalkers(r, walkers, heightCache = null, detail = null, t
     if (detail && detail.canAddWalker()) {
       const isFocused = i === focusIndex;
       const near = isFocused || distSq <= detailRangeSq;
-      if (near && detail.addWalker(p, y, scheduled, trader)) {
+      if (near && detail.addWalker(p, y, scheduled, trader, distSq)) {
         if (contactShadows) {
-          const w = p.appearance.buildScale * (scheduled ? 0.58 : 1);
+          const w = p.appearance.buildScale * (scheduled ? 0.62 : 1);
           contactShadows.push(px, y + 0.005, pz, 0.21 * w, 0.23 * w, p.yaw, 0.26);
         }
         continue;
@@ -412,7 +412,7 @@ export function packLiveCarts(r, state, seconds, carts, cartMeta, detail = null,
           sphereInPlanes(camPlanes, x, cy, z, -radius) ||
           sphereInPlanes(shdPlanes, x, cy, z, -radius);
         if (!visible) return;
-        if (detail.addCart(x, y, z, yaw, cargoGood, wheelPhase, scale, moving, h.carrierLift)) {
+        if (detail.addCart(x, y, z, yaw, cargoGood, wheelPhase, scale, moving, h.carrierLift, distSq)) {
           pushCartContact(h, yaw, scale);
           return;
         }
