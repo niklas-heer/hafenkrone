@@ -124,7 +124,7 @@ fn offshore(p: vec2f, off_shore: f32) -> f32 {
 }
 fn sea_light() -> vec3f {
     // Moonlight hardly reaches below the surface.
-    return mix(1., .34, live.key_color.w) 
+    return mix(1., .34, live.key_color.w)
         * (live.hemi_sky.rgb * live.hemi_sky.w * .30 + live.key_color.rgb * live.sun_dir.w * .40 * (.25 + .75 * max(live.sun_dir.y, 0.)));
 }
 fn sea_body(path: f32) -> vec3f {
