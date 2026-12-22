@@ -5,11 +5,22 @@ import { linearRgbFromHex } from "./color.mjs";
 export const KIND_STANDARD = 0;
 export const KIND_TERRAIN = 1;
 export const KIND_WATER = 2;
-export const KIND_FOLIAGE = 3;
+export const KIND_HARVEST = 2; // solid crops, gone in winter (water has its own pass)
+export const KIND_SHADE = 3; // needle boughs: only their shadow and mirror image show below the cards
 export const KIND_FOAM = 4;
 export const KIND_RIPPLE = 5;
+export const KIND_CORE = 6; // the dark inside of a crown, below its leaf cards
+// Stored in the glow byte. The shader paints natural stone instead of a texture.
+export const ROCK_MARK = 2;
 // Spare top bit of the kind nibble. Buildings dissolve in front of a followed traveller.
 export const SIGHTLINE_BIT = 1 << 27;
+
+/** Broad crowns keep a dark inside. Needle trees are open, so theirs stays hidden. */
+export function coreKind(material) {
+  const leaves = material?.userData?.leaves;
+  if (material?.userData?.harvest) return KIND_HARVEST;
+  return leaves === "needle" ? KIND_SHADE : leaves ? KIND_CORE : KIND_STANDARD;
+}
 
 function paintedColor(mesh) {
   let {r,g,b} = mesh.material?.color ?? {r:1,g:1,b:1};
@@ -83,7 +94,7 @@ export function richGeometry(parts, textureLayer) {
     const coastExp = attrs.aCoastExposure;
 
     const mat = m.material;
-    const kind = opts.kind ?? KIND_STANDARD;
+    const kind = opts.kind ?? (coreKind(mat));
     const {r:pr, g:pg, b:pb} = paintedColor(m);
     const tex = mat?.map ?? null;
     const rawBump =
@@ -124,7 +135,7 @@ export function richGeometry(parts, textureLayer) {
     const bumpBits = bumpTex && layer > 0
       ? Math.max(1, Math.min(7, Math.round((mat.bumpScale ?? 0) / 0.0052)))
       : 0;
-    const packed = (packMaterial(layer, roughness, hasEmissive ? 1.0 : 0.0, kind, metalness > 0.25) |
+    const packed = (packMaterial(layer, roughness, mat?.userData?.rock ? ROCK_MARK : hasEmissive ? 1.0 : 0.0, kind, metalness > 0.25) |
       (bumpBits << 29) | (opts.sightline ? SIGHTLINE_BIT : 0)) >>> 0;
 
     const wm = opts.worldMatrix ? opts.worldMatrix.elements : null;

@@ -107,6 +107,8 @@ export class Material extends EventDispatcher {
   polygonOffsetFactor = 0;
   polygonOffsetUnits = 0;
   fog = true;
+  /** Free notes for the packer, such as which leaves grow on a surface. */
+  userData: Record<string, unknown> = {};
 
   constructor({color = 0xffffff, ...settings}: Surface = {}) {
     super();
@@ -121,7 +123,7 @@ export class Material extends EventDispatcher {
       if (key === "listeners" || key === "id" || key === "version" ||
           key === "onBeforeCompile" || key === "customProgramCacheKey") continue;
       const value: unknown = Reflect.get(this, key);
-      Reflect.set(copy, key, value instanceof Color ? value.clone() : value);
+      Reflect.set(copy, key, value instanceof Color ? value.clone() : key === "userData" ? { ...this.userData } : value);
     }
     return copy;
   }

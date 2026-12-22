@@ -260,6 +260,8 @@ export function islandEffects(viewer, r, stats, textureLayer) {
 
   function add(obj) {
     const g = obj.geometry, m = obj.material;
+    // The water shader draws its own glitter and lamp trails.
+    if (obj.name === "bay-water-glimmer") return;
     if (!g?.attributes.position || !m?.visible || m.opacity <= 0 ||
         !(obj.isMesh || obj.isLineSegments || obj.isPoints) || (obj.isInstancedMesh && !obj.count)) return;
     let cast = Boolean(obj.isMesh && obj.castShadow);
@@ -302,7 +304,7 @@ export function islandEffects(viewer, r, stats, textureLayer) {
     const additive = Number(m.blending === AdditiveBlending);
     const tex = points ? m.map ? sprite(m.map) : 0 : layer(m.map,m.transparent);
     const name = obj.renderOrder === 4.7 ? "lighthouse-beam" :
-      obj === r.terrainRig?.sparkleMesh ? "water-sparkles" : obj.name || obj.parent?.name || "details";
+      obj.name || obj.parent?.name || "details";
     info.groups[name] = (info.groups[name] ?? 0)+size;
     draws = grow(draws,(commands+1)*COMMAND);
     const j = commands++*COMMAND;
@@ -374,7 +376,6 @@ export function islandEffects(viewer, r, stats, textureLayer) {
     collectStatic(r.lanterns);
     collect(r.followRing);
     collectStatic(r.terrainRig?.starsMesh);
-    collectStatic(r.terrainRig?.sparkleMesh);
     collect(r.buildGridGroup);
     collect(r.siteGroup);
     collect(r.overlayGroup);

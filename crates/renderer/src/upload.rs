@@ -74,18 +74,40 @@ impl Viewer {
                     &self.device,
                     width,
                     height,
-                    self.config.format,
+                    self.scene_format,
                     self.sample_count,
                 ),
                 explicit_destroy,
             )
         });
         self.msaa_depth = Owned::new(
-            make_depth(&self.device, width, height, self.sample_count),
+            make_depth(&self.device, width, height, self.sample_count, self.backend_name != "webgl"),
             explicit_destroy,
         );
+        self.post = None;
+        self.post = self.post_pipes.as_ref().map(|pipes| {
+            post::Post::new(
+                &self.device,
+                pipes,
+                self.config.format,
+                width,
+                height,
+                self.sample_count,
+                &self.msaa_depth,
+                explicit_destroy,
+            )
+        });
     }
 
+
+    /// Meadow tint and frost for the current day of the year.
+    pub fn set_season(&mut self, red: f32, green: f32, blue: f32, frost: f32) {
+        self.queue.write_buffer(
+            &self.live_frame,
+            ((LIVE_FRAME_FLOATS + 4) * 4) as u64,
+            bytemuck::cast_slice(&[red, green, blue, frost]),
+        );
+    }
 
     pub fn texture_size(&self) -> u32 {
         self.tex_size
@@ -122,17 +144,8 @@ impl Viewer {
             let old_texture = std::mem::replace(&mut self.wear_texture, next_wear);
             self.wear_view = view;
             self.wear_size = (width, height);
-            self.live_group = make_live_bind_group(
-                &self.device,
-                &self.live_layout,
-                &self.live_frame,
-                &self.tex_view,
-                &self.tex_sampler,
-                &self.shadow_view,
-                &self.shadow_sampler,
-                &self.wear_view,
-                &self.wear_sampler,
-            );
+            self.lamps_dirty = true;
+            self.bind_live_maps();
             drop(old_texture);
         }
         self.queue.write_texture(
@@ -173,6 +186,7 @@ impl Viewer {
                 .remove(&key)
                 .is_some_and(|old| old.role == ROLE_OPAQUE)
             {
+                self.lamps_dirty = true;
                 self.static_shadow_dirty = true;
             }
             return Ok(());
@@ -198,9 +212,15 @@ impl Viewer {
                 overview_count: indices.len() as u32,
                 role,
                 bounds,
+                lamps: if role == ROLE_OPAQUE {
+                    lamps::lamps_in(data, indices)
+                } else {
+                    Vec::new()
+                },
             },
         );
         if role == ROLE_OPAQUE || prev.is_some_and(|c| c.role == ROLE_OPAQUE) {
+            self.lamps_dirty = true;
             self.static_shadow_dirty = true;
         }
         Ok(())
@@ -226,6 +246,7 @@ impl Viewer {
             .remove(&key)
             .is_some_and(|old| old.role == ROLE_OPAQUE)
         {
+            self.lamps_dirty = true;
             self.static_shadow_dirty = true;
         }
     }

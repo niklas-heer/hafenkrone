@@ -24,6 +24,7 @@ impl Viewer {
         {
             return Err("invalid live frame".into());
         }
+        self.refresh_lamps();
         let explicit_destroy = self.is_webgpu();
         let upload_dynamic =
             |device: &Device, queue: &Queue, buf: &mut Owned<Buffer>, label: &str, data: &[f32]| {
@@ -430,15 +431,17 @@ impl Viewer {
             }
         }
 
+        self.waves.draw(&self.queue, &mut cmd, seconds);
         if let Some(sea) = &self.ocean {
             sea.reflect(self, &mut cmd, walker_count, cart_count, cam_pos);
         }
 
         // 2. Main Color Pass (4x MSAA when supported, 1x fallback otherwise)
         {
+            let target = self.post.as_ref().map_or(&swapchain_view, |post| &post.scene);
             let (color_view, resolve_target, color_store) = match &self.msaa_color {
-                Some(msaa) => (&**msaa, Some(&swapchain_view), StoreOp::Discard),
-                None => (&swapchain_view, None, StoreOp::Store),
+                Some(msaa) => (&**msaa, Some(target), StoreOp::Discard),
+                None => (target, None, StoreOp::Store),
             };
             let mut pass = cmd.begin_render_pass(&RenderPassDescriptor {
                 label: Some("main_pass"),
@@ -460,7 +463,12 @@ impl Viewer {
                     view: &self.msaa_depth,
                     depth_ops: Some(Operations {
                         load: LoadOp::Clear(1.0),
-                        store: StoreOp::Discard,
+                        // Ambient occlusion reads the depth afterwards.
+                        store: if self.post.is_some() && self.is_webgpu() {
+                            StoreOp::Store
+                        } else {
+                            StoreOp::Discard
+                        },
                     }),
                     stencil_ops: None,
                 }),
@@ -470,30 +478,6 @@ impl Viewer {
             let mut last_vb0 = 0usize;
             let mut last_vb1 = 0usize;
             let mut last_ib = 0usize;
-
-            // Terrain
-            pass.set_pipeline(&self.terrain_pipeline);
-            for chunk in self.world_chunks.values() {
-                if chunk.role != ROLE_TERRAIN {
-                    continue;
-                }
-                let visible = main_frustum.intersects_aabb(chunk.bounds);
-                cull_stats.record_main_world(visible, chunk.count / 3);
-                if !visible {
-                    continue;
-                }
-                let vb0 = (&*chunk.vertices as *const Buffer) as usize;
-                let ib = (&*chunk.indices as *const Buffer) as usize;
-                if vb0 != last_vb0 {
-                    pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-                    last_vb0 = vb0;
-                }
-                if ib != last_ib {
-                    pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                    last_ib = ib;
-                }
-                pass.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
-            }
 
             // Opaque buildings, roads, piers, sites
             let street_tour = frame[119] > 0.0;
@@ -539,7 +523,62 @@ impl Viewer {
                 } else {
                     &self.instanced_pipeline
                 });
-                for chunk in self.instanced_chunks.values() {
+                for (&key, chunk) in &self.instanced_chunks {
+                    if chunk.instance_count == 0 || is_leaves(key) {
+                        continue;
+                    }
+                    let visible = main_frustum.intersects_aabb(chunk.world_bounds);
+                    cull_stats.record_main_instanced(
+                        visible,
+                        chunk.index_count / 3,
+                        chunk.instance_count,
+                    );
+                    if !visible {
+                        continue;
+                    }
+                    let (buffer, start) = self.instances(chunk);
+                    let vb0 = (&*chunk.vertices as *const Buffer) as usize;
+                    let vb1 = (buffer as *const Buffer) as usize;
+                    let ib = (&*chunk.indices as *const Buffer) as usize;
+                    if vb0 != last_vb0 {
+                        pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+                        last_vb0 = vb0;
+                    }
+                    if vb1 != last_vb1 {
+                        pass.set_vertex_buffer(1, buffer.slice(..));
+                        last_vb1 = vb1;
+                    }
+                    if ib != last_ib {
+                        pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                        last_ib = ib;
+                    }
+                    pass.draw_indexed(0..chunk.index_count, 0, start..start + chunk.instance_count);
+                }
+            }
+
+            self.grass.draw(&mut pass, &main_frustum, cam_pos);
+
+            // Leaves on every crown, after the solid scene has filled the depth buffer
+            pass.set_pipeline(&self.leaves_pipeline);
+            for chunk in self.world_chunks.values() {
+                if chunk.role != ROLE_LEAVES {
+                    continue;
+                }
+                let visible = main_frustum.intersects_aabb(chunk.bounds);
+                cull_stats.record_main_world(visible, chunk.count / 3);
+                if !visible {
+                    continue;
+                }
+                pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+                pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                pass.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
+            }
+            (last_vb0, last_ib) = (0, 0);
+            if !self.instanced_chunks.is_empty() {
+                pass.set_pipeline(&self.leaves_instanced_pipeline);
+                let still = self.instanced_chunks.range(LEAF_START..NATURE_NO_SHADOW_END);
+                let moving = self.instanced_chunks.range(MOVING_LEAF_START..MOVING_LEAF_END);
+                for (_, chunk) in still.chain(moving) {
                     if chunk.instance_count == 0 {
                         continue;
                     }
@@ -572,6 +611,31 @@ impl Viewer {
                 }
             }
 
+            // The ground is the dearest surface. Drawn after everything that stands on
+            // it, it only shades the pixels that stay in sight.
+            pass.set_pipeline(&self.terrain_pipeline);
+            for chunk in self.world_chunks.values() {
+                if chunk.role != ROLE_TERRAIN {
+                    continue;
+                }
+                let visible = main_frustum.intersects_aabb(chunk.bounds);
+                cull_stats.record_main_world(visible, chunk.count / 3);
+                if !visible {
+                    continue;
+                }
+                let vb0 = (&*chunk.vertices as *const Buffer) as usize;
+                let ib = (&*chunk.indices as *const Buffer) as usize;
+                if vb0 != last_vb0 {
+                    pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+                    last_vb0 = vb0;
+                }
+                if ib != last_ib {
+                    pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
+                    last_ib = ib;
+                }
+                pass.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
+            }
+
             // Articulated walkers (per-frame poses, wardrobe, carried props & shadows)
             if walker_count > 0 {
                 pass.set_pipeline(&self.walker_pipeline);
@@ -602,15 +666,13 @@ impl Viewer {
             }
 
             // Sky dome (fills only uncovered background pixels at depth == 1.0)
-            if let Some(sea) = &self.ocean {
-                pass.set_pipeline(&sea.sky);
-                pass.set_bind_group(1, &sea.group, &[]);
-            } else {
-                pass.set_pipeline(&self.sky_pipeline);
-            }
+            pass.set_pipeline(&self.sky_pipeline);
             pass.draw(0..3, 0..1);
 
             // Animated coastal ocean (alpha-blended, depth-tested against terrain)
+            if let Some(sea) = &self.ocean {
+                pass.set_bind_group(1, &sea.group, &[]);
+            }
             pass.set_pipeline(
                 self.ocean
                     .as_ref()
@@ -652,6 +714,9 @@ impl Viewer {
             }
         }
 
+        if let Some(post) = &self.post {
+            post.draw(&self.queue, &mut cmd, &frame_buf, &swapchain_view);
+        }
         self.cull_stats = cull_stats;
         self.queue.submit([cmd.finish()]);
         self.queue.present(target);

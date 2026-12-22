@@ -1,10 +1,13 @@
 // Stream the complete scene, including districts outside today's frustum.
 // Repack on edits so retired districts don't reappear in the GPU renderer.
 import { identity, product } from "./transforms.mjs";
+import { leafCards, shrinkCore } from "./leaves.mjs";
 import { createMotion } from "./motion.mjs";
+import { meadowSeason } from "../threeSeasons.ts";
 import {
   KIND_FOAM,
-  KIND_FOLIAGE,
+  KIND_CORE,
+  KIND_SHADE,
   KIND_RIPPLE,
   KIND_STANDARD,
   KIND_TERRAIN,
@@ -27,6 +30,7 @@ const ROLE_TERRAIN = 1;
 const ROLE_WATER = 2;
 const ROLE_FOAM = 3;
 const ROLE_ROAD = 4;
+const ROLE_LEAVES = 5;
 
 const TERRAIN_KEY_BASE = 0x10000000;
 const ROAD_KEY_BASE = 0x20000000;
@@ -34,6 +38,10 @@ const UNBATCHED_KEY_BASE = 0x30000000;
 const FOREST_INST_KEY_BASE = 0x10000000;
 const NATURE_INST_KEY_BASE = 0x20000000;
 const NATURE_NO_SHADOW_KEY_BASE = 0x28000000;
+// Leaf cards live in their own range, so the renderer can pick their pipeline.
+const FOREST_LEAF_KEY_BASE = 0x2c000000;
+const NATURE_LEAF_KEY_BASE = 0x2e000000;
+const WORLD_LEAF_KEY_BASE = 0x50000000;
 
 function objects(r, state, includeFallbackTrees = true, rotors = true) {
   const props = [], fixtures = [];
@@ -76,6 +84,22 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
     }
     return key;
   }
+  function leavesOn(parts) {
+    const sets = [true, false].map(needle => {
+      const own = parts.filter(([m]) => (m.material.userData.leaves === "needle") === needle);
+      return own.length ? leafCards(richGeometry(own, textureLayer), { needle, size: .30, fill: 1.8 }) : null;
+    }).filter(Boolean);
+    const verts = new Float32Array(sets.reduce((n, s) => n + s.verts.length, 0));
+    const indices = new Uint32Array(sets.reduce((n, s) => n + s.indices.length, 0));
+    let v = 0, i = 0;
+    for (const set of sets) {
+      verts.set(set.verts, v);
+      for (const index of set.indices) indices[i++] = index + v / 12;
+      v += set.verts.length;
+    }
+    return { verts, indices };
+  }
+
   let chunks = new Map();
   const splitGroups = new Map();
   let forestKeys = new Set();
@@ -156,7 +180,7 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
     return layer;
   }
 
-  const motion = animate ? createMotion(viewer, machineryGeometry, textureLayer, stats) : null;
+  const motion = animate ? createMotion(viewer, machineryGeometry, textureLayer, stats, leavesOn) : null;
 
   function update(r, state, frame, district) {
     const start = performance.now();
@@ -211,13 +235,20 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
       splitGroups.set(baseKey, { version, entries });
     }
 
+    const season = meadowSeason(state.tick);
+    viewer.set_season(season.red, season.green, season.blue, season.frost);
+
     // 1. Terrain, Water & Coastal Surf/Foam (synced on terrain rebuild or seasonal recolor)
     if (t) {
-      const terrainColorVersion = t.terrainMesh?.geometry?.attributes?.color?.version ?? 0;
-      syncWorldSplit(TERRAIN_KEY_BASE, terrainColorVersion, ROLE_TERRAIN, () => {
+      // The shaders tint the meadow by season, so the mesh only changes with the island.
+      syncWorldSplit(TERRAIN_KEY_BASE, t, ROLE_TERRAIN, () => {
         const full = t.terrainChunks?.fullIndices ?? t.terrainMesh.geometry.index.array;
         return richGeometry([[t.terrainMesh, full, { kind: KIND_TERRAIN }]], textureLayer);
       });
+      // A plain deep floor carries the open sea beyond the sculpted shelf.
+      if (t.seabedMesh) syncWorld(5, t, ROLE_TERRAIN, () =>
+        richGeometry([[t.seabedMesh, t.seabedMesh.geometry.index.array, { kind: KIND_TERRAIN }]], textureLayer)
+      );
       syncWorld(3, t, ROLE_WATER, () =>
         richGeometry([[t.waterMesh, t.waterMesh.geometry.index.array, { kind: KIND_WATER }]], textureLayer)
       );
@@ -270,6 +301,13 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
       }
     }
 
+    // Every tree, hedge and window box in the town wears the same leaves.
+    const leafParts = [];
+    for (const { mesh } of r.blocks.entries()) {
+      const leafy = mesh.children.filter(m => m.material?.userData?.leaves);
+      if (leafy.length) syncWorld(WORLD_LEAF_KEY_BASE + mesh.id, mesh.children[0], ROLE_LEAVES, () => leavesOn(leafy.map(m => [m, m.geometry.index.array])));
+    }
+
     // 5. Unbatched building meshes (construction sites, small buildings, piers, landmarks)
     if (motion && (motionState !== state || terrainRef !== t || layout !== r.lastBuildingLayoutHash || r.hasConstructionSites)) {
       motion.sync(r, state);
@@ -292,6 +330,11 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
     // The renderer stores the island clock of the current frame here. It stands
     // still on pause. With ?cpu=legacy it stays NaN and Three poses the models.
     motion?.pose(r, r.crowdCacheTimeSec, r.crowdCacheHour);
+
+    syncWorldSplit(WORLD_LEAF_KEY_BASE - 0x1000000, curSiteSig, ROLE_LEAVES, () => {
+      collectUnbatchedParts(r.buildingGroup, leafParts, true, motion?.claims);
+      return leavesOn(leafParts.filter(([m]) => m.material?.userData?.leaves));
+    });
 
     for (const key of chunks.keys()) {
       if (!next.has(key)) viewer.remove_world(key);
@@ -321,6 +364,7 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
       const all = { intersectsBox: () => true };
       const nextForest = new Set();
       let key = FOREST_INST_KEY_BASE;
+      let leafKey = FOREST_LEAF_KEY_BASE;
 
       if (r.forestLayer) {
         r.forestLayer.cullToFrusta?.(all, all);
@@ -330,11 +374,20 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
           grp.traverse(obj => {
             if (!obj.isInstancedMesh || seen.has(obj)) return;
             seen.add(obj);
-            const kind = isCanopy || obj.name.includes("foliage") ? KIND_FOLIAGE : KIND_STANDARD;
-            const sway = kind === KIND_FOLIAGE ? 0.024 : 0.0;
-            const { verts, indices } = richGeometry([[obj, obj.geometry.index?.array ?? null, { kind }]], textureLayer);
-            if (!indices.length) return;
-            key = uploadTrees(key, nextForest, verts, indices, packInstances(obj, sway));
+            const crown = isCanopy || obj.name.includes("foliage");
+            const sway = crown ? 0.024 : 0.0;
+            const spruce = crown && /spruce/i.test(obj.name);
+            const needle = spruce || (crown && /pine/i.test(obj.name));
+            const kind = crown ? KIND_CORE : KIND_STANDARD;
+            const mesh = richGeometry([[obj, obj.geometry.index?.array ?? null, { kind }]], textureLayer);
+            if (!mesh.indices.length) return;
+            const poses = packInstances(obj, sway);
+            if (crown) {
+              const cards = leafCards(mesh, spruce ? { needle, size: .27, fill: 2.3, droop: .62 } : needle ? { needle, size: .23, fill: 3.4, tuft: true } : { size: .44, fill: 1.9 });
+              leafKey = uploadTrees(leafKey, nextForest, cards.verts, cards.indices, poses);
+              shrinkCore(mesh, spruce ? .075 : needle ? .085 : .06);
+            }
+            key = uploadTrees(key, nextForest, mesh.verts, mesh.indices, poses);
           });
         };
         addForestGroup(r.forestLayer.group, false);
@@ -355,20 +408,27 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
       const nextNature = new Set();
       let shadowKey = NATURE_INST_KEY_BASE;
       let plainKey = NATURE_NO_SHADOW_KEY_BASE;
+      let leafKey = NATURE_LEAF_KEY_BASE;
 
       if (r.natureLayer?.group) {
         r.natureLayer.cullToFrusta?.(all, all);
         const swaySet = new Set(r.natureLayer.swayMeshes ?? []);
         r.natureLayer.group.traverse(obj => {
-          if (!obj.isInstancedMesh) return;
-          const sway = swaySet.has(obj) ? 0.015 : 0.0;
-          const kind = sway > 0 ? KIND_FOLIAGE : KIND_STANDARD;
-          const { verts, indices } = richGeometry([[obj, obj.geometry.index?.array ?? null, { kind }]], textureLayer);
-          if (!indices.length) return;
+          // The renderer grows its own grass and flowers on the terrain mesh.
+          if (!obj.isInstancedMesh || swaySet.has(obj)) return;
+          const leafy = obj.material.userData.leaves;
+          const mesh = richGeometry([[obj, obj.geometry.index?.array ?? null, { kind: leafy ? KIND_CORE : KIND_STANDARD }]], textureLayer);
+          if (!mesh.indices.length) return;
+          const poses = packInstances(obj, 0);
+          if (leafy) {
+            const cards = leafCards(mesh, { size: .72, fill: 2.1 });
+            leafKey = uploadTrees(leafKey, nextNature, cards.verts, cards.indices, poses);
+            shrinkCore(mesh, .10);
+          }
           if (obj.castShadow) {
-            shadowKey = uploadTrees(shadowKey, nextNature, verts, indices, packInstances(obj, sway));
+            shadowKey = uploadTrees(shadowKey, nextNature, mesh.verts, mesh.indices, poses);
           } else {
-            plainKey = uploadTrees(plainKey, nextNature, verts, indices, packInstances(obj, sway));
+            plainKey = uploadTrees(plainKey, nextNature, mesh.verts, mesh.indices, poses);
           }
         });
       }

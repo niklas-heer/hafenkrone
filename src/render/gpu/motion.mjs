@@ -4,6 +4,8 @@
 import { identity, product, sphereInPlanes } from "./transforms.mjs";
 
 export const MOTION_KEY_BASE = 0x40000000;
+// The leaf cards of a moving crown share the poses of the crown itself.
+const LEAF_KEY_OFFSET = 0x08000000;
 const FLOATS = 20;
 // Long and unrelated phases, so slow hoists, pauses and clocks show their movement.
 const PHASES = [0, 0.37, 1.371, 2.9, 5.3, 9.7, 17.1, 31.3, 53.9, 97.7];
@@ -86,7 +88,7 @@ function bake(part, richGeometry, textureLayer) {
     [mesh, mesh.geometry.index?.array ?? null, { worldMatrix }]), textureLayer);
 }
 
-export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
+export function createMotion(viewer, richGeometry, textureLayer, stats = {}, leavesOn = null) {
   const CELL_SIZE = 10;
   const records = new Map();
   const batches = new Map();
@@ -206,7 +208,10 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
       let batch = batches.get(batchId);
       if (!batch) {
         batch = { id: batchId, key: freeKeys.pop() ?? nextKey++, verts, indices, members: [], active: [],
-          data: new Float32Array(FLOATS), count: 0, dirty: true };
+          data: new Float32Array(FLOATS), count: 0, dirty: true, leaves: null };
+        const crowns = leavesOn ? part.meshes.filter(([mesh]) => mesh.material.userData?.leaves) : [];
+        if (crowns.length) batch.leaves = leavesOn(crowns.map(([mesh, worldMatrix]) =>
+          [mesh, mesh.geometry.index?.array ?? null, { worldMatrix }]));
         batches.set(batchId, batch);
       }
       const member = { ...part, record, batch, index: batch.members.length, activeIndex: -1 };
@@ -354,17 +359,19 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
     // A single queue write replaces hundreds of small GPU uploads. Repack
     // unchanged ranges too, since another batch may have grown or disappeared.
     if (bulk && changed) {
-      if (ranges.length < batches.size*2) ranges = new Uint32Array(batches.size*4);
-      if (poses.length < instances*FLOATS) poses = new Float32Array(instances*FLOATS*2);
+      if (ranges.length < batches.size*4) ranges = new Uint32Array(batches.size*8);
+      if (poses.length < instances*FLOATS*2) poses = new Float32Array(instances*FLOATS*4);
       let i=0, offset=0;
       for (const batch of batches.values()) {
         if (!batch.uploaded) continue;
-        ranges[i++] = batch.key;
-        ranges[i++] = batch.count;
-        if (batch.count) {
-          const end = batch.count*FLOATS;
-          poses.set(batch.data.subarray(0,end),offset);
-          offset += end;
+        for (const key of batch.leaves ? [batch.key, batch.key + LEAF_KEY_OFFSET] : [batch.key]) {
+          ranges[i++] = key;
+          ranges[i++] = batch.count;
+          if (batch.count) {
+            const end = batch.count*FLOATS;
+            poses.set(batch.data.subarray(0,end),offset);
+            offset += end;
+          }
         }
       }
       viewer.update_motion(ranges.subarray(0,i),poses.subarray(0,offset));
@@ -377,6 +384,7 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
     const members = batch.members;
     if (!members.length) {
       if (batch.uploaded) viewer.remove_instanced(batch.key);
+      if (batch.uploaded && batch.leaves) viewer.remove_instanced(batch.key + LEAF_KEY_OFFSET);
       freeKeys.push(batch.key);
       batches.delete(batch.id);
       return;
@@ -409,10 +417,17 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}) {
     batch.count = at / FLOATS;
     const data = batch.data.subarray(0, at);
     if (batch.uploaded) {
-      if (!bulk && (at || before)) viewer.update_instances(batch.key, data);
+      if (!bulk && (at || before)) {
+        viewer.update_instances(batch.key, data);
+        if (batch.leaves) viewer.update_instances(batch.key + LEAF_KEY_OFFSET, data);
+      }
     } else if (at) {
       // Upload a mesh when it first comes into view, then only its transforms.
       viewer.upload_instanced(batch.key, batch.verts, batch.indices, data);
+      if (batch.leaves) {
+        viewer.upload_instanced(batch.key + LEAF_KEY_OFFSET, batch.leaves.verts, batch.leaves.indices, data);
+        batch.leaves = true;
+      }
       batch.verts = batch.indices = null;
       batch.uploaded = true;
       stats.uploads++;

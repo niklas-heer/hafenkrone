@@ -1,19 +1,24 @@
+mod bake;
 mod characters;
 mod coast;
 mod culling;
 mod effects;
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 mod figures;
+mod grass;
 mod ocean;
 mod picking;
 mod poses;
+mod post;
 mod resources;
 mod spatial;
 mod draw;
 mod init;
+mod lamps;
 mod surface;
 mod textures;
 mod upload;
+mod waves;
 
 use init::{
     figure_instance_layout, figure_vertex_layout, instance_vertex_layout, world_vertex_layout,
@@ -46,8 +51,34 @@ const LIVE_WGSL: &str = concat!(
     "\n",
     include_str!("shaders/world.wgsl"),
     "\n",
+    include_str!("shaders/leaves.wgsl"),
+    "\n",
+    include_str!("shaders/grass.wgsl"),
+    "\n",
     include_str!("shaders/crowd.wgsl"),
 );
+/// Both targets share one set of shaders. The constant selects linear output for
+/// the HDR scene or tone mapped output for a canvas without a post pass.
+fn shader_source(hdr: bool, parts: &[&str]) -> ShaderSource<'static> {
+    ShaderSource::Wgsl(format!("const HDR_OUT: bool = {hdr};\n{}", parts.join("\n")).into())
+}
+
+// Destination alpha carries the share of skylight for ambient occlusion, so
+// anything translucent fades it out along with the surface behind.
+const FADE_SKYLIGHT: BlendComponent = BlendComponent {
+    src_factor: BlendFactor::Zero,
+    dst_factor: BlendFactor::OneMinusSrcAlpha,
+    operation: BlendOperation::Add,
+};
+const OVER: BlendState = BlendState {
+    color: BlendState::ALPHA_BLENDING.color,
+    alpha: FADE_SKYLIGHT,
+};
+const OVER_PREMULTIPLIED: BlendState = BlendState {
+    color: BlendState::PREMULTIPLIED_ALPHA_BLENDING.color,
+    alpha: FADE_SKYLIGHT,
+};
+
 const WORLD_VERTEX_FLOATS: usize = 12;
 const INSTANCE_FLOATS: usize = 20;
 const FIGURE_INSTANCE_FLOATS: usize = 12;
@@ -57,12 +88,25 @@ const ROLE_TERRAIN: u32 = 1;
 const ROLE_WATER: u32 = 2;
 const ROLE_FOAM: u32 = 3;
 const ROLE_ROAD: u32 = 4;
+const ROLE_LEAVES: u32 = 5;
 
+const NATURE_INST_START: u32 = 0x2000_0000;
 const NATURE_NO_SHADOW_START: u32 = 0x2800_0000;
 const NATURE_NO_SHADOW_END: u32 = 0x3000_0000;
+/// Leaf cards of instanced trees. The sculpted crown below them casts the shadow.
+const LEAF_START: u32 = 0x2c00_0000;
+
+/// Leaf cards of moving crowns, such as a swaying orchard.
+const MOVING_LEAF_START: u32 = 0x4800_0000;
+const MOVING_LEAF_END: u32 = 0x5000_0000;
+
+fn is_leaves(key: u32) -> bool {
+    (LEAF_START..NATURE_NO_SHADOW_END).contains(&key)
+        || (MOVING_LEAF_START..MOVING_LEAF_END).contains(&key)
+}
 
 fn casts_shadow_instanced(key: u32) -> bool {
-    !(NATURE_NO_SHADOW_START..NATURE_NO_SHADOW_END).contains(&key)
+    !(NATURE_NO_SHADOW_START..NATURE_NO_SHADOW_END).contains(&key) && !is_leaves(key)
 }
 
 pub(crate) fn is_static_shadow_instanced(key: u32) -> bool {
@@ -94,6 +138,7 @@ struct WorldChunk {
     overview_count: u32,
     role: u32,
     bounds: Option<culling::Aabb>,
+    lamps: Vec<lamps::Lamp>,
 }
 
 impl WorldChunk {
@@ -127,6 +172,9 @@ pub struct Viewer {
     device: Device,
     queue: Queue,
     config: SurfaceConfiguration,
+    scene_format: TextureFormat,
+    post_pipes: Option<post::PostPipelines>,
+    post: Option<post::Post>,
 
     instances: Owned<Buffer>,
 
@@ -135,6 +183,10 @@ pub struct Viewer {
     effects: Option<effects::Effects>,
     building_poses: Option<Owned<Buffer>>,
     character_poses: Option<Owned<Buffer>>,
+    maps: LiveMaps,
+    lamp_map: Option<Owned<Texture>>,
+    lamps_dirty: bool,
+    waves: waves::Waves,
     live_layout: BindGroupLayout,
     live_group: BindGroup,
     shadow_group: BindGroup,
@@ -169,6 +221,9 @@ pub struct Viewer {
     street_world_pipeline: RenderPipeline,
     street_instanced_pipeline: RenderPipeline,
     instanced_pipeline: RenderPipeline,
+    grass: grass::Grass,
+    leaves_pipeline: RenderPipeline,
+    leaves_instanced_pipeline: RenderPipeline,
     water_pipeline: RenderPipeline,
     foam_pipeline: RenderPipeline,
     live_actor_pipeline: RenderPipeline,
@@ -199,6 +254,27 @@ pub struct Viewer {
 }
 
 impl Viewer {
+    /// Call after replacing any texture that the scene shaders read.
+    fn bind_live_maps(&mut self) {
+        self.live_group = make_live_bind_group(
+            &self.device,
+            &self.live_layout,
+            &self.live_frame,
+            &self.tex_view,
+            &self.tex_sampler,
+            &self.shadow_view,
+            &self.shadow_sampler,
+            &self.wear_view,
+            &self.wear_sampler,
+            &self.maps,
+            &self.waves.view,
+        );
+    }
+
+    fn is_hdr(&self) -> bool {
+        self.post_pipes.is_some()
+    }
+
     fn is_webgpu(&self) -> bool {
         self.backend_name == "webgpu"
     }

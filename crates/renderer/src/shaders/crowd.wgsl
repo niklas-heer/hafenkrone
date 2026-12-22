@@ -148,8 +148,7 @@ struct ActorOut {
     }
     let lit = shade_surface(i.color, n, i.world_pos, 0.82, 0.0, shadow, 0.0);
     let base = mix(lit, i.color * 1.15, i.unlit);
-    let fogged = apply_fog(base, i.world_pos);
-    return vec4f(aces_srgb(fogged), 1.0);
+    return solid(base, i.world_pos);
 }
 
 // ============================================================================
@@ -552,6 +551,5 @@ struct FigureOut {
         let glow = max(live.window_emissive.w, 0.45);
         lit += live.window_emissive.rgb * glow * 1.15;
     }
-    let fogged = apply_fog(lit, i.world_pos);
-    return vec4f(aces_srgb(fogged), 1.0);
+    return solid(lit, i.world_pos);
 }

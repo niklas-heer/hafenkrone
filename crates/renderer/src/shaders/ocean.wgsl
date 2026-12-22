@@ -1,19 +1,12 @@
-// Compiled with live.wgsl. The reflected scene only reads group zero,
-// so its colour attachment is never sampled while we write to it.
+// The sea surface and the picture mirrored in it. The reflected scene only
+// reads group zero, so its image is never sampled while we draw into it.
 struct Weather {
     mirror_vp: mat4x4f,
-    shore: vec4f,
-    tide: vec4f, // mirror weight, swash phase, breath, cloud cover
-    currents: vec4f,
-    wind: vec4f,
-    lamps: vec4f, // world XZ of the quay and lighthouse
+    mirror: vec4f, // x = weight
+    lamps: vec4f,  // world XZ of the quay and lighthouse
 }
 @group(1) @binding(0) var<uniform> weather: Weather;
-@group(1) @binding(1) var swell: texture_2d<f32>;
-@group(1) @binding(2) var pattern: texture_2d<f32>;
-@group(1) @binding(3) var coast_map: texture_2d<f32>;
-@group(1) @binding(4) var mirror_map: texture_2d<f32>;
-@group(1) @binding(5) var wave_sampler: sampler;
+@group(1) @binding(1) var mirror_map: texture_2d<f32>;
 
 fn reflected_clip(p: vec3f) -> vec4f {
     return to_clip(live.vp, p * vec3f(1,-1,1));
@@ -44,142 +37,191 @@ fn reflected_figure(g: FigureGeom) -> FigureOut {
     let n = select(i.normal, -i.normal, front);
     let sunlight = live.key_color.rgb * max(0., dot(n, live.sun_dir.xyz)) * live.sun_dir.w * .38;
     let ambient = live.hemi_sky.rgb * live.hemi_sky.w * .26;
-    let glow = f32((i.packed >> 16u) & 255u) * .01 * live.window_emissive.w;
+    let mark = (i.packed >> 16u) & 255u;
+    let glow = select(f32(mark) * .01, 0., mark == 200u) * live.window_emissive.w;
     let lit = texel * (i.color * (ambient + sunlight) + live.window_emissive.rgb * glow);
-    return vec4f(aces_srgb(apply_fog(lit, i.world_pos)), 1.);
+    return vec4f(present(apply_fog(lit, i.world_pos)), 1.);
 }
 
-// Sky and reflected sky use the same drifting field. Use explicit LOD for
-// reflected rays so high-frequency variation in the waves cannot erase clouds.
-fn sky_at(d: vec3f) -> vec3f {
-    let h = max(0., d.y);
-    let uv = d.xz * (.085 / (h + .16));
-    let broad = textureSampleLevel(pattern, wave_sampler, uv + weather.wind.zw, 0.).r;
-    let fine = textureSampleLevel(pattern, wave_sampler, uv * 2.7 - 2. * weather.wind.zw, 0.).r;
-    let density = smoothstep(weather.tide.w, weather.tide.w + .34, broad * .74 + fine * .26)
-        * smoothstep(.015,.2,h) * mix(.82,.5,live.key_color.w);
-    let low = mix(live.sky_horizon.rgb,live.sky_haze.rgb,smoothstep(0.,.16,h));
-    let high = mix(low,live.sky_zenith.rgb,smoothstep(.12,.84,h));
-    let facing = clamp(dot(d,live.sun_dir.xyz),0.,1.);
-    let f2 = facing * facing;
-    let f3 = f2 * facing;
-    let f6 = f3 * f3;
-    let f14 = f6 * f6 * f2;
-    let glow = live.sky_glow.rgb * live.sky_zenith.w * (f3 * .5 + f14 * .48);
-    let lit = mix(live.sky_haze.rgb,live.key_color.rgb,.37*(1.-live.key_color.w)) + glow;
-    let cloud = mix(lit,live.sky_zenith.rgb,.55*density);
-    let disc = smoothstep(.9992,.9996,facing) + select(0., .38 * pow(facing,420.), facing > .95);
-    return mix(high + glow,cloud,density) + live.key_color.rgb * disc * (1.-density);
-}
-@fragment fn fs_clouds(i: SkyOut) -> @location(0) vec4f {
-    let far = live.inv_vp * vec4f(i.ndc,1.,1.);
-    return vec4f(aces_srgb(sky_at(normalize(far.xyz / far.w - live.camera_pos.xyz))),1.);
+fn mirror_at(uv: vec2f, lod: f32) -> vec4f {
+    return textureSampleLevel(mirror_map, wear_sampler, uv, lod);
 }
 
-fn mirror_at(uv: vec2f) -> vec4f {
-    return textureSampleLevel(mirror_map, wear_sampler, uv, 0.);
-}
-
-fn lantern(offset: vec2f, sight: vec2f, ripple: f32, reach: f32) -> f32 {
+// A lamp's broken streak of light, pointing from the lamp towards the viewer.
+fn lantern(offset: vec2f, sight: vec2f, ripple: vec2f, reach: f32) -> f32 {
     let along = dot(offset, sight);
-    let sideways = dot(offset, vec2f(-sight.y,sight.x));
-    let width = .20 + max(0., along)*.064;
-    return (1.-smoothstep(.02,width,abs(sideways+.26*ripple)))
-        * smoothstep(0.,.75,along)*(1.-smoothstep(1.,reach,along));
+    let sideways = dot(offset, vec2f(-sight.y, sight.x)) + ripple.x * .8;
+    let width = .10 + max(0., along) * .075;
+    return exp(-sideways * sideways / (width * width)) * smoothstep(0., .5, along)
+        * exp(-max(0., along) / reach) * mix(.18, 1., smoothstep(-.10, .22, ripple.y));
+}
+
+// White water: a thin lip on the shore, then ragged lines rolling onto beaches.
+fn surf(p: vec2f, dx: vec2f, dy: vec2f, depth: f32, off: f32, push: vec2f) -> f32 {
+    if off > 4.2 { return 0.; }
+    let t = live.camera_pos.w;
+    let q = p + push * .5;
+    let broad = textureSampleGrad(materials, tex_sampler, p * .043 + vec2f(t * .0021, 0.), CLOUDS, dx * .043, dy * .043);
+    let one = textureSampleGrad(materials, tex_sampler, q * .21 + vec2f(t * .006, t * .004), FOAM, dx * .21, dy * .21);
+    let two = textureSampleGrad(materials, tex_sampler, (TURN_A * q) * .37 - vec2f(t * .005, t * .007), FOAM, dx * .37, dy * .37);
+    let lace = saturate(one.r * .75 + two.r * .55);
+    let beach = 1. - smoothstep(.16, .42, depth);
+    // Lines keep their distance from land, so they arrive parallel to the shore.
+    let phase = fract(off * .62 + t * .085 + broad.a * 1.9);
+    let front = smoothstep(0., .035, phase) * exp(-phase * 4.6);
+    let ragged = smoothstep(.34, .66, broad.r + broad.b * .3 - .1);
+    let near = (1. - smoothstep(.5, 2.7, off)) * beach * ragged;
+    let line = near * saturate(front * 1.45 - (1. - lace) * mix(.35, 1.25, smoothstep(.0, .22, phase)));
+    let wash = near * exp(-phase * 2.2) * lace * .32;
+    let breath = .035 * sin(t * .9 + broad.a * 17.);
+    let shore = mix(1. - smoothstep(.015, .20, off + breath), 1. - smoothstep(.006, .075, depth + breath * .5), beach);
+    let lip = shore * (.28 + .72 * lace) * mix(.55, .92, beach);
+    return saturate(max(line, lip) + wash);
 }
 
 @fragment fn fs_ocean(i: WaterOut) -> @location(0) vec4f {
     let p = i.world_pos.xz;
-    let dpx = dpdx(p);
-    let dpy = dpdy(p);
+    let dx = dpdx(p);
+    let dy = dpdy(p);
     let delta = live.camera_pos.xyz - i.world_pos;
     let dist = length(delta);
     let view = delta / dist;
-    let coast = textureSample(coast_map, wear_sampler, (p-weather.shore.xy)/weather.shore.zw).rg;
+    let coast = coast_at(p);
     let depth = max(0., -coast.r);
     let off = coast.g;
     let night = live.key_color.w;
-    let gust = textureSample(pattern, wave_sampler, p*.031 + weather.wind.zw*2.).r;
-    let a = textureSample(swell, wave_sampler, mat2x2f(.82,.57,-.57,.82)*p*.046 + weather.currents.xy).xyz - .5;
-    let b = textureSample(swell, wave_sampler, mat2x2f(.96,-.28,.28,.96)*p*.117 + weather.currents.zw).xyz - .5;
-    let c = textureSample(swell, wave_sampler, mat2x2f(.36,.93,-.93,.36)*p*.34 + weather.wind.xy).xyz - .5;
-    let lee = mix(.42,1.,smoothstep(.1,3.5,off))*mix(.56,1.3,gust);
-    let slope = (a.xy*.18 + b.xy*.32 + c.xy*.38) * lee / (1. + dist*.006);
-    let n = normalize(vec3f(-slope.x,1.,-slope.y));
-    let r = reflect(-view,n);
-    let ray = vec3f(r.x,abs(r.y),r.z);
-    let omv = 1.-clamp(dot(n,view),0.,1.);
-    let omv2 = omv*omv;
-    let fresnel = .03 + .85 * omv2 * omv2;
-    var shadow = 1.0;
-    if off < 18.0 && dist < 72.0 && live.sun_dir.w > 0.001 {
-        shadow = sample_shadow(i.world_pos, n);
+    let t = live.camera_pos.w;
+
+    // Wind: gusts roughen wide patches and the lee of the quays stays calm.
+    let gusts = textureSampleLevel(materials, tex_sampler, p * .0125 + vec2f(-t * .0016, -t * .0011), CLOUDS, 1.5);
+    let gust = smoothstep(.30, .72, gusts.a * .75 + gusts.r * .3);
+    let lee = mix(.38, 1., smoothstep(.1, 4.5, off));
+    let swell_size = .044 * mix(.55, 1., smoothstep(.5, 6., off));
+    let chop_size = .066 * lee * mix(.55, 1.25, gust);
+    let fine_size = chop_size * .85;
+    // Far waves hide behind each other. Flatten them and let them blur instead.
+    let flat = 1. / (1. + dist * .0075);
+    // Real crests are short and bent. Without this warp they weave like cloth.
+    let sway = textureSampleLevel(materials, tex_sampler, p * .13, CLOUDS, 5.);
+    let sway2 = textureSampleLevel(materials, tex_sampler, TURN_A * p * .17 + .5, CLOUDS, 5.);
+    let bent = p + (vec2f(sway.a, sway2.a) - .5) * .7;
+    let calm = i.normal.xz * -1. + (swell_at(p, dx, dy) * swell_size + chop_at(bent, dx, dy) * chop_size) * flat;
+    let patchy = mix(.35, 1.25, smoothstep(.36, .64, sway2.r));
+    let slope = calm + chop_at((TURN_A * bent) * 2.7 + 1.7, dx * 2.7, dy * 2.7) * TURN_A * fine_size * patchy * flat;
+    // Waves too small for this pixel still scatter light. Remember them.
+    let foot = max(length(dx), length(dy));
+    let lost = 1.3 * swell_size * swell_size * (1. - 1. / (1. + foot * foot * 1.4))
+        + 1.2 * chop_size * chop_size * (1. - 1. / (1. + foot * foot * 26.))
+        + 1.2 * fine_size * fine_size * (1. - 1. / (1. + foot * foot * 280.))
+        + 1.2 * chop_size * chop_size * (1. - flat * flat);
+    let n = normalize(vec3f(-slope.x, 1., -slope.y));
+
+    // Crisp ripples below the drawn waves split the glare into glints.
+    let fine_fade = 1. - smoothstep(.012, .06, foot);
+    let ripple_slope = slope + chop_at(p * 9.1 + .4, dx * 9.1, dy * 9.1) * .075 * fine_fade;
+    var color_lamps = vec3f(0.);
+
+    var shadow = 1.;
+    if off < 16. && dist < 140. && live.sun_dir.w > .001 {
+        shadow = sample_shadow(i.world_pos + vec3f(slope.x, 0., slope.y) * .6, vec3f(0., 1., 0.));
     }
-    let sun = .5 * live.sun_dir.w * mix(.22,1.,shadow);
-    let ambient = live.hemi_sky.rgb * live.hemi_sky.w * .45;
-    let key = live.key_color.rgb * sun;
-    let shelf = mix(vec3f(.060,.285,.275),vec3f(.010,.128,.178),
-                    .42*smoothstep(.04,.62,depth) + .58*smoothstep(.2,3.4,off));
-    var body = mix(shelf,vec3f(.0045,.050,.100),
-                   .30*smoothstep(.24,.95,depth) + .70*smoothstep(1.0,8.5,off+a.z*1.6));
-    body *= mix(.8,1.16,gust);
-    body += vec3f(.008,.058,.056) * smoothstep(0.,.34,a.z*.5+b.z*.8+c.z*.35) * lee;
-    var col = body * (ambient + key * (.42 + .5*dot(n,live.sun_dir.xyz)));
-    var foam = 0.0;
-    if off < 2.4 || depth < 0.65 {
-        let lace = textureSampleGrad(pattern, wave_sampler, (p+slope*1.7)*.19 + weather.currents.xy, dpx*.19, dpy*.19).g*.62
-                 + textureSampleGrad(pattern, wave_sampler, p*.47 - weather.currents.zw, dpx*.47, dpy*.47).g*.5;
-        let shallow = (1.-smoothstep(.08,.62,depth))*smoothstep(0.,.14,off);
-        col += vec3f(.5,.78,.62) * key * lace * shallow * .12;
-        // The local coast distance directs each breaker toward the nearest beach or pier.
-        let phase = fract(off*.92 + weather.tide.y + gust*1.6 + a.z*.35);
-        let trail = smoothstep(0.,.07,phase)*pow(1.-phase,2.6);
-        let reach = (1.-smoothstep(.35,2.3,off))*smoothstep(.30,.70,gust)*step(.001,off);
-        let crest = smoothstep(.98-trail,1.36-trail*.9,lace+reach*.5)*reach*.85;
-        let lip = (1.-smoothstep(.06,.34,off+b.z*.2-.05*weather.tide.z))*smoothstep(.22,.7,lace+.25)*.82;
-        foam = max(crest,lip);
-    }
-    let g = clamp(dot(ray,live.sun_dir.xyz),0.,1.);
-    let g2 = g*g;
-    let g4 = g2*g2;
-    let g8 = g4*g4;
-    let g16 = g8*g8;
-    let glint = g16*g16*g16;
-    var lit = mix(col,sky_at(ray),min(.84,fresnel+.04)) + key*glint*(.35+max(0.,b.z+c.z));
-    if night > .01 && distance(p,weather.lamps.xy) < 12. {
-        let sight = normalize(delta.xz + vec2f(.0001));
-        let ribbon = lantern(p-weather.lamps.zw,sight,c.x,5.) +
-            lantern(p-weather.lamps.xy-vec2f(-1.24,1.48),sight,b.x,2.8);
-        lit += vec3f(1.,.51,.115) * ribbon * night * (.04+.8*smoothstep(-.06,.40,b.z+c.z));
-    }
-    lit = mix(lit,(ambient*.8 + key*.58)*mix(1.,.42,night),foam);
-    var result = aces_srgb(apply_fog(lit,i.world_pos));
-    let clarity = smoothstep(.03,.58,depth) * .55 + smoothstep(.08,2.2,off) * .45;
-    // Feather shallow cove beaches/banks softly across world-space coast distance `off` (~0.38 tiles)
-    // while keeping deep vertical quays/piers (depth >= 0.22) full-bodied right up to the masonry wall.
-    let shore_fade = smoothstep(0.0, 0.16, depth) * mix(smoothstep(0.0, 0.38, off), 1.0, smoothstep(0.10, 0.22, depth));
-    if weather.tide.x > 0. && off < 32.0 {
+
+    shadow *= cloud_shade(vec3f(p.x, 0., p.y));
+
+    // Reflection. Rough water far away reflects a taller slice of sky.
+    let ndv = max(dot(n, view), .02);
+    let rough = sqrt(lost + .0004);
+    let fresnel = .024 + .976 * pow(1. - ndv, 5. * exp(-2.69 * rough)) / (1. + 22.7 * pow(rough, 1.5));
+    let r = reflect(-view, n);
+    let ray = normalize(vec3f(r.x, abs(r.y) + rough * .9 + .012, r.z));
+    var seen = sky_at(ray, 2.5 + 26. * rough);
+
+    let edge = smoothstep(0., .035, depth);
+    if weather.mirror.x > 0. && off < 34. {
         // Reproject with the exact camera that drew the cached reflection.
-        let clip = weather.mirror_vp * vec4f(p.x,0.,p.y,1.);
-        let uv = vec2f(.5) + vec2f(.5,-.5)*clip.xy/max(.0001,clip.w);
-        let rim = smoothstep(vec2f(0.),vec2f(.05),min(uv,vec2f(1.)-uv));
-        let weight = rim.x*rim.y*weather.tide.x*(1.-foam)*shore_fade;
-        if weight > 0.001 {
-            let bend = slope*vec2f(.045,-.12)*smoothstep(0.,.45,off)*min(1.,22./dist);
-            let streak = vec2f(0.,min(.026,.42/dist));
-            let m = mirror_at(uv+bend)*.5 + mirror_at(uv+bend*1.5-streak)*.27 + mirror_at(uv+bend*.6+streak)*.23;
-            result = mix(result,m.rgb/max(.25,m.a),min(.76,m.a*weight*.48*(1.+fresnel)));
+        let clip = weather.mirror_vp * vec4f(p.x, 0., p.y, 1.);
+        let uv = vec2f(.5) + vec2f(.5, -.5) * clip.xy / max(.0001, clip.w);
+        let rim = smoothstep(vec2f(0.), vec2f(.05), min(uv, 1. - uv));
+        let weight = rim.x * rim.y * weather.mirror.x;
+        if weight > .001 {
+            // Long waves bend the picture. Short ones only blur it, mostly downwards.
+            let push = calm * min(1., 14. / dist) * smoothstep(0., .5, off + .12);
+            let bend = vec2f(dot(push, normalize(vec2f(-view.z, view.x) + 1e-5)) * .13, -dot(push, normalize(view.xz + 1e-5)) * .36);
+            let blur = sqrt(lost + fine_size * fine_size * 1.2) * min(1., 16. / dist);
+            let streak = vec2f(0., .16 * blur + .002);
+            let lod = clamp(log2(blur * 46.), 0., 4.);
+            var m = mirror_at(uv + bend, lod) * .30;
+            m += mirror_at(uv + bend * 1.2 - streak, lod) * .22 + mirror_at(uv + bend * .8 + streak, lod) * .22;
+            m += mirror_at(uv + bend * 1.4 - streak * 2.2, lod + .6) * .14 + mirror_at(uv + bend * .6 + streak * 2.2, lod + .6) * .12;
             if night > .02 {
-                var lamps = vec3f(0.);
-                for(var k=0.; k<5.; k+=1.) {
-                    let l = mirror_at(uv+bend*(1.+k*.35)-streak*(k-1.5)).rgb;
-                    lamps += l*smoothstep(.55,.95,l.r)*smoothstep(.08,.35,l.r-l.b);
+                // Every lit window draws a long broken column towards the viewer.
+                var glow = vec3f(0.);
+                for (var k = 0; k < 6; k++) {
+                    let f = (f32(k) + .5) / 6.;
+                    let tap = mirror_at(uv + bend * (.5 + f) + vec2f(ripple_slope.x * .05, -.15 * f * f), 1.5 + 2.2 * f);
+                    glow += max(tap.rgb - .10, vec3f(0.)) * tap.a * (1. - f);
                 }
-                result += lamps*vec3f(1.,.7,.36)*(.06+.13*smoothstep(-.05,.3,c.z+b.z))*night*weight;
+                let broken = .35 + 1.3 * smoothstep(-.05, .10, ripple_slope.y);
+                // Everything lit after dusk burns the same amber, however bright it is.
+                let heat = max(glow.r, max(glow.g, glow.b));
+                color_lamps = mix(glow, heat * vec3f(1., .55, .19), .8) * weight * night * broken * .34;
             }
+            seen = mix(seen, m.rgb / max(m.a, .02), saturate(m.a * 1.15) * weight);
         }
     }
-    let body_alpha = mix(0.62, 0.985, clarity) * shore_fade;
-    let foam_alpha = foam * smoothstep(0.0, 0.04, depth) * mix(smoothstep(0.0, 0.14, off), 1.0, smoothstep(0.08, 0.18, depth));
-    return vec4f(result, max(foam_alpha, body_alpha));
+    // A touch more mirror than physics allows from above. Harbours need it.
+    let shine = saturate(fresnel * 1.12 + .034);
+
+    // Sunlight on wave facets that happen to tilt just right.
+    let sun = live.key_color.rgb * live.sun_dir.w * shadow;
+    let h = normalize(view + live.sun_dir.xyz);
+    let miss = h.xz / max(h.y, .05) + ripple_slope;
+    let spread = 2. * (lost + .0022 + .000035 * dist);
+    let facets = exp(-dot(miss, miss) / spread) / (3.14159 * spread);
+    // Two drifting grains only line up here and there, which breaks the glare into points.
+    let grain_a = textureSampleGrad(materials, tex_sampler, p * .83 + vec2f(t * .021, -t * .013), CLOUDS, dx * .83, dy * .83).b;
+    let grain_b = textureSampleGrad(materials, tex_sampler, TURN_A * p * 1.07 - vec2f(t * .017, t * .019), CLOUDS, dx * 1.07, dy * 1.07).b;
+    let points = mix(1., .12 + 3.2 * smoothstep(.50, .74, grain_a * .5 + grain_b * .5), fine_fade);
+    let sparkle = points * min(facets * (.02 + .98 * pow(1. - max(dot(h, view), 0.), 5.)) / (4. * pow(max(h.y, .2), 4.) * max(view.y, .12)), 4.5) * mix(.62, .52, smoothstep(.35, .75, live.sun_dir.y))
+        // From high above, the glare would cover half the sea in grey.
+        * mix(1., .13, smoothstep(24., 70., dist) * smoothstep(.35, .75, view.y));
+
+    // Light scattered back from just below the surface gives waves their shape.
+    let path = depth * 2.1 + offshore(p, off);
+    let light = sea_light();
+    let lean = dot(slope, live.sun_dir.xz) + dot(slope, view.xz) * .6;
+    // The seabed carries the crisp shadow. Up here it only dims the haze in the water.
+    var body = sea_body(path) * mix(.82 + .18 * shadow, 1., night);
+    let weed = textureSampleLevel(materials, tex_sampler, TURN_A * p / 9.7, CLOUDS, 1.);
+    body *= 1. - .30 * smoothstep(.50, .66, weed.a * .6 + weed.r * .5) * smoothstep(.2, .9, path) * (1. - smoothstep(2.4, 4.6, path));
+    body *= max(.35, 1. + lean * 3.4) * mix(.90, 1.10, gust);
+    body += vec3f(.004, .030, .026) * light * max(0., lean) * 5.;
+    // The seabed ends at the edge of the map, so open water covers it fully.
+    let veil = mix(.30, 1., smoothstep(2.6, 4.9, path)) * edge;
+
+    var color = body * veil;
+    var cover = veil;
+    color = color * (1. - shine * edge) + seen * shine * edge;
+    cover = cover + (1. - cover) * shine * edge;
+    color += mix(sun, vec3f(luminance(sun)), .45 * (1. - night)) * sparkle * edge;
+
+    if night > .01 && distance(p, weather.lamps.xy) < 14. {
+        let sight = normalize(delta.xz + 1e-4);
+        let ripple = vec2f(dot(ripple_slope, vec2f(-sight.y, sight.x)), dot(ripple_slope, sight)) * vec2f(1.6, 3.6);
+        let ribbon = lantern(p - weather.lamps.zw, sight, ripple, 3.4)
+            + .7 * lantern(p - weather.lamps.xy - vec2f(-1.24, 1.48), sight, ripple, 1.8);
+        color += vec3f(1., .47, .13) * ribbon * night * .55;
+    }
+
+    color += color_lamps * edge;
+
+    let foam = surf(p, dx, dy, depth, off, slope) * live.sky_haze.w * smoothstep(0., .012, depth + .004);
+    let froth = mix(live.foam_color.rgb, vec3f(luminance(live.foam_color.rgb)), .6 * night) * (live.hemi_sky.rgb * live.hemi_sky.w * .30 + sun * .34) * mix(1., .42, night);
+    color = mix(color, froth, foam * .9);
+    cover = cover + (1. - cover) * foam * .9;
+
+    let clear = 1. - fog_amount(i.world_pos);
+    color = color * clear + haze(-delta) * (1. - clear) * cover;
+    if !HDR_OUT { return vec4f(aces_srgb(color / max(cover, .001)) * cover, cover); }
+    return vec4f(present(color), cover);
 }

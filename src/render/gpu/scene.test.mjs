@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BufferAttribute, Group, InstancedMesh, Mesh, MeshStandardMaterial, PlaneGeometry, Texture } from "three";
+import { DAYS_PER_SEASON, TICKS_PER_DAY } from "../../engine/calendar.ts";
 import { richGeometry, splitWorldGeometry, splitInstances, stream } from "./scene.mjs";
 
 test("splitting a mesh preserves winding, shared corners and packed material bits", () => {
@@ -70,15 +71,17 @@ test("stone relief shares the material word without changing metalness or transp
   assert.equal(pack(()=>5).flags,1);
 });
 
-test("seasonal terrain and forest canopy vertex-color updates re-upload to the renderer", () => {
+test("seasons tint the meadow through the shader and re-upload only the repainted canopy", () => {
   const worldUploads = [];
   const instancedUploads = [];
+  const seasons = [];
   const viewer = {
     upload_world(key, verts, indices, role) { worldUploads.push({ key, verts: verts.slice(), indices, role }); },
     remove_world() {},
     upload_instanced(key, verts, indices, data) { instancedUploads.push({ key, verts: verts.slice(), indices, data }); },
     remove_instanced() {},
     upload_ground_wear() {},
+    set_season(...tint) { seasons.push(tint); },
     upload_texture() {},
   };
 
@@ -140,30 +143,31 @@ test("seasonal terrain and forest canopy vertex-color updates re-upload to the r
     const initialTerrainUploads = worldUploads.filter(u => u.role === 1).length;
     const initialForestUploads = instancedUploads.length;
     assert.equal(initialTerrainUploads, 1);
-    assert.equal(initialForestUploads, 1);
+    // Each canopy uploads its solid core and its leaf cards.
+    assert.equal(initialForestUploads, 2);
 
     // Unchanged frame performs zero redundant uploads.
     update(r, state, frame, false);
     assert.equal(worldUploads.filter(u => u.role === 1).length, 1);
-    assert.equal(instancedUploads.length, 1);
+    assert.equal(instancedUploads.length, 2);
 
-    // Simulate colourSeasons repainting meadow and oak canopy vertex colors.
-    terrainColors.setXYZ(0, 0.82, 0.55, 0.25);
-    terrainColors.needsUpdate = true;
+    // A new season repaints the oak canopy; the meadow mesh stays as it is.
     canopyColors.setXYZ(0, 0.91, 0.42, 0.18);
     canopyColors.needsUpdate = true;
+    const spring = seasons.at(-1);
+    state.tick = 3 * DAYS_PER_SEASON * TICKS_PER_DAY;
 
     update(r, state, frame, false);
-    const terrainAfter = worldUploads.filter(u => u.role === 1);
-    assert.equal(terrainAfter.length, 2);
-    assert.equal(instancedUploads.length, 2);
-    assert.ok(Math.abs(terrainAfter[1].verts[8] - 0.82) < 1e-4);
-    assert.ok(Math.abs(instancedUploads[1].verts[8] - 0.91) < 1e-4);
+    assert.equal(seasons.at(-1).length, 4);
+    assert.ok(seasons.at(-1)[3] > spring[3] + 0.1);
+    assert.equal(worldUploads.filter(u => u.role === 1).length, 1);
+    assert.equal(instancedUploads.length, 4);
+    assert.ok(Math.abs(instancedUploads[3].verts[8] - 0.91) < 1e-4);
 
     // Subsequent frame at same season step stays cached.
     update(r, state, frame, false);
-    assert.equal(worldUploads.filter(u => u.role === 1).length, 2);
-    assert.equal(instancedUploads.length, 2);
+    assert.equal(worldUploads.filter(u => u.role === 1).length, 1);
+    assert.equal(instancedUploads.length, 4);
   } finally {
     if (previousDoc === undefined) delete globalThis.document;
     else globalThis.document = previousDoc;

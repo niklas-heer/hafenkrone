@@ -116,7 +116,14 @@ pub(super) fn upload_texture_mips(
     }
 }
 
-pub(super) fn make_depth(device: &Device, width: u32, height: u32, sample_count: u32) -> TextureView {
+/// `sampled` depth feeds the occlusion pass. WebGL cannot read multisampled depth.
+pub(super) fn make_depth(
+    device: &Device,
+    width: u32,
+    height: u32,
+    sample_count: u32,
+    sampled: bool,
+) -> TextureView {
     device
         .create_texture(&TextureDescriptor {
             label: Some("depth"),
@@ -129,7 +136,11 @@ pub(super) fn make_depth(device: &Device, width: u32, height: u32, sample_count:
             sample_count,
             dimension: TextureDimension::D2,
             format: TextureFormat::Depth24Plus,
-            usage: TextureUsages::RENDER_ATTACHMENT,
+            usage: if sampled {
+                TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING
+            } else {
+                TextureUsages::RENDER_ATTACHMENT
+            },
             view_formats: &[],
         })
         .create_view(&Default::default())
@@ -179,6 +190,33 @@ pub(super) fn make_wear_texture(device: &Device, width: u32, height: u32) -> (Te
     (tex, view)
 }
 
+/// Stand-in for a map that arrives with the first island.
+pub(super) fn blank_map(device: &Device, format: TextureFormat) -> TextureView {
+    device
+        .create_texture(&TextureDescriptor {
+            label: Some("blank map"),
+            size: Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format,
+            usage: TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
+}
+
+/// Painted materials and the shape of the island, shared by every scene shader.
+pub(super) struct LiveMaps {
+    pub materials: TextureView,
+    pub coast: TextureView,
+    pub lamps: TextureView,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn make_live_bind_group(
     device: &Device,
@@ -190,6 +228,8 @@ pub(super) fn make_live_bind_group(
     shadow_sampler: &Sampler,
     wear_view: &TextureView,
     wear_sampler: &Sampler,
+    maps: &LiveMaps,
+    waves: &TextureView,
 ) -> BindGroup {
     device.create_bind_group(&BindGroupDescriptor {
         label: Some("live_bind_group"),
@@ -222,6 +262,22 @@ pub(super) fn make_live_bind_group(
             BindGroupEntry {
                 binding: 6,
                 resource: BindingResource::Sampler(wear_sampler),
+            },
+            BindGroupEntry {
+                binding: 7,
+                resource: BindingResource::TextureView(&maps.materials),
+            },
+            BindGroupEntry {
+                binding: 8,
+                resource: BindingResource::TextureView(&maps.coast),
+            },
+            BindGroupEntry {
+                binding: 9,
+                resource: BindingResource::TextureView(waves),
+            },
+            BindGroupEntry {
+                binding: 10,
+                resource: BindingResource::TextureView(&maps.lamps),
             },
         ],
     })

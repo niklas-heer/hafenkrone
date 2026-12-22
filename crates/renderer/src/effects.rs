@@ -41,13 +41,12 @@ impl Viewer {
         let device = &self.device;
         let module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("island effects"),
-            source: ShaderSource::Wgsl(
-                concat!(
+            source: shader_source(
+                self.is_hdr(),
+                &[
                     include_str!("shaders/common.wgsl"),
-                    "\n",
-                    include_str!("shaders/effects.wgsl")
-                )
-                .into(),
+                    include_str!("shaders/effects.wgsl"),
+                ],
             ),
         });
         let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -84,11 +83,11 @@ impl Viewer {
                     entry_point: Some(fs),
                     compilation_options: Default::default(),
                     targets: &[Some(ColorTargetState {
-                        format: self.config.format,
+                        format: self.scene_format,
                         blend: if opaque {
                             None
                         } else {
-                            Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING)
+                            Some(OVER_PREMULTIPLIED)
                         },
                         write_mask: ColorWrites::ALL,
                     })],

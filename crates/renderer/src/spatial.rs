@@ -152,6 +152,10 @@ impl Viewer {
             }
             return Ok(counts);
         }
+        if role == ROLE_TERRAIN {
+            let explicit_destroy = self.is_webgpu();
+            self.grass.grow(&self.device, data, indices, explicit_destroy);
+        }
         let ordered: Vec<_> = cells.iter().flatten().copied().collect();
         let vertices = self.share(self.device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("island vertices"),
@@ -177,12 +181,18 @@ impl Viewer {
                     overview_count: count,
                     role,
                     bounds: bounds(data, cell, role),
+                    lamps: if i == 0 && role == ROLE_OPAQUE {
+                        lamps::lamps_in(data, indices)
+                    } else {
+                        Vec::new()
+                    },
                 },
             );
             counts.push(count / 3);
             first += count;
         }
         if role == ROLE_OPAQUE {
+            self.lamps_dirty = true;
             self.static_shadow_dirty = true;
         }
         Ok(counts)

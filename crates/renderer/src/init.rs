@@ -83,6 +83,20 @@ pub async fn init_view_webgl(canvas: web_sys::HtmlCanvasElement) -> Result<Viewe
 }
 
 #[cfg(target_arch = "wasm32")]
+fn live_map_entry(binding: u32) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::VERTEX_FRAGMENT,
+        ty: BindingType::Texture {
+            sample_type: TextureSampleType::Float { filterable: true },
+            view_dimension: TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<Viewer, JsValue> {
     let raw_width = canvas.width().max(1);
     let raw_height = canvas.height().max(1);
@@ -146,8 +160,18 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         .ok_or("no config")?;
     config.format = config.format.remove_srgb_suffix();
     surface.configure(&device, &config);
+    // Paint into half floats and tone map at the end. A device that can't blend
+    // them draws straight to the canvas with the same shaders.
+    let float = adapter.get_texture_format_features(post::SCENE_FORMAT);
+    let hdr = float
+        .allowed_usages
+        .contains(TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING)
+        && float
+            .flags
+            .contains(TextureFormatFeatureFlags::BLENDABLE | TextureFormatFeatureFlags::FILTERABLE);
+    let scene_format = if hdr { post::SCENE_FORMAT } else { config.format };
     let msaa_supported = adapter
-        .get_texture_format_features(config.format)
+        .get_texture_format_features(scene_format)
         .flags
         .contains(
             TextureFormatFeatureFlags::MULTISAMPLE_X4
@@ -158,7 +182,13 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
             .flags
             .contains(TextureFormatFeatureFlags::MULTISAMPLE_X4);
     let hidpi = web_sys::window().is_some_and(|w| w.device_pixel_ratio() >= 1.5);
-    let sample_count = if msaa_supported && !hidpi {
+    // Four samples of a big window cost more than an integrated GPU has. There
+    // the edge filter of the final pass smooths the steps instead. The canvas
+    // has no size yet, so ask the window.
+    let side = |v: Result<wasm_bindgen::JsValue, _>| v.ok().and_then(|v| v.as_f64()).unwrap_or(0.);
+    let big = web_sys::window()
+        .is_some_and(|w| side(w.inner_width()) * side(w.inner_height()) > 2_400_000.);
+    let sample_count = if msaa_supported && !hidpi && !big {
         LIVE_MSAA
     } else {
         1
@@ -182,11 +212,16 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
     // ------------------------------------------------------------------------
     let live_shader = device.create_shader_module(ShaderModuleDescriptor {
         label: Some("live_shader"),
-        source: ShaderSource::Wgsl(LIVE_WGSL.into()),
+        source: shader_source(hdr, &[LIVE_WGSL]),
     });
     let live_frame = make_buf(
-        // The host writes the frame. The optional effects stream writes the last vec4.
-        &vec![0u8; (LIVE_FRAME_FLOATS + 4) * 4],
+        // The host writes the frame. The effects stream writes the vec4 after it
+        // and the calendar the last one, which starts as a neutral summer.
+        bytemuck::cast_slice(&{
+            let mut frame = [0f32; LIVE_FRAME_FLOATS + 8];
+            frame[LIVE_FRAME_FLOATS + 4..LIVE_FRAME_FLOATS + 7].fill(1.);
+            frame
+        }),
         BufferUsages::UNIFORM | BufferUsages::COPY_DST,
     );
 
@@ -229,7 +264,7 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         mag_filter: FilterMode::Linear,
         min_filter: FilterMode::Linear,
         mipmap_filter: MipmapFilterMode::Linear,
-        anisotropy_clamp: 2,
+        anisotropy_clamp: 4,
         ..Default::default()
     });
 
@@ -318,6 +353,7 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         address_mode_v: AddressMode::ClampToEdge,
         mag_filter: FilterMode::Linear,
         min_filter: FilterMode::Linear,
+        mipmap_filter: MipmapFilterMode::Linear,
         ..Default::default()
     });
 
@@ -395,7 +431,7 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
             },
             BindGroupLayoutEntry {
                 binding: 5,
-                visibility: ShaderStages::FRAGMENT,
+                visibility: ShaderStages::VERTEX_FRAGMENT,
                 ty: BindingType::Texture {
                     sample_type: TextureSampleType::Float { filterable: true },
                     view_dimension: TextureViewDimension::D2,
@@ -405,12 +441,36 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
             },
             BindGroupLayoutEntry {
                 binding: 6,
-                visibility: ShaderStages::FRAGMENT,
+                visibility: ShaderStages::VERTEX_FRAGMENT,
                 ty: BindingType::Sampler(SamplerBindingType::Filtering),
                 count: None,
             },
+            BindGroupLayoutEntry {
+                binding: 7,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            live_map_entry(8),
+            live_map_entry(9),
+            live_map_entry(10),
         ],
     });
+    let maps = LiveMaps {
+        materials: bake::materials(&device, &queue, if webgl { 512 } else { 1024 }).create_view(
+            &TextureViewDescriptor {
+                dimension: Some(TextureViewDimension::D2Array),
+                ..Default::default()
+            },
+        ),
+        coast: blank_map(&device, TextureFormat::Rg16Float),
+        lamps: blank_map(&device, TextureFormat::R8Unorm),
+    };
+    let waves = waves::Waves::new(&device, hdr, if webgl { 128 } else { 256 }, explicit_destroy);
     let live_group = make_live_bind_group(
         &device,
         &live_layout,
@@ -421,6 +481,8 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         &shadow_sampler,
         &wear_view,
         &wear_sampler,
+        &maps,
+        &waves.view,
     );
     let live_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
         label: Some("live_pl"),
@@ -455,7 +517,7 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
                 entry_point: Some(fs),
                 compilation_options: Default::default(),
                 targets: &[Some(ColorTargetState {
-                    format: config.format,
+                    format: scene_format,
                     blend,
                     write_mask: ColorWrites::ALL,
                 })],
@@ -538,6 +600,34 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         true,
         None,
     );
+    let leaf_shader = if sample_count > 1 && !webgl {
+        "fs_leaves_soft"
+    } else {
+        "fs_leaves"
+    };
+    let leaves_pipeline = make_live_pipeline(
+        "leaves",
+        "vs_leaves",
+        leaf_shader,
+        &[Some(world_vertex_layout())],
+        None,
+        true,
+        None,
+    );
+    let leaves_instanced_pipeline = make_live_pipeline(
+        "instanced leaves",
+        "vs_leaves_instanced",
+        leaf_shader,
+        &[Some(world_vertex_layout()), Some(instance_vertex_layout())],
+        None,
+        true,
+        None,
+    );
+    let grass = grass::Grass::new(
+        if webgl { 0.4 } else { 1. },
+        |label, vs, fs, buffers| make_live_pipeline(label, vs, fs, buffers, None, true, None),
+        sample_count > 1 && !webgl,
+    );
     let street_world_pipeline = make_live_pipeline(
         "street world",
         "vs_world",
@@ -563,7 +653,7 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         &[Some(world_vertex_layout())],
         Some(Face::Back),
         true,
-        Some(BlendState::ALPHA_BLENDING),
+        Some(OVER),
     );
     let foam_pipeline = make_live_pipeline(
         "foam",
@@ -572,7 +662,7 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         &[Some(world_vertex_layout())],
         None,
         false,
-        Some(BlendState::ALPHA_BLENDING),
+        Some(OVER),
     );
     let live_actor_pipeline = make_live_pipeline(
         "live_actor",
@@ -660,16 +750,34 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
 
     let msaa_color = (sample_count > 1).then(|| {
         Owned::new(
-            make_msaa_color(&device, width, height, config.format, sample_count),
+            make_msaa_color(&device, width, height, scene_format, sample_count),
             explicit_destroy,
         )
     });
     let msaa_depth = Owned::new(
-        make_depth(&device, width, height, sample_count),
+        make_depth(&device, width, height, sample_count, !webgl),
         explicit_destroy,
     );
 
+    let post_pipes =
+        hdr.then(|| post::PostPipelines::new(&device, config.format, sample_count, webgl));
+    let post = post_pipes.as_ref().map(|pipes| {
+        post::Post::new(
+            &device,
+            pipes,
+            config.format,
+            width,
+            height,
+            sample_count,
+            &msaa_depth,
+            explicit_destroy,
+        )
+    });
+
     Ok(Viewer {
+        scene_format,
+        post_pipes,
+        post,
         failed,
         surface,
         device,
@@ -680,6 +788,10 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         effects: None,
         building_poses: None,
         character_poses: None,
+        maps,
+        lamp_map: None,
+        lamps_dirty: false,
+        waves,
         live_layout,
         live_group,
         shadow_group,
@@ -711,6 +823,9 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         terrain_pipeline,
         world_pipeline,
         instanced_pipeline,
+        grass,
+        leaves_pipeline,
+        leaves_instanced_pipeline,
         street_world_pipeline,
         street_instanced_pipeline,
         water_pipeline,

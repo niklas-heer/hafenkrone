@@ -3,17 +3,16 @@
 use super::*;
 
 pub(super) struct Ocean {
-    pub sky: RenderPipeline,
     pub water: RenderPipeline,
     pub group: BindGroup,
     masonry: RenderPipeline,
     ship: RenderPipeline,
     walkers: RenderPipeline,
     carts: RenderPipeline,
-    // Keep sampled tile textures owned so WebGPU re-init and teardown destroy them.
-    _waves: Owned<Texture>,
-    _pattern: Owned<Texture>,
-    reflection: Owned<TextureView>,
+    _reflection: Owned<Texture>,
+    levels: Vec<TextureView>,
+    shrink: bake::Shrink,
+    shrinks: Vec<BindGroup>,
     depth: Owned<TextureView>,
     coast: Owned<Texture>,
     field: Option<coast::Coast>,
@@ -22,9 +21,11 @@ pub(super) struct Ocean {
     frustum: culling::Frustum,
 }
 
-const TILE: u32 = 128;
-const MIRROR: u32 = 384;
-const UNIFORMS: usize = 36;
+const MIRROR_WEBGPU: u32 = 1024;
+const MIRROR_WEBGL: u32 = 512;
+// Blurrier copies for rough water.
+const MIRROR_LEVELS: u32 = 6;
+const UNIFORMS: usize = 24;
 
 fn extent(w: u32, h: u32) -> Extent3d {
     Extent3d {
@@ -73,63 +74,17 @@ fn upload(queue: &Queue, texture: &Texture, level: u32, data: &[u8]) {
     );
 }
 
-// The source stores slopes, height and noise, so averaging uses linear values.
-fn tile(viewer: &Viewer, bytes: &[u8]) -> (Texture, TextureView) {
-    let tex = image(
-        &viewer.device,
-        "swell",
-        extent(TILE, TILE),
-        TextureFormat::Rgba8Unorm,
-        TILE.ilog2() + 1,
-        TextureUsages::COPY_DST,
-    );
-    let mut level = bytes.to_vec();
-    for mip in 0..=TILE.ilog2() {
-        upload(&viewer.queue, &tex, mip, &level);
-        let width = (TILE >> mip) as usize;
-        for y in 0..width / 2 {
-            for x in 0..width / 2 {
-                for c in 0..4 {
-                    let i = 8 * (y * width + x) + c;
-                    let j = i + 4 * width;
-                    let sum = level[i] as u16
-                        + level[i + 4] as u16
-                        + level[j] as u16
-                        + level[j + 4] as u16;
-                    level[(y * width / 2 + x) * 4 + c] = ((sum + 2) / 4) as u8;
-                }
-            }
-        }
-        level.truncate(width * width);
-    }
-    let view = tex.create_view(&Default::default());
-    (tex, view)
-}
-
 #[wasm_bindgen]
 impl Viewer {
-    // All four textures are independent of display resolution. The mirror
-    // uses normalized screen coordinates, so a resize only invalidates its pose.
-    pub fn init_ocean(
-        &mut self,
-        width: u32,
-        height: u32,
-        waves: &[u8],
-        pattern: &[u8],
-    ) -> Result<(), JsValue> {
-        if width == 0
-            || height == 0
-            || width > 4096
-            || height > 4096
-            || waves.len() != (TILE * TILE * 4) as usize
-            || pattern.len() != waves.len()
-        {
+    // Both textures are independent of display resolution. The mirror uses
+    // normalized screen coordinates, so a resize only invalidates its pose.
+    pub fn init_ocean(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
+        if width == 0 || height == 0 || width > 4096 || height > 4096 {
             return Err("invalid sea maps".into());
         }
         let explicit_destroy = self.is_webgpu();
+        let mirror = self.mirror_size();
         let device = &self.device;
-        let (waves_tex, waves) = tile(self, waves);
-        let (pattern_tex, pattern) = tile(self, pattern);
         let coast = image(
             device,
             "coast distance",
@@ -142,13 +97,15 @@ impl Viewer {
         let reflection = image(
             device,
             "quay reflection",
-            extent(MIRROR, MIRROR),
-            self.config.format,
-            1,
+            extent(mirror, mirror),
+            self.scene_format,
+            MIRROR_LEVELS,
             TextureUsages::RENDER_ATTACHMENT,
-        )
-        .create_view(&Default::default());
-        let depth = make_depth(device, MIRROR, MIRROR, 1);
+        );
+        let levels = bake::mip_views(&reflection);
+        let shrink = bake::Shrink::new(device, self.scene_format);
+        let shrinks = shrink.chain(device, &levels);
+        let depth = make_depth(device, mirror, mirror, 1, false);
         let clock = device.create_buffer(&BufferDescriptor {
             label: Some("ocean clock"),
             size: (UNIFORMS * 4) as u64,
@@ -166,17 +123,6 @@ impl Viewer {
             view_dimension: TextureViewDimension::D2,
             multisampled: false,
         };
-        let wave_sampler = device.create_sampler(&SamplerDescriptor {
-            label: Some("wave_sampler"),
-            address_mode_u: AddressMode::Repeat,
-            address_mode_v: AddressMode::Repeat,
-            address_mode_w: AddressMode::ClampToEdge,
-            mag_filter: FilterMode::Linear,
-            min_filter: FilterMode::Linear,
-            mipmap_filter: MipmapFilterMode::Linear,
-            anisotropy_clamp: 1,
-            ..Default::default()
-        });
         let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("ocean layout"),
             entries: &[
@@ -189,10 +135,6 @@ impl Viewer {
                     },
                 ),
                 entry(1, texture),
-                entry(2, texture),
-                entry(3, texture),
-                entry(4, texture),
-                entry(5, BindingType::Sampler(SamplerBindingType::Filtering)),
             ],
         });
         let group = device.create_bind_group(&BindGroupDescriptor {
@@ -205,39 +147,15 @@ impl Viewer {
                 },
                 BindGroupEntry {
                     binding: 1,
-                    resource: BindingResource::TextureView(&waves),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: BindingResource::TextureView(&pattern),
-                },
-                BindGroupEntry {
-                    binding: 3,
-                    resource: BindingResource::TextureView(&coast_view),
-                },
-                BindGroupEntry {
-                    binding: 4,
-                    resource: BindingResource::TextureView(&reflection),
-                },
-                BindGroupEntry {
-                    binding: 5,
-                    resource: BindingResource::Sampler(&wave_sampler),
+                    resource: BindingResource::TextureView(&reflection.create_view(&Default::default())),
                 },
             ],
         });
         let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("coastal water"),
-            source: ShaderSource::Wgsl(
-                concat!(
-                    include_str!("shaders/common.wgsl"),
-                    "\n",
-                    include_str!("shaders/world.wgsl"),
-                    "\n",
-                    include_str!("shaders/crowd.wgsl"),
-                    "\n",
-                    include_str!("shaders/ocean.wgsl")
-                )
-                .into(),
+            source: shader_source(
+                self.is_hdr(),
+                &[LIVE_WGSL, include_str!("shaders/ocean.wgsl")],
             ),
         });
         let pipe =
@@ -263,8 +181,8 @@ impl Viewer {
                         entry_point: Some(fs),
                         compilation_options: Default::default(),
                         targets: &[Some(ColorTargetState {
-                            format: self.config.format,
-                            blend: is_water.then_some(BlendState::ALPHA_BLENDING),
+                            format: self.scene_format,
+                            blend: is_water.then_some(OVER_PREMULTIPLIED),
                             write_mask: ColorWrites::ALL,
                         })],
                     }),
@@ -274,7 +192,7 @@ impl Viewer {
                     },
                     depth_stencil: Some(DepthStencilState {
                         format: TextureFormat::Depth24Plus,
-                        depth_write_enabled: Some(!buffers.is_empty()),
+                        depth_write_enabled: Some(true),
                         depth_compare: Some(CompareFunction::LessEqual),
                         stencil: Default::default(),
                         bias: Default::default(),
@@ -288,7 +206,6 @@ impl Viewer {
                 })
             };
         let world = [Some(world_vertex_layout())];
-        let sky = pipe("vs_sky", "fs_clouds", &[], false);
         let water = pipe("vs_water", "fs_ocean", &world, false);
         let masonry = pipe("vs_quay", "fs_mirror", &world, true);
         let ship = pipe(
@@ -303,14 +220,14 @@ impl Viewer {
         self.ocean = Some(Ocean {
             walkers,
             carts,
-            sky,
             water,
             group,
             masonry,
             ship,
-            _waves: Owned::new(waves_tex, explicit_destroy),
-            _pattern: Owned::new(pattern_tex, explicit_destroy),
-            reflection: Owned::new(reflection, explicit_destroy),
+            _reflection: Owned::new(reflection, explicit_destroy),
+            levels,
+            shrink,
+            shrinks,
             depth: Owned::new(depth, explicit_destroy),
             coast: Owned::new(coast, explicit_destroy),
             field: None,
@@ -318,7 +235,17 @@ impl Viewer {
             refresh: false,
             frustum: culling::Frustum::unbounded(),
         });
+        self.maps.coast = coast_view;
+        self.bind_live_maps();
         Ok(())
+    }
+
+    pub fn mirror_size(&self) -> u32 {
+        if self.is_webgpu() {
+            MIRROR_WEBGPU
+        } else {
+            MIRROR_WEBGL
+        }
     }
 
     pub fn set_coast(&mut self, scale: f32, heights: &[f32]) -> Result<(), JsValue> {
@@ -400,7 +327,7 @@ impl Ocean {
         let mut pass = cmd.begin_render_pass(&RenderPassDescriptor {
             label: Some("quay and merchant"),
             color_attachments: &[Some(RenderPassColorAttachment {
-                view: &self.reflection,
+                view: &self.levels[0],
                 depth_slice: None,
                 resolve_target: None,
                 ops: Operations {
@@ -425,7 +352,7 @@ impl Ocean {
         let mut last_ib = 0usize;
         const MIRROR_MAX_DIST_SQ: f32 = 64.0 * 64.0;
         for chunk in viewer.world_chunks.values().filter(|c| {
-            c.role == ROLE_OPAQUE
+            matches!(c.role, ROLE_OPAQUE | ROLE_TERRAIN)
                 && c.overview_count > 0
                 && c.bounds.is_none_or(|b| {
                     b.max[1] > 0.02 && b.dist_sq_to_point(cam_pos) <= MIRROR_MAX_DIST_SQ
@@ -448,7 +375,10 @@ impl Ocean {
         // Match the camera and shadow passes' offsets into the shared pose stream.
         pass.set_pipeline(&self.ship);
         for (&key, chunk) in &viewer.instanced_chunks {
-            if (key != 900 && key < 0x4000_0000)
+            // Trees on the shore count. Pebbles, tufts and single leaves do not.
+            if is_leaves(key)
+                || (NATURE_INST_START..0x4000_0000).contains(&key)
+                || chunk.world_bounds.is_some_and(|b| b.dist_sq_to_point(cam_pos) > MIRROR_MAX_DIST_SQ)
                 || chunk.instance_count == 0
                 || !self.frustum.intersects_aabb(chunk.world_bounds)
             {
@@ -502,5 +432,7 @@ impl Ocean {
         if let Some(fx) = &viewer.effects {
             fx.draw_mirror(&mut pass);
         }
+        drop(pass);
+        self.shrink.fill(cmd, &self.shrinks, &self.levels);
     }
 }

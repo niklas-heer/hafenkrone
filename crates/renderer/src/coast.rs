@@ -1,5 +1,7 @@
 //! The sea shader reads ground height and distance to the closest land or quay.
 //! Keep the sampled island here so a new pier only sends four numbers over Wasm.
+const SHELF_PASSES: usize = 26;
+
 pub(super) struct Coast {
     width: usize,
     scale: f32,
@@ -58,7 +60,13 @@ impl Coast {
         // rounded natural contours instead of right-angled tile steps.
         let mut smooth: Vec<f32> = heights.iter().map(|&v| v.min(0.25)).collect();
         let mut scratch = smooth.clone();
-        for _ in 0..4 {
+        let mut shelf = Vec::new();
+        // The shelf falls away over several tiles, so the open sea begins
+        // without the corners of the tile map. Shores and quays stay crisp.
+        for pass in 0..4 + SHELF_PASSES {
+            if pass == 4 {
+                shelf.clone_from(&smooth);
+            }
             for y in 0..h {
                 for x in 0..width {
                     let mut sum = 0.0_f32;
@@ -73,6 +81,10 @@ impl Coast {
                 }
             }
             std::mem::swap(&mut smooth, &mut scratch);
+        }
+        for (wide, near) in smooth.iter_mut().zip(&shelf) {
+            let deep = ((-near - 0.16) / 0.34).clamp(0., 1.);
+            *wide = near + (*wide - near) * deep * deep * (3. - 2. * deep);
         }
         let mut pixels = vec![0; heights.len() * 2];
         for (pair, &height) in pixels.chunks_exact_mut(2).zip(&smooth) {
