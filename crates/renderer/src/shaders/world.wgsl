@@ -385,7 +385,8 @@ fn meadow(wp: vec2f, dx: vec2f, dy: vec2f, dry: f32, far: f32) -> Turf {
     let rock_mask = saturate(i.mask.z);
     let forest = saturate(i.mask.w);
     let sunk = 1. - smoothstep(-.03, .05, i.world_pos.y);
-    let shore = max(saturate(i.mask.y), sunk);
+    // Turf never reaches down to the waterline, whatever the mask between two corners says.
+    let shore = max(saturate(i.mask.y), 1. - smoothstep(.07, .15, i.world_pos.y));
 
     // --- Paving around buildings: where it lies closed, nothing grows ------
     let wear_uv = clamp((p + .5) / max(live.island_info.xy, vec2f(1.)), vec2f(0.), vec2f(1.));
@@ -473,8 +474,8 @@ fn meadow(wp: vec2f, dx: vec2f, dy: vec2f, dry: f32, far: f32) -> Turf {
         var beach = tone_of(grains) * authored * (.90 + .25 * patches.r) * vec3f(1.06, 1., .93);
         beach = mix(beach, vec3f(luminance(beach)) * vec3f(.98, 1., 1.05), .6 * saturate(live.season.w * 2.6));
         var damp = max(wet, sunk);
-        damp = smoothstep(.25, .75, damp + (speck.r - .5) * .25);
-        beach *= mix(vec3f(1.), vec3f(.60, .56, .52), damp);
+        damp = smoothstep(.20, .95, damp + (speck.r - .5) * .35 + (patches.b - .5) * .4 * (1. - sunk));
+        beach *= mix(vec3f(1.), vec3f(.62, .58, .54), damp);
         beach = mix(beach, vec3f(.60, .65, .76), snow_on(.42 + (patches.r - .5) * .7 + (speck.r - .5) * .4) * (1. - damp) * .9);
         if sunk > .01 {
             let ripples = textureSampleGrad(materials, tex_sampler, (TURN_B * q) / 9.5, FOAM, dx / 9.5, dy / 9.5).a;

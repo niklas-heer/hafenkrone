@@ -124,7 +124,8 @@ fn sow(data: &[f32], indices: &[u32], share: f32) -> BTreeMap<(i32, i32), Bed> {
                 .or_default();
             let clump = drift(x * 1.7, z * 1.7, 11) * 0.6 + drift(x * 0.45, z * 0.45, 12) * 0.4;
             let chance = dice.roll();
-            let (kind, size) = if sand > 0.5 {
+            // Sand between rocks is still no meadow.
+            let (kind, size) = if sand + rock > 0.5 {
                 if chance > step(0.60, 0.74, clump) * 0.30 {
                     continue;
                 }
