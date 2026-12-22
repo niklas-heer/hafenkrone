@@ -29,6 +29,8 @@ import {
   createRopeLine,
   createSwallowtailFlag,
 } from "./threeModelParts.ts";
+import { FIGURE } from "./figureRig.ts";
+import { createVillager3D, type VillagerRig } from "./threeWorkers.ts";
 import type { AnimatedModel } from "./threeModels.ts";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
 
@@ -858,7 +860,6 @@ interface CraftPalette {
   readonly awningMat: THREE.Material;
   readonly bannerA: THREE.Material;
   readonly bannerB: THREE.Material;
-  readonly automatonTunic: THREE.Material;
   readonly automatonAccent: THREE.Material;
 }
 
@@ -871,7 +872,6 @@ function getCraftPalette(mats: PaintedMaterialBank, choice: CouncilChoice): Craf
       awningMat: mats.stripeOchre,
       bannerA: mats.pennantRed,
       bannerB: mats.pennantOchre,
-      automatonTunic: mats.pennantRed,
       automatonAccent: mats.gold,
     };
   }
@@ -882,44 +882,74 @@ function getCraftPalette(mats: PaintedMaterialBank, choice: CouncilChoice): Craf
     awningMat: mats.stripeBlue,
     bannerA: mats.pennantBlue,
     bannerB: mats.pennantCream,
-    automatonTunic: mats.pennantBlue,
     automatonAccent: mats.copperPatina,
   };
 }
 
-function buildAutomatonRig(
-  mats: PaintedMaterialBank,
-  pal: CraftPalette,
-  choice: CouncilChoice,
-  name: string,
-): THREE.Group {
+interface Automaton {
+  rig: THREE.Group;
+  figure: VillagerRig;
+  strikes: boolean;
+}
+
+/** A clockwork citizen on a brass pedestal, with a winding key in the back. */
+function buildAutomatonRig(mats: PaintedMaterialBank, choice: CouncilChoice, name: string): Automaton {
   const rig = new THREE.Group();
   rig.name = name;
   rig.userData.animated = true;
   const b = new CouncilBatch(mats);
-
-  // Brass clockwork pedestal base
-  b.addCylinder(0.09, 0.11, 0.05, 8, mats.gold, { pos: [0, 0.025, 0] });
-  // Charming articulated figurine body (tunic + head + cap + outstretched craftsman arms)
-  b.addCylinder(0.055, 0.075, 0.22, 6, pal.automatonTunic, { pos: [0, 0.16, 0] });
-  b.add(new THREE.SphereGeometry(0.058, 6, 5), mats.skinTone, { pos: [0, 0.32, 0] });
-  b.addCone(0.072, 0.09, 6, pal.automatonAccent, { pos: [0, 0.39, 0] });
-  // Brass clockwork arm holding choice-distinct prop facing +Z
-  b.addBox(0.04, 0.04, 0.16, pal.automatonTunic, { pos: [0.07, 0.22, 0.07] });
-  if (choice === 0) {
-    // Choice 0: Sun-Smith's golden hammer & sunburst chime disc
-    b.addCylinder(0.012, 0.012, 0.16, 5, mats.gold, { pos: [0.08, 0.28, 0.15], rot: [0.35, 0, 0] });
-    b.addBox(0.07, 0.045, 0.045, mats.gold, { pos: [0.08, 0.35, 0.18] });
-  } else {
-    // Choice 1: Stargazer's patina-copper astrolabe ring & glowing star orb
-    b.add(new THREE.TorusGeometry(0.085, 0.014, 5, 10), mats.copperPatina, {
-      pos: [0.08, 0.28, 0.16],
-      rot: [0.2, 0.4, 0],
-    });
-    b.add(new THREE.OctahedronGeometry(0.036, 0), mats.windowGlow, { pos: [0.08, 0.28, 0.16] });
+  b.addCylinder(0.115, 0.135, 0.03, 10, mats.woodDark, { pos: [0, 0.015, 0] });
+  b.addCylinder(0.1, 0.112, 0.03, 10, mats.gold, { pos: [0, 0.045, 0] });
+  // Winding key
+  b.addCylinder(0.007, 0.007, 0.07, 5, mats.gold, { pos: [0, 0.29, -0.085], rot: [Math.PI / 2, 0, 0] });
+  for (const side of [-1, 1]) {
+    b.add(new THREE.TorusGeometry(0.022, 0.007, 4, 8), mats.gold, { pos: [side * 0.022, 0.29, -0.12] });
   }
   b.buildInto(rig, `${name}-batch`);
-  return rig;
+
+  // The smith strikes the hour. The stargazer lifts an astrolabe.
+  const strikes = choice === 0;
+  const figure = createVillager3D(mats, strikes ? 0x96693f : 0x4d617c, strikes ? 0x6b5e4e : 0x4c535b, strikes
+    ? { garmentStyle: "apron", hatStyle: "flatcap", beard: "beard", neckwear: "kerchief", shirtColor: 0xb0543e, seed: 811, scale: 0.6, closeUp: true }
+    : { garmentStyle: "coat", hatStyle: "bowler", beard: "whiskers", old: true, neckwear: "cravat", accentColor: 0x9c7434, seed: 812, scale: 0.6, closeUp: true });
+  figure.group.position.y = 0.06;
+  const held = new CouncilBatch(mats);
+  if (strikes) {
+    held.addCylinder(0.011, 0.013, 0.24, 5, mats.woodPlank, { pos: [0, FIGURE.hand, 0.1], rot: [Math.PI / 2, 0, 0] });
+    held.addBox(0.05, 0.1, 0.055, mats.gold, { pos: [0, FIGURE.hand, 0.21] });
+  } else {
+    held.add(new THREE.TorusGeometry(0.075, 0.011, 4, 12), mats.copperPatina, { pos: [0, FIGURE.hand - 0.08, 0.05] });
+    held.add(new THREE.TorusGeometry(0.052, 0.008, 4, 9), mats.gold, { pos: [0, FIGURE.hand - 0.08, 0.05], rot: [0.5, 1.1, 0] });
+    held.add(new THREE.OctahedronGeometry(0.026, 0), mats.windowGlow, { pos: [0, FIGURE.hand - 0.08, 0.05] });
+  }
+  held.buildInto(figure.rightArm, `${name}-tool`);
+  rig.add(figure.group);
+  return { rig, figure, strikes };
+}
+
+/** Clockwork moves in ticks: it hurries to each pose and rests there. */
+const tick = (t: number): number => {
+  const step = Math.floor(t), f = Math.min(1, (t - step) * 2.6);
+  return step + f * f * (3 - 2 * f);
+};
+
+function animateAutomaton({ rig, figure, strikes }: Automaton, t: number, phase: number): void {
+  rig.rotation.y = 0.36 * Math.sin(tick(t * 1.6 + phase) * 1.1);
+  if (strikes) {
+    // Up slowly, down fast
+    const beat = (((t * 0.8 + phase) % 1) + 1) % 1;
+    const lift = beat < 0.72 ? Math.sin((beat / 0.72) * Math.PI * 0.5) : Math.cos(((beat - 0.72) / 0.28) * Math.PI * 0.5);
+    figure.rightArm.rotation.set(-0.7 - 1.5 * lift, 0, 0.04);
+    figure.leftArm.rotation.set(-0.5 - 0.25 * lift, 0, -0.1);
+    figure.body.rotation.x = 0.16 - 0.2 * lift;
+    figure.head.rotation.x = 0.1 - 0.16 * lift;
+  } else {
+    const turn = tick(t * 1.2 + phase);
+    figure.rightArm.rotation.set(-1.9 + 0.22 * Math.sin(turn * 1.7), 0, 0.46);
+    figure.leftArm.rotation.set(-0.35 + 0.3 * Math.sin(turn * 2.3), 0, -0.16);
+    figure.body.rotation.x = -0.05;
+    figure.head.rotation.set(-0.22, 0.3 * Math.sin(turn * 1.3), 0);
+  }
 }
 
 function buildCraftLandmark(
@@ -1352,21 +1382,21 @@ function buildCraftLandmark(
   }
 
   // 8. Animated Automaton Stage on +Z Balcony (Levels 3-4)
-  const automatons: Array<{ rig: THREE.Group; baseX: number; trackAmp: number; phase: number }> = [];
+  const automatons: Array<Automaton & { baseX: number; trackAmp: number; phase: number }> = [];
   if (level >= 3) {
     const autoBaseY = deckY + 0.99;
     const autoBaseZ = towerZ + towerW * 0.5 + 0.24;
-    const lead = buildAutomatonRig(mats, pal, choice, "craft-automaton-lead");
-    lead.position.set(towerX, autoBaseY, autoBaseZ);
-    group.add(lead);
-    automatons.push({ rig: lead, baseX: towerX, trackAmp: level === 4 ? 0.16 : 0.22, phase: 0 });
+    const lead = buildAutomatonRig(mats, choice, "craft-automaton-lead");
+    lead.rig.position.set(towerX, autoBaseY, autoBaseZ);
+    group.add(lead.rig);
+    automatons.push({ ...lead, baseX: towerX + (level === 4 ? 0.13 : 0), trackAmp: level === 4 ? 0.04 : 0.16, phase: 0 });
 
     if (level >= 4) {
-      const partner = buildAutomatonRig(mats, pal, choice === 0 ? 1 : 0, "craft-automaton-partner");
-      partner.position.set(towerX - 0.22, autoBaseY, autoBaseZ);
-      partner.scale.setScalar(0.84);
-      group.add(partner);
-      automatons.push({ rig: partner, baseX: towerX - 0.22, trackAmp: 0.12, phase: Math.PI });
+      const partner = buildAutomatonRig(mats, choice === 0 ? 1 : 0, "craft-automaton-partner");
+      partner.rig.position.set(towerX - 0.16, autoBaseY, autoBaseZ);
+      partner.rig.scale.setScalar(0.92);
+      group.add(partner.rig);
+      automatons.push({ ...partner, baseX: towerX - 0.16, trackAmp: 0.04, phase: 0.5 });
     }
   }
 
@@ -1458,12 +1488,11 @@ function buildCraftLandmark(
       b.mesh.rotation.z = Math.sin(t * 2.4 + b.phase) * b.amp;
     }
 
-    // Moving automaton performers gliding & bowing/striking on the +Z balcony stage
+    // Clockwork performers gliding and striking on the +Z balcony stage
     for (let i = 0; i < automatons.length; i++) {
       const a = automatons[i]!;
       a.rig.position.x = a.baseX + Math.sin(t * 1.45 + a.phase) * a.trackAmp;
-      a.rig.rotation.y = Math.sin(t * 2.9 + a.phase) * 0.42;
-      a.rig.rotation.x = Math.sin(t * 4.8 + a.phase) * 0.14;
+      animateAutomaton(a, t, a.phase);
     }
 
     // Level 4 celestial spire orrery & bobbing moored supply skiff

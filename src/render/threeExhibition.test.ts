@@ -72,6 +72,12 @@ function snapshotAllTransforms(group: THREE.Object3D): string {
   return rows.join(";");
 }
 
+/** People bring their own clothes and are always drawn in full detail, so they are counted apart. */
+function partOfPerson(mesh: THREE.Object3D): boolean {
+  for (let o: THREE.Object3D | null = mesh; o; o = o.parent) if (o.userData.isVillager) return !(mesh.name.endsWith("-tool") || /-tool-/.test(mesh.name));
+  return false;
+}
+
 describe("buildExhibition", () => {
   it("builds valid geometry from the shared PaintedMaterialBank within x,z ±2.6 across all stages and chapters", () => {
     const mats = createPaintedMaterialBank();
@@ -92,11 +98,16 @@ describe("buildExhibition", () => {
       let meshCount = 0;
       let totalTriangles = 0;
       let glowMeshes = 0;
+      const people: THREE.Mesh[] = [];
 
       model.group.updateMatrixWorld(true);
       model.group.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         if (!mesh.isMesh) return;
+        if (partOfPerson(mesh)) {
+          people.push(mesh);
+          return;
+        }
         meshCount++;
 
         const geo = mesh.geometry;
@@ -133,6 +144,9 @@ describe("buildExhibition", () => {
 
       // Luminous at night using mats.windowGlow
       expect(glowMeshes, `${label} includes mats.windowGlow`).toBeGreaterThan(0);
+
+      expect(people.length, `${label} meshes of people`).toBe(stage >= 2 ? 12 : 6);
+      expect(new Set(people.map((p) => p.material)).size).toBe(people.length / 6);
 
       // Budget-efficient static batching (tight draw-call & triangle budgets even at Stage 5)
       const raftStaticMeshes = model.group

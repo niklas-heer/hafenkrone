@@ -15,6 +15,8 @@ import {
   createSwallowtailFlag,
 } from "./threeModelParts.ts";
 import type { AnimatedModel } from "./threeModels.ts";
+import { FIGURE } from "./figureRig.ts";
+import { applyIdlePose, createVillager3D, type VillagerOptions, type VillagerRig } from "./threeWorkers.ts";
 import type { PaintedMaterialBank } from "./threeTextures.ts";
 
 /**
@@ -50,10 +52,6 @@ interface ChapterTheme {
   readonly bannerPrimary: BankKey;
   /** Secondary contrasting banner/ribbon fabric. */
   readonly bannerSecondary: BankKey;
-  /** Artisan tunic color from the shared bank. */
-  readonly artisanTunic: BankKey;
-  /** Secondary artisan tunic color from the shared bank. */
-  readonly helperTunic: BankKey;
   /** Accent band on moored guild barge. */
   readonly boatStripe: BankKey;
 }
@@ -66,8 +64,6 @@ const CHAPTER_THEMES: readonly ChapterTheme[] = [
     awningMat: "stripeOchre",
     bannerPrimary: "pennantOchre",
     bannerSecondary: "pennantCream",
-    artisanTunic: "pennantOchre",
-    helperTunic: "pennantBlue",
     boatStripe: "stripeOchre",
   },
   {
@@ -77,8 +73,6 @@ const CHAPTER_THEMES: readonly ChapterTheme[] = [
     awningMat: "stripeBlue",
     bannerPrimary: "pennantBlue",
     bannerSecondary: "pennantRed",
-    artisanTunic: "pennantBlue",
-    helperTunic: "pennantCream",
     boatStripe: "stripeBlue",
   },
   {
@@ -88,8 +82,6 @@ const CHAPTER_THEMES: readonly ChapterTheme[] = [
     awningMat: "stripeRed",
     bannerPrimary: "pennantOchre",
     bannerSecondary: "pennantRed",
-    artisanTunic: "pennantCream",
-    helperTunic: "pennantOchre",
     boatStripe: "stripeRed",
   },
   {
@@ -99,8 +91,6 @@ const CHAPTER_THEMES: readonly ChapterTheme[] = [
     awningMat: "stripeRed",
     bannerPrimary: "pennantRed",
     bannerSecondary: "pennantOchre",
-    artisanTunic: "pennantRed",
-    helperTunic: "stoneDark",
     boatStripe: "stripeRed",
   },
   {
@@ -110,8 +100,6 @@ const CHAPTER_THEMES: readonly ChapterTheme[] = [
     awningMat: "stripeOchre",
     bannerPrimary: "pennantOchre",
     bannerSecondary: "pennantCream",
-    artisanTunic: "foliagePineLight",
-    helperTunic: "pennantOchre",
     boatStripe: "stripeOchre",
   },
   {
@@ -121,8 +109,6 @@ const CHAPTER_THEMES: readonly ChapterTheme[] = [
     awningMat: "stripeBlue",
     bannerPrimary: "pennantBlue",
     bannerSecondary: "pennantCream",
-    artisanTunic: "pennantBlue",
-    helperTunic: "pennantOchre",
     boatStripe: "stripeBlue",
   },
   {
@@ -132,8 +118,6 @@ const CHAPTER_THEMES: readonly ChapterTheme[] = [
     awningMat: "stripeBlue",
     bannerPrimary: "pennantBlue",
     bannerSecondary: "pennantOchre",
-    artisanTunic: "pennantBlue",
-    helperTunic: "pennantRed",
     boatStripe: "stripeBlue",
   },
   {
@@ -143,8 +127,6 @@ const CHAPTER_THEMES: readonly ChapterTheme[] = [
     awningMat: "stripeRed",
     bannerPrimary: "pennantRed",
     bannerSecondary: "pennantOchre",
-    artisanTunic: "pennantRed",
-    helperTunic: "pennantBlue",
     boatStripe: "stripeOchre",
   },
   {
@@ -154,8 +136,6 @@ const CHAPTER_THEMES: readonly ChapterTheme[] = [
     awningMat: "stripeOchre",
     bannerPrimary: "pennantOchre",
     bannerSecondary: "pennantRed",
-    artisanTunic: "pennantRed",
-    helperTunic: "pennantOchre",
     boatStripe: "stripeRed",
   },
   {
@@ -165,8 +145,6 @@ const CHAPTER_THEMES: readonly ChapterTheme[] = [
     awningMat: "stripeBlue",
     bannerPrimary: "pennantRed",
     bannerSecondary: "pennantBlue",
-    artisanTunic: "pennantBlue",
-    helperTunic: "pennantRed",
     boatStripe: "stripeRed",
   },
 ];
@@ -769,95 +747,128 @@ function buildMooredBoat(
   return { group: g, pennant };
 }
 
-/**
- * Builds a charming nautical artisan crafted exclusively from PaintedMaterialBank materials.
- * Pre-batched into a single compact animated group (4-5 draw calls) with raised tool or lantern.
- */
-function buildNauticalArtisan(
-  mats: PaintedMaterialBank,
-  tunicMat: THREE.Material,
-  hatMat: THREE.Material,
-  holdingLantern: boolean,
-  name: string,
-): THREE.Group {
-  const group = new THREE.Group();
-  group.name = name;
-  group.userData.animated = true;
+type Tool = "hammer" | "cloth" | "loaf" | "mug" | "shovel" | "book" | "lantern" | "scroll";
+/** The person who shows each trade to visitors, and what they hold. */
+const ARTISANS: Record<ExhibitionChapterId, { tool: Tool; coat: number; look: VillagerOptions }> = {
+  carpenters: { tool: "hammer", coat: 0x96693f, look: { garmentStyle: "apron", hatStyle: "flatcap", beard: "moustache" } },
+  textile: { tool: "cloth", coat: 0xa05446, look: { garmentStyle: "blouse", hatStyle: "scarf", hairStyle: "tail" } },
+  bakers: { tool: "loaf", coat: 0xe6dcc6, look: { garmentStyle: "apron", hatStyle: "none", beard: "moustache", shirtColor: 0x9aa7ab } },
+  smiths: { tool: "hammer", coat: 0x6c5947, look: { garmentStyle: "apron", hatStyle: "none", beard: "beard", shirtColor: 0xb0543e } },
+  cider: { tool: "mug", coat: 0x7d8768, look: { garmentStyle: "vest", hatStyle: "straw", beard: "whiskers", old: true } },
+  roads: { tool: "shovel", coat: 0x7a8890, look: { garmentStyle: "shirt", hatStyle: "flatcap", beard: "beard", shirtColor: 0x8096a8 } },
+  learning: { tool: "book", coat: 0x5f7a90, look: { garmentStyle: "gown", hatStyle: "none", hairStyle: "bun" } },
+  festivals: { tool: "lantern", coat: 0x8f4746, look: { garmentStyle: "vest", hatStyle: "bowler", beard: "moustache", accentColor: 0xcf9c48 } },
+  merchants: { tool: "scroll", coat: 0x4d617c, look: { garmentStyle: "coat", hatStyle: "bowler", beard: "whiskers", old: true, neckwear: "cravat" } },
+  city: { tool: "scroll", coat: 0x53766a, look: { garmentStyle: "coat", hatStyle: "bowler", beard: "moustache", neckwear: "cravat" } },
+};
 
+/** How far a raised arm leans forward while it carries something that has to stay level. */
+const CARRY = 1.02;
+/** What someone holds in the right hand. Around it +Y runs up the hanging arm, or straight up if it is carried level. */
+function holdTool(mats: PaintedMaterialBank, arm: THREE.Group, tool: Tool, name: string): void {
   const b = new ExhibitionBatch(mats);
-  // Boots
-  for (const sx of [-0.042, 0.042]) {
-    b.addCylinder(0.028, 0.034, 0.14, 5, mats.woodDark, {
-      pos: [sx, 0.07, 0],
-    });
+  const grip = new THREE.Group();
+  grip.position.set(0, FIGURE.hand - 0.004, FIGURE.handForward);
+  if (tool === "cloth" || tool === "loaf" || tool === "book" || tool === "lantern") grip.rotation.x = CARRY;
+  arm.add(grip);
+  switch (tool) {
+    case "hammer":
+      b.addCylinder(0.011, 0.013, 0.25, 6, mats.woodPlank, { pos: [0, 0, 0.07], rot: [Math.PI / 2, 0, 0] });
+      b.addBox(0.042, 0.095, 0.045, mats.ironDark, { pos: [0, 0, 0.18] });
+      break;
+    case "shovel":
+      b.addCylinder(0.011, 0.012, 0.5, 6, mats.woodPlank, { pos: [0, 0, 0.12], rot: [Math.PI / 2, 0, 0] });
+      b.addBox(0.11, 0.014, 0.14, mats.ironDark, { pos: [0, 0, 0.42] });
+      break;
+    case "cloth":
+      for (const [i, mat] of [mats.pennantRed, mats.pennantOchre, mats.pennantBlue].entries()) {
+        b.addCylinder(0.031, 0.031, 0.25, 10, mat, { pos: [-0.1, i > 1 ? 0.083 : 0.032, i > 1 ? 0.035 : 0.005 + 0.062 * i], rot: [0, 0, Math.PI / 2] });
+      }
+      break;
+    case "loaf":
+      b.addBox(0.25, 0.014, 0.15, mats.woodPlank, { pos: [-0.1, 0.012, 0.035] });
+      for (const [dx, dz] of [[-0.165, 0.01], [-0.045, 0.015], [-0.1, 0.07]] as const) {
+        b.add(new THREE.SphereGeometry(0.044, 10, 7), mats.pennantOchre, { pos: [dx, 0.044, dz], scale: [1.15, 0.72, 0.86] });
+      }
+      break;
+    case "mug":
+      b.addCylinder(0.036, 0.032, 0.082, 10, mats.woodPlank, { pos: [0, 0, 0.055], rot: [Math.PI / 2, 0, 0] });
+      b.addCylinder(0.0375, 0.0375, 0.01, 10, mats.gold, { pos: [0, 0, 0.07], rot: [Math.PI / 2, 0, 0] });
+      b.add(new THREE.SphereGeometry(0.034, 9, 6), mats.pennantCream, { pos: [0, 0, 0.096], scale: [1, 1, 0.6] });
+      break;
+    case "book":
+      for (const side of [-1, 1]) {
+        b.addBox(0.088, 0.012, 0.12, mats.pennantRed, { pos: [-0.1 + side * 0.043, 0.02, 0.02], rot: [0.35, 0, side * 0.2] });
+        b.addBox(0.08, 0.016, 0.108, mats.pennantCream, { pos: [-0.1 + side * 0.043, 0.032, 0.024], rot: [0.35, 0, side * 0.2] });
+      }
+      break;
+    case "scroll":
+      b.addCylinder(0.019, 0.019, 0.25, 9, mats.pennantCream, { pos: [0, 0, 0.02], rot: [Math.PI / 2, 0, 0] });
+      b.addCylinder(0.021, 0.021, 0.022, 9, mats.pennantRed, { pos: [0, 0, 0.07], rot: [Math.PI / 2, 0, 0] });
+      break;
+    case "lantern":
+      b.addCylinder(0.005, 0.005, 0.06, 4, mats.ironDark, { pos: [0, -0.02, 0] });
+      b.addCone(0.05, 0.036, 6, mats.ironDark, { pos: [0, -0.055, 0] });
+      b.addCylinder(0.036, 0.03, 0.078, 6, mats.windowGlow, { pos: [0, -0.112, 0] });
+      b.addCylinder(0.04, 0.04, 0.012, 6, mats.ironDark, { pos: [0, -0.156, 0] });
+      break;
   }
-  // Belted flared maritime tunic coat
-  const tunicPts = [
-    new THREE.Vector2(0.01, 0.11),
-    new THREE.Vector2(0.1, 0.12),
-    new THREE.Vector2(0.078, 0.21),
-    new THREE.Vector2(0.092, 0.32),
-    new THREE.Vector2(0.072, 0.37),
-    new THREE.Vector2(0.01, 0.37),
-  ];
-  b.add(new THREE.LatheGeometry(tunicPts, 6), tunicMat, {
-    scale: [1.05, 1, 0.84],
-  });
-  // Leather belt & white sailor kerchief
-  b.addCylinder(0.084, 0.086, 0.028, 6, mats.woodDark, {
-    pos: [0, 0.21, 0],
-    scale: [1.05, 1, 0.85],
-  });
-  b.add(new THREE.TorusGeometry(0.056, 0.018, 4, 6), mats.pennantCream, {
-    pos: [0, 0.365, 0],
-    rot: [Math.PI / 2, 0, 0],
-  });
-  // Head + jaunty nautical cap
-  b.add(new THREE.SphereGeometry(0.074, 6, 5), mats.skinTone, {
-    pos: [0, 0.44, 0],
-  });
-  b.addCylinder(0.102, 0.108, 0.018, 6, hatMat, {
-    pos: [0, 0.492, -0.005],
-    rot: [-0.1, 0, 0],
-  });
-  b.addCylinder(0.056, 0.078, 0.06, 6, hatMat, {
-    pos: [0, 0.525, -0.01],
-    rot: [-0.12, 0, 0],
-  });
-  // Left resting arm & right raised crafting/lantern arm
-  b.addCylinder(0.025, 0.022, 0.145, 5, tunicMat, {
-    pos: [-0.105, 0.27, 0.02],
-    rot: [0.18, 0, 0.16],
-  });
-  b.add(new THREE.OctahedronGeometry(0.026, 0), mats.skinTone, {
-    pos: [-0.118, 0.195, 0.038],
-  });
-  b.addCylinder(0.025, 0.022, 0.145, 5, tunicMat, {
-    pos: [0.105, 0.285, 0.035],
-    rot: [-0.55, 0, -0.14],
-  });
-  b.add(new THREE.OctahedronGeometry(0.026, 0), mats.skinTone, {
-    pos: [0.112, 0.235, 0.088],
-  });
-  if (holdingLantern) {
-    b.addCylinder(0.028, 0.022, 0.072, 4, mats.windowGlow, {
-      pos: [0.115, 0.175, 0.105],
-    });
-    b.addCone(0.04, 0.036, 4, mats.gold, {
-      pos: [0.115, 0.222, 0.105],
-    });
-  } else {
-    b.addCylinder(0.011, 0.011, 0.16, 4, mats.woodDark, {
-      pos: [0.112, 0.24, 0.145],
-      rot: [Math.PI / 2 - 0.2, 0, 0],
-    });
-    b.addBox(0.034, 0.045, 0.06, mats.gold, {
-      pos: [0.112, 0.26, 0.215],
-    });
-  }
-  b.buildInto(group, `${name}-mesh`);
+  b.buildInto(grip, `${name}-tool`);
+}
 
-  return group;
+/** How the figure moves while it shows a tool to visitors. */
+function animateArtisan({ rig, tool, baseYaw, phase }: Artisan, t: number): void {
+  applyIdlePose(rig, t, "survey_harbor", phase * 3);
+  rig.group.rotation.y = baseYaw + 0.16 * Math.sin(t * 0.55 + phase);
+  const calm = 0.05 * Math.sin(t * 1.3 + phase);
+  switch (tool) {
+    case "hammer": {
+      const beat = (((t * 0.75 + phase) % 1) + 1) % 1;
+      const lift = beat < 0.7 ? Math.sin((beat / 0.7) * Math.PI * 0.5) : Math.cos(((beat - 0.7) / 0.3) * Math.PI * 0.5);
+      rig.rightArm.rotation.set(-0.62 - 1.25 * lift, 0, 0.05);
+      rig.leftArm.rotation.set(-0.72, 0.1, -0.02);
+      rig.body.rotation.x = 0.17 - 0.12 * lift;
+      break;
+    }
+    case "shovel":
+      // Shouldered while telling about the work
+      rig.rightArm.rotation.set(-2.35 + calm * 0.6, 0, 0.12);
+      rig.leftArm.rotation.set(-0.7 + 0.35 * Math.sin(t * 1.7 + phase), 0, -0.24);
+      break;
+    case "mug": {
+      const toast = Math.max(0, Math.sin(t * 0.8 + phase)) ** 3;
+      rig.rightArm.rotation.set(-1.1 - 0.75 * toast + calm, 0, 0.08);
+      rig.head.rotation.x -= 0.14 * toast;
+      break;
+    }
+    case "lantern":
+      rig.rightArm.rotation.set(-CARRY + calm, 0, 0.12);
+      rig.leftArm.rotation.set(-2.5, 0, -0.32 + 0.3 * Math.sin(t * 4.2 + phase) * Math.max(0, Math.sin(t * 0.7 + phase)));
+      break;
+    case "scroll":
+      rig.rightArm.rotation.set(-1.25 + 0.4 * Math.sin(t * 0.9 + phase), 0, 0.2);
+      break;
+    default:
+      // Both hands carry a tray, a book or bolts of cloth.
+      rig.rightArm.rotation.set(-CARRY + calm, 0, -0.12);
+      rig.leftArm.rotation.set(-CARRY + calm, 0, 0.12);
+      break;
+  }
+}
+
+interface Artisan {
+  rig: VillagerRig;
+  tool: Tool;
+  baseYaw: number;
+  phase: number;
+}
+
+function buildArtisan(mats: PaintedMaterialBank, tool: Tool, coat: number, look: VillagerOptions, name: string): VillagerRig {
+  const rig = createVillager3D(mats, coat, 0x5a4e42, { scale: 0.86, closeUp: true, ...look });
+  rig.group.name = name;
+  rig.group.userData.animated = true;
+  holdTool(mats, rig.rightArm, tool, name);
+  return rig;
 }
 
 /**
@@ -2310,36 +2321,23 @@ export function buildExhibition(
   artisansGroup.userData.animated = true;
   raftRoot.add(artisansGroup);
 
-  const artisans: Array<{ group: THREE.Group; baseYaw: number; phase: number }> = [];
-  const leadArtisan = buildNauticalArtisan(
-    mats,
-    mats[theme.artisanTunic],
-    mats.woodDark,
-    false,
-    "exhibition-artisan-lead",
-  );
+  const artisans: Artisan[] = [];
+  const { tool, coat, look } = ARTISANS[theme.id];
+  const lead = buildArtisan(mats, tool, coat, { seed: 900 + EXHIBITION_CHAPTERS.indexOf(theme.id), ...look }, "exhibition-artisan-lead");
   const leadPos: readonly [number, number, number] =
-    safeStage === 1 ? [-0.52, 0.23, 0.72] : [-0.42, 0.18, 1.48];
-  leadArtisan.position.set(leadPos[0], leadPos[1], leadPos[2]);
-  leadArtisan.rotation.y = 0.45;
-  artisansGroup.add(leadArtisan);
-  artisans.push({ group: leadArtisan, baseYaw: 0.45, phase: 0.4 });
+    safeStage === 1 ? [-0.52, 0.23, 0.72] : [-0.16, 0.18, 1.48];
+  lead.group.position.set(leadPos[0], leadPos[1], leadPos[2]);
+  artisansGroup.add(lead.group);
+  artisans.push({ rig: lead, tool, baseYaw: 0.45, phase: 0.4 });
 
   if (safeStage >= 2) {
-    // Second lantern-bearing artisan greeting visitors from the landing jetty or upper balcony
-    const helper = buildNauticalArtisan(
-      mats,
-      mats[theme.helperTunic],
-      mats.woodDark,
-      true,
-      "exhibition-artisan-helper",
-    );
+    // A host with a lantern greets visitors from the landing jetty or the upper balcony.
+    const helper = buildArtisan(mats, "lantern", 0x866a7c, { seed: 950, garmentStyle: "gown", hatStyle: "coif", hairStyle: "bun", scale: 0.82 }, "exhibition-artisan-helper");
     const hPos: readonly [number, number, number] =
       safeStage >= 3 ? [0.88, 1.59, 1.06] : [0.56, 0.21, 1.24];
-    helper.position.set(hPos[0], hPos[1], hPos[2]);
-    helper.rotation.y = -0.35;
-    artisansGroup.add(helper);
-    artisans.push({ group: helper, baseYaw: -0.35, phase: 2.3 });
+    helper.group.position.set(hPos[0], hPos[1], hPos[2]);
+    artisansGroup.add(helper.group);
+    artisans.push({ rig: helper, tool: "lantern", baseYaw: -0.35, phase: 2.3 });
   }
 
   // 6. Moored boats resting at waterline y=0 alongside the floating raft
@@ -2475,12 +2473,7 @@ export function buildExhibition(
         Math.sin(t * 0.55 + phaseOffset) * 0.85 + Math.cos(t * 1.25 + phaseOffset) * 0.25;
     }
 
-    // Lively nautical artisans tending their exhibition & greeting harbor visitors
-    for (let i = 0; i < artisans.length; i++) {
-      const a = artisans[i]!;
-      a.group.rotation.y = a.baseYaw + Math.sin(t * 1.05 + a.phase) * 0.18;
-      a.group.rotation.z = Math.sin(t * 2.2 + a.phase) * 0.045;
-    }
+    for (const artisan of artisans) animateArtisan(artisan, t);
 
     // Independent wave bob & roll for moored skiff & ceremonial guild barge
     for (let i = 0; i < mooredBoats.length; i++) {

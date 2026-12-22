@@ -13,6 +13,12 @@ import {
   disposePaintedMaterialBank,
 } from "./threeTextures.ts";
 
+/** People bring their own clothes and are always drawn in full detail, so they are counted apart. */
+function partOfPerson(mesh: THREE.Object3D): boolean {
+  for (let o: THREE.Object3D | null = mesh; o; o = o.parent) if (o.userData.isVillager) return !(mesh.name.endsWith("-tool") || /-tool-/.test(mesh.name));
+  return false;
+}
+
 function countTriangles(geo: THREE.BufferGeometry): number {
   const index = geo.getIndex();
   if (index) return Math.floor(index.count / 3);
@@ -95,11 +101,16 @@ describe("buildCouncilLandmark", () => {
           let totalTriangles = 0;
           let glowMeshes = 0;
           let staticBatchMeshes = 0;
+          const people: THREE.Mesh[] = [];
 
           model.group.updateMatrixWorld(true);
           model.group.traverse((obj) => {
             const mesh = obj as THREE.Mesh;
             if (!mesh.isMesh) return;
+            if (partOfPerson(mesh)) {
+              people.push(mesh);
+              return;
+            }
             meshCount++;
             if (mesh.name.startsWith(`${thread}-static-`)) staticBatchMeshes++;
 
@@ -149,6 +160,8 @@ describe("buildCouncilLandmark", () => {
           expect(glowMeshes, `${label} includes mats.windowGlow`).toBeGreaterThan(0);
 
           // Tight iPad budgets: <= 6500 tris, < 45 draw calls, well-batched static island
+          expect(people.length, `${label} meshes of people`).toBeLessThanOrEqual(2 * 6);
+          expect(new Set(people.map((p) => p.material)).size).toBe(people.length / 6);
           expect(staticBatchMeshes, `${label} static batch meshes`).toBeGreaterThan(3);
           expect(staticBatchMeshes, `${label} static batch capped`).toBeLessThanOrEqual(24);
           expect(meshCount, `${label} total draw calls < 45`).toBeLessThan(45);
