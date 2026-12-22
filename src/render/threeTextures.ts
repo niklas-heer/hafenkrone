@@ -39,7 +39,6 @@ export interface PaintedMaterialBank {
   ironDark: THREE.MeshStandardMaterial;
   /** Crops leave the fields and trees in winter. */
   fieldStone: THREE.MeshStandardMaterial;
-  fieldStoneDark: THREE.MeshStandardMaterial;
   fieldStoneRust: THREE.MeshStandardMaterial;
   wheatPale: THREE.MeshStandardMaterial;
   wheatRipe: THREE.MeshStandardMaterial;
@@ -1403,9 +1402,8 @@ export function createPaintedMaterialBank(): PaintedMaterialBank {
       roughness: 0.85,
     }),
     ropeHemp: new THREE.MeshStandardMaterial({ color: 0xc2a26b, roughness: 0.95 }),
-    fieldStone: new THREE.MeshStandardMaterial({ color: 0xa39b8c, roughness: 0.94, vertexColors: true, userData: { rock: true } }),
-    fieldStoneDark: new THREE.MeshStandardMaterial({ color: 0x79736a, roughness: 0.94, vertexColors: true, userData: { rock: true } }),
-    fieldStoneRust: new THREE.MeshStandardMaterial({ color: 0x9a6246, roughness: 0.94, vertexColors: true, userData: { rock: true } }),
+    fieldStone: new THREE.MeshStandardMaterial({ color: 0xa39b8c, roughness: 0.94, vertexColors: true, userData: { rock: "cliff" } }),
+    fieldStoneRust: new THREE.MeshStandardMaterial({ color: 0x9a6246, roughness: 0.94, vertexColors: true, userData: { rock: "cliff" } }),
     wheatPale: new THREE.MeshStandardMaterial({ color: 0xc2a26b, roughness: 0.95, userData: { harvest: true } }),
     wheatRipe: new THREE.MeshStandardMaterial({
       color: 0xdba83e,

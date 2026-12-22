@@ -38,7 +38,7 @@ fn reflected_figure(g: FigureGeom) -> FigureOut {
     let sunlight = live.key_color.rgb * max(0., dot(n, live.sun_dir.xyz)) * live.sun_dir.w * .38;
     let ambient = live.hemi_sky.rgb * live.hemi_sky.w * .26;
     let mark = (i.packed >> 16u) & 255u;
-    let glow = select(f32(mark) * .01, 0., mark == 200u) * live.window_emissive.w;
+    let glow = select(f32(mark) * .01, 0., mark >= 200u) * live.window_emissive.w;
     let lit = texel * (i.color * (ambient + sunlight) + live.window_emissive.rgb * glow);
     return vec4f(present(apply_fog(lit, i.world_pos)), 1.);
 }

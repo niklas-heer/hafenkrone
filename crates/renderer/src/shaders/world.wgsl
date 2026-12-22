@@ -161,9 +161,25 @@ fn weathering(p: vec3f, n: vec3f, dx: vec3f, dy: vec3f) -> vec3f {
 
 struct Stone { color: vec3f, n: vec3f };
 
+// Stone breaks off in shallow scoops that meet in sharp ridges. Gives the slope
+// of the scoop at this point, and a random tone in w.
+fn flake(q: vec3f) -> vec4f {
+    let home = floor(q);
+    var best = 9.;
+    var id = vec3f(0.);
+    var slope = vec3f(0.);
+    for (var k = 0; k < 27; k++) {
+        let cell = home + vec3f(f32(k % 3), f32((k / 3) % 3), f32(k / 9)) - 1.;
+        let away = cell + vec3f(hash31(cell), hash31(cell + 17.3), hash31(cell + 41.7)) - q;
+        let d = dot(away, away);
+        if d < best { best = d; id = cell; slope = away; }
+    }
+    return vec4f(slope, hash31(id + 67.3));
+}
+
 // Boulders the ice left behind: speckled granite with a few fine cracks, lichen
 // on the weather side, and a dark band where the sea keeps them wet.
-fn field_stone(p: vec3f, n: vec3f, dx: vec3f, dy: vec3f, base: vec3f, d2: f32) -> Stone {
+fn field_stone(p: vec3f, n: vec3f, dx: vec3f, dy: vec3f, base: vec3f, d2: f32, cliff: bool) -> Stone {
     let w = pow(abs(n), vec3f(4.)); let blend = w / (w.x + w.y + w.z);
     let s = 1. / 1.7;
     let tx = textureSampleGrad(materials, tex_sampler, p.zy * s, ROCK, dx.zy * s, dy.zy * s);
@@ -176,10 +192,31 @@ fn field_stone(p: vec3f, n: vec3f, dx: vec3f, dy: vec3f, base: vec3f, d2: f32) -
     let grad = vec3f(value_noise3(q + vec3f(.16, 0., 0.)), value_noise3(q + vec3f(0., .16, 0.)), value_noise3(q + vec3f(0., 0., .16))) - c;
     var color = base * mix(vec3f(1.), tone_of(tex) / vec3f(.27, .25, .215), .8) * (.86 + .28 * c);
     let lichen = smoothstep(.56, .74, value_noise3(p * 2.3 + 4.) + n.y * .16) * smoothstep(.1, .5, p.y);
-    color = mix(color, vec3f(.36, .36, .20) * (.8 + .4 * c), lichen * .5);
+    // Lichen hardly takes on the red ore.
+    let bare = select(0., smoothstep(1.25, 1.8, base.r / max(base.b, .001)), cliff);
+    color = mix(color, vec3f(.36, .36, .20) * (.8 + .4 * c), lichen * select(.5, .22, cliff) * (1. - bare));
+    var bumps = grad * -1.1;
+    if cliff {
+        // Ore is never pure. Streaks and lumps of the grey stone run through it.
+        let mixed = value_noise3(p * vec3f(6., 15., 6.) + 11.) * .65 + value_noise3(p * vec3f(17., 34., 17.)) * .35;
+        color = mix(color, luminance(color) * vec3f(1.22, 1.10, .98), bare * smoothstep(.46, .66, mixed) * .8);
+        color *= 1. - bare * (1. - smoothstep(.24, .44, mixed)) * .35;
+        // Rust weeps down the face in broad, faint stains.
+        let weep = smoothstep(.50, .85, value_noise3(p * vec3f(3.7, .7, 3.7) + 3.)) * (1. - abs(n.y));
+        color = mix(color, luminance(color) * vec3f(1.55, .93, .60), weep * .30);
+        if near > .01 {
+            // Small flakes sit inside the large.
+            let large = flake(p * vec3f(5.2, 7.4, 5.2) + (c - .5) * .7);
+            let small = flake(p * vec3f(13., 21., 13.) + 5.);
+            let grain = value_noise3(vec3f(p.x * 5., p.y * 74. + p.x * 9., p.z * 5.));
+            color *= 1. + near * ((large.w - .5) * .06 + (small.w - .5) * .07 + (grain - .5) * .16);
+            bumps = grad * -.5 + large.xyz * .30 + small.xyz * .22;
+            bumps -= n * dot(bumps, n);
+        }
+    }
     let wet = 1. - smoothstep(.05, .17, p.y + (c - .5) * .10);
     color *= mix(vec3f(1.), vec3f(.44, .46, .42), wet);
-    return Stone(color, safe_normalize(n + grad * (-1.1 * near)));
+    return Stone(color, safe_normalize(n + bumps * near));
 }
 
 // Share of snow on a surface. Pass how far it faces up, roughened by a texture.
@@ -192,7 +229,7 @@ fn shade_world(i: WorldOut, front: bool) -> vec4f {
     let tex_layer = i.packed & 0xffu;
     let roughness = f32((i.packed >> 8u) & 0xffu) * (1.0 / 255.0);
     let mark = (i.packed >> 16u) & 0xffu;
-    let is_rock = mark == 200u;
+    let is_rock = mark >= 200u;
     let emissive_mask = select(f32(mark) * 0.01, 0., is_rock);
     let kind = (i.packed >> 24u) & 0x07u;
     let flags = (i.packed >> 28u) & 0x0fu;
@@ -227,7 +264,7 @@ fn shade_world(i: WorldOut, front: bool) -> vec4f {
         }
         albedo *= eave_ao * skirt_ao;
         if is_rock {
-            let stone = field_stone(i.world_pos, geo_n, d_pos_dx, d_pos_dy, albedo, cam_d2);
+            let stone = field_stone(i.world_pos, geo_n, d_pos_dx, d_pos_dy, albedo, cam_d2, mark == 220u);
             albedo = stone.color; n = stone.n;
         } else if kind == 0u { albedo *= weathering(i.world_pos, geo_n, d_pos_dx, d_pos_dy); }
     } else if is_foliage > 0.5 {

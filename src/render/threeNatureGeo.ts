@@ -7,14 +7,8 @@ function clamp(v: number, lo: number, hi: number): number {
 /**
  * A glacial boulder: a sphere cut by a few planes, with worn edges between the
  * faces. The normals follow the cuts, so a small mesh still reads as hard stone.
- * Freshly `broken` rock has deeper cuts and sharp edges.
  */
-export function createFieldStoneGeometry(
-  radius: number,
-  seed: number,
-  detail = 2,
-  broken = false,
-): THREE.BufferGeometry {
+export function createFieldStoneGeometry(radius: number, seed: number, detail = 2): THREE.BufferGeometry {
   const geo = new THREE.IcosahedronGeometry(1, detail);
   const pos = geo.getAttribute("position") as THREE.BufferAttribute;
   let state = (Math.imul(seed | 0, 0x9e3779b1) ^ 0x5bd1e995) >>> 0;
@@ -32,9 +26,9 @@ export function createFieldStoneGeometry(
     const a = i * 2.39996 + random() * 0.9;
     const flat = Math.sqrt(Math.max(0, 1 - y * y));
     const length = Math.hypot(flat, y);
-    cuts.push([(Math.cos(a) * flat) / length, y / length, (Math.sin(a) * flat) / length, (broken ? 0.42 : 0.68) + random() * 0.26]);
+    cuts.push([(Math.cos(a) * flat) / length, y / length, (Math.sin(a) * flat) / length, 0.68 + random() * 0.26]);
   }
-  const edge = broken ? 70 : 26;
+  const edge = 26;
   const normals = new Float32Array(pos.count * 3);
   const colors = new Float32Array(pos.count * 3);
   for (let i = 0; i < pos.count; i++) {

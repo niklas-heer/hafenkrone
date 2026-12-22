@@ -151,7 +151,6 @@ describe("PaintedMaterialBank contract & disposal", () => {
       "pennantCream",
       "ironDark",
       "fieldStone",
-      "fieldStoneDark",
       "fieldStoneRust",
       "wheatPale",
       "wheatRipe",

@@ -12,6 +12,8 @@ export const KIND_RIPPLE = 5;
 export const KIND_CORE = 6; // the dark inside of a crown, below its leaf cards
 // Stored in the glow byte. The shader paints natural stone instead of a texture.
 export const ROCK_MARK = 2;
+/** Bedded rock with cracks, as in a cliff. */
+export const CLIFF_MARK = 2.2;
 // Spare top bit of the kind nibble. Buildings dissolve in front of a followed traveller.
 export const SIGHTLINE_BIT = 1 << 27;
 
@@ -135,7 +137,7 @@ export function richGeometry(parts, textureLayer) {
     const bumpBits = bumpTex && layer > 0
       ? Math.max(1, Math.min(7, Math.round((mat.bumpScale ?? 0) / 0.0052)))
       : 0;
-    const packed = (packMaterial(layer, roughness, mat?.userData?.rock ? ROCK_MARK : hasEmissive ? 1.0 : 0.0, kind, metalness > 0.25) |
+    const packed = (packMaterial(layer, roughness, mat?.userData?.rock ? (mat.userData.rock === "cliff" ? CLIFF_MARK : ROCK_MARK) : hasEmissive ? 1.0 : 0.0, kind, metalness > 0.25) |
       (bumpBits << 29) | (opts.sightline ? SIGHTLINE_BIT : 0)) >>> 0;
 
     const wm = opts.worldMatrix ? opts.worldMatrix.elements : null;

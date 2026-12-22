@@ -1,8 +1,8 @@
 import * as THREE from "#island-scene";
+import { createRockFace, createRubble, type RockColumn, type RockFace } from "./rockFace.ts";
 import {
   createBarrelGeo,
   createBellCastGableRoofParts,
-  createBoulderGeo,
   createGambrelRoofParts,
   createHippedRoofGeo,
   createIndustrySmokeRig,
@@ -551,6 +551,26 @@ function buildBakery3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel
 // ============================================================================
 // 4. IRON MINE (2x2) — Rocky crag adit, timber shoring, ore rails & hoist winch
 // ============================================================================
+const MINE_CLIFF: readonly RockColumn[] = [
+  [-0.62, -0.56, 0.36, 0.36, 1.28],
+  [-0.16, -0.62, 0.4, 0.34, 1.6],
+  [0.3, -0.56, 0.42, 0.38, 1.7],
+  [0.68, -0.5, 0.3, 0.38, 1.4],
+  [-0.7, -0.12, 0.26, 0.34, 0.98],
+  [-0.2, -0.24, 0.42, 0.3, 1.42, 0.86],
+  [0.38, -0.16, 0.3, 0.3, 1.3],
+  [0.74, -0.08, 0.22, 0.26, 0.74],
+  [-0.78, 0.26, 0.18, 0.2, 0.46],
+  [0.34, 0.12, 0.16, 0.14, 0.4],
+];
+let lastCliff: { seedId: number; face: RockFace } | null = null;
+
+/** The placement preview asks for the same mine on every tile it crosses, so the last cliff is kept. */
+function mineCliff(seedId: number): RockFace {
+  if (lastCliff?.seedId !== seedId) lastCliff = { seedId, face: createRockFace(MINE_CLIFF, seedId * 13 + 5) };
+  return { rock: lastCliff.face.rock.clone(), ore: lastCliff.face.ore.clone() };
+}
+
 function buildIronMine3D(mats: PaintedMaterialBank, seedId: number): AnimatedModel {
   const g = new THREE.Group();
   g.name = "industry-iron_mine";
@@ -563,29 +583,25 @@ function buildIronMine3D(mats: PaintedMaterialBank, seedId: number): AnimatedMod
     receiveShadow: true,
   });
 
-  // Sculpted layered craggy iron-ore cliff face occupying rear half
-  const cliffSpecs: ReadonlyArray<readonly [number, number, number, number, THREE.Material, readonly [number, number, number]]> = [
-    [-0.2, 0.62, -0.44, 0.66, mats.fieldStoneDark, [1.45, 1.15, 0.95]],
-    [0.42, 0.5, -0.48, 0.52, mats.fieldStone, [1.1, 1.05, 0.9]],
-    [-0.64, 0.46, -0.36, 0.46, mats.fieldStone, [0.95, 1.1, 0.95]],
-    [-0.12, 1.08, -0.58, 0.44, mats.fieldStoneDark, [1.35, 0.85, 0.82]],
-    [0.54, 0.24, -0.06, 0.3, mats.fieldStoneDark, [1.0, 0.8, 0.9]],
-    [-0.72, 0.24, 0.12, 0.28, mats.fieldStoneDark, [0.95, 0.75, 0.95]],
-  ];
-  for (let i = 0; i < cliffSpecs.length; i++) {
-    const [cx, cy, cz, r, mat, sc] = cliffSpecs[i]!;
-    sb.add(createBoulderGeo(r, seedId * 13 + i * 29 + 5), mat, {
-      pos: [cx, cy, cz],
-      scale: sc,
-    });
-  }
+  // Bedded cliff on the rear half, with the tunnel cut under its middle column
+  const cliff = mineCliff(seedId);
+  sb.add(cliff.rock, mats.fieldStone);
+  sb.add(cliff.ore, mats.fieldStoneRust);
 
-  // Exposed dark metallic iron-ore veins & rusty hematite patches on the cliff
-  const oreGeo = createBoulderGeo(0.15, seedId + 71);
-  sb.add(oreGeo, mats.fieldStoneDark, { pos: [0.36, 0.78, -0.14], scale: [1.2, 0.8, 0.9], keepGeometry: true });
-  sb.add(oreGeo, mats.fieldStoneRust, { pos: [-0.56, 0.82, -0.1], scale: [1.1, 0.75, 0.85], keepGeometry: true });
-  sb.add(oreGeo, mats.fieldStoneDark, { pos: [-0.66, 0.16, 0.64], scale: [1.35, 0.9, 1.15], keepGeometry: true });
-  sb.add(oreGeo, mats.fieldStoneDark, { pos: [-0.52, 0.14, 0.74], scale: [1.1, 0.8, 1.0] });
+  // Fallen blocks at the foot, and lumps of ore waiting for the smithy
+  for (const [i, [x, z, size, rusty]] of (
+    [
+      [-0.84, 0.5, 0.09, 0],
+      [-0.68, 0.44, 0.06, 0],
+      [-0.6, 0.72, 0.1, 1],
+      [-0.74, 0.8, 0.08, 1],
+      [-0.62, 0.86, 0.055, 1],
+      [0.86, 0.2, 0.08, 0],
+      [0.2, 0.26, 0.055, 0],
+    ] as const
+  ).entries()) {
+    sb.add(createRubble(size, seedId * 7 + i * 31), rusty ? mats.fieldStoneRust : mats.fieldStone, { pos: [x, 0.065, z] });
+  }
 
   // Heavy timber-shored mine adit tunnel portal
   const ax = -0.2;
@@ -612,7 +628,7 @@ function buildIronMine3D(mats: PaintedMaterialBank, seedId: number): AnimatedMod
     });
   }
   for (const railOff of [-0.14, 0.14]) {
-    sb.addBox(0.032, 0.035, 0.92, mats.roofSlate, {
+    sb.addBox(0.032, 0.035, 0.92, mats.ironDark, {
       pos: [ax + railOff, 0.11, 0.48],
       castShadow: false,
     });
@@ -685,7 +701,7 @@ function buildIronMine3D(mats: PaintedMaterialBank, seedId: number): AnimatedMod
   bucketGroup.position.set(0, 0.38, 0);
   const bb = new StaticMeshBuilder();
   bb.addCylinder(0.11, 0.085, 0.18, 8, mats.stoneDark, { pos: [0, 0, 0] });
-  bb.add(new THREE.DodecahedronGeometry(0.08, 0), mats.roofSlate, { pos: [0, 0.09, 0] });
+  bb.add(createRubble(0.075, seedId + 41), mats.fieldStoneRust, { pos: [0, 0.07, 0] });
   bb.buildInto(bucketGroup, "winch-bucket");
   winchRoot.add(bucketGroup);
   g.add(winchRoot);
@@ -706,12 +722,13 @@ function buildIronMine3D(mats: PaintedMaterialBank, seedId: number): AnimatedMod
     [-0.16, 0.13],
     [0.16, 0.13],
   ] as const) {
-    cb.add(cwGeo, mats.roofSlate, { pos: [cx, 0.07, cz], keepGeometry: true });
+    cb.add(cwGeo, mats.ironDark, { pos: [cx, 0.07, cz], keepGeometry: true });
   }
   cwGeo.dispose();
   // Heaped iron ore inside cart
-  cb.add(createBoulderGeo(0.12, seedId + 3), mats.roofSlate, { pos: [-0.04, 0.27, -0.05] });
-  cb.add(createBoulderGeo(0.11, seedId + 17), mats.stoneDark, { pos: [0.05, 0.26, 0.06] });
+  cb.add(createRubble(0.11, seedId + 3), mats.fieldStoneRust, { pos: [-0.05, 0.24, -0.07] });
+  cb.add(createRubble(0.1, seedId + 17), mats.fieldStoneRust, { pos: [0.05, 0.24, 0.08] });
+  cb.add(createRubble(0.07, seedId + 29), mats.fieldStone, { pos: [-0.07, 0.25, 0.11] });
   cb.buildInto(cartGroup, "mine-cart");
   g.add(cartGroup);
 

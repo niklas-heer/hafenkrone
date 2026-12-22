@@ -1,4 +1,3 @@
-import { createFieldStoneGeometry } from "./threeNatureGeo";
 import * as THREE from "#island-scene";
 
 export interface AddPartOptions {
@@ -638,16 +637,6 @@ export function createWheatTuftGeo(height = 0.34, spread = 0.075): THREE.BufferG
   geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(positions.filter((_, k) => k % 3 === 0).map((_, k) => k));
   geo.computeVertexNormals();
-  return geo;
-}
-
-/**
- * Broken rock resting near y=0, with a flattened foot.
- */
-export function createBoulderGeo(radius: number, seed: number): THREE.BufferGeometry {
-  const geo = createFieldStoneGeometry(radius * 1.4, seed, radius > 0.2 ? 3 : 1, true);
-  const pos = geo.getAttribute("position") as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) if (pos.getY(i) < 0) pos.setY(i, pos.getY(i) * 0.58);
   return geo;
 }
 
