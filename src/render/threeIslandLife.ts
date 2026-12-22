@@ -15,7 +15,7 @@ import { TICK_MS } from "../engine/buildings.ts";
 import type { Building, GameState } from "../engine/types.ts";
 import type { Camera3D } from "./threeRenderer.ts";
 import { LifeArt } from "./threeLifeArt.ts";
-import { places, stroll, type Places } from "./lifePlaces.ts";
+import { places, stroll, swing, type Places } from "./lifePlaces.ts";
 import type { LanternPools } from "./threeLanterns.ts";
 import { Shower } from "./threeShower.ts";
 
@@ -166,10 +166,12 @@ export class IslandLife extends THREE.Group {
       const count = Math.min(8, p.lane.length - 1);
       const run = Math.max(0, p.lane.length - 1 - Math.max(0, count - 1) * 0.7);
       const phase = (t * 0.68) % (2 * run || 1);
+      // They turn back together at either end of the lane.
+      const back = Math.PI * (swing(phase - run) + swing(phase - 2 * run) - swing(-phase));
       for (let i = 0; i < count; i++) {
         const pos = stroll(p.lane, Math.min(phase, 2 * run - phase) + i * 0.7)!;
         lamps?.at(pos.x, sample(pos.x, pos.y), pos.y);
-        art.at(pos.x, sample(pos.x, pos.y), pos.y, pos.yaw + (phase > run ? Math.PI : 0), i % 2 ? 0.79 : 1);
+        art.at(pos.x, sample(pos.x, pos.y), pos.y, pos.yaw + back, i % 2 ? 0.79 : 1);
         art.figure(t, i, Math.sin(t * 8 + i), "lantern");
       }
     } else {

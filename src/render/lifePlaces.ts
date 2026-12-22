@@ -105,17 +105,32 @@ export function places(s: GameState, venue: Building): Places {
   return { stage, lane, stall, second:booths, yaw };
 }
 
+/** Stretch of path, in tiles, over which a stroller swings round a corner. */
+const BEND = 0.5;
+
+/** How far a turn has come, 0 to 1, at a signed distance past its corner. */
+export function swing(past: number): number {
+  const u = Math.min(1, Math.max(0, past / BEND + 0.5));
+  return u * u * (3 - 2 * u);
+}
+
+/** Position and heading on a path walked up and down without end. */
 export function stroll(path: GridPos[], distance: number) {
   const end = path.length - 1;
   if (end < 1) return;
-  const t = distance % (end * 2);
-  const d = t <= end ? t : end * 2 - t;
-  const i = Math.min(end - 1, Math.floor(d));
-  const a = path[i]!,
-    b = path[i + 1]!;
+  const lap = end * 2;
+  const t = ((distance % lap) + lap) % lap;
+  const at = (n: number) => path[n % lap > end ? lap - (n % lap) : n % lap]!;
+  const heading = (n: number) => Math.atan2(at(n + 1).x - at(n).x, at(n + 1).y - at(n).y);
+  const i = Math.min(lap - 1, Math.floor(t));
+  const a = at(i),
+    b = at(i + 1);
+  const corner = Math.round(t);
+  const from = heading((corner + lap - 1) % lap);
+  const left = heading(corner % lap) - from;
   return {
-    x: a.x + (b.x - a.x) * (d - i),
-    y: a.y + (b.y - a.y) * (d - i),
-    yaw: Math.atan2(b.x - a.x, b.y - a.y) + (t > end ? Math.PI : 0),
+    x: a.x + (b.x - a.x) * (t - i),
+    y: a.y + (b.y - a.y) * (t - i),
+    yaw: from + Math.atan2(Math.sin(left), Math.cos(left)) * swing(t - corner),
   };
 }

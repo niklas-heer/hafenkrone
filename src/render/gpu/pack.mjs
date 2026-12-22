@@ -434,7 +434,7 @@ export function packLiveCarts(r, state, seconds, carts, cartMeta, detail = null,
         const yaw = entry.displayYaw;
         const x = entry.displayX + Math.sin(yaw) * 0.075;
         const z = entry.displayZ + Math.cos(yaw) * 0.075;
-        emitCart(x, z, yaw, 0.78, entry.moveElapsed, !c.stationary, c.cargo ?? null, 0.76);
+        emitCart(x, z, yaw, 0.78 * (entry.size ?? 1), entry.moveElapsed, !c.stationary, c.cargo ?? null, 0.76);
       }
       return;
     }

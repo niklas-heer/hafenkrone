@@ -5,7 +5,7 @@ import { buildingById, getTile, isLandTile } from "../engine/pathfinding.ts";
 import { createInitialState, pushNotice, stepSimulation } from "../engine/simulation.ts";
 import type { Building, BuildingType, Cart, CitizenTier, GameState, RoadKind } from "../engine/types.ts";
 import { createResidents } from "./threeResidents.ts";
-import { DISTANT_WALKER_STRIDE, DistantWalkers } from "./threeStreetLife.ts";
+import { DISTANT_WALKER_STRIDE, DistantWalkers, StreetLife } from "./threeStreetLife.ts";
 import {
   buildTownNavGrid,
   computeResidentPose,
@@ -1581,5 +1581,50 @@ describe("threeResidents — instanced Hanseatic population", () => {
     expect(simA.agents.map((a) => [a.active, a.activity, a.x, a.z, a.yaw, a.speed])).toEqual(
       freshSim.agents.map((a) => [a.active, a.activity, a.x, a.z, a.yaw, a.speed]),
     );
+  });
+});
+
+describe("commuters on the streets", () => {
+  it("swing round a corner within a few frames and face their way when they come into view", () => {
+    const street = new StreetLife();
+    const state = makeTestTown();
+    const east = Float32Array.of(0, 5, 5, 6, 5);
+    const south = Float32Array.of(0, 6, 5, 6, 6);
+    const yaw = (walkers: Float32Array, time: number) =>
+      street.update(state, { walkers, fraction: 0, cartFraction: 0, carts: [] }, time, 12, [])[MAX_RESIDENTS]!.yaw;
+    expect(yaw(east, 1)).toBeCloseTo(Math.PI / 2);
+    let last = Math.PI / 2;
+    for (let frame = 1; frame <= 30; frame++) {
+      const now = yaw(south, 1 + frame / 60);
+      expect(now).toBeLessThan(last);
+      expect(last - now).toBeLessThan(0.3);
+      last = now;
+    }
+    expect(last).toBeCloseTo(0, 1);
+    expect(yaw(east, 9)).toBeCloseTo(Math.PI / 2);
+  });
+
+  it("step out of a door and in through one instead of blinking on and off", () => {
+    const street = new StreetLife();
+    const state = makeTestTown();
+    const one = Float32Array.of(0, 5, 5, 6, 5);
+    const both = Float32Array.of(0, 6, 5, 7, 5, 1, 9, 9, 9, 10);
+    const sizes = (walkers: Float32Array, time: number) =>
+      street.update(state, { walkers, fraction: 1, cartFraction: 0, carts: [] }, time, 12, [])
+        .slice(MAX_RESIDENTS).map((a) => [a.slot - MAX_RESIDENTS, a.appearance.heightScale] as const);
+    const [[, full]] = sizes(one, 1) as [readonly [number, number]];
+    expect(full).toBeGreaterThan(0.9);
+    const heights: number[] = [];
+    for (let i = 1; i <= 20; i++) heights.push(sizes(both, 1 + i / 60).find(([id]) => id === 1)![1]);
+    expect(heights[0]).toBeLessThan(0.05);
+    expect(heights).toEqual([...heights].sort((a, b) => a - b));
+    expect(heights.at(-1)).toBeGreaterThan(0.9);
+    const leaving: number[] = [];
+    for (let i = 21; i <= 45; i++) leaving.push(sizes(one, 1 + i / 60).find(([id]) => id === 1)?.[1] ?? 0);
+    expect(leaving[0]).toBeGreaterThan(0.9);
+    expect(leaving).toEqual([...leaving].sort((a, b) => b - a));
+    expect(leaving.at(-1)).toBe(0);
+    // Coming back to the view after a while shows everyone at once.
+    expect(sizes(both, 30).every(([, height]) => height > 0.9)).toBe(true);
   });
 });

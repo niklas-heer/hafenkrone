@@ -43,6 +43,21 @@ describe("street life", () => {
     }
   });
 
+  it("turns strollers through corners and at the ends of their lane", () => {
+    const lane = [{ x: 2, y: 2 }, { x: 3, y: 2 }, { x: 3, y: 3 }, { x: 4, y: 3 }];
+    let last = stroll(lane, 0)!;
+    for (let d = 0.02; d < 13; d += 0.02) {
+      const pos = stroll(lane, d)!;
+      const turned = pos.yaw - last.yaw;
+      expect(Math.abs(Math.atan2(Math.sin(turned), Math.cos(turned)))).toBeLessThan(0.2);
+      expect(Math.hypot(pos.x - last.x, pos.y - last.y)).toBeLessThan(0.021);
+      last = pos;
+    }
+    // Between corners they face where they are going, on the way back as well.
+    expect(Math.sin(stroll(lane, 0.5)!.yaw)).toBeCloseTo(1);
+    expect(Math.sin(stroll(lane, 5.5)!.yaw)).toBeCloseTo(-1);
+  });
+
   it("keeps the forecast, walk and household views in sync when paused", () => {
     const { s, b, cam } = town();
     const guide = {

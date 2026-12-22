@@ -94,6 +94,14 @@ function pointInPlanes(planes: readonly THREE.Plane[], x: number, y: number, z: 
   return true;
 }
 
+/** How briskly a walker swings round a corner, per second. */
+const TURN_RATE = 11;
+
+/** Seconds a walker takes to step out of a door or in through one. */
+const DOORSTEP = 0.28;
+
+const doorstep = (seconds: number) => Math.max(0.02, THREE.MathUtils.smoothstep(seconds, 0, DOORSTEP));
+
 // The first slots belong to the neighbors and their conversations. The
 // inspector follows a commuter by schedule id even as other people go indoors.
 export class StreetLife {
@@ -110,6 +118,55 @@ export class StreetLife {
   private tierState?: GameState;
   private tierRoutines?: Uint32Array;
   private tierCount = -1;
+  /** Heading and last sighting per walker, so a corner is turned, not snapped. */
+  private headings: number[] = [];
+  private sightings: number[] = [];
+
+  private street?: StreetFrame["walkers"];
+  private streetSeed = NaN;
+  private updated = -Infinity;
+  /** When walkers last came out of a door, and the rows of those just gone in. */
+  private stepsOut = new Map<number, number>();
+  private stepsIn: { row: number[]; since: number }[] = [];
+
+  /** Compare the new street with the last one to see who used a door. */
+  private watchDoors(state: GameState, walkers: StreetFrame["walkers"], replanned: boolean, time: number) {
+    const gap = time - this.updated;
+    this.updated = time;
+    const before = this.street;
+    const seed = this.streetSeed;
+    this.street = walkers;
+    this.streetSeed = state.seed;
+    // A new day, another island or a street that changes while time stands
+    // still is a cut: everyone is simply where they belong.
+    const cut = replanned || seed !== state.seed || (before !== walkers && gap === 0);
+    if (cut || !(gap >= 0 && gap < 0.25)) {
+      this.stepsOut.clear();
+      this.stepsIn.length = 0;
+      return;
+    }
+    this.stepsIn = this.stepsIn.filter(gone => time - gone.since < DOORSTEP);
+    if (!before || before === walkers) return;
+    const were = new Set<number>(), are = new Set<number>();
+    for (let i = 0; i < before.length; i += 5) were.add(before[i]!);
+    for (let i = 0; i < walkers.length; i += 5) are.add(walkers[i]!);
+    for (const id of this.stepsOut.keys()) if (!are.has(id)) this.stepsOut.delete(id);
+    for (const id of are) if (!were.has(id)) this.stepsOut.set(id, time);
+    this.stepsIn = this.stepsIn.filter(gone => !are.has(gone.row[0]!));
+    for (let i = 0; i < before.length; i += 5) {
+      if (!are.has(before[i]!)) this.stepsIn.push({ row: Array.from(before.slice(i, i + 5)), since: time });
+    }
+  }
+
+  /** Ease a walker into its next step; one just coming into view faces it at once. */
+  private turn(id: number, target: number, time: number): number {
+    const elapsed = time - (this.sightings[id] ?? -Infinity);
+    this.sightings[id] = time;
+    const from = this.headings[id];
+    if (from === undefined || !(elapsed >= 0 && elapsed < 0.25)) return this.headings[id] = target;
+    const left = Math.atan2(Math.sin(target - from), Math.cos(target - from));
+    return this.headings[id] = from + left * (1 - Math.exp(-elapsed * TURN_RATE));
+  }
 
   plannedHomes(frame: StreetFrame): ReadonlySet<number> {
     const { routines } = frame;
@@ -131,7 +188,9 @@ export class StreetLife {
     cullPlanes?: StreetCullPlanes,
   ) {
     const { walkers, fraction, routines, slot = 0 } = frame;
+    const replanned = routines !== this.routines;
     this.plannedHomes(frame);
+    this.watchDoors(state, walkers, replanned, time);
     if (this.tierState !== state || this.tierRoutines !== routines || this.tierCount !== state.buildings.length) {
       this.tierState = state;
       this.tierRoutines = routines;
@@ -168,47 +227,54 @@ export class StreetLife {
     const focusId = frame.focus?.walkerId;
     const isNight = hour >= 19 || hour < 6;
     let poolIdx = 0;
-    for (let i = 0; i < walkers.length; i += 5) {
-      const id = walkers[i]!;
-      const x = walkers[i + 1]!, z = walkers[i + 2]!;
-      const dx = walkers[i + 3]! - x, dz = walkers[i + 4]! - z;
-      const wx = x + dx * fraction;
-      const wz = z + dz * fraction;
+    const place = (row: ArrayLike<number>, i: number, along: number, size: number) => {
+      const id = row[i]!;
+      const x = row[i + 1]!, z = row[i + 2]!;
+      const dx = row[i + 3]! - x, dz = row[i + 4]! - z;
+      const wx = x + dx * along;
+      const wz = z + dz * along;
       if (hasExtras) occupied.add(Math.round(wx) + width * Math.round(wz));
       if (useCull && id !== focusId &&
           !pointInPlanes(camPlanes!, wx, 2.0, wz, -5.0) &&
           !pointInPlanes(shdPlanes!, wx, 2.0, wz, -5.0)) {
-        continue;
+        return;
       }
-      const row = id * 10;
-      const home = routines?.[row] ?? -1;
+      const plan = id * 10;
+      const home = routines?.[plan] ?? -1;
       const a = this.people[poolIdx++] ??= ResidentSimulation.createBlankAgent(0);
       a.slot = MAX_RESIDENTS + id;
       a.active = true;
       a.activity = "walking";
       a.homeHouseId = home;
       a.homeTier = home < 0 ? 1 : (this.houseTiers.get(home) ?? 1);
-      a.seed = state.seed ^ Math.imul(home, 65537) ^ (routines?.[row + 3] ?? id);
-      a.appearance = this.wardrobe[id] ??= generateResidentAppearance(a.seed, a.homeTier);
-      const market = routines?.[row + 2];
-      const leavingWork = routines && slot >= routines[row + 6]!;
-      const returning = routines && (slot >= routines[row + 8]! || (leavingWork && market === home));
+      a.seed = state.seed ^ Math.imul(home, 65537) ^ (routines?.[plan + 3] ?? id);
+      const look = this.wardrobe[id] ??= generateResidentAppearance(a.seed, a.homeTier);
+      a.appearance = size >= 1 ? look
+        : { ...look, buildScale: look.buildScale * size, heightScale: look.heightScale * size };
+      const market = routines?.[plan + 2];
+      const leavingWork = routines && slot >= routines[plan + 6]!;
+      const returning = routines && (slot >= routines[plan + 8]! || (leavingWork && market === home));
       const shopping = leavingWork && !returning;
       a.destCategory = returning ? "home" : shopping ? "market" : "job";
-      a.destBuildingId = routines?.[row + (returning ? 0 : shopping ? 2 : 1)] ?? null;
+      a.destBuildingId = routines?.[plan + (returning ? 0 : shopping ? 2 : 1)] ?? null;
       if (isNight) a.prop = "lantern";
       else if (returning) a.prop = market !== home && frame.purchased?.(id) ? "basket" : "none";
       else a.prop = shopping ? "satchel" : a.seed % 3 === 0 ? "sack" : "none";
       a.x = wx;
       a.z = wz;
       if (id === focusId) this.focusIndex = outIdx;
-      a.yaw = Math.atan2(dx, dz);
+      a.yaw = this.turn(id, Math.atan2(dx, dz), time);
       a.speed = 2;
       a.idleTime = time;
       a.gaitPhase = time * 21 + (a.seed & 255);
       a.headYaw = Math.sin(time * 1.6 + a.slot) * 0.15;
       this.active[outIdx++] = a;
+    };
+    for (let i = 0; i < walkers.length; i += 5) {
+      const since = this.stepsOut.get(walkers[i]!);
+      place(walkers, i, fraction, since === undefined ? 1 : doorstep(time - since));
     }
+    for (const gone of this.stepsIn) place(gone.row, 0, 1, doorstep(DOORSTEP - (time - gone.since)));
     this.active.length = outIdx;
     // Preserve festivals, brief conversations and the named visitors in the
     // old tour. Only use ordinary ambient errands for homes without a plan.

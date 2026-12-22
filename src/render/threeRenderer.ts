@@ -255,7 +255,15 @@ interface CarrierEntry {
   targetYaw: number;
   moveElapsed: number;
   seenFrame: number;
+  /** Tiles rolled since leaving a doorway, and the size drawn for it, 0 to 1. */
+  rolled?: number;
+  size?: number;
 }
+
+/** Tiles a cart needs to come out of a doorway. */
+const DOORWAY = 0.34;
+/** How sharply a cart swings into a new street, per tile rolled. */
+const CART_TURN = 7;
 
 interface TraderMotionState {
   initialized: boolean;
@@ -2426,6 +2434,8 @@ export class ThreeIslandRenderer {
     }
 
     const external = this.externalRender;
+    // A restored street shows its carts whole, later ones come out of a door.
+    const underway = this.carrierEntries.size > 0;
     if (!external) this.fleet.begin(moving.length);
     for (const c of moving) {
       if (c.arrived && street.cartFraction >= 1) continue;
@@ -2438,16 +2448,25 @@ export class ThreeIslandRenderer {
           simX:c.nx, simZ:c.nz, fromX:c.x, fromZ:c.z, toX:c.nx, toZ:c.nz,
           displayX:x, displayZ:z, displayYaw:c.horizontal ? Math.PI/2 : 0,
           targetYaw:0, moveElapsed:c.id, seenFrame:this.frameId,
+          rolled:underway && !c.stationary ? 0 : DOORWAY,
         };
+        if (dx || dz) entry.displayYaw = Math.atan2(dx,dz);
         this.carrierEntries.set(c.id,entry);
       }
       entry.seenFrame = this.frameId;
       // The cart rig rolls around a .15 radius wheel at 7.2 radians per
       // second. Derive the pose from distance to freeze it at crossings.
-      if (!c.stationary) entry.moveElapsed += Math.hypot(x-entry.displayX,z-entry.displayZ) / (.15*.78*7.2);
+      const rolled = c.stationary ? 0 : Math.hypot(x-entry.displayX,z-entry.displayZ);
+      entry.moveElapsed += rolled / (.15*.78*7.2);
+      entry.rolled = (entry.rolled ?? DOORWAY) + rolled;
+      const leaving = c.arrived ? (1-street.cartFraction)/.8 : 1;
+      entry.size = Math.max(.02,THREE.MathUtils.smoothstep(Math.min(entry.rolled/DOORWAY,leaving),0,1));
       entry.displayX = x;
       entry.displayZ = z;
-      if (dx || dz) entry.displayYaw = c.horizontal ? Math.sign(dx)*Math.PI/2 : dz>0 ? 0 : Math.PI;
+      if (dx || dz) {
+        const turn = (c.horizontal ? Math.sign(dx)*Math.PI/2 : dz>0 ? 0 : Math.PI) - entry.displayYaw;
+        entry.displayYaw += Math.atan2(Math.sin(turn),Math.cos(turn)) * (1-Math.exp(-rolled*CART_TURN));
+      }
       if (external) continue;
       const y = this.walkingHeight(x, z);
       this.cullSphere.center.set(x,y+.24,z);
@@ -2456,7 +2475,7 @@ export class ThreeIslandRenderer {
       // Centre the reservation on the handcart and its pusher together.
       const yaw = entry.displayYaw;
       this.fleet.add(x+Math.sin(yaw)*.075,y,z+Math.cos(yaw)*.075,yaw,
-        c.cargo ?? null,entry.moveElapsed,.78,!c.stationary);
+        c.cargo ?? null,entry.moveElapsed,.78*entry.size,!c.stationary);
     }
     if (!external) this.fleet.end();
     for (const [id,entry] of this.carrierEntries) {
