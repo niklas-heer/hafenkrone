@@ -10,7 +10,7 @@ import {
   SHADOW_SUN_REF_HALF,
   shadowTuningForHalf,
 } from "./threeShadows.ts";
-import { IslandResolution, islandPixelRatio } from "./instanceUpdates.ts";
+import { IslandResolution, islandPixelRatio, scenePixelRatio } from "./instanceUpdates.ts";
 
 import { chapter, chapterCount, THREADS, type Thread } from "../engine/neighborhood.ts";
 import { addBoardwalk } from "./threeBoardwalk.ts";
@@ -422,6 +422,10 @@ interface Presenter {
   pickLandmark?: ThreeIslandRenderer["pickLandmark"];
   screenHitsTrader?: ThreeIslandRenderer["screenHitsTrader"];
   telemetry?: () => RenderTelemetry;
+  /** Uploads what `prepare` has built, one part per step. Yields the share done. */
+  prepare?(state: GameState): Iterable<number>;
+  /** Resolves once the browser has compiled every shader. */
+  settled?(): Promise<void>;
   draw(islandMs: number, startMs: number): void;
   dispose(): void;
 }
@@ -532,7 +536,7 @@ export class ThreeIslandRenderer {
   private externalRender = false;
   // Keep the input canvas in CSS pixels. Only the active GPU needs a full-size
   // drawing buffer during a resolution change or an iPad rotation.
-  public externalViewport?: { width: number; height: number; ratio: number };
+  public externalViewport?: { width: number; height: number; ratio: number; canvasWidth: number; canvasHeight: number };
   private viewportWidth = 0;
   private externalEffects = false;
   private forestPlanning = false;
@@ -575,7 +579,7 @@ export class ThreeIslandRenderer {
       this.invalidateShadows();
     }
     if (enabled && THREE.nativeScene) {
-      this.externalViewport = { width: 0, height: 0, ratio: 1 };
+      this.externalViewport = { width: 0, height: 0, ratio: 1, canvasWidth: 0, canvasHeight: 0 };
       this.syncExternalViewport();
     }
     this.externalRender = enabled;
@@ -639,6 +643,7 @@ export class ThreeIslandRenderer {
   private facingMarker?: FacingMarker;
   private viewportHeight = 820;
   private resolution = new IslandResolution(1);
+  private canvasRatio = 1;
   private lastOverlaySig = "";
 
   private readonly groundElevation = LAND_ELEVATION;
@@ -803,6 +808,8 @@ export class ThreeIslandRenderer {
     view.ratio = this.resolution.ratio;
     view.width = Math.max(1, Math.floor(this.viewportWidth * view.ratio));
     view.height = Math.max(1, Math.floor(this.viewportHeight * view.ratio));
+    view.canvasWidth = Math.max(1, Math.floor(this.viewportWidth * this.canvasRatio));
+    view.canvasHeight = Math.max(1, Math.floor(this.viewportHeight * this.canvasRatio));
   }
 
   private orderSceneTransparency(): void {
@@ -847,7 +854,8 @@ export class ThreeIslandRenderer {
     this.viewportHeight = Math.max(1, height);
     const touch = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio : 1;
-    const ceiling = islandPixelRatio(width, height, dpr, touch);
+    this.canvasRatio = islandPixelRatio(width, height, dpr, touch);
+    const ceiling = this.externalViewport ? scenePixelRatio(width, height, this.canvasRatio) : this.canvasRatio;
     if (ceiling !== this.resolution.ceiling) this.resolution = new IslandResolution(ceiling);
     if (this.externalViewport) this.syncExternalViewport();
     else if (this.renderer) {
@@ -1182,6 +1190,39 @@ export class ThreeIslandRenderer {
     return this.cachedTerritoryHash;
   }
 
+  private prepared = false;
+
+  /** Drawing earlier works too, but then the browser stops to compile. */
+  public async settled(): Promise<void> {
+    await this.presenter?.settled?.();
+  }
+
+  /** Builds an island before its first frame. The caller can let the browser
+   * paint after every step, so the launch screen stays alive. Yields the
+   * share that is done. `render` works without it and then builds everything. */
+  public *prepare(state: GameState): Generator<number> {
+    if (!this.externalRender) return;
+    this.resetDynamicWorldState();
+    this.ensureTerrain(state);
+    this.prepared = true;
+    yield 0.25;
+    this.ensureForest(state, true);
+    this.ensureGroundDetails(state, true);
+    yield 0.32;
+    this.ensureRoads(state, true);
+    yield 0.36;
+    const total = state.buildings.length;
+    for (let built = 0, start = performance.now(); built < total;) {
+      built += 4;
+      this.syncBuildings(state, 0, 12, null, false, built);
+      if (performance.now() - start < 40) continue;
+      yield 0.36 + 0.24 * Math.min(1, built / total);
+      start = performance.now();
+    }
+    while (this.blocks.flush(6)) yield 0.62;
+    for (const share of this.presenter?.prepare?.(state) ?? []) yield 0.65 + 0.3 * share;
+  }
+
   public render(
     state: GameState,
     cam: Camera3D,
@@ -1193,17 +1234,19 @@ export class ThreeIslandRenderer {
   ): void {
     if (!this.renderer && !this.presenter) return;
     const started = this.presenter ? performance.now() : 0;
-    const worldReset =
+    const otherIsland =
       this.terrainTiles !== state.tiles ||
       this.terrainSeed !== state.seed ||
       this.terrainMapW !== state.mapWidth ||
-      this.terrainMapH !== state.mapHeight ||
-      state.tick < this.lastRenderedTick;
+      this.terrainMapH !== state.mapHeight;
+    const prepared = this.prepared && !otherIsland;
+    this.prepared = false;
+    const worldReset = prepared || otherIsland || state.tick < this.lastRenderedTick;
     const tickChanged = worldReset || state.tick !== this.lastRenderedTick;
     this.lastRenderedTick = state.tick;
     this.frameId += 1;
 
-    if (worldReset) {
+    if (worldReset && !prepared) {
       this.resetDynamicWorldState();
     }
 
@@ -2026,7 +2069,11 @@ export class ThreeIslandRenderer {
   private readonly townView = new THREE.Matrix4();
   private readonly changedPoses = new Set<THREE.Group>();
 
-  private syncBuildings(state: GameState, timeSec: number, islandHour: number, cam: Camera3D, refresh: boolean): void {
+  /** With a limit it only builds the models of the first buildings in the list. */
+  private syncBuildings(
+    state: GameState, timeSec: number, islandHour: number, cam: Camera3D | null, refresh: boolean,
+    limit = state.buildings.length,
+  ): void {
     const external = this.externalRender;
     if (!external) {
       this.flock.begin();
@@ -2037,7 +2084,7 @@ export class ThreeIslandRenderer {
     let nonRoadCount = 0;
     let hasSites = false;
 
-    for (let i = 0; i < buildings.length; i++) {
+    for (let i = 0; i < Math.min(limit, buildings.length); i++) {
       const b = buildings[i]!;
       if (b.type === "road") continue;
       nonRoadCount++;
@@ -2218,7 +2265,7 @@ export class ThreeIslandRenderer {
           if (entry.moving) entry.fireMesh?.updateMatrixWorld(true);
         }
         if (b.type === "sheep_farm" && !entry.isSite) this.flock.submit(root);
-        if (inView && b.type === "house") this.life.yard(b, entry.groundY, root.rotation.y, cam);
+        if (inView && b.type === "house") this.life.yard(b, entry.groundY, root.rotation.y, cam!);
         if (inView && working) {
           this.lanterns.illuminate(entry.model);
           for (const emitter of entry.smokeEmitters) this.smokePool.emit(emitter, timeSec);
@@ -2226,6 +2273,7 @@ export class ThreeIslandRenderer {
       }
     }
 
+    if (limit < buildings.length) return;
     this.hasConstructionSites = hasSites;
     if (this.buildingEntries.size > nonRoadCount) {
       for (const [id, entry] of this.buildingEntries) {

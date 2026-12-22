@@ -57,12 +57,12 @@ fn place_leaf(v: WorldIn, centre: vec3f, normal: vec3f, grow: f32, color: vec3f)
 }
 
 struct LeafShade { color: vec4f, cover: f32 };
-fn shade_leaf(i: LeafOut) -> LeafShade {
-    let grain = textureSample(materials, tex_sampler, i.uv, i32(i.layer));
+fn leaf_cover(i: LeafOut, grain: vec4f) -> f32 {
     // Averaging thins out distant leaves. Lift them back to full crowns.
     let spread = max(length(dpdx(i.uv)), length(dpdy(i.uv)));
-    let cover = saturate((grain.a - .5) / max(fwidth(grain.a), .02) + .5 + smoothstep(.02, .16, spread) * .9 * grain.a);
-
+    return saturate((grain.a - .5) / max(fwidth(grain.a), .02) + .5 + smoothstep(.02, .16, spread) * .9 * grain.a);
+}
+fn shade_leaf(i: LeafOut, grain: vec4f) -> vec4f {
     let needle = i.layer == u32(NEEDLES);
     var albedo = i.color * mix(vec3f(.80, .92, .78), vec3f(1.12, 1.02, .82), grain.g) * mix(.50, 1.18, grain.r) * mix(.72, 1.08, grain.b);
     let autumn = smoothstep(1.04, 1.28, live.season.r);
@@ -77,7 +77,7 @@ fn shade_leaf(i: LeafOut) -> LeafShade {
     // Sunlight that passes through the leaf blade warms the far side.
     let through = pow(saturate(dot(-view, sun) * .6 + .45), 2.) * saturate(.55 - dot(n, sun) * .75);
     lit += albedo * vec3f(1.16, 1.06, .46) * live.key_color.rgb * live.sun_dir.w * shadow * through * select(.24, .16, needle) * (1. - live.key_color.w);
-    return LeafShade(solid(lit, i.world_pos), cover);
+    return solid(lit, i.world_pos);
 }
 
 // Four samples per pixel give soft leaf edges without sorting.
@@ -90,10 +90,17 @@ fn soft_edge(leaf: LeafShade, pixel: vec2f) -> LeafSamples {
     return LeafSamples(leaf.color, ((run << turn) | (run >> (4u - turn))) & 15u);
 }
 @fragment fn fs_leaves_soft(i: LeafOut) -> LeafSamples {
-    return soft_edge(shade_leaf(i), i.position.xy);
+    let grain = textureSample(materials, tex_sampler, i.uv, i32(i.layer));
+    let cover = leaf_cover(i, grain);
+    // Half of every card is air. Don't light it.
+    if cover < .005 { return LeafSamples(vec4f(0.), 0u); }
+    return soft_edge(LeafShade(shade_leaf(i, grain), cover), i.position.xy);
 }
 @fragment fn fs_leaves(i: LeafOut) -> @location(0) vec4f {
-    let leaf = shade_leaf(i);
-    if leaf.cover < .5 { discard; }
-    return leaf.color;
+    let grain = textureSample(materials, tex_sampler, i.uv, i32(i.layer));
+    if leaf_cover(i, grain) < .5 {
+        discard;
+        return vec4f(0.);
+    }
+    return shade_leaf(i, grain);
 }

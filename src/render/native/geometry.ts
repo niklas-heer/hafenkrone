@@ -283,7 +283,25 @@ export class InterleavedBufferAttribute implements Elements {
 
 export type VertexAttribute = BufferAttribute | InterleavedBufferAttribute;
 
+/** The numbers themselves when three plain floats follow each other per element.
+ * The loops below run over every vertex of the town while it loads, and going
+ * through the accessors there takes several times as long. */
+function plainTriples(points: Elements): Float32Array | null {
+  return points instanceof BufferAttribute && points.itemSize === 3 && points.array instanceof Float32Array
+    ? points.array : null;
+}
+
 function transformPoints(points: Elements, m: ArrayLike<number>): void {
+  const flat = plainTriples(points);
+  if (flat && m[3] === 0 && m[7] === 0 && m[11] === 0 && m[15] === 1) {
+    for (let i = 0; i + 2 < flat.length; i += 3) {
+      const x = flat[i]!, y = flat[i + 1]!, z = flat[i + 2]!;
+      flat[i] = m[0]! * x + m[4]! * y + m[8]! * z + m[12]!;
+      flat[i + 1] = m[1]! * x + m[5]! * y + m[9]! * z + m[13]!;
+      flat[i + 2] = m[2]! * x + m[6]! * y + m[10]! * z + m[14]!;
+    }
+    return;
+  }
   for (let i = 0; i < points.count; i++) {
     const x = points.getX(i), y = points.getY(i), z = points.getZ(i);
     const w = 1 / (m[3]! * x + m[7]! * y + m[11]! * z + m[15]!);
@@ -321,7 +339,14 @@ function setUnit(target: Elements, i: number, x: number, y: number, z: number): 
 function measure(points: Elements | undefined, box: Box3): Box3 {
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-  if (points) for (let i = 0; i < points.count; i++) {
+  const flat = points && plainTriples(points);
+  if (flat) for (let i = 0; i + 2 < flat.length; i += 3) {
+    const x = flat[i]!, y = flat[i + 1]!, z = flat[i + 2]!;
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+    minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+  }
+  else if (points) for (let i = 0; i < points.count; i++) {
     const x = points.getX(i), y = points.getY(i), z = points.getZ(i);
     minX = Math.min(minX, x); maxX = Math.max(maxX, x);
     minY = Math.min(minY, y); maxY = Math.max(maxY, y);
@@ -443,7 +468,12 @@ export class BufferGeometry extends EventDispatcher {
     const cy = empty ? 0 : (min.y + max.y) * 0.5;
     const cz = empty ? 0 : (min.z + max.z) * 0.5;
     let reach = 0;
-    for (let i = 0; i < position.count; i++) {
+    const flat = plainTriples(position);
+    if (flat) for (let i = 0; i + 2 < flat.length; i += 3) {
+      const x = cx - flat[i]!, y = cy - flat[i + 1]!, z = cz - flat[i + 2]!;
+      reach = Math.max(reach, x * x + y * y + z * z);
+    }
+    else for (let i = 0; i < position.count; i++) {
       const x = cx - position.getX(i), y = cy - position.getY(i), z = cz - position.getZ(i);
       reach = Math.max(reach, x * x + y * y + z * z);
     }

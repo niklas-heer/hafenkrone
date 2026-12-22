@@ -8,11 +8,25 @@ export function uploadActive(attribute: BufferAttribute, count: number) {
   attribute.needsUpdate = true;
 }
 
-/** Limit the fill cost on large touch screens while retaining sharp HTML controls. */
+/** Pixels of the canvas per CSS pixel. Very large touch screens stay below the display's own count. */
 export function islandPixelRatio(width:number, height:number, ratio:number, touch:boolean) {
-  const max = touch ? Math.max(1, Math.sqrt(3_000_000 / Math.max(1,width*height))) : 2;
+  const max = touch ? Math.max(1, Math.sqrt(4_500_000 / Math.max(1,width*height))) : 2;
   return Math.min(ratio || 1, 2, max);
 }
+
+/** Below this many pixels the scene is drawn in full. */
+const SCENE_PIXELS = 1_200_000;
+
+/** Pixels of the drawn scene per CSS pixel. Larger canvases get fewer than they
+ * have, and the renderer rebuilds the edges at full size. Dense displays hide
+ * more of the difference, so they go lower. */
+export function scenePixelRatio(width: number, height: number, canvas: number) {
+  const area = Math.max(1, width * height) * canvas * canvas;
+  return canvas * Math.min(1, Math.max(canvas >= 1.5 ? 0.6 : 0.7, Math.sqrt(SCENE_PIXELS / area)));
+}
+
+const STEP = 0.8;
+const STEPS = 2;
 
 /** Change only the 3D framebuffer. Touch coordinates, picking and the HUD
  * stay in CSS pixels. A long recovery window prevents rapid resizing. */
@@ -29,12 +43,11 @@ export class IslandResolution {
   constructor(readonly ceiling: number) {}
 
   get ratio() {
-    const ratio = this.ceiling - this.level * 0.375;
-    return this.level > 0 && ratio < 1.08 ? 1 : ratio;
+    return this.ceiling * STEP ** this.level;
   }
 
   sample(dt: number) {
-    if (this.ceiling <= 1 || dt <= 0) return;
+    if (dt <= 0) return;
     if (dt > 24) this.late++;
     this.elapsed += dt;
     if (++this.frames < 90) return;
@@ -57,7 +70,7 @@ export class IslandResolution {
       this.retryWindows = 20;
     }
     if (this.backoff) this.backoff--;
-    if (!this.backoff && late >= 24 && before > 1) {
+    if (!this.backoff && late >= 24 && this.level < STEPS) {
       this.trial = { late, elapsed };
       this.level++;
     } else if (this.stable >= 8 && this.level > 0) {

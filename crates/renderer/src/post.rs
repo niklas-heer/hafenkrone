@@ -2,7 +2,8 @@
 //!
 //! The island renders into a half-float target. WebGPU then derives ambient
 //! occlusion from the scene depth. Both backends add bloom, tone map and grade.
-//! Displays without multisampling get one more pass that smooths edges.
+//! Displays without multisampling get one more pass that smooths edges. A scene
+//! smaller than the canvas is enlarged along its edges at the very end.
 use super::*;
 
 pub(super) const SCENE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
@@ -21,8 +22,9 @@ pub(super) struct Post {
     occlusion: Vec<Step>,
     bloom: Vec<Step>,
     grade: (RenderPipeline, BindGroup),
-    // Tone mapped picture and the pass that smooths it.
-    edges: Option<(TextureView, RenderPipeline, BindGroup)>,
+    // Passes after the grade: smooth the edges, then bring the picture to canvas
+    // size. Each reads the view beside it.
+    finish: Vec<(TextureView, RenderPipeline, BindGroup)>,
     _textures: Vec<Owned<Texture>>,
     half: f32,
     size: (u32, u32),
@@ -42,6 +44,7 @@ pub(super) struct PostPipelines {
     up: RenderPipeline,
     grade: RenderPipeline,
     edges: RenderPipeline,
+    enlarge: RenderPipeline,
     sampler: Sampler,
 }
 
@@ -165,6 +168,13 @@ impl PostPipelines {
             up: pipe(&module, &layout, "fs_up", SCENE_FORMAT, Some(add)),
             grade: pipe(&module, &layout, "fs_grade", canvas, None),
             edges: pipe(&module, &layout, "fs_edges", canvas, None),
+            enlarge: pipe(
+                &module,
+                &layout,
+                if webgl { "fs_enlarge_plain" } else { "fs_enlarge" },
+                canvas,
+                None,
+            ),
             sampler: device.create_sampler(&SamplerDescriptor {
                 label: Some("post sampler"),
                 mag_filter: FilterMode::Linear,
@@ -184,6 +194,7 @@ impl Post {
         canvas: TextureFormat,
         width: u32,
         height: u32,
+        enlarge: bool,
         samples: u32,
         depth: &TextureView,
         explicit_destroy: bool,
@@ -221,7 +232,13 @@ impl Post {
         let bloom_views: Vec<TextureView> = (0..levels)
             .map(|m| make("bloom", hw >> m, hh >> m, SCENE_FORMAT))
             .collect();
-        let picture = (samples == 1).then(|| make("picture", width, height, canvas));
+        let mut finish_with = Vec::new();
+        if samples == 1 {
+            finish_with.push((make("picture", width, height, canvas), pipes.edges.clone()));
+        }
+        if enlarge {
+            finish_with.push((make("small picture", width, height, canvas), pipes.enlarge.clone()));
+        }
 
         let lens = Owned::new(
             device.create_buffer(&BufferDescriptor {
@@ -320,17 +337,20 @@ impl Post {
             pipes.grade.clone(),
             bind(&scene, &shade_a, &bloom_views[0], &flat),
         );
-        let edges = picture.map(|view| {
-            let group = bind(&view, &spare, &spare, &spare_z);
-            (view, pipes.edges.clone(), group)
-        });
+        let finish = finish_with
+            .into_iter()
+            .map(|(view, pipeline)| {
+                let group = bind(&view, &spare, &spare, &spare_z);
+                (view, pipeline, group)
+            })
+            .collect();
         Self {
             scene,
             lens,
             occlusion,
             bloom,
             grade,
-            edges,
+            finish,
             _textures: textures,
             half: hh as f32,
             size: (width, height),
@@ -406,12 +426,11 @@ impl Post {
             let load = if i < levels { clear } else { LoadOp::Load };
             run(&s.pipeline, &s.group, &s.target, load);
         }
-        match &self.edges {
-            Some((picture, smooth, group)) => {
-                run(&self.grade.0, &self.grade.1, picture, clear);
-                run(smooth, group, canvas, clear);
-            }
-            None => run(&self.grade.0, &self.grade.1, canvas, clear),
+        let first = self.finish.first().map_or(canvas, |f| &f.0);
+        run(&self.grade.0, &self.grade.1, first, clear);
+        for (i, (_, pipeline, group)) in self.finish.iter().enumerate() {
+            let target = self.finish.get(i + 1).map_or(canvas, |f| &f.0);
+            run(pipeline, group, target, clear);
         }
     }
 }

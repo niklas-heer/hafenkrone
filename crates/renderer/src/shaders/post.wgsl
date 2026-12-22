@@ -111,7 +111,7 @@ fn blur(at: vec2f, axis: vec2i) -> f32 {
 fn tap(uv: vec2f) -> vec3f { return textureSampleLevel(source, smooth_sampler, uv, 0.).rgb; }
 fn soften(c: vec3f) -> vec3f { return c / (1. + luma(c)); }
 
-fn down(uv: vec2f, first: bool) -> vec3f {
+fn down(uv: vec2f) -> vec3f {
     let t = 1. / vec2f(textureDimensions(source));
     var box = array<vec3f, 5>(
         (tap(uv + t * vec2f(-1., -1.)) + tap(uv + t * vec2f(1., -1.)) + tap(uv + t * vec2f(-1., 1.)) + tap(uv + t * vec2f(1., 1.))) * .25,
@@ -121,23 +121,28 @@ fn down(uv: vec2f, first: bool) -> vec3f {
         (tap(uv + t * vec2f(2., 2.)) + tap(uv + t * vec2f(0., 2.)) + tap(uv + t * vec2f(2., 0.)) + tap(uv)) * .25);
     var share = array<f32, 5>(.5, .125, .125, .125, .125);
     var sum = vec3f(0.);
-    var weight = 0.;
-    for (var k = 0; k < 5; k++) {
-        // Tame single sparkling pixels before they flicker through the chain.
-        let w = share[k] * select(1., 1. / (1. + luma(box[k])), first);
-        sum += box[k] * w;
-        weight += w;
-    }
-    return sum / weight;
+    for (var k = 0; k < 5; k++) { sum += box[k] * share[k]; }
+    return sum;
 }
 @fragment fn fs_bright(i: Screen) -> @location(0) vec4f {
-    let c = min(down(i.uv, true) * lens.grade.x, vec3f(24.));
+    // Four soft taps cover sixteen pixels. Weigh them so that single sparkling
+    // pixels don't flicker through the chain.
+    let t = 1. / vec2f(textureDimensions(source));
+    var sum = vec3f(0.);
+    var weight = 0.;
+    for (var k = 0; k < 4; k++) {
+        let o = vec2f(f32(k & 1), f32(k >> 1u)) * 2. - 1.;
+        let c = tap(i.uv + t * o);
+        let w = 1. / (1. + luma(c));
+        sum += c * w;
+        weight += w;
+    }
+    let c = min(sum / weight * lens.grade.x, vec3f(24.));
     // Lamps and glitter glow. Sunlit plaster keeps its edge.
     let knee = mix(1.25, .42, lens.grade.y);
-    let l = luma(c);
-    return vec4f(c * smoothstep(knee * .55, knee * 1.9, l), 1.);
+    return vec4f(c * smoothstep(knee * .55, knee * 1.9, luma(c)), 1.);
 }
-@fragment fn fs_down(i: Screen) -> @location(0) vec4f { return vec4f(down(i.uv, false), 1.); }
+@fragment fn fs_down(i: Screen) -> @location(0) vec4f { return vec4f(down(i.uv), 1.); }
 @fragment fn fs_up(i: Screen) -> @location(0) vec4f {
     let t = 1. / vec2f(textureDimensions(source));
     var c = tap(i.uv) * 4.;
@@ -207,36 +212,111 @@ fn occlusion(uv: vec2f, pixel: vec2i) -> f32 {
     g = mix(vec3f(luma(g)), g, 1.05);
     // Half a code value of fixed noise hides banding in the evening sky.
     g += (grain(i.at.xy) - .5) / 255.;
-    return vec4f(g, 1.);
+    // The passes that follow read the brightness from here. The canvas ignores it.
+    return vec4f(g, luma(clamp(g, vec3f(0.), vec3f(1.))));
 }
 
 // ---------------------------------------------------------------------------
 // Edge smoothing for tablets, which draw one sample per dense pixel.
 // ---------------------------------------------------------------------------
-fn ink(uv: vec2f) -> f32 { return luma(textureSampleLevel(source, smooth_sampler, uv, 0.).rgb); }
+fn ink(uv: vec2f) -> f32 { return textureSampleLevel(source, smooth_sampler, uv, 0.).a; }
 @fragment fn fs_edges(i: Screen) -> @location(0) vec4f {
     let t = lens.size.zw;
-    let here = textureSampleLevel(source, smooth_sampler, i.uv, 0.).rgb;
-    let m = luma(here);
-    // Hairline gaps between road stones leave lone dark pixels that would sparkle.
     let at = vec2i(i.at.xy);
-    let e = textureLoad(source, at + vec2i(1, 0), 0).rgb; let w = textureLoad(source, at - vec2i(1, 0), 0).rgb;
-    let s = textureLoad(source, at + vec2i(0, 1), 0).rgb; let n = textureLoad(source, at - vec2i(0, 1), 0).rgb;
-    if m < .72 * min(min(luma(e), luma(w)), min(luma(s), luma(n))) {
-        return vec4f((e + w + s + n) * .25, 1.);
-    }
-    let nw = ink(i.uv + t * vec2f(-.5, -.5) * 1.);
-    let ne = ink(i.uv + t * vec2f(.5, -.5) * 1.);
-    let sw = ink(i.uv + t * vec2f(-.5, .5) * 1.);
-    let se = ink(i.uv + t * vec2f(.5, .5) * 1.);
+    let here = textureLoad(source, at, 0);
+    let m = here.a;
+    // Hairline gaps between road stones leave lone dark pixels that would sparkle.
+    let e = textureLoad(source, at + vec2i(1, 0), 0); let w = textureLoad(source, at - vec2i(1, 0), 0);
+    let s = textureLoad(source, at + vec2i(0, 1), 0); let n = textureLoad(source, at - vec2i(0, 1), 0);
+    if m < .72 * min(min(e.a, w.a), min(s.a, n.a)) { return (e + w + s + n) * .25; }
+    let nw = ink(i.uv + t * vec2f(-.5, -.5));
+    let ne = ink(i.uv + t * vec2f(.5, -.5));
+    let sw = ink(i.uv + t * vec2f(-.5, .5));
+    let se = ink(i.uv + t * vec2f(.5, .5));
     let lo = min(m, min(min(nw, ne), min(sw, se)));
     let hi = max(m, max(max(nw, ne), max(sw, se)));
-    if hi - lo < max(.028, hi * .085) { return vec4f(here, 1.); }
+    if hi - lo < max(.028, hi * .085) { return here; }
     var dir = vec2f(-((nw + ne) - (sw + se)), (nw + sw) - (ne + se));
     let ease = max((nw + ne + sw + se) * .03125, .0078);
     dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + ease), vec2f(-6.), vec2f(6.)) * t;
-    let near = .5 * (tap(i.uv + dir * (1. / 3. - .5)) + tap(i.uv + dir * (2. / 3. - .5)));
-    let wide = near * .5 + .25 * (tap(i.uv - dir * .5) + tap(i.uv + dir * .5));
-    let lw = luma(wide);
-    return vec4f(select(wide, near, lw < lo || lw > hi), 1.);
+    let near = .5 * (picture(i.uv + dir * (1. / 3. - .5)) + picture(i.uv + dir * (2. / 3. - .5)));
+    let wide = near * .5 + .25 * (picture(i.uv - dir * .5) + picture(i.uv + dir * .5));
+    return select(wide, near, wide.a < lo || wide.a > hi);
+}
+fn picture(uv: vec2f) -> vec4f { return textureSampleLevel(source, smooth_sampler, uv, 0.); }
+
+// ---------------------------------------------------------------------------
+// The scene is drawn a little smaller than the canvas. This pass brings it to
+// full size with a filter that turns and stretches along each edge, so roofs,
+// masts and letters stay crisp. After AMD's FidelityFX Super Resolution 1 (MIT).
+// ---------------------------------------------------------------------------
+struct Slope { dir: vec2f, len: f32 };
+fn lean(sum: Slope, w: f32, up: f32, left: f32, mid: f32, right: f32, low: f32) -> Slope {
+    let d = vec2f(right - left, low - up);
+    let steep = vec2f(max(abs(right - mid), abs(mid - left)), max(abs(low - mid), abs(mid - up)));
+    let clean = saturate(abs(d) / max(steep, vec2f(1e-5)));
+    return Slope(sum.dir + d * w, sum.len + dot(clean * clean, vec2f(w)));
+}
+// `l` holds the brightness of four by four pixels, row by row. The eye takes its
+// sharpness from brightness, so colour needs no more than a smooth tap.
+fn enlarge(uv: vec2f, f: vec2f, l_in: array<f32, 16>) -> vec4f {
+    var l = l_in;
+    var s = Slope(vec2f(0.), 0.);
+    s = lean(s, (1. - f.x) * (1. - f.y), l[1], l[4], l[5], l[6], l[9]);
+    s = lean(s, f.x * (1. - f.y), l[2], l[5], l[6], l[7], l[10]);
+    s = lean(s, (1. - f.x) * f.y, l[5], l[8], l[9], l[10], l[13]);
+    s = lean(s, f.x * f.y, l[6], l[9], l[10], l[11], l[14]);
+    var dir = vec2f(1., 0.);
+    if dot(s.dir, s.dir) > 1. / 32768. { dir = normalize(s.dir); }
+    let edge = s.len * .5 * s.len * .5;
+    let stretch = 1. / max(abs(dir.x), abs(dir.y));
+    let scale = vec2f(1. + (stretch - 1.) * edge, 1. - .5 * edge);
+    let lobe = .5 - .29 * edge;
+    let reach = 1. / lobe;
+    var sum = 0.;
+    var weight = 0.;
+    var mean = 0.;
+    for (var k = 0; k < 16; k++) {
+        let o = vec2f(f32(k & 3), f32(k >> 2u)) - 1. - f;
+        let v = vec2f(dot(o, dir), dot(o, vec2f(-dir.y, dir.x))) * scale;
+        let d = min(dot(v, v), reach);
+        let window = lobe * d - 1.;
+        let wave = .4 * d - 1.;
+        let w = (1.5625 * wave * wave - .5625) * window * window;
+        sum += l[k] * w;
+        weight += w;
+        mean += l[k];
+    }
+    let lo = min(min(l[5], l[6]), min(l[9], l[10]));
+    let hi = max(max(l[5], l[6]), max(l[9], l[10]));
+    let sharp = sum / weight;
+    // Fine grain loses a little contrast on the way. Give it back away from hard edges.
+    let grain_back = (sharp - mean / 16.) * .32 * (1. - smoothstep(.12, .40, hi - lo));
+    let soft = textureSampleLevel(source, smooth_sampler, uv, 0.);
+    return vec4f(soft.rgb + clamp(sharp, lo, hi) + grain_back - soft.a, 1.);
+}
+fn cell(uv: vec2f) -> vec4f {
+    let q = uv * vec2f(textureDimensions(source)) - .5;
+    return vec4f(floor(q), fract(q));
+}
+@fragment fn fs_enlarge(i: Screen) -> @location(0) vec4f {
+    let c = cell(i.uv);
+    let t = 1. / vec2f(textureDimensions(source));
+    // The corners of four pixels each. Gather counts around them from below left.
+    let nw = textureGather(3, source, smooth_sampler, c.xy * t);
+    let ne = textureGather(3, source, smooth_sampler, (c.xy + vec2f(2., 0.)) * t);
+    let sw = textureGather(3, source, smooth_sampler, (c.xy + vec2f(0., 2.)) * t);
+    let se = textureGather(3, source, smooth_sampler, (c.xy + 2.) * t);
+    return enlarge(i.uv, c.zw, array<f32, 16>(nw.w, nw.z, ne.w, ne.z, nw.x, nw.y, ne.x, ne.y,
+        sw.w, sw.z, se.w, se.z, sw.x, sw.y, se.x, se.y));
+}
+// WebGL 2 cannot gather.
+@fragment fn fs_enlarge_plain(i: Screen) -> @location(0) vec4f {
+    let c = cell(i.uv);
+    let last = vec2i(textureDimensions(source)) - 1;
+    var l: array<f32, 16>;
+    for (var k = 0; k < 16; k++) {
+        l[k] = textureLoad(source, clamp(vec2i(c.xy) + vec2i(k & 3, k >> 2u) - 1, vec2i(0), last), 0).a;
+    }
+    return enlarge(i.uv, c.zw, l);
 }

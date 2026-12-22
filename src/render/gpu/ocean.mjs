@@ -62,7 +62,7 @@ export function coastalWater(viewer, r, stats) {
     }
   }
 
-  return (state, frame) => {
+  const draw = (state, frame) => {
     updateCoast(state);
     const camera = r.camera;
     const {x,y,z} = camera.position;
@@ -90,4 +90,6 @@ export function coastalWater(viewer, r, stats) {
     params[16] = visible ? strength : 0;
     viewer.ocean_frame(params, refresh);
   };
+  draw.prepare = updateCoast;
+  return draw;
 }

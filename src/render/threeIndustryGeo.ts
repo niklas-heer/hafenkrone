@@ -17,13 +17,47 @@ interface MergeBucket {
   material: THREE.Material;
   castShadow: boolean;
   receiveShadow: boolean;
-  positions: number[];
-  normals: number[];
-  uvs: number[];
-  colors?: number[];
-  indices: number[];
-  detailIndices?: number[];
+  positions: Float32Array;
+  normals: Float32Array;
+  uvs: Float32Array;
+  colors?: Float32Array;
+  indices: IndexList;
+  detailIndices?: IndexList;
   vertexCount: number;
+}
+
+/** A list of indices that grows in place. A city bakes hundreds of thousands. */
+class IndexList {
+  array = new Uint32Array(192);
+  length = 0;
+
+  reserve(more: number): void {
+    if (this.length + more <= this.array.length) return;
+    const grown = new Uint32Array(Math.max(this.array.length * 2, this.length + more));
+    grown.set(this.array);
+    this.array = grown;
+  }
+}
+
+function roomFor(values: Float32Array, length: number): Float32Array {
+  if (length <= values.length) return values;
+  const grown = new Float32Array(Math.max(values.length * 2, length));
+  grown.set(values);
+  return grown;
+}
+
+/** The first `size` numbers of every vertex, one after the other. Ordinary
+ * attributes are stored that way already and come back without a copy. */
+function flat(attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, size: 2 | 3): Float32Array {
+  const { array, count, itemSize } = attribute;
+  if (!("data" in attribute) && array instanceof Float32Array && itemSize === size) return array;
+  const values = new Float32Array(count * size);
+  for (let i = 0; i < count; i++) {
+    values[i * size] = attribute.getX(i);
+    values[i * size + 1] = attribute.getY(i);
+    if (size === 3) values[i * size + 2] = attribute.getZ(i);
+  }
+  return values;
 }
 
 /**
@@ -56,7 +90,6 @@ export class StaticMeshBuilder {
   private readonly tmpEuler = new THREE.Euler();
   private readonly tmpScale = new THREE.Vector3();
   private readonly tmpNormalMat = new THREE.Matrix3();
-  private readonly tmpVec = new THREE.Vector3();
 
   public add(
     geometry: THREE.BufferGeometry,
@@ -78,10 +111,10 @@ export class StaticMeshBuilder {
         material,
         castShadow,
         receiveShadow,
-        positions: [],
-        normals: [],
-        uvs: [],
-        indices: [],
+        positions: new Float32Array(384),
+        normals: new Float32Array(384),
+        uvs: new Float32Array(256),
+        indices: new IndexList(),
         vertexCount: 0,
       };
       this.buckets.set(key, bucket);
@@ -120,60 +153,65 @@ export class StaticMeshBuilder {
     const normAttr = geometry.getAttribute("normal");
     const uvAttr = geometry.getAttribute("uv");
     const colAttr = geometry.getAttribute("color");
-    if (colAttr && !bucket.colors) {
-      bucket.colors = new Array<number>(bucket.vertexCount * 3).fill(1);
-    }
+    if (colAttr && !bucket.colors) bucket.colors = new Float32Array(bucket.positions.length).fill(1);
 
     this.tmpNormalMat.getNormalMatrix(mat4);
     const flipWinding = mat4.determinant() < 0;
     const baseVertex = bucket.vertexCount;
     const count = posAttr.count;
+    const end = baseVertex + count;
+    const positions = (bucket.positions = roomFor(bucket.positions, end * 3));
+    const normals = (bucket.normals = roomFor(bucket.normals, end * 3));
+    const uvs = (bucket.uvs = roomFor(bucket.uvs, end * 2));
 
-    for (let i = 0; i < count; i++) {
-      this.tmpVec.fromBufferAttribute(posAttr, i).applyMatrix4(mat4);
-      bucket.positions.push(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
-
-      if (normAttr) {
-        this.tmpVec.fromBufferAttribute(normAttr, i).applyMatrix3(this.tmpNormalMat);
-        if (flipWinding) this.tmpVec.negate();
-        const len = this.tmpVec.length();
-        if (len > 1e-6) {
-          this.tmpVec.divideScalar(len);
-        } else {
-          this.tmpVec.set(0, 1, 0);
-        }
-        bucket.normals.push(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
-      } else {
-        bucket.normals.push(0, 1, 0);
-      }
-
-      if (uvAttr) {
-        bucket.uvs.push(uvAttr.getX(i), uvAttr.getY(i));
-      } else {
-        bucket.uvs.push(0, 0);
-      }
-
-      if (bucket.colors) {
-        if (colAttr) {
-          bucket.colors.push(colAttr.getX(i), colAttr.getY(i), colAttr.getZ(i));
-        } else {
-          bucket.colors.push(1, 1, 1);
-        }
-      }
+    const from = flat(posAttr, 3);
+    const facing = flat(normAttr, 3);
+    const m = mat4.elements;
+    const n = this.tmpNormalMat.elements;
+    const side = flipWinding ? -1 : 1;
+    for (let i = 0, at = baseVertex * 3; i < count * 3; i += 3, at += 3) {
+      const x = from[i]!, y = from[i + 1]!, z = from[i + 2]!;
+      positions[at] = m[0]! * x + m[4]! * y + m[8]! * z + m[12]!;
+      positions[at + 1] = m[1]! * x + m[5]! * y + m[9]! * z + m[13]!;
+      positions[at + 2] = m[2]! * x + m[6]! * y + m[10]! * z + m[14]!;
+      const fx = facing[i]!, fy = facing[i + 1]!, fz = facing[i + 2]!;
+      const nx = n[0]! * fx + n[3]! * fy + n[6]! * fz;
+      const ny = n[1]! * fx + n[4]! * fy + n[7]! * fz;
+      const nz = n[2]! * fx + n[5]! * fy + n[8]! * fz;
+      const length = Math.sqrt(nx * nx + ny * ny + nz * nz);
+      const unit = length > 1e-6 ? side / length : 0;
+      normals[at] = nx * unit;
+      normals[at + 1] = unit ? ny * unit : 1;
+      normals[at + 2] = nz * unit;
+    }
+    // Fresh storage is zero, which is also the default.
+    if (uvAttr) uvs.set(flat(uvAttr, 2).subarray(0, count * 2), baseVertex * 2);
+    if (bucket.colors) {
+      const colors = (bucket.colors = roomFor(bucket.colors, end * 3));
+      if (colAttr) colors.set(flat(colAttr, 3).subarray(0, count * 3), baseVertex * 3);
+      else colors.fill(1, baseVertex * 3, end * 3);
     }
 
     // Keep detail at the end even when combining several already-batched models.
     const index = geometry.getIndex();
     const length = index?.count ?? count;
-    const overviewCount = options.overviewCount ?? length;
-    for (let i = 0; i + 2 < length; i += 3) {
-      const indices = i < overviewCount ? bucket.indices : (bucket.detailIndices ??= []);
-      const a = baseVertex + (index ? index.getX(i) : i);
-      const b = baseVertex + (index ? index.getX(i + 1) : i + 1);
-      const c = baseVertex + (index ? index.getX(i + 2) : i + 2);
-      if (flipWinding) indices.push(a, c, b);
-      else indices.push(a, b, c);
-    }
+    const triangles = length - (length % 3);
+    const overview = Math.min(triangles, Math.ceil((options.overviewCount ?? length) / 3) * 3);
+    const order = index?.array;
+    const second = flipWinding ? 2 : 1;
+    const append = (list: IndexList, start: number, stop: number) => {
+      list.reserve(stop - start);
+      const { array } = list;
+      let at = list.length;
+      for (let i = start; i < stop; i += 3) {
+        array[at++] = baseVertex + (order ? order[i]! : i);
+        array[at++] = baseVertex + (order ? order[i + second]! : i + second);
+        array[at++] = baseVertex + (order ? order[i + 3 - second]! : i + 3 - second);
+      }
+      list.length = at;
+    };
+    append(bucket.indices, 0, overview);
+    if (overview < triangles) append((bucket.detailIndices ??= new IndexList()), overview, triangles);
 
     bucket.vertexCount += count;
 
@@ -221,16 +259,16 @@ export class StaticMeshBuilder {
       const count = bucket.indices.length + (bucket.detailIndices?.length ?? 0);
       if (bucket.vertexCount === 0 || count === 0) continue;
       const geo = new THREE.BufferGeometry();
-      geo.setAttribute("position", new THREE.Float32BufferAttribute(bucket.positions, 3));
-      geo.setAttribute("normal", new THREE.Float32BufferAttribute(bucket.normals, 3));
-      geo.setAttribute("uv", new THREE.Float32BufferAttribute(bucket.uvs, 2));
+      geo.setAttribute("position", new THREE.BufferAttribute(bucket.positions.slice(0, bucket.vertexCount * 3), 3));
+      geo.setAttribute("normal", new THREE.BufferAttribute(bucket.normals.slice(0, bucket.vertexCount * 3), 3));
+      geo.setAttribute("uv", new THREE.BufferAttribute(bucket.uvs.slice(0, bucket.vertexCount * 2), 2));
       if (bucket.colors) {
-        geo.setAttribute("color", new THREE.Float32BufferAttribute(bucket.colors, 3));
+        geo.setAttribute("color", new THREE.BufferAttribute(bucket.colors.slice(0, bucket.vertexCount * 3), 3));
       }
       const indices = bucket.vertexCount <= 65535 ? new Uint16Array(count) : new Uint32Array(count);
-      indices.set(bucket.indices);
+      indices.set(bucket.indices.array.subarray(0, bucket.indices.length));
       if (bucket.detailIndices) {
-        indices.set(bucket.detailIndices, bucket.indices.length);
+        indices.set(bucket.detailIndices.array.subarray(0, bucket.detailIndices.length), bucket.indices.length);
         geo.userData.overviewCount = bucket.indices.length;
       }
       geo.setIndex(new THREE.BufferAttribute(indices, 1));

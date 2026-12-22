@@ -52,6 +52,34 @@ fn sweep(row: &mut [f32], sites: &mut [(usize, f32, f64)]) {
     }
 }
 
+/// Averages every value with its neighbours, first along the rows, then down the
+/// columns. Edges average what they have.
+fn blur(values: &mut [f32], scratch: &mut [f32], w: usize, h: usize) {
+    for (row, out) in values.chunks_exact(w).zip(scratch.chunks_exact_mut(w)) {
+        if w < 2 {
+            out.copy_from_slice(row);
+            continue;
+        }
+        out[0] = (row[0] + row[1]) / 2.;
+        out[w - 1] = (row[w - 2] + row[w - 1]) / 2.;
+        for (o, n) in out[1..w - 1].iter_mut().zip(row.windows(3)) {
+            *o = (n[0] + n[1] + n[2]) * (1. / 3.);
+        }
+    }
+    for (y, out) in values.chunks_exact_mut(w).enumerate() {
+        let from = y.saturating_sub(1);
+        let to = (y + 1).min(h - 1);
+        out.copy_from_slice(&scratch[from * w..][..w]);
+        for j in from + 1..=to {
+            for (o, v) in out.iter_mut().zip(&scratch[j * w..][..w]) {
+                *o += v;
+            }
+        }
+        let share = 1. / (to - from + 1) as f32;
+        out.iter_mut().for_each(|o| *o *= share);
+    }
+}
+
 impl Coast {
     pub fn new(width: usize, scale: f32, heights: &[f32]) -> Self {
         let h = heights.len() / width.max(1);
@@ -67,20 +95,7 @@ impl Coast {
             if pass == 4 {
                 shelf.clone_from(&smooth);
             }
-            for y in 0..h {
-                for x in 0..width {
-                    let mut sum = 0.0_f32;
-                    let mut n = 0.0_f32;
-                    for j in y.saturating_sub(1)..=(y + 1).min(h - 1) {
-                        for i in x.saturating_sub(1)..=(x + 1).min(width - 1) {
-                            sum += smooth[j * width + i];
-                            n += 1.0;
-                        }
-                    }
-                    scratch[y * width + x] = sum / n.max(1.0);
-                }
-            }
-            std::mem::swap(&mut smooth, &mut scratch);
+            blur(&mut smooth, &mut scratch, width, h);
         }
         for (wide, near) in smooth.iter_mut().zip(&shelf) {
             let deep = ((-near - 0.16) / 0.34).clamp(0., 1.);

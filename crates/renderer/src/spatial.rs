@@ -167,6 +167,7 @@ impl Viewer {
             contents: bytemuck::cast_slice(&ordered),
             usage: BufferUsages::INDEX,
         }));
+        let rich = needs_rich_shader(data);
         let mut first = 0;
         let mut counts = Vec::with_capacity(cells.len());
         for (i, cell) in cells.iter().enumerate() {
@@ -180,6 +181,7 @@ impl Viewer {
                     count,
                     overview_count: count,
                     role,
+                    rich,
                     bounds: bounds(data, cell, role),
                     lamps: if i == 0 && role == ROLE_OPAQUE {
                         lamps::lamps_in(data, indices)
@@ -226,6 +228,7 @@ impl Viewer {
                     vertices: shared.vertices.clone(),
                     indices: shared.indices.clone(),
                     index_count: shared.index_count,
+                    rich: shared.rich,
                     instances: shared.instances.clone(),
                     instance_count: count,
                     pose: None,

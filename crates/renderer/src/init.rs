@@ -600,6 +600,24 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         true,
         None,
     );
+    let house_pipeline = make_live_pipeline(
+        "house",
+        "vs_world",
+        "fs_house",
+        &[Some(world_vertex_layout())],
+        None,
+        true,
+        None,
+    );
+    let prop_pipeline = make_live_pipeline(
+        "prop",
+        "vs_instanced",
+        "fs_house",
+        &[Some(world_vertex_layout()), Some(instance_vertex_layout())],
+        None,
+        true,
+        None,
+    );
     let leaf_shader = if sample_count > 1 && !webgl {
         "fs_leaves_soft"
     } else {
@@ -768,6 +786,7 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
             config.format,
             width,
             height,
+            false,
             sample_count,
             &msaa_depth,
             explicit_destroy,
@@ -822,6 +841,8 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         sky_pipeline,
         terrain_pipeline,
         world_pipeline,
+        house_pipeline,
+        prop_pipeline,
         instanced_pipeline,
         grass,
         leaves_pipeline,
@@ -834,6 +855,7 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         walker_pipeline,
         cart_pipeline,
         shadow_world_pipeline,
+        shadow_layout: shadow_bgl,
         shadow_instanced_pipeline,
         shadow_actor_pipeline,
         shadow_walker_pipeline,

@@ -481,11 +481,7 @@ impl Viewer {
 
             // Opaque buildings, roads, piers, sites
             let street_tour = frame[119] > 0.0;
-            pass.set_pipeline(if street_tour {
-                &self.street_world_pipeline
-            } else {
-                &self.world_pipeline
-            });
+            let mut last_rich = None;
             for chunk in self.world_chunks.values() {
                 if chunk.role != ROLE_OPAQUE && chunk.role != ROLE_ROAD {
                     continue;
@@ -503,6 +499,14 @@ impl Viewer {
                 if !visible || draw_count == 0 {
                     continue;
                 }
+                if last_rich != Some(chunk.rich) {
+                    pass.set_pipeline(match (street_tour, chunk.rich) {
+                        (true, _) => &self.street_world_pipeline,
+                        (_, true) => &self.world_pipeline,
+                        (_, false) => &self.house_pipeline,
+                    });
+                    last_rich = Some(chunk.rich);
+                }
                 let vb0 = (&*chunk.vertices as *const Buffer) as usize;
                 let ib = (&*chunk.indices as *const Buffer) as usize;
                 if vb0 != last_vb0 {
@@ -518,11 +522,7 @@ impl Viewer {
 
             // Instanced forest trees, nature details, trader ship
             if !self.instanced_chunks.is_empty() {
-                pass.set_pipeline(if street_tour {
-                    &self.street_instanced_pipeline
-                } else {
-                    &self.instanced_pipeline
-                });
+                last_rich = None;
                 for (&key, chunk) in &self.instanced_chunks {
                     if chunk.instance_count == 0 || is_leaves(key) {
                         continue;
@@ -535,6 +535,14 @@ impl Viewer {
                     );
                     if !visible {
                         continue;
+                    }
+                    if last_rich != Some(chunk.rich) {
+                        pass.set_pipeline(match (street_tour, chunk.rich) {
+                            (true, _) => &self.street_instanced_pipeline,
+                            (_, true) => &self.instanced_pipeline,
+                            (_, false) => &self.prop_pipeline,
+                        });
+                        last_rich = Some(chunk.rich);
                     }
                     let (buffer, start) = self.instances(chunk);
                     let vb0 = (&*chunk.vertices as *const Buffer) as usize;

@@ -118,7 +118,7 @@ impl Viewer {
         // Match the other casters, including their bind group and depth bias.
         let shadow_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("effect shadow layout"),
-            bind_group_layouts: &[Some(&self.shadow_world_pipeline.get_bind_group_layout(0))],
+            bind_group_layouts: &[Some(&self.shadow_layout)],
             immediate_size: 0,
         });
         let shadow = device.create_render_pipeline(&RenderPipelineDescriptor {

@@ -52,7 +52,7 @@ function makeContactShadowMask(textureLayer) {
   const image = document.createElement("canvas");
   image.width = size;
   image.height = size;
-  image.getContext("2d").putImageData(new ImageData(coveragePixels(raw), size, size), 0, 0);
+  image.getContext("2d", { willReadFrequently: true }).putImageData(new ImageData(coveragePixels(raw), size, size), 0, 0);
   return -textureLayer({ image });
 }
 
@@ -217,7 +217,7 @@ export function islandEffects(viewer, r, stats, textureLayer) {
       const image = document.createElement("canvas");
       image.width = width;
       image.height = height;
-      image.getContext("2d").putImageData(new ImageData(coveragePixels(data),width,height),0,0);
+      image.getContext("2d", { willReadFrequently: true }).putImageData(new ImageData(coveragePixels(data),width,height),0,0);
       masks.set(key, -textureLayer({image}));
     }
     return masks.get(key);
@@ -232,7 +232,7 @@ export function islandEffects(viewer, r, stats, textureLayer) {
       const image = document.createElement("canvas");
       image.width = width;
       image.height = height;
-      image.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(data),width,height),0,0);
+      image.getContext("2d", { willReadFrequently: true }).putImageData(new ImageData(new Uint8ClampedArray(data),width,height),0,0);
       sprites.set(key,textureLayer({image}));
     }
     return sprites.get(key);

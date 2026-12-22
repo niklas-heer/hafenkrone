@@ -60,12 +60,20 @@ impl Viewer {
 
 #[wasm_bindgen]
 impl Viewer {
-    pub fn resize(&mut self, width: u32, height: u32) {
-        let width = width.clamp(1, self.max_texture_dim);
-        let height = height.clamp(1, self.max_texture_dim);
-        self.config.width = width;
-        self.config.height = height;
-        self.surface.configure(&self.device, &self.config);
+    /// The canvas gets `width` by `height` pixels. The scene may be drawn smaller
+    /// and enlarged by the last pass, if this backend has one (see `enlarges`).
+    pub fn resize(&mut self, width: u32, height: u32, scene_width: u32, scene_height: u32) {
+        let limit = self.max_texture_dim;
+        let canvas = (width.clamp(1, limit), height.clamp(1, limit));
+        let (width, height) = if self.enlarges() {
+            (scene_width.clamp(1, canvas.0), scene_height.clamp(1, canvas.1))
+        } else {
+            canvas
+        };
+        if (self.config.width, self.config.height) != canvas {
+            (self.config.width, self.config.height) = canvas;
+            self.surface.configure(&self.device, &self.config);
+        }
         let explicit_destroy = self.is_webgpu();
         self.msaa_color = None;
         self.msaa_color = (self.sample_count > 1).then(|| {
@@ -92,6 +100,7 @@ impl Viewer {
                 self.config.format,
                 width,
                 height,
+                (width, height) != canvas,
                 self.sample_count,
                 &self.msaa_depth,
                 explicit_destroy,
@@ -99,6 +108,10 @@ impl Viewer {
         });
     }
 
+    /// Whether the scene can be smaller than the canvas.
+    pub fn enlarges(&self) -> bool {
+        self.post_pipes.is_some()
+    }
 
     /// Meadow tint and frost for the current day of the year.
     pub fn set_season(&mut self, red: f32, green: f32, blue: f32, frost: f32) {
@@ -211,6 +224,7 @@ impl Viewer {
                 count: indices.len() as u32,
                 overview_count: indices.len() as u32,
                 role,
+                rich: needs_rich_shader(data),
                 bounds,
                 lamps: if role == ROLE_OPAQUE {
                     lamps::lamps_in(data, indices)
@@ -295,6 +309,7 @@ impl Viewer {
                 vertices,
                 indices: index_buf,
                 index_count: indices.len() as u32,
+                rich: needs_rich_shader(data),
                 instances: instance_buf,
                 instance_count,
                 pose: None,

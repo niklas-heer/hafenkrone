@@ -127,9 +127,12 @@ export class TownBlocks {
     this.dirty.add(key);
   }
 
-  flush(): boolean {
+  /** Rebuilds changed blocks, but no more than `most` at once. */
+  flush(most = Infinity): boolean {
     if (this.dirty.size === 0) return false;
     for (const key of this.dirty) {
+      if (most-- <= 0) break;
+      this.dirty.delete(key);
       const block = this.blocks.get(key)!;
       this.release(block.mesh);
       if (!block.members.size) {
@@ -155,7 +158,6 @@ export class TownBlocks {
       }
       batch.buildInto(block.mesh, "district");
     }
-    this.dirty.clear();
     return true;
   }
 

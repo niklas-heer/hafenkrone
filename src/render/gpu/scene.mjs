@@ -101,6 +101,9 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
   }
 
   let chunks = new Map();
+  // The chunks of the frame in progress. Those it does not name are removed.
+  let next = chunks;
+  let preparedRef = null;
   const splitGroups = new Map();
   let forestKeys = new Set();
   let natureKeys = new Set();
@@ -124,6 +127,15 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
 
   const stats = { draws: 0, uploads: 0, triangles: 0, textures: 0 };
 
+  // Draws only what needs scaling. Artwork of the right size is read directly.
+  function pixelsOf(image) {
+    const own = image.width === texSize && image.height === texSize && image.getContext?.("2d", { willReadFrequently: true });
+    if (own) return own.getImageData(0, 0, texSize, texSize).data;
+    texCtx.clearRect(0, 0, texSize, texSize);
+    texCtx.drawImage(image, 0, 0, texSize, texSize);
+    return texCtx.getImageData(0, 0, texSize, texSize).data;
+  }
+
   function textureLayer(tex, bumpTex = null) {
     const isDrawable = src =>
       (typeof HTMLCanvasElement !== "undefined" && src instanceof HTMLCanvasElement) ||
@@ -139,9 +151,7 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
       const cached = texLayers.get(img);
       if (cached !== undefined) return cached;
       if (nextLayer >= 64) return 0;
-      texCtx.clearRect(0, 0, texSize, texSize);
-      texCtx.drawImage(img, 0, 0, texSize, texSize);
-      const pixels = texCtx.getImageData(0, 0, texSize, texSize).data;
+      const pixels = pixelsOf(img);
       const layer = nextLayer++;
       viewer.upload_texture(layer, new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength));
       texLayers.set(img, layer);
@@ -158,17 +168,8 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
     if (cached !== undefined) return cached;
     if (nextLayer >= 64) return 0;
 
-    texCtx.clearRect(0, 0, texSize, texSize);
-    if (img) {
-      texCtx.drawImage(img, 0, 0, texSize, texSize);
-    } else {
-      texCtx.fillStyle = "#ffffff";
-      texCtx.fillRect(0, 0, texSize, texSize);
-    }
-    const pixels = texCtx.getImageData(0, 0, texSize, texSize).data;
-    texCtx.clearRect(0, 0, texSize, texSize);
-    texCtx.drawImage(bumpImg, 0, 0, texSize, texSize);
-    const bumpPixels = texCtx.getImageData(0, 0, texSize, texSize).data;
+    const pixels = img ? pixelsOf(img) : new Uint8ClampedArray(texSize * texSize * 4).fill(255);
+    const bumpPixels = pixelsOf(bumpImg);
     for (let i = 0; i < pixels.length; i += 4) {
       pixels[i + 3] = bumpPixels[i];
     }
@@ -182,95 +183,125 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
 
   const motion = animate ? createMotion(viewer, machineryGeometry, textureLayer, stats, leavesOn) : null;
 
+  function syncWorld(key, version, role, build) {
+    let chunk = chunks.get(key);
+    if (!chunk || chunk.version !== version) {
+      const { verts, indices, overviewCount } = build();
+      if (indices.length) {
+        viewer.upload_world(key, verts, indices, role);
+        if (overviewCount !== undefined && overviewCount < indices.length) {
+          viewer.set_world_overview?.(key, overviewCount);
+        }
+      } else {
+        viewer.remove_world(key);
+      }
+      chunk = { version, triangles: indices.length / 3 };
+      stats.uploads++;
+    }
+    next.set(key, chunk);
+  }
+
+  function syncWorldSplit(baseKey, version, role, build) {
+    const prev = splitGroups.get(baseKey);
+    if (prev && prev.version === version) {
+      for (const entry of prev.entries) next.set(entry.key, entry.chunk);
+      return;
+    }
+    const { verts, indices } = build();
+    const entries = [];
+    function record(key, triangles) {
+      const chunk = { version, triangles };
+      next.set(key, chunk);
+      entries.push({ key, chunk });
+      stats.uploads++;
+    }
+    if (partition && nativeCells && viewer.upload_world_cells) {
+      const counts = viewer.upload_world_cells(baseKey, verts, indices, role);
+      for (let i = 0; i < counts.length; i++) record(baseKey+i, counts[i]);
+    } else {
+      const parts = partition ? splitWorldGeometry(verts, indices) : [{verts, indices}];
+      for (const [i, part] of parts.entries()) {
+        viewer.upload_world(baseKey+i, part.verts, part.indices, role);
+        record(baseKey+i, part.indices.length/3);
+      }
+    }
+    splitGroups.set(baseKey, { version, entries });
+  }
+
+  function syncTerrain(t) {
+    // The shaders tint the meadow by season, so the mesh only changes with the island.
+    syncWorldSplit(TERRAIN_KEY_BASE, t, ROLE_TERRAIN, () => {
+      const full = t.terrainChunks?.fullIndices ?? t.terrainMesh.geometry.index.array;
+      return richGeometry([[t.terrainMesh, full, { kind: KIND_TERRAIN }]], textureLayer);
+    });
+    // A plain deep floor carries the open sea beyond the sculpted shelf.
+    if (t.seabedMesh) syncWorld(5, t, ROLE_TERRAIN, () =>
+      richGeometry([[t.seabedMesh, t.seabedMesh.geometry.index.array, { kind: KIND_TERRAIN }]], textureLayer)
+    );
+    syncWorld(3, t, ROLE_WATER, () =>
+      richGeometry([[t.waterMesh, t.waterMesh.geometry.index.array, { kind: KIND_WATER }]], textureLayer)
+    );
+    syncWorld(4, t, ROLE_FOAM, () => {
+      const foamParts = [];
+      if (t.foamMesh?.geometry?.index) {
+        foamParts.push([
+          t.foamMesh,
+          t.foamMesh.geometry.index.array,
+          { kind: KIND_FOAM, layer: textureLayer(t.foamTexture), baseOpacity: 0.66 },
+        ]);
+      }
+      if (t.rippleMesh?.geometry?.index) {
+        foamParts.push([
+          t.rippleMesh,
+          t.rippleMesh.geometry.index.array,
+          { kind: KIND_RIPPLE, layer: textureLayer(t.rippleTexture), baseOpacity: 0.44 },
+        ]);
+      }
+      return richGeometry(foamParts, textureLayer);
+    });
+  }
+
+  function syncBlock(mesh) {
+    const { children } = mesh;
+    if (!children.length) return;
+    syncWorld(mesh.id + 10, children[0], ROLE_OPAQUE, () =>
+      richGeometry(children.map(m => [m, m.geometry.index.array, { sightline: true, splitOverview: true }]), textureLayer)
+    );
+    // Every tree, hedge and window box in the town wears the same leaves.
+    const leafy = children.filter(m => m.material?.userData?.leaves);
+    if (leafy.length) syncWorld(WORLD_LEAF_KEY_BASE + mesh.id, children[0], ROLE_LEAVES, () => leavesOn(leafy.map(m => [m, m.geometry.index.array])));
+  }
+
+  /** Uploads ground and town in steps, ahead of the first frame. */
+  function* prepare(r) {
+    const t = r.terrainRig;
+    if (!t) return;
+    splitGroups.clear();
+    next = chunks;
+    syncTerrain(t);
+    preparedRef = t;
+    const blocks = [...r.blocks.entries()];
+    for (const [i, { mesh }] of blocks.entries()) {
+      if (i % 4 === 0) yield i / blocks.length;
+      next = chunks;
+      syncBlock(mesh);
+    }
+  }
+
   function update(r, state, frame, district) {
     const start = performance.now();
     const before = stats.uploads;
     const t = r.terrainRig;
-    const next = new Map();
+    next = new Map();
     // Two islands can have the same topology version and building layout.
-    if (terrainRef !== t) splitGroups.clear();
-
-    function syncWorld(key, version, role, build) {
-      let chunk = chunks.get(key);
-      if (!chunk || chunk.version !== version) {
-        const { verts, indices, overviewCount } = build();
-        if (indices.length) {
-          viewer.upload_world(key, verts, indices, role);
-          if (overviewCount !== undefined && overviewCount < indices.length) {
-            viewer.set_world_overview?.(key, overviewCount);
-          }
-        } else {
-          viewer.remove_world(key);
-        }
-        chunk = { version, triangles: indices.length / 3 };
-        stats.uploads++;
-      }
-      next.set(key, chunk);
-    }
-
-    function syncWorldSplit(baseKey, version, role, build) {
-      const prev = splitGroups.get(baseKey);
-      if (prev && prev.version === version) {
-        for (const entry of prev.entries) next.set(entry.key, entry.chunk);
-        return;
-      }
-      const { verts, indices } = build();
-      const entries = [];
-      function record(key, triangles) {
-        const chunk = { version, triangles };
-        next.set(key, chunk);
-        entries.push({ key, chunk });
-        stats.uploads++;
-      }
-      if (partition && nativeCells && viewer.upload_world_cells) {
-        const counts = viewer.upload_world_cells(baseKey, verts, indices, role);
-        for (let i = 0; i < counts.length; i++) record(baseKey+i, counts[i]);
-      } else {
-        const parts = partition ? splitWorldGeometry(verts, indices) : [{verts, indices}];
-        for (const [i, part] of parts.entries()) {
-          viewer.upload_world(baseKey+i, part.verts, part.indices, role);
-          record(baseKey+i, part.indices.length/3);
-        }
-      }
-      splitGroups.set(baseKey, { version, entries });
-    }
+    if (terrainRef !== t && preparedRef !== t) splitGroups.clear();
+    preparedRef = null;
 
     const season = meadowSeason(state.tick);
     viewer.set_season(season.red, season.green, season.blue, season.frost);
 
     // 1. Terrain, Water & Coastal Surf/Foam (synced on terrain rebuild or seasonal recolor)
-    if (t) {
-      // The shaders tint the meadow by season, so the mesh only changes with the island.
-      syncWorldSplit(TERRAIN_KEY_BASE, t, ROLE_TERRAIN, () => {
-        const full = t.terrainChunks?.fullIndices ?? t.terrainMesh.geometry.index.array;
-        return richGeometry([[t.terrainMesh, full, { kind: KIND_TERRAIN }]], textureLayer);
-      });
-      // A plain deep floor carries the open sea beyond the sculpted shelf.
-      if (t.seabedMesh) syncWorld(5, t, ROLE_TERRAIN, () =>
-        richGeometry([[t.seabedMesh, t.seabedMesh.geometry.index.array, { kind: KIND_TERRAIN }]], textureLayer)
-      );
-      syncWorld(3, t, ROLE_WATER, () =>
-        richGeometry([[t.waterMesh, t.waterMesh.geometry.index.array, { kind: KIND_WATER }]], textureLayer)
-      );
-      syncWorld(4, t, ROLE_FOAM, () => {
-        const foamParts = [];
-        if (t.foamMesh?.geometry?.index) {
-          foamParts.push([
-            t.foamMesh,
-            t.foamMesh.geometry.index.array,
-            { kind: KIND_FOAM, layer: textureLayer(t.foamTexture), baseOpacity: 0.66 },
-          ]);
-        }
-        if (t.rippleMesh?.geometry?.index) {
-          foamParts.push([
-            t.rippleMesh,
-            t.rippleMesh.geometry.index.array,
-            { kind: KIND_RIPPLE, layer: textureLayer(t.rippleTexture), baseOpacity: 0.44 },
-          ]);
-        }
-        return richGeometry(foamParts, textureLayer);
-      });
-    }
+    if (t) syncTerrain(t);
 
     // 2. Road networks (with real cobblestone/dirt textures; flat on terrain, never cast shadows)
     syncWorldSplit(ROAD_KEY_BASE, r.roadTopologyVersion, ROLE_ROAD, () => {
@@ -293,20 +324,8 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
     }
 
     // 4. Incremental town blocks (unchanged blocks stay on the GPU)
-    for (const { mesh } of r.blocks.entries()) {
-      if (mesh.children.length) {
-        syncWorld(mesh.id + 10, mesh.children[0], ROLE_OPAQUE, () =>
-          richGeometry(mesh.children.map(m => [m, m.geometry.index.array, { sightline: true, splitOverview: true }]), textureLayer)
-        );
-      }
-    }
-
-    // Every tree, hedge and window box in the town wears the same leaves.
+    for (const { mesh } of r.blocks.entries()) syncBlock(mesh);
     const leafParts = [];
-    for (const { mesh } of r.blocks.entries()) {
-      const leafy = mesh.children.filter(m => m.material?.userData?.leaves);
-      if (leafy.length) syncWorld(WORLD_LEAF_KEY_BASE + mesh.id, mesh.children[0], ROLE_LEAVES, () => leavesOn(leafy.map(m => [m, m.geometry.index.array])));
-    }
 
     // 5. Unbatched building meshes (construction sites, small buildings, piers, landmarks)
     if (motion && (motionState !== state || terrainRef !== t || layout !== r.lastBuildingLayoutHash || r.hasConstructionSites)) {
@@ -500,7 +519,7 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
     return fixtures;
   }
 
-  return { update, stats, textureLayer };
+  return { prepare, update, stats, textureLayer };
 }
 
 export function project(camera) {

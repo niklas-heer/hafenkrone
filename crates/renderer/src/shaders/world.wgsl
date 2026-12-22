@@ -130,11 +130,16 @@ fn hides_traveller(world_pos: vec3f, pixel: vec2f) -> bool {
 // Keep discard unreachable from the ordinary opaque pass. Even a disabled
 // conditional discard defeated early depth rejection in WebKit on Apple GPUs.
 @fragment fn fs_world(i: WorldOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-    return shade_world(i, front);
+    return shade_world(i, front, true);
+}
+// Most chunks hold neither rock, people nor crowns. Without that code in the
+// shader a GPU fits more of these pixels into flight.
+@fragment fn fs_house(i: WorldOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    return shade_world(i, front, false);
 }
 
 @fragment fn fs_street(i: WorldOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-    let color = shade_world(i, front);
+    let color = shade_world(i, front, true);
     // Bit 27 marks buildings. Keep derivatives and texture taps before discard.
     if (i.packed & 0x08000000u) != 0u && hides_traveller(i.world_pos, i.position.xy) {
         discard;
@@ -254,19 +259,19 @@ fn figure_glow(stuff: u32, albedo: vec3f, n: vec3f, view: vec3f) -> vec3f {
     return vec3f(0.);
 }
 
-fn shade_world(i: WorldOut, front: bool) -> vec4f {
+fn shade_world(i: WorldOut, front: bool, rich: bool) -> vec4f {
     let tex_layer = i.packed & 0xffu;
     let roughness = f32((i.packed >> 8u) & 0xffu) * (1.0 / 255.0);
     let mark = (i.packed >> 16u) & 0xffu;
-    let is_rock = mark == 200u || mark == 220u;
-    let is_figure = mark >= 230u;
+    let is_rock = rich && (mark == 200u || mark == 220u);
+    let is_figure = rich && mark >= 230u;
     let emissive_mask = select(f32(mark) * 0.01, 0., mark >= 200u);
     let kind = (i.packed >> 24u) & 0x07u;
     let flags = (i.packed >> 28u) & 0x0fu;
     let metallic = select(0.0, 0.45, (flags & 1u) != 0u);
     let bump_bits = (flags >> 1u) & 0x07u;
     let bump_scale = f32(bump_bits) * 0.0064;
-    let is_foliage = select(0.0, 1.0, kind == 6u);
+    let is_foliage = select(0.0, 1.0, rich && kind == 6u);
     let is_building = (i.packed & 0x08000000u) != 0u;
 
     let d_pos_dx = dpdx(i.world_pos);

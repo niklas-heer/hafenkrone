@@ -128,6 +128,15 @@ fn shadow_vp_reusable(cached: &[f32; 16], next: &[f32]) -> bool {
         && (cached[15] - next[15]).abs() <= 1e-4
 }
 
+/// Whether any vertex is rock (mark 200 and up), a person (230 and up) or the
+/// core of a crown (kind 6). See `fs_house` in world.wgsl.
+fn needs_rich_shader(data: &[f32]) -> bool {
+    data.chunks_exact(WORLD_VERTEX_FLOATS).any(|v| {
+        let packed = v[11].to_bits();
+        (packed >> 16) & 0xff >= 200 || (packed >> 24) & 7 == 6
+    })
+}
+
 const WORLD_LOD_DIST_SQ: f32 = 34.0 * 34.0;
 
 struct WorldChunk {
@@ -137,6 +146,8 @@ struct WorldChunk {
     count: u32,
     overview_count: u32,
     role: u32,
+    /// Holds rock, people or crowns, which need the full world shader.
+    rich: bool,
     bounds: Option<culling::Aabb>,
     lamps: Vec<lamps::Lamp>,
 }
@@ -157,6 +168,7 @@ struct InstancedChunk {
     vertices: Shared<Buffer>,
     indices: Shared<Buffer>,
     index_count: u32,
+    rich: bool,
     instances: Shared<Buffer>,
     instance_count: u32,
     pose: Option<(PoseStream, u32)>,
@@ -218,6 +230,8 @@ pub struct Viewer {
     sky_pipeline: RenderPipeline,
     terrain_pipeline: RenderPipeline,
     world_pipeline: RenderPipeline,
+    house_pipeline: RenderPipeline,
+    prop_pipeline: RenderPipeline,
     street_world_pipeline: RenderPipeline,
     street_instanced_pipeline: RenderPipeline,
     instanced_pipeline: RenderPipeline,
@@ -230,6 +244,7 @@ pub struct Viewer {
     walker_pipeline: RenderPipeline,
     cart_pipeline: RenderPipeline,
     shadow_world_pipeline: RenderPipeline,
+    shadow_layout: BindGroupLayout,
     shadow_instanced_pipeline: RenderPipeline,
     shadow_actor_pipeline: RenderPipeline,
     shadow_walker_pipeline: RenderPipeline,

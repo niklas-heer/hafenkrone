@@ -144,7 +144,7 @@ export function richGeometry(parts, textureLayer) {
       (bumpBits << 29) | (opts.sightline ? SIGHTLINE_BIT : 0)) >>> 0;
 
     const stuff = attrs.stuff?.array;
-    const dressed = FIGURE_ROUGHNESS.map((rough, i) => packMaterial(layer, rough, (FIGURE_MARK + i) / 100, kind, false));
+    const dressed = stuff && FIGURE_ROUGHNESS.map((rough, i) => packMaterial(layer, rough, (FIGURE_MARK + i) / 100, kind, false));
 
     const wm = opts.worldMatrix ? opts.worldMatrix.elements : null;
     // Upper 3x3 for transforming normals (handles uniform/non-uniform scale safely via normalize in shader)
@@ -157,20 +157,33 @@ export function richGeometry(parts, textureLayer) {
     const uvArr = uv && !uv.isInterleavedBufferAttribute ? uv.array : null;
     const cArr = c && !c.isInterleavedBufferAttribute ? c.array : null;
 
-    if (pArr && !wm && kind !== KIND_TERRAIN && kind !== KIND_FOAM && kind !== KIND_RIPPLE) {
+    if (pArr && (!wm || nArr) && kind !== KIND_TERRAIN && kind !== KIND_FOAM && kind !== KIND_RIPPLE) {
       const count = p.count;
       for (let j = 0; j < count; j++) {
         const d = (base + j) * 12;
         const j3 = j * 3;
-        f32[d] = pArr[j3];
-        f32[d + 1] = pArr[j3 + 1];
-        f32[d + 2] = pArr[j3 + 2];
-        if (nArr) {
-          f32[d + 3] = nArr[j3];
-          f32[d + 4] = nArr[j3 + 1];
-          f32[d + 5] = nArr[j3 + 2];
+        if (wm) {
+          const px = pArr[j3], py = pArr[j3 + 1], pz = pArr[j3 + 2];
+          f32[d] = m00 * px + m01 * py + m02 * pz + m03;
+          f32[d + 1] = m10 * px + m11 * py + m12 * pz + m13;
+          f32[d + 2] = m20 * px + m21 * py + m22 * pz + m23;
+          const nx = nArr[j3], ny = nArr[j3 + 1], nz = nArr[j3 + 2];
+          const tx = m00 * nx + m01 * ny + m02 * nz;
+          const ty = m10 * nx + m11 * ny + m12 * nz;
+          const tz = m20 * nx + m21 * ny + m22 * nz;
+          const inv = 1 / (Math.sqrt(tx * tx + ty * ty + tz * tz) || 1);
+          f32[d + 3] = tx * inv;
+          f32[d + 4] = ty * inv;
+          f32[d + 5] = tz * inv;
         } else {
-          f32[d + 3] = 0; f32[d + 4] = 1; f32[d + 5] = 0;
+          f32[d] = pArr[j3];
+          f32[d + 1] = pArr[j3 + 1];
+          f32[d + 2] = pArr[j3 + 2];
+        }
+        if (!wm) {
+          f32[d + 3] = nArr ? nArr[j3] : 0;
+          f32[d + 4] = nArr ? nArr[j3 + 1] : 1;
+          f32[d + 5] = nArr ? nArr[j3 + 2] : 0;
         }
         if (uvArr) {
           const j2 = j * 2;

@@ -1,3 +1,4 @@
+import { compileInBackground } from "./pipelines.mjs";
 import { TICK_MS } from "../../engine/buildings.ts";
 import { RESIDENT_RIG } from "../residentAppearance.ts";
 import { computeResidentPose } from "../threeResidentsSim.ts";
@@ -39,6 +40,7 @@ export async function install(host, options = {}) {
     : await import("../../../.lab/renderer/pkg/renderer_webgpu.js");
   await driver.default();
   let viewer;
+  let settled = async () => {};
   const flags = new URLSearchParams(preview ? "" : location.search);
   const showEffects = streets && flags.get("effects") !== "0";
   const animate = streets && flags.get("motion") !== "0";
@@ -80,7 +82,8 @@ export async function install(host, options = {}) {
   // while the adapter or an optional shader module is still loading.
   if (webgl) canvas.addEventListener("webglcontextlost", loseContext);
   try {
-    viewer = webgl ? await driver.init_view_webgl(canvas) : await driver.init_view(canvas);
+    if (webgl) viewer = await driver.init_view_webgl(canvas);
+    else ({ result: viewer, settled } = await compileInBackground(() => driver.init_view(canvas)));
     if (closed) {
       viewer.free();
       return;
@@ -94,18 +97,26 @@ export async function install(host, options = {}) {
 
   async function connect() {
     if (cpuBypass) r.setExternalRender(true, showEffects);
+    // The scene can be smaller than the canvas. The renderer then enlarges it.
+    const enlarges = viewer.enlarges?.() ?? false;
     let viewW = canvas.width;
     let viewH = canvas.height;
+    let outW = viewW;
+    let outH = viewH;
     const syncViewport = () => {
       const viewport = r.externalViewport ?? source;
       const width = Math.max(1, viewport.width);
       const height = Math.max(1, viewport.height);
-      if (width !== viewW || height !== viewH) {
+      const fullW = enlarges ? Math.max(width, viewport.canvasWidth ?? 0) : width;
+      const fullH = enlarges ? Math.max(height, viewport.canvasHeight ?? 0) : height;
+      if (width !== viewW || height !== viewH || fullW !== outW || fullH !== outH) {
         viewW = width;
         viewH = height;
-        if (canvas.width !== width) canvas.width = width;
-        if (canvas.height !== height) canvas.height = height;
-        viewer.resize(width, height);
+        outW = fullW;
+        outH = fullH;
+        if (canvas.width !== fullW) canvas.width = fullW;
+        if (canvas.height !== fullH) canvas.height = fullH;
+        viewer.resize(fullW, fullH, width, height);
       }
     };
     if (webgl && r.externalViewport && (r.externalViewport.width > 1 || r.externalViewport.height > 1)) {
@@ -120,7 +131,7 @@ export async function install(host, options = {}) {
     const contactShadows = new ContactShadowBuffer(192);
     const itemsBuf = new ItemsBuffer(128);
     const cartMeta = new Map();
-    const { update, stats, textureLayer } = stream(viewer, flags.get("split") !== "0", animate, flags.get("split") !== "js");
+    const { prepare, update, stats, textureLayer } = stream(viewer, flags.get("split") !== "0", animate, flags.get("split") !== "js");
     const characters = streets && flags.get("characters") !== "0"
       ? createCharacters(viewer, textureLayer, { computeResidentPose, rig: RESIDENT_RIG })
       : null;
@@ -242,6 +253,14 @@ export async function install(host, options = {}) {
           submitMs: stats.timing.submitMs,
         };
       },
+      *prepare(state) {
+        if (closed) return;
+        for (const share of prepare(r)) yield share * .8;
+        yield .8;
+        ocean?.prepare(state);
+        yield 1;
+      },
+      settled: () => settled(),
       draw(timeMs, start) {
         if (closed) return;
         if (!webgl && !canFallback) return draw(timeMs, start);

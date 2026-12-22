@@ -82,7 +82,8 @@ pub(super) fn upload_texture_mips(
     tex_mips: u32,
     rgba: &[u8],
 ) {
-    let luts = SrgbLuts::new();
+    static LUTS: std::sync::OnceLock<SrgbLuts> = std::sync::OnceLock::new();
+    let luts = LUTS.get_or_init(SrgbLuts::new);
     let mut level_data = rgba.to_vec();
     let mut size = tex_size;
     for mip in 0..tex_mips {
@@ -110,7 +111,7 @@ pub(super) fn upload_texture_mips(
             },
         );
         if size > 1 {
-            level_data = downsample_mip_srgb(&level_data, size, &luts);
+            level_data = downsample_mip_srgb(&level_data, size, luts);
             size /= 2;
         }
     }

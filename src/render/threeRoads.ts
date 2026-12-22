@@ -3,6 +3,7 @@ import { getTile } from "../engine/pathfinding.ts";
 import type { Building, GameState, RoadKind } from "../engine/types.ts";
 import { SpatialIndexChunks, type SpatialIndexChunk } from "./threeBatch.ts";
 import { hash2D } from "./threeTerrain.ts";
+import { READ_BACK } from "./threeTextures.ts";
 
 /** Four cardinal directions in clockwise order starting north (-Z). */
 const CARDINAL_DIRS = [
@@ -38,7 +39,7 @@ function makeRoadCanvasTexture(
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", READ_BACK);
   if (ctx) {
     draw(ctx, size);
   }

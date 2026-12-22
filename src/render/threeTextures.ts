@@ -52,6 +52,10 @@ function texHash(x: number, y: number, seed = 1): number {
   return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
 }
 
+/** The renderer reads every painted texture back once. On a canvas that lives on
+ * the GPU each of these reads would stall the launch for several milliseconds. */
+export const READ_BACK: CanvasRenderingContext2DSettings = { willReadFrequently: true };
+
 function makeCanvasTexture(
   size: number,
   draw: (ctx: CanvasRenderingContext2D, s: number) => void,
@@ -64,7 +68,7 @@ function makeCanvasTexture(
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", READ_BACK);
   if (ctx) {
     draw(ctx, size);
   }
@@ -1132,7 +1136,7 @@ export function createSeafoamTexture(): THREE.CanvasTexture | null {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
   canvas.height = 64;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", READ_BACK);
   if (ctx) {
     ctx.clearRect(0, 0, 256, 64);
 
@@ -1183,7 +1187,7 @@ function paintSparkle(): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = 64;
   canvas.height = 64;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", READ_BACK);
   if (ctx) {
     ctx.clearRect(0, 0, 64, 64);
     const rad = ctx.createRadialGradient(32, 32, 1, 32, 32, 28);
