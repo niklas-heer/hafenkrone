@@ -2,17 +2,18 @@ import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { createServer } from "vite";
-import { createMotion, MOTION_KEY_BASE, rigidParts } from "./motion.mjs";
-import { richGeometry } from "./scene.mjs";
+import { createMotion, harborModels, MOTION_KEY_BASE, rigidParts } from "./motion.mjs";
+import { richGeometry, stream } from "./scene.mjs";
 
 const WORKPLACES = ["kontor","woodcutter","fishery","sheep_farm","weaver","grain_farm","windmill","bakery",
   "iron_mine","smithy","orchard","cider_press","market","chapel","fire_station","healer","rose_garden",
   "linden","fountain","tavern","guildhall","school","library","observatory"];
-let server, models, batch, mats, build;
+let server, models, council, batch, mats, build;
 before(async () => {
   server = await createServer({configFile:false, logLevel:"error", appType:"custom",
     server:{middlewareMode:true, hmr:false, ws:false}, optimizeDeps:{noDiscovery:true}});
   models = await server.ssrLoadModule("/src/render/threeModels.ts");
+  council = await server.ssrLoadModule("/src/render/threeCouncil.ts");
   batch = await server.ssrLoadModule("/src/render/threeBatch.ts");
   const { buildIndustry3D } = await server.ssrLoadModule("/src/render/threeIndustries.ts");
   const { createPaintedMaterialBank } = await server.ssrLoadModule("/src/render/threeTextures.ts");
@@ -187,4 +188,82 @@ test("one motion upload covers all ranges, including shrinking and empty batches
     assert.equal([...viewer.meshes.values()].reduce((acc,m)=>acc+m.data.length,0),stats.motion.instances*20);
   }
   assert.equal(viewer.meshes.size,0);
+});
+
+test("the houses in the bay stay in view from afar and leave when they are rebuilt", () => {
+  const viewer = recorder();
+  const {r,state} = world([]);
+  r.camera.lookAt(0,0,-120);
+  r.camera.updateMatrixWorld();
+  r.camFrustum.setFromProjectionMatrix(
+    new THREE.Matrix4().multiplyMatrices(r.camera.projectionMatrix, r.camera.matrixWorldInverse));
+  const place = (level, z) => {
+    const model = council.buildCouncilLandmark(mats, "craft", level, 0);
+    batch.batchArchitecture(model, {splitDetail:true});
+    model.group.position.set(0,0,z);
+    model.group.updateMatrixWorld(true);
+    return {model};
+  };
+  r.landmarks = new Map([["craft", place(3,-120)]]);
+  assert.deepEqual(harborModels(r).map(([id])=>id), ["council-craft"]);
+  const motion = createMotion(viewer, richGeometry, ()=>0, {uploads:0});
+  motion.sync(r,state);
+  motion.pose(r,1,12);
+  assert(viewer.meshes.size>0, "the wheel turns at the far end of the bay too");
+  assert([...viewer.meshes.values()].every(({data})=>data[14]<-100));
+  const wheel = r.landmarks.get("craft").model.group;
+  let claimed = 0;
+  wheel.traverse(m=>{ claimed += motion.claims(m); });
+  assert(claimed>0);
+  r.landmarks.set("craft", place(4,-120));
+  motion.sync(r,state);
+  motion.pose(r,1,12);
+  r.landmarks.get("craft").model.group.traverse(m=>{ claimed -= motion.claims(m); });
+  assert(claimed<=0, "the next level brings its own moving parts");
+  r.landmarks.clear();
+  motion.sync(r,state);
+  motion.pose(r,2,12);
+  assert.equal(viewer.meshes.size,0);
+});
+
+test("each house in the bay is one chunk and lights its own deck", t => {
+  // The ground wear map asks for a canvas. Its content doesn't matter here.
+  const context = {clearRect(){}, drawImage(){}, fillRect(){}, getImageData:()=>({data:new Uint8ClampedArray(4)})};
+  globalThis.document = {createElement:()=>({width:0, height:0, getContext:()=>context})};
+  t.after(() => { delete globalThis.document; });
+  const worlds = new Map(), lamps = [];
+  const viewer = {
+    upload_world(key,verts,indices){ worlds.set(key,indices.length); }, remove_world(key){ worlds.delete(key); },
+    upload_instanced(){}, remove_instanced(){}, update_instances(){}, upload_ground_wear(){}, set_season(){}, upload_texture(){},
+    set_lamps(key,verts,indices){ lamps.push([key,verts.length,indices.length]); },
+  };
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1,1), new THREE.MeshStandardMaterial());
+  const r = {terrainRig:{terrainMesh:ground, waterMesh:ground}, roadTopologyVersion:1, roadNetworks:new Map(), blocks:new Map(),
+    buildingEntries:new Map(), buildingGroup:new THREE.Group(), lastBuildingLayoutHash:1, honorMask:0, hasConstructionSites:false,
+    forestHash:1, forestPlanning:false, occupancyHash:1, forestLayer:{group:new THREE.Group(), canopyGroup:new THREE.Group()}, natureLayer:null,
+    ...world([]).r, landmarks:new Map()};
+  const add = level => {
+    const model = council.buildCouncilLandmark(mats, "sail", level, 0);
+    batch.batchArchitecture(model, {splitDetail:true});
+    model.group.updateMatrixWorld(true);
+    r.landmarks.set("sail", {model});
+  };
+  const state = {tick:0, tiles:[], buildings:[]};
+  const {update} = stream(viewer, false, true, false);
+  const show = () => update(r, state, new Float32Array(128));
+  show();
+  assert.deepEqual(lamps, []);
+  const town = worlds.size;
+  mats.windowGlow.emissiveIntensity = .05; // as at noon
+  add(2); show(); show();
+  mats.windowGlow.emissiveIntensity = .42;
+  assert.equal(lamps.length,1, "lamps are sent once");
+  assert(lamps[0][1]>0 && lamps[0][2]>0);
+  assert(worlds.size>town);
+  add(3); show();
+  assert.equal(lamps.length,2);
+  assert.equal(lamps[1][0],lamps[0][0]);
+  r.landmarks.clear(); show();
+  assert.deepEqual(lamps[2],[lamps[0][0],0,0], "a house that left goes dark");
+  assert.equal(worlds.size,town);
 });
