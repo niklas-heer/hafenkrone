@@ -16,9 +16,12 @@ if (version !== "wasm-bindgen 0.2.128") {
   throw Error("Install wasm-bindgen-cli 0.2.128 (found " + version + ")");
 }
 
+// Panic messages quote the standard library's path, which names the build machine's toolchain.
+const sysroot = execFileSync("rustc", ["+1.97.1", "--print", "sysroot"], { encoding: "utf8" }).trim();
 const flags = [
   "--remap-path-prefix=" + resolve(".") + "=.",
   "--remap-path-prefix=" + homedir() + "=/home",
+  "--remap-path-prefix=" + sysroot + "=/rust",
   "-Cstrip=debuginfo",
 ];
 
