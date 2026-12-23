@@ -4,6 +4,7 @@ import { DE } from "../i18n/de.ts";
 import { PEOPLE } from "../i18n/neighbors.ts";
 import { STREETS as S } from "../i18n/streets.ts";
 import type { Camera3D } from "../render/threeRenderer.ts";
+import { isWoman, walkerSeed } from "../render/residentAppearance.ts";
 import type { VisitView } from "../ui/islandView.ts";
 import type { StreetRuntime } from "./runtime.ts";
 import type { Day, StreetFrame } from "./types.ts";
@@ -186,7 +187,8 @@ export class StreetVisit {
           }
         }
         if (refresh) {
-          const first = PEOPLE.kin[((s.seed + home*7 + r[j+3]!*13)>>>0)%PEOPLE.kin.length]!;
+          const member = r[j+3]!, kin = isWoman(walkerSeed(s.seed, home, member)) ? PEOPLE.kin.women : PEOPLE.kin.men;
+          const first = kin[((s.seed + home*7 + member*13)>>>0)%kin.length]!;
           this.title = S.member(first,home);
           const sale = economy.sales.get(this.member!);
           const food = sale?.item===1 ? DE.goods.bread : DE.goods.fish;

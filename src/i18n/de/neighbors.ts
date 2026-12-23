@@ -48,24 +48,10 @@ export const PEOPLE = {
   siteFire: "Dort brennt es gerade",
   siteBuilding: "Schon im Bau",
   sitePaused: "Macht gerade Pause",
-  kin: [
-    "Lene",
-    "Arne",
-    "Tjark",
-    "Else",
-    "Tammo",
-    "Frieda",
-    "Jan",
-    "Mette",
-    "Grete",
-    "Henning",
-    "Ida",
-    "Fiete",
-    "Hilda",
-    "Ole",
-    "Klaas",
-    "Stine",
-  ],
+  kin: {
+    women: ["Lene", "Else", "Frieda", "Mette", "Grete", "Ida", "Hilda", "Stine"],
+    men: ["Arne", "Tjark", "Tammo", "Jan", "Henning", "Fiete", "Ole", "Klaas"],
+  },
   meeting: (name: string, place: Project) => {
     const places: Partial<Record<Project, string>> = {
       rose_garden: "am Rosengarten", linden: "unter der Dorflinde",

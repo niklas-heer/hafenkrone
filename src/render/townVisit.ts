@@ -22,7 +22,8 @@ type Guide = Pick<ThreeIslandRenderer, "pedestrians" | "carrierPosition" | "podP
 function firstName(seed: number, person: ResidentAgent) {
   const name = person.neighbor === undefined ? undefined : PEOPLE.people[person.neighbor]?.name;
   const word = (seed + person.homeHouseId * 7 + person.slot * 13) >>> 0;
-  return name?.split(" ")[0] ?? PEOPLE.kin[word % PEOPLE.kin.length]!;
+  const kin = person.appearance.headStyle === 2 ? PEOPLE.kin.women : PEOPLE.kin.men;
+  return name?.split(" ")[0] ?? kin[word % kin.length]!;
 }
 
 function conversation(s: GameState, people: Guide["pedestrians"], walker: ResidentAgent) {

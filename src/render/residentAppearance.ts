@@ -91,15 +91,21 @@ const MEN_WEAR = [0, 2, 3, 4, 7] as const;
 const WOMEN: Record<CitizenTier, readonly number[]> = { 1: [0.2, 0.46, 0.34], 2: [0.4, 0.38, 0.22], 3: [0.62, 0.24, 0.14] };
 const WOMEN_WEAR = [1, 5, 6] as const;
 
+const firstHash = (seed: number) => Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b) >>> 0;
+/** Whether this resident is drawn as a woman, for a name that fits the figure. */
+export const isWoman = (seed: number) => (firstHash(seed) >>> 3) % 100 < 47;
+/** The street view's walkers take their look from the island, their house and their place in it. */
+export const walkerSeed = (island: number, home: number, member: number) => island ^ Math.imul(home, 65537) ^ member;
+
 /** Deterministic appearance generator for a resident ID and home tier. */
 export function generateResidentAppearance(residentSeed: number, tier: CitizenTier): ResidentAppearance {
-  const h1 = Math.imul(residentSeed ^ 0x9e3779b9, 0x85ebca6b) >>> 0;
+  const h1 = firstHash(residentSeed);
   const h2 = Math.imul(h1 ^ 0xc2b2ae35, 0x27d4eb2f) >>> 0;
   const h3 = Math.imul(h2 ^ 0x165667b1, 0x9e3779b1) >>> 0;
   const h4 = Math.imul(h3 ^ 0x45d9f3b, 0x45d9f3b) >>> 0;
   const h5 = Math.imul(h4 ^ (h4 >>> 15), 0x2c1b3c6d) >>> 0;
 
-  const woman = (h1 >>> 3) % 100 < 47;
+  const woman = isWoman(residentSeed);
   const old = (h1 >>> 14) % 100 < 24;
   const torsoStyle: TorsoStyle = woman ? WOMEN_WEAR[draw(WOMEN[tier], h2)]! : MEN_WEAR[draw(MEN[tier], h2)]!;
   const headStyle: HeadStyle = woman ? 2 : old ? 1 : 0;

@@ -1,7 +1,7 @@
 import * as THREE from "#island-scene";
 import type { GameState } from "../engine/types.ts";
 import type { StreetFrame } from "../mobility/types.ts";
-import { generateResidentAppearance, type ResidentAppearance } from "./threeResidentsGeo.ts";
+import { generateResidentAppearance, walkerSeed, type ResidentAppearance } from "./threeResidentsGeo.ts";
 import { MAX_RESIDENTS, ResidentSimulation, type ResidentAgent } from "./threeResidentsSim.ts";
 
 // Keep the selected traveller in view when a roof crosses the camera ray.
@@ -247,7 +247,7 @@ export class StreetLife {
       a.activity = "walking";
       a.homeHouseId = home;
       a.homeTier = home < 0 ? 1 : (this.houseTiers.get(home) ?? 1);
-      a.seed = state.seed ^ Math.imul(home, 65537) ^ (routines?.[plan + 3] ?? id);
+      a.seed = walkerSeed(state.seed, home, routines?.[plan + 3] ?? id);
       const look = this.wardrobe[id] ??= generateResidentAppearance(a.seed, a.homeTier);
       a.appearance = size >= 1 ? look
         : { ...look, buildScale: look.buildScale * size, heightScale: look.heightScale * size };
