@@ -860,9 +860,8 @@ export class ThreeIslandRenderer {
     this.viewportWidth = Math.max(1, width);
     this.ocean?.invalidate();
     this.viewportHeight = Math.max(1, height);
-    const touch = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio : 1;
-    this.canvasRatio = islandPixelRatio(width, height, dpr, touch);
+    this.canvasRatio = islandPixelRatio(width, height, dpr);
     const ceiling = this.externalViewport ? scenePixelRatio(width, height, this.canvasRatio) : this.canvasRatio;
     if (ceiling !== this.resolution.ceiling) this.resolution = new IslandResolution(ceiling);
     if (this.externalViewport) this.syncExternalViewport();

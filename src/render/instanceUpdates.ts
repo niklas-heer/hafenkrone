@@ -8,9 +8,10 @@ export function uploadActive(attribute: BufferAttribute, count: number) {
   attribute.needsUpdate = true;
 }
 
-/** Pixels of the canvas per CSS pixel. Very large touch screens stay below the display's own count. */
-export function islandPixelRatio(width:number, height:number, ratio:number, touch:boolean) {
-  const max = touch ? Math.max(1, Math.sqrt(4_500_000 / Math.max(1,width*height))) : 2;
+/** Pixels of the canvas per CSS pixel. Large dense screens stay below their own
+ * count. Nobody sees the difference, and every frame costs up to half as much. */
+export function islandPixelRatio(width: number, height: number, ratio: number) {
+  const max = Math.max(1, Math.sqrt(4_500_000 / Math.max(1, width * height)));
   return Math.min(ratio || 1, 2, max);
 }
 
@@ -27,9 +28,12 @@ export function scenePixelRatio(width: number, height: number, canvas: number) {
 
 const STEP = 0.8;
 const STEPS = 2;
+/** Steady windows before detail returns. */
+const RECOVERY = 8;
 
 /** Change only the 3D framebuffer. Touch coordinates, picking and the HUD
- * stay in CSS pixels. A long recovery window prevents rapid resizing. */
+ * stay in CSS pixels. A long recovery window prevents rapid resizing. A display
+ * that has shown more than 100 frames a second is held to that pace. */
 export class IslandResolution {
   private frames = 0;
   private late = 0;
@@ -39,6 +43,10 @@ export class IslandResolution {
   private trial?: { late: number; elapsed: number };
   private backoff = 0;
   private retryWindows = 20;
+  private quick = 0;
+  private fast = false;
+  private recovery = RECOVERY;
+  private sinceRaise = Infinity;
 
   constructor(readonly ceiling: number) {}
 
@@ -48,12 +56,21 @@ export class IslandResolution {
 
   sample(dt: number) {
     if (dt <= 0) return;
-    if (dt > 24) this.late++;
+    if (dt < 10) this.quick++;
+    if (dt > (this.fast ? 12 : 24)) this.late++;
     this.elapsed += dt;
     if (++this.frames < 90) return;
     const before = this.ratio;
     const { late, elapsed } = this;
-    this.frames = this.late = this.elapsed = 0;
+    const quick = this.quick;
+    this.frames = this.late = this.elapsed = this.quick = 0;
+    this.sinceRaise++;
+    if (!this.fast && quick >= 45) {
+      // This window was judged by the slower pace. Start again with the right one.
+      this.fast = true;
+      this.trial = undefined;
+      return;
+    }
     this.stable = late <= 2 ? this.stable + 1 : 0;
 
     // A fixed refresh cap or CPU bottleneck can keep frames slow at every
@@ -73,9 +90,11 @@ export class IslandResolution {
     if (!this.backoff && late >= 24 && this.level < STEPS) {
       this.trial = { late, elapsed };
       this.level++;
-    } else if (this.stable >= 8 && this.level > 0) {
+      // Full detail was too much again: wait longer before the next attempt.
+      if (this.sinceRaise <= 3) this.recovery = Math.min(128, this.recovery * 2);
+    } else if (this.stable >= this.recovery && this.level > 0) {
       this.level--;
-      this.stable = 0;
+      this.stable = this.sinceRaise = 0;
     }
     if (this.ratio !== before) return this.ratio;
   }
