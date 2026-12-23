@@ -288,6 +288,7 @@ export function islandEffects(viewer, r, stats, textureLayer) {
     if (!root?.visible || (root.isGroup && !root.children.length)) return;
     root.traverseVisible(filter);
   }
+  const clear = obj => { if (obj.material?.transparent) add(obj); };
   const beacon = obj => { if (obj.renderOrder > 4.5) add(obj); };
   const order = (a,b) => a.renderOrder-b.renderOrder || a.id-b.id;
   function submit(obj) {
@@ -371,8 +372,9 @@ export function islandEffects(viewer, r, stats, textureLayer) {
     collect(r.festival.mesh);
     collect(r.life);
     collectStatic(r.honors.group);
-    collect(r.exhibition?.group);
-    for (const entry of r.landmarks.values()) collect(entry.model.group);
+    const harbor = stats.richHarbor ? clear : add;
+    collect(r.exhibition?.group, harbor);
+    for (const entry of r.landmarks.values()) collect(entry.model.group, harbor);
     collectStatic(r.lanterns);
     collect(r.followRing);
     collectStatic(r.terrainRig?.starsMesh);

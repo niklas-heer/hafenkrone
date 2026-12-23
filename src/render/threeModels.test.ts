@@ -155,6 +155,8 @@ describe("PaintedMaterialBank contract & disposal", () => {
       "wheatPale",
       "wheatRipe",
       "hangingFruit",
+      "glass",
+      "fountain",
     ].sort();
 
     expect(Object.keys(bank).sort()).toEqual(expectedKeys);

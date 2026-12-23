@@ -2,7 +2,7 @@
 // Repack on edits so retired districts don't reappear in the GPU renderer.
 import { identity, product } from "./transforms.mjs";
 import { leafCards, shrinkCore } from "./leaves.mjs";
-import { createMotion } from "./motion.mjs";
+import { createMotion, harborModels } from "./motion.mjs";
 import { meadowSeason } from "../threeSeasons.ts";
 import {
   KIND_FOAM,
@@ -35,6 +35,7 @@ const ROLE_LEAVES = 5;
 const TERRAIN_KEY_BASE = 0x10000000;
 const ROAD_KEY_BASE = 0x20000000;
 const UNBATCHED_KEY_BASE = 0x30000000;
+const HARBOR_KEY_BASE = 0x38000000;
 const FOREST_INST_KEY_BASE = 0x10000000;
 const NATURE_INST_KEY_BASE = 0x20000000;
 const NATURE_NO_SHADOW_KEY_BASE = 0x28000000;
@@ -182,6 +183,10 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
   }
 
   const motion = animate ? createMotion(viewer, machineryGeometry, textureLayer, stats, leavesOn) : null;
+  // Effects then draws only the water and glass of the council's houses and the exhibition.
+  stats.richHarbor = Boolean(motion);
+  let harborSig;
+  let lampKeys = [];
 
   function syncWorld(key, version, role, build) {
     let chunk = chunks.get(key);
@@ -199,6 +204,21 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
       stats.uploads++;
     }
     next.set(key, chunk);
+  }
+
+  /** All panes of a harbour building light its deck and guests, also those that move with a raft. */
+  function syncHarborLamps(harbor) {
+    if (!viewer.set_lamps || (lampKeys.length === harbor.length && harbor.every(([, model], i) => lampKeys[i] === model.group.id))) return;
+    harbor.forEach(([, model], i) => {
+      if (lampKeys[i] === model.group.id) return;
+      const panes = [];
+      collectUnbatchedParts(model.group, panes, false);
+      // The colour tells a pane apart. Its brightness is almost zero at noon.
+      const { verts, indices } = richGeometry(panes.filter(([m]) => m.material.emissive?.getHex()), textureLayer);
+      viewer.set_lamps(HARBOR_KEY_BASE + i, verts, indices);
+    });
+    for (let i = harbor.length; i < lampKeys.length; i++) viewer.set_lamps(HARBOR_KEY_BASE + i, new Float32Array(), new Uint32Array());
+    lampKeys = harbor.map(([, model]) => model.group.id);
   }
 
   function syncWorldSplit(baseKey, version, role, build) {
@@ -328,10 +348,13 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
     const leafParts = [];
 
     // 5. Unbatched building meshes (construction sites, small buildings, piers, landmarks)
-    if (motion && (motionState !== state || terrainRef !== t || layout !== r.lastBuildingLayoutHash || r.hasConstructionSites)) {
+    const harbor = motion ? harborModels(r) : [];
+    const curHarborSig = harbor.map(([, model]) => model.group.id).join();
+    if (motion && (harborSig !== curHarborSig || motionState !== state || terrainRef !== t || layout !== r.lastBuildingLayoutHash || r.hasConstructionSites)) {
       motion.sync(r, state);
       motionTick = state.tick;
       motionState = state;
+      harborSig = curHarborSig;
     }
     let curSiteSig = `${r.lastBuildingLayoutHash}:${r.honorMask}:${r.buildingGroup?.children?.length ?? 0}`;
     if (r.hasConstructionSites) {
@@ -345,6 +368,21 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
       if (!stats.effects) collectUnbatchedParts(r.honors?.group, parts, false);
       return richGeometry(parts, textureLayer);
     });
+
+    // Every house in the bay is its own chunk, so it drops its small fittings in the overview.
+    harbor.forEach(([, model], i) => {
+      const parts = [];
+      // The leaves need the same parts, but only when the model changed.
+      const standing = () => {
+        if (!parts.length) collectUnbatchedParts(model.group, parts, false, motion.claims);
+        return parts;
+      };
+      const leafy = () => standing().filter(([m]) => m.material?.userData?.leaves);
+      syncWorld(HARBOR_KEY_BASE + i, model.group.id, ROLE_OPAQUE, () =>
+        richGeometry(standing().map(([m, index, options]) => [m, index, { ...options, splitOverview: true }]), textureLayer));
+      syncWorld(HARBOR_KEY_BASE + 8 + i, model.group.id, ROLE_LEAVES, () => leavesOn(leafy()));
+    });
+    syncHarborLamps(harbor);
 
     // The renderer stores the island clock of the current frame here. It stands
     // still on pause. With ?cpu=legacy it stays NaN and Three poses the models.

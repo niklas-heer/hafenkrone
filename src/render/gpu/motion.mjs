@@ -18,6 +18,16 @@ const RESIDENT_DISTANCE_SQ = RESIDENT_DISTANCE * RESIDENT_DISTANCE;
 // Keep casters just outside the view, because their shadows can reach into it.
 const SHADOW_MARGIN = 4;
 
+/** The council's houses and the exhibition stand in the bay without belonging to `state.buildings`.
+ * Three.js poses them every frame, so they count as paused here. Their pieces show at any distance. */
+const HARBOR = { type: "harbor", buildProgress: 100, paused: true };
+export function harborModels(r) {
+  const models = [];
+  for (const [thread, { model }] of r.landmarks ?? []) models.push([`council-${thread}`, model, 3.2]);
+  if (r.exhibition) models.push(["exhibition", r.exhibition, 4.2]);
+  return models;
+}
+
 const opaque = mesh => mesh.isMesh && !mesh.isInstancedMesh && !mesh.isSkinnedMesh &&
   mesh.material && !Array.isArray(mesh.material) && !mesh.material.transparent &&
   !mesh.userData.architecture && !mesh.userData.transient && mesh.geometry?.attributes.position?.count > 0;
@@ -188,8 +198,10 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}, lea
     let minX = Infinity, minY = Infinity, minZ = Infinity;
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     const list = cell.records;
+    cell.far = false;
     for (let i = 0; i < list.length; i++) {
       const e = list[i].entry;
+      if (e.reach) cell.far = true;
       const r = e.boundRadius + SHADOW_MARGIN;
       const x = e.cx, y = e.groundY + 1.4, z = e.cz;
       if (x - r < minX) minX = x - r;
@@ -292,6 +304,17 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}, lea
       record.building = building;
       record.seen = true;
     }
+    for (const [id, model, boundRadius] of harborModels(r)) {
+      let record = records.get(id);
+      if (record && record.group !== model.group) {
+        remove(id, record);
+        record = undefined;
+      }
+      const { x, y, z } = model.group.position;
+      record ??= add(id, { model, cx: x, groundY: y, cz: z, boundRadius, reach: Infinity }, HARBOR);
+      record.building = HARBOR;
+      record.seen = true;
+    }
     for (const [id, record] of records) if (!record.seen) remove(id, record);
   }
 
@@ -304,7 +327,7 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}, lea
     for (const cell of cells.values()) {
       if (cell.dirtyBounds) refreshCellBounds(cell);
       const cdx = cell.cx - camX, cdy = cell.cy - camY, cdz = cell.cz - camZ;
-      const maxReach = 70 + cell.radius;
+      const maxReach = (cell.far ? Infinity : 70) + cell.radius;
       cellSphere.center.x = cell.cx;
       cellSphere.center.y = cell.cy;
       cellSphere.center.z = cell.cz;
@@ -339,7 +362,7 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}, lea
         const distSq = dx * dx + dy * dy + dz * dz;
         const isHouse = building.type === "house" && !entry.isSite;
         const resident = !isHouse || distSq < RESIDENT_DISTANCE_SQ;
-        const visible = distSq < 4900 && (resident || !record.onlyResidents) &&
+        const visible = distSq < (entry.reach ?? 4900) && (resident || !record.onlyResidents) &&
           (sphereInPlanes(planes, x, y, z, -radius) || Boolean(r.castsIntoView?.(sphere)));
         // A little slack, so nobody changes back and forth at the border.
         const close = distSq < (record.close ? CLOSE_SQ * 1.2 : CLOSE_SQ);
@@ -357,7 +380,7 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}, lea
           const hz = isHouse
             ? (distSq > 196 ? 10 : 20)
             : (distSq > 1024 ? 15 : distSq > 256 ? 30 : 0);
-          const phase = isHouse ? 0 : (id * 0.61803398875) % 1;
+          const phase = isHouse || entry.reach ? 0 : (id * 0.61803398875) % 1;
           const due = (time === record.time && hour !== record.hour) || time !== record.time && (!hz || entry.isSite || appeared || record.time === undefined ||
             Math.floor(time * hz + phase) !== Math.floor(record.time * hz + phase));
           // Without a clock, Three has already posed the model.

@@ -7,6 +7,9 @@ use std::collections::HashMap;
 
 /// Map texels per tile.
 const DETAIL: u32 = 4;
+/// Tiles of open sea around the map. The exhibition is moored out there.
+/// `lamp_light` in common.wgsl uses the same number.
+const SEA: u32 = 18;
 /// Brightness stored as full white.
 const PEAK: f32 = 2.5;
 
@@ -74,9 +77,23 @@ pub(super) fn lamps_in(data: &[f32], indices: &[u32]) -> Vec<Lamp> {
     lamps
 }
 
-/// Paints the lamps into a map of `width` by `height` tiles.
-fn paint<'a>(width: u32, height: u32, lamps: impl Iterator<Item = &'a Lamp>) -> Vec<u8> {
-    let (w, h) = ((width * DETAIL) as i32, (height * DETAIL) as i32);
+/// The white halls at the harbour have windows all around, and their light adds
+/// up. It levels off, so that the walls stay darker than the panes.
+fn soften(v: f32) -> f32 {
+    const KNEE: f32 = 0.45;
+    if v < KNEE {
+        v
+    } else {
+        KNEE + 0.4 * (1. - (-(v - KNEE) / 0.4).exp())
+    }
+}
+
+/// Paints the lamps into a map of `width` by `height` tiles and the sea around it.
+fn paint<'a>(width: u32, height: u32, lamps: impl Iterator<Item = &'a Lamp>) -> Vec<f32> {
+    let (w, h) = (
+        ((width + 2 * SEA) * DETAIL) as i32,
+        ((height + 2 * SEA) * DETAIL) as i32,
+    );
     let mut light = vec![0f32; (w * h) as usize];
     let scale = DETAIL as f32;
     for lamp in lamps {
@@ -89,8 +106,8 @@ fn paint<'a>(width: u32, height: u32, lamps: impl Iterator<Item = &'a Lamp>) -> 
         let wall = lamp.facing[0].hypot(lamp.facing[1]);
         let reach = 1.05 + drop * 0.45;
         // The pool lies in front of the pane.
-        let cx = lamp.at[0] + lamp.facing[0] * 0.30 + 0.5;
-        let cz = lamp.at[2] + lamp.facing[1] * 0.30 + 0.5;
+        let cx = lamp.at[0] + lamp.facing[0] * 0.30 + 0.5 + SEA as f32;
+        let cz = lamp.at[2] + lamp.facing[1] * 0.30 + 0.5 + SEA as f32;
         let r = (reach * 2.4 * scale).ceil() as i32;
         let (px, pz) = ((cx * scale) as i32, (cz * scale) as i32);
         for y in (pz - r).max(0)..=(pz + r).min(h - 1) {
@@ -114,9 +131,11 @@ fn paint<'a>(width: u32, height: u32, lamps: impl Iterator<Item = &'a Lamp>) -> 
         }
     }
     light
-        .iter()
-        .map(|&v| ((v / PEAK).min(1.).sqrt() * 255. + 0.5) as u8)
-        .collect()
+}
+
+fn store(light: &[f32]) -> Vec<u8> {
+    let byte = |&v: &f32| ((v / PEAK).min(1.).sqrt() * 255. + 0.5) as u8;
+    light.iter().map(byte).collect()
 }
 
 impl Viewer {
@@ -127,11 +146,16 @@ impl Viewer {
             return;
         }
         self.lamps_dirty = false;
-        let lamps = self.world_chunks.values().flat_map(|chunk| &chunk.lamps);
-        let pixels = paint(width, height, lamps);
+        let town = (self.world_chunks.iter())
+            .filter(|(key, _)| !self.harbor_lamps.contains_key(key))
+            .flat_map(|(_, chunk)| &chunk.lamps);
+        let mut light = paint(width, height, town);
+        let harbor = paint(width, height, self.harbor_lamps.values().flatten());
+        light.iter_mut().zip(harbor).for_each(|(v, h)| *v += soften(h));
+        let pixels = store(&light);
         let size = Extent3d {
-            width: width * DETAIL,
-            height: height * DETAIL,
+            width: (width + 2 * SEA) * DETAIL,
+            height: (height + 2 * SEA) * DETAIL,
             depth_or_array_layers: 1,
         };
         if self.lamp_map.as_ref().is_none_or(|map| map.size() != size) {
@@ -159,6 +183,21 @@ impl Viewer {
     }
 }
 
+#[wasm_bindgen]
+impl Viewer {
+    /// Hands in all glowing panes of a building at the harbour. They replace the
+    /// lamps of the chunk `key`, because parts that move with the waves are not
+    /// in it. An empty mesh takes the lights away.
+    pub fn set_lamps(&mut self, key: u32, data: &[f32], indices: &[u32]) {
+        self.lamps_dirty |= if indices.is_empty() {
+            self.harbor_lamps.remove(&key).is_some()
+        } else {
+            self.harbor_lamps.insert(key, lamps_in(data, indices));
+            true
+        };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,14 +216,31 @@ mod tests {
         let (data, indices) = pane(100);
         let lamps = lamps_in(&data, &indices);
         assert!(!lamps.is_empty() && lamps.len() <= 2, "{lamps:?}");
-        let map = paint(10, 10, lamps.iter());
+        let map = store(&paint(10, 10, lamps.iter()));
         let at = |x: f32, z: f32| {
-            let texel = |v: f32| ((v + 0.5) * DETAIL as f32) as usize;
-            map[texel(z) * 10 * DETAIL as usize + texel(x)]
+            let texel = |v: f32| ((v + 0.5 + SEA as f32) * DETAIL as f32) as usize;
+            map[texel(z) * ((10 + 2 * SEA) * DETAIL) as usize + texel(x)]
         };
         assert!(at(5.2, 5.5) > 60, "{}", at(5.2, 5.5));
         assert_eq!(at(5.2, 4.5), 0);
         assert_eq!(at(0., 0.), 0);
+    }
+
+    #[test]
+    fn a_window_beyond_the_shore_still_casts_light() {
+        let (mut data, indices) = pane(100);
+        for z in data.iter_mut().skip(2).step_by(WORLD_VERTEX_FLOATS) {
+            *z = 21.;
+        }
+        let map = store(&paint(10, 10, lamps_in(&data, &indices).iter()));
+        assert!(map.iter().any(|&v| v > 60));
+    }
+
+    #[test]
+    fn many_windows_level_off() {
+        assert_eq!(soften(0.3), 0.3);
+        assert!(soften(0.9) > soften(0.6));
+        assert!(soften(50.) < 0.9);
     }
 
     #[test]

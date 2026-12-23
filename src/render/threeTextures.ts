@@ -43,6 +43,9 @@ export interface PaintedMaterialBank {
   wheatPale: THREE.MeshStandardMaterial;
   wheatRipe: THREE.MeshStandardMaterial;
   hangingFruit: THREE.MeshStandardMaterial;
+  /** Clear panes to look through, and the water of the fountains. */
+  glass: THREE.MeshStandardMaterial;
+  fountain: THREE.MeshStandardMaterial;
 }
 
 /** Deterministic integer hash in [0, 1) for painterly procedural textures. */
@@ -1416,6 +1419,8 @@ export function createPaintedMaterialBank(): PaintedMaterialBank {
       userData: { harvest: true },
     }),
     hangingFruit: new THREE.MeshStandardMaterial({ color: 0xc93f2e, roughness: 0.6, userData: { harvest: true } }),
+    glass: new THREE.MeshStandardMaterial({ color: 0xd4eef0, roughness: 0.12, metalness: 0.1, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide }),
+    fountain: new THREE.MeshStandardMaterial({ color: 0xd9f3f7, roughness: 0.2, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide }),
     pennantRed: new THREE.MeshStandardMaterial({
       color: 0xc93f2e,
       side: THREE.DoubleSide,

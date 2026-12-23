@@ -810,6 +810,7 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         maps,
         lamp_map: None,
         lamps_dirty: false,
+        harbor_lamps: Default::default(),
         waves,
         live_layout,
         live_group,

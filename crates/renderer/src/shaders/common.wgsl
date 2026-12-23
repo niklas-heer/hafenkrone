@@ -313,8 +313,9 @@ fn lamp_tap(uv: vec2f) -> f32 {
 fn lamp_light(pos: vec3f, n: vec3f) -> vec3f {
     let dusk = live.key_color.w;
     if dusk < .02 { return vec3f(0.); }
-    let size = max(live.island_info.xy, vec2f(1.));
-    let uv = (pos.xz + .5) / size;
+    // 18 tiles of sea lie around the map, see SEA in lamps.rs.
+    let size = max(live.island_info.xy, vec2f(1.)) + 36.;
+    let uv = (pos.xz + 18.5) / size;
     let e = .3 / size;
     let here = lamp_tap(uv);
     let slope = vec2f(lamp_tap(uv + vec2f(e.x, 0.)) - lamp_tap(uv - vec2f(e.x, 0.)),

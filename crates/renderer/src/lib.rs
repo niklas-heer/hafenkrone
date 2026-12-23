@@ -198,6 +198,8 @@ pub struct Viewer {
     maps: LiveMaps,
     lamp_map: Option<Owned<Texture>>,
     lamps_dirty: bool,
+    /// Lights of the buildings at the harbour, by the key of their chunk.
+    harbor_lamps: std::collections::HashMap<u32, Vec<lamps::Lamp>>,
     waves: waves::Waves,
     live_layout: BindGroupLayout,
     live_group: BindGroup,
