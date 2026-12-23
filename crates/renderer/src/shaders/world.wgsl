@@ -366,7 +366,8 @@ fn shade_world(i: WorldOut, front: bool, rich: bool) -> vec4f {
             let glass = mix(lit, vec3f(luminance(lit)), .86) * vec3f(.26, .32, .40) + sky_clear(vec3f(r.x, abs(r.y) + .05, r.z)) * sheen * (.5 + .5 * shadow);
             lit = mix(lit, glass, day * .97);
         }
-        let glow_strength = emissive_mask * live.window_emissive.w;
+        // Lamps behind the glass would tint the mirrored sky pink.
+        let glow_strength = emissive_mask * live.window_emissive.w * (1. - .9 * day);
         lit += texel.rgb * live.window_emissive.rgb * glow_strength * 0.85;
     }
 
