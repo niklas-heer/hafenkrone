@@ -4,6 +4,17 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.3.0",
+    date: "2026-12-23",
+    title: "Music for every hour",
+    art: "trader_ship",
+    changes: [
+      ["music", "The music now plays on real instruments", "Lute, flutes, strings, horn, bells and drums are recordings instead of artificial sounds. Three pieces are new: Harbour Fair, Winter Light and The Night Watch. The game picks music to suit the time of day and the season. It downloads the instruments separately, just under 3 MB in total."],
+      ["gauge", "Smoother motion", "Your device has less to compute for each frame. On screens above 100 Hz, such as many laptops and the iPad Pro, the game now aims for 100 frames per second. If your device can’t keep up, it draws the island a little more coarsely for a while."],
+      ["house", "New pictures in the build menu", "The pictures now show exactly the buildings that stand on your island. The merchant ship, the handcart and the trees have new pictures too."],
+    ],
+  },
+  {
     version: "1.2.0",
     date: "2026-12-23",
     title: "The island in a new light",

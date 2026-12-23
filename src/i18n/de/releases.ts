@@ -11,6 +11,17 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.3.0",
+    date: "2026-12-23",
+    title: "Musik für jede Stunde",
+    art: "trader_ship",
+    changes: [
+      ["music", "Die Musik spielt jetzt auf echten Instrumenten", "Laute, Flöten, Streicher, Horn, Glocken und Trommeln sind Aufnahmen statt künstlicher Klänge. Drei Stücke sind neu: Hafenfest, Winterlicht und Nachtwache. Das Spiel wählt passend zu Tageszeit und Jahreszeit. Die Instrumente lädt es zusätzlich, zusammen knapp 3 MB."],
+      ["gauge", "Flüssigeres Bild", "Dein Gerät hat pro Bild weniger zu rechnen. Auf Bildschirmen mit mehr als 100 Hz, etwa vielen Laptops und iPad Pro, zielt das Spiel jetzt auf 100 Bilder pro Sekunde. Reicht die Leistung nicht, zeichnet es die Insel vorübergehend etwas gröber."],
+      ["house", "Neue Bilder im Baumenü", "Die Bilder zeigen jetzt genau die Gebäude, die auf deiner Insel stehen. Auch Händlerschiff, Handkarren und Bäume haben neue Bilder."],
+    ],
+  },
+  {
     version: "1.2.0",
     date: "2026-12-23",
     title: "Die Insel in neuem Licht",
