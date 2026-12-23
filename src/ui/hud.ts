@@ -615,11 +615,14 @@ export class HudController {
 
   // The top bar is replaced when stock changes. Sample the pulse from the
   // same absolute clock as the ship so a redraw never restarts it.
-  private pulseTime = -1;
+  // Only the opacity of its ring changes, which costs no repaint of the bar.
+  private pulseGlow = -1;
   public syncTraderPulse(islandMs: number): void {
-    if (!this.traderPulse || islandMs === this.pulseTime) return;
-    this.pulseTime = islandMs;
-    this.traderPulse.style.animationDelay = `-${islandMs % 2400}ms`;
+    if (!this.traderPulse) return;
+    const glow = Math.round((0.5 - 0.5 * Math.cos(islandMs * Math.PI / 600)) * 12) / 20;
+    if (glow === this.pulseGlow) return;
+    this.pulseGlow = glow;
+    this.traderPulse.style.setProperty("--glow", `${glow}`);
   }
 
   private paintClock(tick: number): void {
@@ -652,7 +655,7 @@ export class HudController {
     el.innerHTML = html;
     if (key === "top") {
       this.traderPulse = el.querySelector(".ctl-trader.is-docked");
-      this.pulseTime = -1;
+      this.pulseGlow = -1;
     }
 
     for (const s of el.querySelectorAll<HTMLElement>("[data-scroll-key]")) {
