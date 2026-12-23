@@ -1,7 +1,10 @@
 //! Paints tileable ground, foliage, foam and cloud textures on the GPU at startup.
 use super::*;
 
-const LAYERS: u32 = 9;
+/// The painter of each layer. Both meadows share one.
+const PAINTERS: [&str; 9] = [
+    "fs_noise", "fs_foam", "fs_grass", "fs_grass", "fs_litter", "fs_sand", "fs_rock", "fs_leaves", "fs_needles",
+];
 
 const SHRINK: &str = "
 @group(0) @binding(0) var larger: texture_2d<f32>;
@@ -158,7 +161,7 @@ pub(super) fn materials(device: &Device, queue: &Queue, size: u32) -> Texture {
             view_formats: &[],
         })
     };
-    let texture = make("materials", LAYERS, TextureUsages::COPY_DST);
+    let texture = make("materials", PAINTERS.len() as u32, TextureUsages::COPY_DST);
     // WebGL cannot read a single layer of an array, so each one is painted on
     // a flat easel and copied over with its smaller versions.
     let easel = make(
@@ -171,10 +174,14 @@ pub(super) fn materials(device: &Device, queue: &Queue, size: u32) -> Texture {
         label: Some("material painter"),
         source: ShaderSource::Wgsl(include_str!("shaders/bake.wgsl").into()),
     });
-    let painter = screen_pipeline(device, &module, "vs_bake", "fs_bake", format);
     let shrink = Shrink::new(device, format);
     let chain = shrink.chain(device, &levels);
-    for layer in 0..LAYERS {
+    let mut painter: Option<(&str, RenderPipeline)> = None;
+    for (layer, name) in (0u32..).zip(PAINTERS) {
+        if painter.as_ref().is_none_or(|(last, _)| *last != name) {
+            painter = Some((name, screen_pipeline(device, &module, "vs_bake", name, format)));
+        }
+        let (_, painter) = painter.as_ref().unwrap();
         let mut cmd = device.create_command_encoder(&Default::default());
         let mut job = [0u32; 4];
         job[0] = layer;
@@ -192,7 +199,7 @@ pub(super) fn materials(device: &Device, queue: &Queue, size: u32) -> Texture {
                 resource: uniform.as_entire_binding(),
             }],
         });
-        screen_pass(&mut cmd, &painter, &group, &levels[0]);
+        screen_pass(&mut cmd, painter, &group, &levels[0]);
         shrink.fill(&mut cmd, &chain, &levels);
         for mip in 0..mips {
             let side = size >> mip;

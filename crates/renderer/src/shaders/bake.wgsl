@@ -1,7 +1,9 @@
 // Paints the island's tileable materials once at startup. Everything here is
 // procedural, so the game ships no extra pictures and stays sharp up close.
 // Colours are stored as square roots. Alpha holds relief or leaf coverage.
-struct Job { layer: u32, size: f32, pad: vec2f };
+// `zero` is added to loop bounds. Compilers write out loops of a known length,
+// which turns the longer painters into seconds of compile time.
+struct Job { layer: u32, size: f32, zero: i32, pad: u32 };
 @group(0) @binding(0) var<uniform> job: Job;
 
 struct Screen { @builtin(position) at: vec4f, @location(0) uv: vec2f };
@@ -36,7 +38,7 @@ fn gradient(p: vec2f, period: f32, seed: u32) -> f32 {
 }
 fn fbm(uv: vec2f, base: f32, octaves: i32, seed: u32) -> f32 {
     var sum = 0.; var amp = .5; var f = base;
-    for (var k = 0; k < octaves; k++) {
+    for (var k = 0; k < octaves + job.zero; k++) {
         sum += gradient(uv * f, f, seed + u32(k)) * amp;
         amp *= .5; f *= 2.;
     }
@@ -47,7 +49,7 @@ struct Cells { near: f32, next: f32, id: vec3f };
 fn cells(p: vec2f, period: f32, seed: u32) -> Cells {
     let i = floor(p); let f = p - i;
     var r = Cells(9., 9., vec3f(0.));
-    for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+    for (var y = -1; y <= 1 + job.zero; y++) { for (var x = -1; x <= 1 + job.zero; x++) {
         let o = vec2f(f32(x), f32(y));
         let h = cell3(i + o, period, seed);
         let d = length(o + h.xy - f);
@@ -62,7 +64,7 @@ fn paint_noise(uv: vec2f) -> vec4f {
     let warp = vec2f(fbm(uv, 4., 4, 11u), fbm(uv, 4., 4, 23u)) * .09;
     let q = uv + warp;
     var puffs = 0.; var amp = .55; var f = 5.;
-    for (var k = 0; k < 5; k++) {
+    for (var k = 0; k < 5 + job.zero; k++) {
         puffs += (1. - min(1., cells(q * f, f, 40u + u32(k)).near)) * amp;
         amp *= .5; f *= 2.;
     }
@@ -99,20 +101,21 @@ fn grass(uv: vec2f, dry: f32, seed: u32) -> Paint {
     let clump = fbm(uv, 7., 4, seed);
     var p = Paint(mix(vec3f(.055, .092, .026), vec3f(.11, .10, .045), dry * .8) * (1. + clump * .5), 0.);
     // Short soil and moss shows between tufts, then layers of bent blades on top.
-    for (var layer = 0; layer < 7; layer++) {
+    for (var layer = 0; layer < 7 + job.zero; layer++) {
         let n = 40. + f32(layer % 3) * 9.;
         let q = uv * n; let i = floor(q); let f = q - i;
         let lift = f32(layer + 1) / 7.;
-        for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
+        for (var y = -2; y <= 2 + job.zero; y++) { for (var x = -2; x <= 2 + job.zero; x++) {
             let o = vec2f(f32(x), f32(y));
             let h = cell3(i + o, n, seed + 17u * u32(layer + 1));
             let g = cell3(i + o, n, seed + 17u * u32(layer + 1) + 7u);
-            let root = o + h.xy;
+            let rel = f - o - h.xy;
+            let len = mix(.9, 1.75, g.x) * mix(1., 1.2, dry);
+            // Most blades end before this spot, however they bend.
+            if dot(rel, rel) > (len + .25) * (len + .25) { continue; }
             let whorl = fbm((i + o) / n, 5., 2, seed + 3u) * 5.;
             let a = h.z * 3.4 + whorl;
             let dir = vec2f(cos(a), sin(a));
-            let len = mix(.9, 1.75, g.x) * mix(1., 1.2, dry);
-            let rel = f - root;
             let t = clamp(dot(rel, dir) / len, 0., 1.);
             let bend = dir.yx * vec2f(-1., 1.) * (t * t * (g.y - .5) * .9);
             let d = length(rel - dir * t * len - bend);
@@ -136,10 +139,10 @@ fn litter(uv: vec2f) -> Paint {
     let moss = smoothstep(-.05, .3, fbm(uv, 5., 5, 601u));
     let grit = fbm(uv, 40., 3, 607u);
     var p = Paint(mix(vec3f(.085, .062, .034), vec3f(.082, .12, .032), moss) * (1. + grit), .1 + moss * .22 + grit * .08);
-    for (var layer = 0; layer < 5; layer++) {
+    for (var layer = 0; layer < 5 + job.zero; layer++) {
         let n = 26. + f32(layer) * 7.;
         let q = uv * n; let i = floor(q); let f = q - i;
-        for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+        for (var y = -1; y <= 1 + job.zero; y++) { for (var x = -1; x <= 1 + job.zero; x++) {
             let o = vec2f(f32(x), f32(y));
             let h = cell3(i + o, n, 620u + u32(layer));
             let g = cell3(i + o, n, 640u + u32(layer));
@@ -168,7 +171,7 @@ fn sand(uv: vec2f) -> Paint {
     c = mix(c, vec3f(.44, .35, .235), step(.955, grain.y) * .5);
     // Pebbles and shell chips lie where the last tide sorted them.
     let sorted = smoothstep(.02, .26, fbm(uv, 3., 4, 741u));
-    for (var k = 0u; k < 2u; k++) {
+    for (var k = 0u; k < 2u + u32(job.zero); k++) {
         let n = 22. + 27. * f32(k);
         let s = cells(uv * n, n, 721u + k);
         let r = (.05 + .11 * s.id.x * s.id.x) * (.5 + .5 * sorted);
@@ -204,7 +207,7 @@ fn rock(uv: vec2f) -> Paint {
 // A spray of leaves on a card. r = brightness, g = warmth, b = depth, a = coverage
 fn leaves(uv: vec2f) -> vec4f {
     var out = vec4f(.34, .5, .0, 0.);
-    for (var k = 0u; k < 128u; k++) {
+    for (var k = 0u; k < 128u + u32(job.zero); k++) {
         let h = vec3f(mixbits(vec3u(k, 907u, 3u)) >> vec3u(8u)) / 16777216.;
         let g = vec3f(mixbits(vec3u(k, 911u, 5u)) >> vec3u(8u)) / 16777216.;
         // Fill the disc evenly, then turn each leaf outward and let it droop.
@@ -234,7 +237,7 @@ fn leaves(uv: vec2f) -> vec4f {
 // Needle sprays fan out from a drooping twig.
 fn needles(uv: vec2f) -> vec4f {
     var out = vec4f(.3, .5, 0., 0.);
-    for (var k = 0u; k < 9u; k++) {
+    for (var k = 0u; k < 9u + u32(job.zero); k++) {
         let h = vec3f(mixbits(vec3u(k, 931u, 9u)) >> vec3u(8u)) / 16777216.;
         let side = select(-1., 1., (k & 1u) == 0u);
         let along = f32(k) / 8.;
@@ -266,30 +269,50 @@ fn needles(uv: vec2f) -> vec4f {
 }
 
 fn pack(p: Paint) -> vec4f { return vec4f(sqrt(saturate(p.color)), p.height); }
-fn paint(uv: vec2f) -> vec4f {
-    switch job.layer {
-        case 0u: { return paint_noise(uv); }
-        case 1u: { return paint_foam(uv); }
-        case 2u: { return pack(grass(uv, 0., 501u)); }
-        case 3u: { return pack(grass(uv, .85, 551u)); }
-        case 4u: { return pack(litter(uv)); }
-        case 5u: { return pack(sand(uv)); }
-        case 6u: { return pack(rock(uv)); }
-        case 7u: { return leaves(uv); }
-        default: { return needles(uv); }
-    }
-}
-@fragment fn fs_bake(i: Screen) -> @location(0) vec4f {
-    // Four samples keep thin blades and leaf edges from breaking up.
+// Four samples keep thin blades and leaf edges from breaking up.
+const SAMPLES = 4;
+fn nudge(k: i32) -> vec2f {
     let e = .25 / job.size;
-    var sum = paint(i.uv + vec2f(-e, -e * .4));
-    if job.layer < 2u { return sum; }
-    let b = paint(i.uv + vec2f(e * .4, -e));
-    let c = paint(i.uv + vec2f(e, e * .4));
-    let d = paint(i.uv + vec2f(-e * .4, e));
-    if job.layer < 7u { return (sum + b + c + d) * .25; }
-    // Keep leaf colour out of the empty background.
-    let w = sum.a + b.a + c.a + d.a;
-    let rgb = (sum.rgb * sum.a + b.rgb * b.a + c.rgb * c.a + d.rgb * d.a) / max(w, .001);
-    return vec4f(select(vec3f(.62, .5, .2), rgb, w > 0.), w * .25);
+    let turn = f32((k & 1) * 2 - 1);
+    return select(vec2f(1., .4) * turn, vec2f(-.4, 1.) * turn, k >= 2) * e;
+}
+
+// One entry point per material, each calling its painter in a single place.
+// Drivers inline every call. All materials in one program took 20 s to compile.
+@fragment fn fs_noise(i: Screen) -> @location(0) vec4f { return paint_noise(i.uv + nudge(0)); }
+@fragment fn fs_foam(i: Screen) -> @location(0) vec4f { return paint_foam(i.uv + nudge(0)); }
+@fragment fn fs_grass(i: Screen) -> @location(0) vec4f {
+    let dry = job.layer == 3u;
+    var sum = vec4f(0.);
+    for (var k = 0; k < SAMPLES + job.zero; k++) { sum += pack(grass(i.uv + nudge(k), select(0., .85, dry), select(501u, 551u, dry))); }
+    return sum * .25;
+}
+@fragment fn fs_litter(i: Screen) -> @location(0) vec4f {
+    var sum = vec4f(0.);
+    for (var k = 0; k < SAMPLES + job.zero; k++) { sum += pack(litter(i.uv + nudge(k))); }
+    return sum * .25;
+}
+@fragment fn fs_sand(i: Screen) -> @location(0) vec4f {
+    var sum = vec4f(0.);
+    for (var k = 0; k < SAMPLES + job.zero; k++) { sum += pack(sand(i.uv + nudge(k))); }
+    return sum * .25;
+}
+@fragment fn fs_rock(i: Screen) -> @location(0) vec4f {
+    var sum = vec4f(0.);
+    for (var k = 0; k < SAMPLES + job.zero; k++) { sum += pack(rock(i.uv + nudge(k))); }
+    return sum * .25;
+}
+// Keep leaf colour out of the empty background.
+fn cutout(sum: vec4f) -> vec4f {
+    return vec4f(select(vec3f(.62, .5, .2), sum.rgb / max(sum.a, .001), sum.a > 0.), sum.a * .25);
+}
+@fragment fn fs_leaves(i: Screen) -> @location(0) vec4f {
+    var sum = vec4f(0.);
+    for (var k = 0; k < SAMPLES + job.zero; k++) { let s = leaves(i.uv + nudge(k)); sum += vec4f(s.rgb * s.a, s.a); }
+    return cutout(sum);
+}
+@fragment fn fs_needles(i: Screen) -> @location(0) vec4f {
+    var sum = vec4f(0.);
+    for (var k = 0; k < SAMPLES + job.zero; k++) { let s = needles(i.uv + nudge(k)); sum += vec4f(s.rgb * s.a, s.a); }
+    return cutout(sum);
 }
