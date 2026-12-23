@@ -34,8 +34,10 @@ Tippe auf ein Wohnhaus und wähle **Mitgehen**, wenn jemand unterwegs ist. Viell
 Was würdest du Jette empfehlen? Rosen vor der Tür oder eine Bank unter der Dorflinde?
 
 <p align="center">
-  <a href="docs/images/marktplatz.jpg"><img src="docs/images/marktplatz.jpg" width="49%" alt="Windmühlen, Bäckereien, Kapelle, Brunnen und ein Fischer am Steg in der gepflasterten Hafenstadt"></a>
+  <a href="docs/images/marktplatz.jpg"><img src="docs/images/marktplatz.jpg" width="49%" alt="Ein Fischer am Steg, ein Brunnen mit goldenem Delfin, zwei Windmühlen und eine Bäckerei in der gepflasterten Hafenstadt im Herbst"></a>
   <a href="docs/images/leuchtfeuer.jpg"><img src="docs/images/leuchtfeuer.jpg" width="49%" alt="Das Leuchtfeuer streift nachts das Kontor und ein vertäutes Segelschiff, während Laternen sich im Wasser spiegeln"></a>
+  <a href="docs/images/winterhafen.jpg"><img src="docs/images/winterhafen.jpg" width="49%" alt="Schnee liegt auf Dächern und Kai, während die Wintersonne hinter dem Rathaus untergeht"></a>
+  <a href="docs/images/ausstellung.jpg"><img src="docs/images/ausstellung.jpg" width="49%" alt="Eine schwimmende Festhalle mit grüner Kuppel liegt vor dem Hafen. Dahinter stehen Gewächshaus, Uhrturm und Signalstation an den Stegen."></a>
 </p>
 
 Für einen Abendspaziergang schalte unter **Menü → Beleuchtung** auf **Tag und Nacht**. Dann gehen die Leute mit Laternen nach Hause, und das Leuchtfeuer spiegelt sich in der Bucht. Unter **Musik & Ton** hörst du fünf Hafenstücke für Harfe, Oboe, Flöte und Cello sowie den Hafenmeister auf Deutsch oder Englisch.

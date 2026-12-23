@@ -60,9 +60,10 @@ export async function frames(page, n = 3) {
     n,
   );
 }
-export async function start(page, url, scene = "fresh", panel = false, lang) {
+export async function start(page, url, scene = "fresh", panel = false, lang, engine) {
   const query = new URLSearchParams({panel: String(Number(panel)), scenario: scene});
   if (lang) query.set("lang", lang);
+  if (engine) query.set("engine", engine);
   await page.goto(url + "?" + query);
   await page.waitForFunction(() => window.__hk?.ready || window.__hk?.error, null, { timeout: 60000 });
   assert.equal(await page.evaluate(() => window.__hk.error), "");

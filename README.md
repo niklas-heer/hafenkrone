@@ -34,8 +34,10 @@ Tap an occupied house and choose **Walk along** when someone is out. You might m
 What would you suggest to Jette? Roses outside the door, or a bench under the village linden?
 
 <p align="center">
-  <a href="docs/images/marktplatz.jpg"><img src="docs/images/marktplatz.jpg" width="49%" alt="Windmills, bakeries, a chapel, a fountain and a fisherman on the dock in a cobbled harbour town"></a>
+  <a href="docs/images/marktplatz.jpg"><img src="docs/images/marktplatz.jpg" width="49%" alt="A fisherman on the dock, a fountain with a golden dolphin, two windmills and a bakery in a cobbled harbour town in autumn"></a>
   <a href="docs/images/leuchtfeuer.jpg"><img src="docs/images/leuchtfeuer.jpg" width="49%" alt="The lighthouse beam sweeps past the Trading Post and a moored sailing ship while lanterns reflect on the bay at night"></a>
+  <a href="docs/images/winterhafen.jpg"><img src="docs/images/winterhafen.jpg" width="49%" alt="Snow covers the roofs and the quay while the winter sun sets behind the town hall"></a>
+  <a href="docs/images/ausstellung.jpg"><img src="docs/images/ausstellung.jpg" width="49%" alt="A floating festival hall with a green dome lies off the harbour. A greenhouse, a clock tower and a signal station stand on the quays behind it."></a>
 </p>
 
 For an evening stroll, open **Menu → Lighting** and switch to **Day and night**. Residents walk home by lantern light while the lighthouse reflects on the water. Open **Music & sound** for five original harbour themes on harp, oboe, flute and cello. The Harbour Master speaks in English or German.
