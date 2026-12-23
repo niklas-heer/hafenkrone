@@ -23,6 +23,8 @@ pub(super) struct Waves {
     shrink: bake::Shrink,
     shrinks: Vec<BindGroup>,
     spectrum: Vec<Wave>,
+    /// Time of the waves now in the texture.
+    drawn: f32,
 }
 
 fn random(seed: &mut u32) -> f32 {
@@ -126,10 +128,16 @@ impl Waves {
             shrink,
             shrinks,
             spectrum,
+            drawn: f32::NAN,
         }
     }
 
-    pub fn draw(&self, queue: &Queue, cmd: &mut CommandEncoder, seconds: f32) {
+    pub fn draw(&mut self, queue: &Queue, cmd: &mut CommandEncoder, seconds: f32) {
+        // Above sixty pictures a second, the sea takes every other one.
+        if (seconds - self.drawn).abs() < 1. / 70. {
+            return;
+        }
+        self.drawn = seconds;
         let mut data = [[0f32; 4]; WAVES * 2];
         for (slot, w) in data.iter_mut().zip(&self.spectrum) {
             // Subtracting the motion sends each wave downwind.

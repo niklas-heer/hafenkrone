@@ -460,16 +460,14 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}, lea
     for (let m = 0; m < activeCount; m++) {
       const member = active[m];
       const gates = member.gates;
-      if (gates.length) {
-        let ok = true;
-        for (let g = 0; g < gates.length; g++) {
-          if (!gates[g].visible) { ok = false; break; }
-        }
-        if (!ok) continue;
-      }
+      // A hidden chip or spark shrinks to a point but keeps its place. The parts
+      // behind it then stay where they are, and so does the recorded draw list.
+      let shown = 1;
+      for (let g = 0; g < gates.length; g++) if (!gates[g].visible) shown = 0;
       // Plain loops are faster here than set() with a JavaScript array.
       const elements = member.frame.matrixWorld.elements;
-      for (let i = 0; i < 16; i++) buf[at + i] = elements[i];
+      for (let i = 0; i < 12; i++) buf[at + i] = elements[i] * shown;
+      for (let i = 12; i < 16; i++) buf[at + i] = elements[i];
       buf[at + 16] = buf[at + 17] = buf[at + 18] = 1;
       buf[at + 19] = 0;
       at += FLOATS;

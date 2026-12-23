@@ -11,8 +11,17 @@ const DENSITY: f32 = 84.;
 const NEAR: f32 = 11.;
 const FAR: f32 = 58.;
 const FLOWERS_FAR: f32 = 96.;
-const TUFT_VERTICES: u32 = 45;
-const FLOWER_VERTICES: u32 = 27;
+/// Five blades of five corners, three triangles each.
+const TUFT_INDICES: u32 = 45;
+/// Three stems of three corners, each with a blossom of four.
+const FLOWER_INDICES: u32 = 27;
+
+/// Blades share their corners, so a GPU places five instead of nine.
+fn blade_indices() -> Vec<u16> {
+    let tufts = (0..5).flat_map(|k| [0, 1, 2, 2, 1, 3, 2, 3, 4].map(|v| k * 5 + v));
+    let flowers = (0..3).flat_map(|k| [0, 1, 2, 3, 4, 5, 5, 4, 6].map(|v| k * 7 + v));
+    tufts.chain(flowers).collect()
+}
 
 const MEADOW: u32 = 0;
 const DUNE: u32 = 1;
@@ -47,6 +56,7 @@ pub(super) struct Grass {
     share: f32,
     cells: Vec<Cell>,
     buffer: Option<Owned<Buffer>>,
+    indices: Owned<Buffer>,
 }
 
 struct Dice(u32);
@@ -197,7 +207,13 @@ fn standing(distance: f32) -> f32 {
 }
 
 impl Grass {
+    pub fn index_data() -> Vec<u8> {
+        // Buffer sizes are multiples of four bytes: 72 indices of two.
+        bytemuck::cast_slice(&blade_indices()).to_vec()
+    }
+
     pub fn new(
+        indices: Owned<Buffer>,
         share: f32,
         pipeline: impl Fn(&str, &str, &str, &[Option<VertexBufferLayout<'_>>]) -> RenderPipeline,
         soft: bool,
@@ -214,6 +230,7 @@ impl Grass {
             share,
             cells: Vec::new(),
             buffer: None,
+            indices,
         }
     }
 
@@ -257,10 +274,15 @@ impl Grass {
         });
     }
 
-    pub fn draw(&self, pass: &mut RenderPass<'_>, frustum: &culling::Frustum, eye: [f32; 3]) {
+    pub fn draw<'a>(
+        &'a self,
+        list: &mut Vec<tape::Draw<'a>>,
+        frustum: &culling::Frustum,
+        eye: [f32; 3],
+    ) {
         let Some(buffer) = &self.buffer else { return };
         let stride = std::mem::size_of::<Tuft>() as u64;
-        let seen: Vec<_> = self
+        let mut seen: Vec<_> = self
             .cells
             .iter()
             .map(|cell| (cell, cell.bounds.dist_sq_to_point(eye).sqrt()))
@@ -268,20 +290,27 @@ impl Grass {
                 *near < FLOWERS_FAR && frustum.intersects_aabb(Some(cell.bounds))
             })
             .collect();
+        seen.sort_by(|a, b| a.1.total_cmp(&b.1));
         // Offsets go into the buffer binding. WebGL has no first instance.
-        pass.set_pipeline(&self.tufts);
+        let bed = |pipeline, start: u32, range, count| tape::Draw {
+            pipeline,
+            vertices: (&**buffer, u64::from(start) * stride),
+            instances: None,
+            indices: (&*self.indices, IndexFormat::Uint16),
+            range,
+            copies: 0..count,
+        };
         for (cell, near) in &seen {
             let count = (cell.tufts.len() as f32 * standing(*near)).ceil() as u32;
             if count > 0 {
-                pass.set_vertex_buffer(0, buffer.slice(u64::from(cell.tufts.start) * stride..));
-                pass.draw(0..TUFT_VERTICES, 0..count);
+                list.push(bed(&self.tufts, cell.tufts.start, 0..TUFT_INDICES, count));
             }
         }
-        pass.set_pipeline(&self.flowers);
         for (cell, _) in &seen {
-            if !cell.flowers.is_empty() {
-                pass.set_vertex_buffer(0, buffer.slice(u64::from(cell.flowers.start) * stride..));
-                pass.draw(0..FLOWER_VERTICES, 0..cell.flowers.len() as u32);
+            let count = cell.flowers.len() as u32;
+            if count > 0 {
+                let petals = TUFT_INDICES..TUFT_INDICES + FLOWER_INDICES;
+                list.push(bed(&self.flowers, cell.flowers.start, petals, count));
             }
         }
     }

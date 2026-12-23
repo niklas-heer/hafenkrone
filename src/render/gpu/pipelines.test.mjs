@@ -12,7 +12,8 @@ function browser() {
   }
   class GPUAdapter { async requestDevice() { return new GPUDevice(); } }
   class GPURenderPassEncoder { setPipeline(p) { log.push("use " + p.label + (p instanceof Object && "make" in p ? " stand-in" : "")); } }
-  return { scope: { GPUDevice, GPUAdapter, GPURenderPassEncoder }, log, waiting };
+  class GPURenderBundleEncoder { setPipeline(p) { log.push("record " + p.label + (p instanceof Object && "make" in p ? " stand-in" : "")); } }
+  return { scope: { GPUDevice, GPUAdapter, GPURenderPassEncoder, GPURenderBundleEncoder }, log, waiting };
 }
 
 test("pipelines compile in the background and draws use the finished ones", async () => {
@@ -24,7 +25,8 @@ test("pipelines compile in the background and draws use the finished ones", asyn
   waiting[0].finish();
   await settled();
   new scope.GPURenderPassEncoder().setPipeline(pipeline);
-  assert.deepEqual(log, ["use sea"]);
+  new scope.GPURenderBundleEncoder().setPipeline(pipeline);
+  assert.deepEqual(log, ["use sea", "record sea"]);
 });
 
 test("a draw that cannot wait, or a failed compile, falls back to the plain call once", async () => {

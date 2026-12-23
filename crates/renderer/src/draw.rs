@@ -93,6 +93,7 @@ impl Viewer {
         };
         let swapchain_view = target.texture.create_view(&Default::default());
         let mut cmd = self.device.create_command_encoder(&Default::default());
+        let mut tapes = std::mem::take(&mut self.tapes);
         let actor_count = (agents.len() / 4) as u32;
         let walker_count = (walkers.len() / FIGURE_INSTANCE_FLOATS) as u32;
         let cart_count = (carts.len() / FIGURE_INSTANCE_FLOATS) as u32;
@@ -112,6 +113,21 @@ impl Viewer {
             shadow_frustum.intersects_aabb(bounds) && main_frustum.receives_shadow(bounds, sun)
         };
         let mut cull_stats = culling::CullStats::default();
+        let stage = tape::Stage {
+            device: &self.device,
+            group: &self.live_group,
+            color: Some(self.scene_format),
+            depth: TextureFormat::Depth24Plus,
+            samples: self.sample_count,
+            replay: explicit_destroy,
+        };
+        let shadow_stage = tape::Stage {
+            group: &self.shadow_group,
+            color: None,
+            depth: TextureFormat::Depth32Float,
+            samples: 1,
+            ..stage
+        };
         let seconds_changed = (seconds - self.last_shadow_seconds).abs() > 1e-4;
 
         // 1. Directional Shadow Map Pass (2048x2048 Depth32Float)
@@ -137,70 +153,33 @@ impl Viewer {
                     ..Default::default()
                 });
                 sp.set_bind_group(0, &self.shadow_group, &[]);
-                sp.set_pipeline(&self.shadow_world_pipeline);
-                let mut last_vb0 = 0usize;
-                let mut last_vb1 = 0usize;
-                let mut last_ib = 0usize;
+                let mut casters = Vec::new();
                 for chunk in self.world_chunks.values() {
                     if chunk.role != ROLE_OPAQUE || chunk.overview_count == 0 {
                         continue;
                     }
                     let visible = shadow_frustum.intersects_aabb(chunk.bounds);
-                    let draw_count = chunk.overview_count;
-                    cull_stats.record_shadow_world(visible, draw_count / 3);
-                    if !visible {
+                    cull_stats.record_shadow_world(visible, chunk.overview_count / 3);
+                    if visible {
+                        casters.push(chunk.draw(&self.shadow_world_pipeline, chunk.overview_count));
+                    }
+                }
+                for (&key, chunk) in &self.instanced_chunks {
+                    if chunk.instance_count == 0 || !is_static_shadow_instanced(key) {
                         continue;
                     }
-                    let vb0 = (&*chunk.vertices as *const Buffer) as usize;
-                    let ib = (&*chunk.indices as *const Buffer) as usize;
-                    if vb0 != last_vb0 {
-                        sp.set_vertex_buffer(0, chunk.vertices.slice(..));
-                        last_vb0 = vb0;
-                    }
-                    if ib != last_ib {
-                        sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                        last_ib = ib;
-                    }
-                    sp.draw_indexed(chunk.first..chunk.first + draw_count, 0, 0..1);
-                }
-                if !self.instanced_chunks.is_empty() {
-                    sp.set_pipeline(&self.shadow_instanced_pipeline);
-                    for (&key, chunk) in &self.instanced_chunks {
-                        if chunk.instance_count == 0 || !is_static_shadow_instanced(key) {
-                            continue;
-                        }
-                        let visible = shadow_frustum.intersects_aabb(chunk.world_bounds);
-                        cull_stats.record_shadow_instanced(
-                            visible,
-                            chunk.index_count / 3,
-                            chunk.instance_count,
-                        );
-                        if !visible {
-                            continue;
-                        }
-                        let (buffer, start) = self.instances(chunk);
-                        let vb0 = (&*chunk.vertices as *const Buffer) as usize;
-                        let vb1 = (buffer as *const Buffer) as usize;
-                        let ib = (&*chunk.indices as *const Buffer) as usize;
-                        if vb0 != last_vb0 {
-                            sp.set_vertex_buffer(0, chunk.vertices.slice(..));
-                            last_vb0 = vb0;
-                        }
-                        if vb1 != last_vb1 {
-                            sp.set_vertex_buffer(1, buffer.slice(..));
-                            last_vb1 = vb1;
-                        }
-                        if ib != last_ib {
-                            sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                            last_ib = ib;
-                        }
-                        sp.draw_indexed(
-                            0..chunk.index_count,
-                            0,
-                            start..start + chunk.instance_count,
-                        );
+                    let visible = shadow_frustum.intersects_aabb(chunk.world_bounds);
+                    cull_stats.record_shadow_instanced(
+                        visible,
+                        chunk.index_count / 3,
+                        chunk.instance_count,
+                    );
+                    if visible {
+                        casters.push(self.draw_instanced(&self.shadow_instanced_pipeline, chunk));
                     }
                 }
+                tape::submit(&mut sp, &casters);
+                drop(sp);
                 self.static_shadow_dirty = false;
                 self.cached_shadow_vp = Some(effective_light_vp);
             }
@@ -239,50 +218,23 @@ impl Viewer {
                     ..Default::default()
                 });
                 sp.set_bind_group(0, &self.shadow_group, &[]);
-                let mut last_vb0 = 0usize;
-                let mut last_vb1 = 0usize;
-                let mut last_ib = 0usize;
-                if !self.instanced_chunks.is_empty() {
-                    sp.set_pipeline(&self.shadow_instanced_pipeline);
-                    for (&key, chunk) in &self.instanced_chunks {
-                        if chunk.instance_count == 0
-                            || is_static_shadow_instanced(key)
-                            || !casts_shadow_instanced(key)
-                        {
-                            continue;
-                        }
-                        let visible = casts_into_view(chunk.world_bounds);
-                        cull_stats.record_shadow_instanced(
-                            visible,
-                            chunk.index_count / 3,
-                            chunk.instance_count,
-                        );
-                        if !visible {
-                            continue;
-                        }
-                        let (buffer, start) = self.instances(chunk);
-                        let vb0 = (&*chunk.vertices as *const Buffer) as usize;
-                        let vb1 = (buffer as *const Buffer) as usize;
-                        let ib = (&*chunk.indices as *const Buffer) as usize;
-                        if vb0 != last_vb0 {
-                            sp.set_vertex_buffer(0, chunk.vertices.slice(..));
-                            last_vb0 = vb0;
-                        }
-                        if vb1 != last_vb1 {
-                            sp.set_vertex_buffer(1, buffer.slice(..));
-                            last_vb1 = vb1;
-                        }
-                        if ib != last_ib {
-                            sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                            last_ib = ib;
-                        }
-                        sp.draw_indexed(
-                            0..chunk.index_count,
-                            0,
-                            start..start + chunk.instance_count,
-                        );
+                let mut casters = [const { Vec::new() }; 3];
+                for (&key, chunk) in &self.instanced_chunks {
+                    if chunk.instance_count == 0 || is_static_shadow_instanced(key)
+                        || !casts_shadow_instanced(key) {
+                        continue;
+                    }
+                    let visible = casts_into_view(chunk.world_bounds);
+                    cull_stats.record_shadow_instanced(
+                        visible,
+                        chunk.index_count / 3,
+                        chunk.instance_count,
+                    );
+                    if visible {
+                        casters[chunk.pace()].push(self.draw_instanced(&self.shadow_instanced_pipeline, chunk));
                     }
                 }
+                tapes.shadows.play(&shadow_stage, &mut sp, &casters);
                 if actor_count > 0 {
                     sp.set_pipeline(&self.shadow_actor_pipeline);
                     sp.set_vertex_buffer(0, self.instances.slice(..));
@@ -305,6 +257,7 @@ impl Viewer {
                 if let Some(fx) = &self.effects {
                     fx.draw_shadows(&mut sp);
                 }
+                drop(sp);
                 self.shadow_frame_counter = 0;
                 self.last_shadow_seconds = seconds;
             } else {
@@ -331,72 +284,32 @@ impl Viewer {
                 });
                 sp.set_bind_group(0, &self.shadow_group, &[]);
 
-                sp.set_pipeline(&self.shadow_world_pipeline);
-                let mut last_vb0 = 0usize;
-                let mut last_vb1 = 0usize;
-                let mut last_ib = 0usize;
+                let mut casters = Vec::new();
                 for chunk in self.world_chunks.values() {
                     if chunk.role != ROLE_OPAQUE || chunk.overview_count == 0 {
                         continue;
                     }
                     let visible = casts_into_view(chunk.bounds);
-                    let draw_count = chunk.overview_count;
-                    cull_stats.record_shadow_world(visible, draw_count / 3);
-                    if !visible {
+                    cull_stats.record_shadow_world(visible, chunk.overview_count / 3);
+                    if visible {
+                        casters.push(chunk.draw(&self.shadow_world_pipeline, chunk.overview_count));
+                    }
+                }
+                for (&key, chunk) in &self.instanced_chunks {
+                    if chunk.instance_count == 0 || !casts_shadow_instanced(key) {
                         continue;
                     }
-                    let vb0 = (&*chunk.vertices as *const Buffer) as usize;
-                    let ib = (&*chunk.indices as *const Buffer) as usize;
-                    if vb0 != last_vb0 {
-                        sp.set_vertex_buffer(0, chunk.vertices.slice(..));
-                        last_vb0 = vb0;
-                    }
-                    if ib != last_ib {
-                        sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                        last_ib = ib;
-                    }
-                    sp.draw_indexed(chunk.first..chunk.first + draw_count, 0, 0..1);
-                }
-
-                if !self.instanced_chunks.is_empty() {
-                    sp.set_pipeline(&self.shadow_instanced_pipeline);
-                    for (&key, chunk) in &self.instanced_chunks {
-                        if chunk.instance_count == 0 || !casts_shadow_instanced(key) {
-                            continue;
-                        }
-                        let visible = casts_into_view(chunk.world_bounds);
-                        cull_stats.record_shadow_instanced(
-                            visible,
-                            chunk.index_count / 3,
-                            chunk.instance_count,
-                        );
-                        if !visible {
-                            continue;
-                        }
-                        let (buffer, start) = self.instances(chunk);
-                        let vb0 = (&*chunk.vertices as *const Buffer) as usize;
-                        let vb1 = (buffer as *const Buffer) as usize;
-                        let ib = (&*chunk.indices as *const Buffer) as usize;
-                        if vb0 != last_vb0 {
-                            sp.set_vertex_buffer(0, chunk.vertices.slice(..));
-                            last_vb0 = vb0;
-                        }
-                        if vb1 != last_vb1 {
-                            sp.set_vertex_buffer(1, buffer.slice(..));
-                            last_vb1 = vb1;
-                        }
-                        if ib != last_ib {
-                            sp.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                            last_ib = ib;
-                        }
-                        sp.draw_indexed(
-                            0..chunk.index_count,
-                            0,
-                            start..start + chunk.instance_count,
-                        );
+                    let visible = casts_into_view(chunk.world_bounds);
+                    cull_stats.record_shadow_instanced(
+                        visible,
+                        chunk.index_count / 3,
+                        chunk.instance_count,
+                    );
+                    if visible {
+                        casters.push(self.draw_instanced(&self.shadow_instanced_pipeline, chunk));
                     }
                 }
-
+                tape::submit(&mut sp, &casters);
                 if actor_count > 0 {
                     sp.set_pipeline(&self.shadow_actor_pipeline);
                     sp.set_vertex_buffer(0, self.instances.slice(..));
@@ -422,6 +335,7 @@ impl Viewer {
                 if let Some(fx) = &self.effects {
                     fx.draw_shadows(&mut sp);
                 }
+                drop(sp);
                 self.static_shadow_dirty = false;
                 self.cached_shadow_vp = Some(effective_light_vp);
                 self.shadow_frame_counter = 0;
@@ -433,7 +347,7 @@ impl Viewer {
 
         self.waves.draw(&self.queue, &mut cmd, seconds);
         if let Some(sea) = &self.ocean {
-            sea.reflect(self, &mut cmd, walker_count, cart_count, cam_pos);
+            sea.reflect(self, &mut tapes.mirror, &mut cmd, walker_count, cart_count, cam_pos);
         }
 
         // 2. Main Color Pass (4x MSAA when supported, 1x fallback otherwise)
@@ -475,174 +389,88 @@ impl Viewer {
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.live_group, &[]);
-            let mut last_vb0 = 0usize;
-            let mut last_vb1 = 0usize;
-            let mut last_ib = 0usize;
+            let street_tour = frame[119] > 0.0;
+            // Near blocks first. The depth test then drops what stands behind them
+            // before it costs any light.
+            let distance =
+                |bounds: Option<culling::Aabb>| bounds.map_or(0., |b| b.dist_sq_to_point(cam_pos));
+            let mut lists = [const { Vec::new() }; 3];
 
             // Opaque buildings, roads, piers, sites
-            let street_tour = frame[119] > 0.0;
-            let mut last_rich = None;
-            for chunk in self.world_chunks.values() {
-                if chunk.role != ROLE_OPAQUE && chunk.role != ROLE_ROAD {
-                    continue;
-                }
+            let mut solid: Vec<_> = self
+                .world_chunks
+                .values()
+                .filter(|chunk| chunk.role == ROLE_OPAQUE || chunk.role == ROLE_ROAD)
+                .map(|chunk| (distance(chunk.bounds), chunk))
+                .collect();
+            solid.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, chunk) in solid {
                 let visible = main_frustum.intersects_aabb(chunk.bounds);
-                let draw_count = if visible { chunk.lod_count(cam_pos) } else { 0 };
-                cull_stats.record_main_world(
-                    visible,
-                    if visible {
-                        draw_count / 3
-                    } else {
-                        chunk.count / 3
-                    },
-                );
-                if !visible || draw_count == 0 {
-                    continue;
-                }
-                if last_rich != Some(chunk.rich) {
-                    pass.set_pipeline(match (street_tour, chunk.rich) {
+                let count = if visible { chunk.lod_count(cam_pos) } else { chunk.count };
+                cull_stats.record_main_world(visible, count / 3);
+                if visible && count > 0 {
+                    let pipeline = match (street_tour, chunk.rich) {
                         (true, _) => &self.street_world_pipeline,
                         (_, true) => &self.world_pipeline,
                         (_, false) => &self.house_pipeline,
-                    });
-                    last_rich = Some(chunk.rich);
+                    };
+                    lists[0].push(chunk.draw(pipeline, count));
                 }
-                let vb0 = (&*chunk.vertices as *const Buffer) as usize;
-                let ib = (&*chunk.indices as *const Buffer) as usize;
-                if vb0 != last_vb0 {
-                    pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-                    last_vb0 = vb0;
-                }
-                if ib != last_ib {
-                    pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                    last_ib = ib;
-                }
-                pass.draw_indexed(chunk.first..chunk.first + draw_count, 0, 0..1);
             }
 
             // Instanced forest trees, nature details, trader ship
-            if !self.instanced_chunks.is_empty() {
-                last_rich = None;
-                for (&key, chunk) in &self.instanced_chunks {
-                    if chunk.instance_count == 0 || is_leaves(key) {
-                        continue;
-                    }
+            let instanced: Vec<_> = self
+                .instanced_chunks
+                .iter()
+                .filter(|(_, chunk)| chunk.instance_count > 0)
+                .filter(|(_, chunk)| {
                     let visible = main_frustum.intersects_aabb(chunk.world_bounds);
                     cull_stats.record_main_instanced(
                         visible,
                         chunk.index_count / 3,
                         chunk.instance_count,
                     );
-                    if !visible {
-                        continue;
-                    }
-                    if last_rich != Some(chunk.rich) {
-                        pass.set_pipeline(match (street_tour, chunk.rich) {
-                            (true, _) => &self.street_instanced_pipeline,
-                            (_, true) => &self.instanced_pipeline,
-                            (_, false) => &self.prop_pipeline,
-                        });
-                        last_rich = Some(chunk.rich);
-                    }
-                    let (buffer, start) = self.instances(chunk);
-                    let vb0 = (&*chunk.vertices as *const Buffer) as usize;
-                    let vb1 = (buffer as *const Buffer) as usize;
-                    let ib = (&*chunk.indices as *const Buffer) as usize;
-                    if vb0 != last_vb0 {
-                        pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-                        last_vb0 = vb0;
-                    }
-                    if vb1 != last_vb1 {
-                        pass.set_vertex_buffer(1, buffer.slice(..));
-                        last_vb1 = vb1;
-                    }
-                    if ib != last_ib {
-                        pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                        last_ib = ib;
-                    }
-                    pass.draw_indexed(0..chunk.index_count, 0, start..start + chunk.instance_count);
+                    visible
+                })
+                .collect();
+            for &(&key, chunk) in &instanced {
+                if !is_leaves(key) {
+                    let pipeline = match (street_tour, chunk.rich) {
+                        (true, _) => &self.street_instanced_pipeline,
+                        (_, true) => &self.instanced_pipeline,
+                        (_, false) => &self.prop_pipeline,
+                    };
+                    lists[chunk.pace()].push(self.draw_instanced(pipeline, chunk));
                 }
             }
 
-            self.grass.draw(&mut pass, &main_frustum, cam_pos);
+            self.grass.draw(&mut lists[0], &main_frustum, cam_pos);
 
             // Leaves on every crown, after the solid scene has filled the depth buffer
-            pass.set_pipeline(&self.leaves_pipeline);
-            for chunk in self.world_chunks.values() {
-                if chunk.role != ROLE_LEAVES {
-                    continue;
+            let mut ground = |still: &mut Vec<_>, role, pipeline| {
+                for chunk in self.world_chunks.values().filter(|c| c.role == role) {
+                    let visible = main_frustum.intersects_aabb(chunk.bounds);
+                    cull_stats.record_main_world(visible, chunk.count / 3);
+                    if visible {
+                        still.push(chunk.draw(pipeline, chunk.count));
+                    }
                 }
-                let visible = main_frustum.intersects_aabb(chunk.bounds);
-                cull_stats.record_main_world(visible, chunk.count / 3);
-                if !visible {
-                    continue;
-                }
-                pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-                pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                pass.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
-            }
-            (last_vb0, last_ib) = (0, 0);
-            if !self.instanced_chunks.is_empty() {
-                pass.set_pipeline(&self.leaves_instanced_pipeline);
-                let still = self.instanced_chunks.range(LEAF_START..NATURE_NO_SHADOW_END);
-                let moving = self.instanced_chunks.range(MOVING_LEAF_START..MOVING_LEAF_END);
-                for (_, chunk) in still.chain(moving) {
-                    if chunk.instance_count == 0 {
-                        continue;
-                    }
-                    let visible = main_frustum.intersects_aabb(chunk.world_bounds);
-                    cull_stats.record_main_instanced(
-                        visible,
-                        chunk.index_count / 3,
-                        chunk.instance_count,
-                    );
-                    if !visible {
-                        continue;
-                    }
-                    let (buffer, start) = self.instances(chunk);
-                    let vb0 = (&*chunk.vertices as *const Buffer) as usize;
-                    let vb1 = (buffer as *const Buffer) as usize;
-                    let ib = (&*chunk.indices as *const Buffer) as usize;
-                    if vb0 != last_vb0 {
-                        pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-                        last_vb0 = vb0;
-                    }
-                    if vb1 != last_vb1 {
-                        pass.set_vertex_buffer(1, buffer.slice(..));
-                        last_vb1 = vb1;
-                    }
-                    if ib != last_ib {
-                        pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                        last_ib = ib;
-                    }
-                    pass.draw_indexed(0..chunk.index_count, 0, start..start + chunk.instance_count);
-                }
+            };
+            ground(&mut lists[0], ROLE_LEAVES, &self.leaves_pipeline);
+            let mut crowns: Vec<_> = instanced
+                .iter()
+                .filter(|(key, _)| is_leaves(**key))
+                .map(|(_, chunk)| (distance(chunk.world_bounds), *chunk))
+                .collect();
+            crowns.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, chunk) in crowns {
+                lists[chunk.pace()].push(self.draw_instanced(&self.leaves_instanced_pipeline, chunk));
             }
 
             // The ground is the dearest surface. Drawn after everything that stands on
             // it, it only shades the pixels that stay in sight.
-            pass.set_pipeline(&self.terrain_pipeline);
-            for chunk in self.world_chunks.values() {
-                if chunk.role != ROLE_TERRAIN {
-                    continue;
-                }
-                let visible = main_frustum.intersects_aabb(chunk.bounds);
-                cull_stats.record_main_world(visible, chunk.count / 3);
-                if !visible {
-                    continue;
-                }
-                let vb0 = (&*chunk.vertices as *const Buffer) as usize;
-                let ib = (&*chunk.indices as *const Buffer) as usize;
-                if vb0 != last_vb0 {
-                    pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-                    last_vb0 = vb0;
-                }
-                if ib != last_ib {
-                    pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                    last_ib = ib;
-                }
-                pass.draw_indexed(chunk.first..chunk.first + chunk.count, 0, 0..1);
-            }
+            ground(&mut lists[0], ROLE_TERRAIN, &self.terrain_pipeline);
+            tapes.camera.play(&stage, &mut pass, &lists);
 
             // Articulated walkers (per-frame poses, wardrobe, carried props & shadows)
             if walker_count > 0 {
@@ -726,9 +554,9 @@ impl Viewer {
             post.draw(&self.queue, &mut cmd, &frame_buf, &swapchain_view);
         }
         self.cull_stats = cull_stats;
+        self.tapes = tapes;
         self.queue.submit([cmd.finish()]);
         self.queue.present(target);
         Ok(true)
     }
-
 }

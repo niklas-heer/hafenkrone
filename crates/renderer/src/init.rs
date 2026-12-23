@@ -642,6 +642,7 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         None,
     );
     let grass = grass::Grass::new(
+        make_buf(&grass::Grass::index_data(), BufferUsages::INDEX),
         if webgl { 0.4 } else { 1. },
         |label, vs, fs, buffers| make_live_pipeline(label, vs, fs, buffers, None, true, None),
         sample_count > 1 && !webgl,
@@ -873,6 +874,7 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         instanced_chunks: BTreeMap::new(),
         culling_enabled: true,
         cull_stats: culling::CullStats::default(),
+        tapes: tape::Tapes::default(),
         picking: picking::BuildingPicker::default(),
         _teardown: teardown,
     })

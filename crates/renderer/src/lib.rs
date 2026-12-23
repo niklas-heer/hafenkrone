@@ -16,6 +16,7 @@ mod draw;
 mod init;
 mod lamps;
 mod surface;
+mod tape;
 mod textures;
 mod upload;
 mod waves;
@@ -265,6 +266,7 @@ pub struct Viewer {
     instanced_chunks: BTreeMap<u32, InstancedChunk>,
     culling_enabled: bool,
     cull_stats: culling::CullStats,
+    tapes: tape::Tapes,
     picking: picking::BuildingPicker,
     // Last field: destroys the WebGPU device after all owned/shared resources drop.
     _teardown: Option<Owned<Device>>,

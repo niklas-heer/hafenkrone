@@ -31,11 +31,11 @@ fn pixel_at(distance: f32) -> f32 {
 }
 
 @vertex fn vs_grass(v: TuftIn) -> BladeOut {
-    let k = v.vertex / 9u;
-    let corner = v.vertex % 9u;
-    // Two triangles for the lower half and one for the tip.
-    let row = array<f32, 9>(0., 0., .52, .52, 0., .52, .52, .52, 1.)[corner];
-    let side = array<f32, 9>(-1., 1., -1., -1., 1., 1., -1., 1., 0.)[corner];
+    let k = v.vertex / 5u;
+    let corner = v.vertex % 5u;
+    // Two corners at the foot, two at half height and the tip.
+    let row = array<f32, 5>(0., 0., .52, .52, 1.)[corner];
+    let side = array<f32, 5>(-1., 1., -1., 1., 0.)[corner];
     let kind = v.look >> 24u;
     let tone = f32((v.look >> 16u) & 255u) / 255.;
     let spin = f32(v.look & 255u) / 255. * 6.2831853;
@@ -111,8 +111,8 @@ struct PetalOut {
     @location(3) @interpolate(flat) species: u32,
 };
 @vertex fn vs_flower(v: TuftIn) -> PetalOut {
-    let k = v.vertex / 9u;
-    let corner = v.vertex % 9u;
+    let k = v.vertex / 7u;
+    let corner = v.vertex % 7u;
     let species = v.look >> 24u;
     let tone = f32((v.look >> 16u) & 255u) / 255.;
     let size = f32((v.look >> 8u) & 255u) / 255.;
@@ -138,7 +138,7 @@ struct PetalOut {
         p = select(base + vec3f(dir.x * .03 - sight.y * w * (f32(corner) * 2. - 1.), 0., dir.y * .03 + sight.x * w * (f32(corner) * 2. - 1.)),
             head, corner == 2u);
     } else {
-        let quad = array<vec2f, 6>(vec2f(-1., -1.), vec2f(1., -1.), vec2f(-1., 1.), vec2f(-1., 1.), vec2f(1., -1.), vec2f(1., 1.))[corner - 3u];
+        let quad = array<vec2f, 4>(vec2f(-1., -1.), vec2f(1., -1.), vec2f(-1., 1.), vec2f(1., 1.))[corner - 3u];
         // Blossoms look up, slightly to their side and a little to the camera.
         let up = normalize(vec3f(dir.x * .35, 1., dir.y * .35) + normalize(live.camera_pos.xyz - base) * .55);
         let a = normalize(cross(up, vec3f(dir.y, 0., -dir.x)));

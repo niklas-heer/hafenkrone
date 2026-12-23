@@ -7,8 +7,8 @@
 use super::*;
 
 pub(super) const SCENE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
-const BLOOM_LEVELS: u32 = 6;
-const LENS_FLOATS: usize = 36;
+const BLOOM_LEVELS: u32 = 5;
+const LENS_FLOATS: usize = 28;
 
 struct Step {
     pipeline: RenderPipeline,
@@ -243,10 +243,12 @@ impl Post {
         let flat = make("flat depth", aw, ah, TextureFormat::R32Float);
         let shade_a = make("occlusion", aw, ah, TextureFormat::R8Unorm);
         let shade_b = make("occlusion blur", aw, ah, TextureFormat::R8Unorm);
-        let levels = BLOOM_LEVELS.min(hw.min(hh).max(1).ilog2().max(1));
+        // Glow starts at a quarter of the size. Four soft taps still see every pixel.
+        let (gw, gh) = (width.div_ceil(4), height.div_ceil(4));
+        let levels = BLOOM_LEVELS.min(gw.min(gh).max(1).ilog2().max(1));
         // One texture per level. WebGL dislikes sampling one mip while writing another.
         let bloom_views: Vec<TextureView> = (0..levels)
-            .map(|m| make("bloom", hw >> m, hh >> m, SCENE_FORMAT))
+            .map(|m| make("bloom", gw >> m, gh >> m, SCENE_FORMAT))
             .collect();
         let mut finish_with = Vec::new();
         if samples == 1 {
@@ -406,20 +408,28 @@ impl Post {
         let night = frame[59];
         // Low sun is redder than noon. Use its colour to steer the grade.
         let golden = ((frame[56] - frame[58]) / frame[56].max(1e-3)).clamp(0., 1.) * (1. - night);
-        let mut lens = [0f32; LENS_FLOATS];
-        lens[..16].copy_from_slice(inv);
-        lens[16..20].copy_from_slice(&[eye[0], eye[1], eye[2], self.last]);
-        lens[20..24].copy_from_slice(&[
-            forward[0],
-            forward[1],
-            forward[2],
-            self.half * 0.5 / slope,
-        ]);
+        // A point one unit deep lies on the ray through it, so rays add up like colours.
+        let ray = |x: f32, y: f32| {
+            let d = sub(unproject(x, y, 0.5), eye);
+            d.map(|v| v / dot(d, forward))
+        };
+        let corner = ray(-1., 1.);
+        let (across, down) = (sub(ray(1., 1.), corner), sub(ray(-1., -1.), corner));
+        let nearness = |z: f32| 1. / dot(sub(unproject(0., 0., z), eye), forward);
+        let (near, far) = (nearness(-1.), nearness(1.));
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
-        lens[24..28].copy_from_slice(&[w, h, 1. / w, 1. / h]);
-        let occlusion = if self.occlusion.is_empty() { 0. } else { 1. };
-        lens[28..32].copy_from_slice(&[frame[67], night, occlusion, 0.16 + 0.12 * night]);
-        lens[32..36].copy_from_slice(&[frame[56], frame[57], frame[58], golden]);
+        let mut lens = [0f32; LENS_FLOATS];
+        for (row, v) in lens.chunks_exact_mut(4).zip([
+            [corner[0], corner[1], corner[2], self.last],
+            [across[0], across[1], across[2], self.half * 0.5 / slope],
+            [down[0], down[1], down[2], 0.],
+            [near, far - near, 0., 0.],
+            [w, h, 1. / w, 1. / h],
+            [frame[67], night, 0., 0.17 + 0.13 * night],
+            [frame[56], frame[57], frame[58], golden],
+        ]) {
+            row.copy_from_slice(&v);
+        }
         queue.write_buffer(&self.lens, 0, bytemuck::cast_slice(&lens));
 
         let mut run = |pipeline: &RenderPipeline, group: &BindGroup, target: &TextureView, load| {

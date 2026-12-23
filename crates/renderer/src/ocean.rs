@@ -316,6 +316,7 @@ impl Ocean {
     pub fn reflect(
         &self,
         viewer: &Viewer,
+        tape: &mut tape::Tape,
         cmd: &mut CommandEncoder,
         walkers: u32,
         carts: u32,
@@ -346,11 +347,8 @@ impl Ocean {
             ..Default::default()
         });
         pass.set_bind_group(0, &viewer.live_group, &[]);
-        pass.set_pipeline(&self.masonry);
-        let mut last_vb0 = 0usize;
-        let mut last_vb1 = 0usize;
-        let mut last_ib = 0usize;
         const MIRROR_MAX_DIST_SQ: f32 = 64.0 * 64.0;
+        let mut draws = [const { Vec::new() }; 3];
         for chunk in viewer.world_chunks.values().filter(|c| {
             matches!(c.role, ROLE_OPAQUE | ROLE_TERRAIN)
                 && c.overview_count > 0
@@ -359,21 +357,9 @@ impl Ocean {
                 })
                 && self.frustum.intersects_aabb(c.bounds)
         }) {
-            let vb = (&*chunk.vertices as *const Buffer) as usize;
-            let ib = (&*chunk.indices as *const Buffer) as usize;
-            if vb != last_vb0 {
-                pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-                last_vb0 = vb;
-            }
-            if ib != last_ib {
-                pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                last_ib = ib;
-            }
-            pass.draw_indexed(chunk.first..chunk.first + chunk.overview_count, 0, 0..1);
+            draws[0].push(chunk.draw(&self.masonry, chunk.overview_count));
         }
         // A quay can reflect a crane or a yard worker outside the ordinary camera.
-        // Match the camera and shadow passes' offsets into the shared pose stream.
-        pass.set_pipeline(&self.ship);
         for (&key, chunk) in &viewer.instanced_chunks {
             // Trees on the shore count. Pebbles, tufts and single leaves do not.
             if is_leaves(key)
@@ -384,24 +370,17 @@ impl Ocean {
             {
                 continue;
             }
-            let (instances, start) = viewer.instances(chunk);
-            let vb0 = (&*chunk.vertices as *const Buffer) as usize;
-            let vb1 = (instances as *const Buffer) as usize;
-            let ib = (&*chunk.indices as *const Buffer) as usize;
-            if vb0 != last_vb0 {
-                pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-                last_vb0 = vb0;
-            }
-            if vb1 != last_vb1 {
-                pass.set_vertex_buffer(1, instances.slice(..));
-                last_vb1 = vb1;
-            }
-            if ib != last_ib {
-                pass.set_index_buffer(chunk.indices.slice(..), IndexFormat::Uint32);
-                last_ib = ib;
-            }
-            pass.draw_indexed(0..chunk.index_count, 0, start..start + chunk.instance_count);
+            draws[chunk.pace()].push(viewer.draw_instanced(&self.ship, chunk));
         }
+        let stage = tape::Stage {
+            device: &viewer.device,
+            group: &viewer.live_group,
+            color: Some(viewer.scene_format),
+            depth: TextureFormat::Depth24Plus,
+            samples: 1,
+            replay: viewer.is_webgpu(),
+        };
+        tape.play(&stage, &mut pass, &draws);
         for (pipeline, vertices, instances, indices, count, size) in [
             (
                 &self.walkers,

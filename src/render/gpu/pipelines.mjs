@@ -29,12 +29,13 @@ export async function compileInBackground(run, scope = globalThis) {
   const Pass = scope.GPURenderPassEncoder?.prototype;
   if (!Adapter || !Pass || !scope.GPUDevice?.prototype.createRenderPipelineAsync) return { result: await run(), settled: async () => {} };
 
-  if (!Pass.setPipeline.standsIn) {
-    const setPipeline = Pass.setPipeline;
-    Pass.setPipeline = function (pipeline) {
+  for (const encoder of [Pass, scope.GPURenderBundleEncoder?.prototype]) {
+    if (!encoder || encoder.setPipeline.standsIn) continue;
+    const setPipeline = encoder.setPipeline;
+    encoder.setPipeline = function (pipeline) {
       setPipeline.call(this, pipeline instanceof PendingPipeline ? pipeline.now() : pipeline);
     };
-    Pass.setPipeline.standsIn = true;
+    encoder.setPipeline.standsIn = true;
   }
   const requestDevice = Adapter.requestDevice;
   Adapter.requestDevice = async function (options) {

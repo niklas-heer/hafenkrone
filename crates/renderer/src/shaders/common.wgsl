@@ -74,7 +74,8 @@ fn present_flat(rgb: vec3f) -> vec3f {
 fn solid(lit: vec3f, world_pos: vec3f) -> vec4f {
     let wet = immerse(lit, world_pos);
     let clear = 1. - fog_amount(world_pos);
-    let color = mix(haze(world_pos - live.camera_pos.xyz), wet.rgb, clear);
+    var color = wet.rgb;
+    if clear < .998 { color = mix(haze(world_pos - live.camera_pos.xyz), color, clear); }
     if !HDR_OUT { return vec4f(aces_srgb(color), 1.); }
     let share = luminance(skylight) * clear * wet.a;
     return vec4f(present(color), clamp(share / max(luminance(color), 1e-4), 0., 1.));
@@ -248,6 +249,7 @@ fn value_noise3(p: vec3f) -> f32 {
 }
 
 // 8-tap Vogel-disk PCF with hardware 2x2 bilinear comparison sampling (32 depth taps).
+// The four outer taps go first. Where they agree, the pixel is clear of any edge.
 // Always uses textureSampleCompareLevel so callers can skip back-lit / night pixels safely.
 fn sample_shadow(world_pos: vec3f, normal: vec3f) -> f32 {
     if live.sun_dir.w <= 0.001 {
@@ -273,15 +275,18 @@ fn sample_shadow(world_pos: vec3f, normal: vec3f) -> f32 {
     let lo = vec2f(0.0005);
     let hi = vec2f(0.9995);
     var acc = 0.0;
-    acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(0.25, 0.0) * radius, lo, hi), clamped_d);
-    acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(-0.32, 0.29) * radius, lo, hi), clamped_d);
-    acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(0.05, -0.56) * radius, lo, hi), clamped_d);
-    acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(0.49, 0.45) * radius, lo, hi), clamped_d);
     acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(-0.74, -0.14) * radius, lo, hi), clamped_d);
     acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(0.55, -0.63) * radius, lo, hi), clamped_d);
     acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(-0.18, 0.88) * radius, lo, hi), clamped_d);
-    acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(-0.52, -0.82) * radius, lo, hi), clamped_d);
-    let pcf = acc * 0.125;
+    acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(0.49, 0.45) * radius, lo, hi), clamped_d);
+    if acc > 0.004 && acc < 3.996 {
+        acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(0.25, 0.0) * radius, lo, hi), clamped_d);
+        acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(-0.32, 0.29) * radius, lo, hi), clamped_d);
+        acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(0.05, -0.56) * radius, lo, hi), clamped_d);
+        acc += textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + vec2f(-0.52, -0.82) * radius, lo, hi), clamped_d);
+        acc *= 0.5;
+    }
+    let pcf = acc * 0.25;
 
     // Smoothly fade shadows out at the outer edge of the orthographic shadow box.
     let fade = 1.0 - smoothstep(0.44, 0.50, edge);
