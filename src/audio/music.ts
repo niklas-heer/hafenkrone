@@ -1,15 +1,15 @@
 /**
- * Original music for Hafenkrone: five hand-written songs in old modes for flute, oboe,
- * cello, soft strings, harp and lute. Each has a melody, a contrasting bridge and a
- * written countermelody, arranged into a piece with an introduction, the theme, a second
- * verse in another voice, the bridge, a return where the cello answers the tune, and a
- * slowing coda that settles on a held chord. Short silences separate the verses.
- * A seed and an intensity choose the players, ornaments, accompaniment figures and
- * dynamics, so every playthrough of a theme is a little different.
+ * Original music for Hafenkrone: eight hand-written songs in old modes for a small harbour
+ * orchestra. Each has a melody, a contrasting bridge and a written countermelody, arranged
+ * into a piece with an introduction, the theme for one player, a second verse in another
+ * voice, the bridge, a full return where the cello answers the tune, and a slowing coda
+ * that settles on a held chord. Short silences separate the verses. A seed and an
+ * intensity choose the players, ornaments, accompaniment figures and dynamics, so every
+ * playthrough of a theme is a little different. The hour and the season choose the song.
  */
 
 import { Rng, TAU } from "./dsp.ts";
-import type { InstrumentName, Phrasing } from "./instruments.ts";
+import { INSTRUMENTS, type InstrumentName, type Phrasing } from "./instruments.ts";
 
 export interface NoteEvent extends Phrasing {
   /** Seconds from the start of the piece. */
@@ -37,7 +37,12 @@ export interface Piece {
   duration: number;
 }
 
-export type ThemeId = "morgenhafen" | "marktgassen" | "abendsegel" | "leuchtfeuer" | "fischerweise";
+export type ThemeId =
+  | "morgenhafen" | "marktgassen" | "abendsegel" | "leuchtfeuer" | "fischerweise"
+  | "hafenfest" | "winterlicht" | "nachtwache";
+
+/** The part of the day, or the season, a song belongs to. */
+export type Mood = "dawn" | "day" | "dusk" | "night" | "winter";
 
 /** A melody step: a scale degree (0 = tonic, 7 = octave, null = rest) and its length in beats. */
 type Step = readonly [degree: number | null, beats: number];
@@ -66,13 +71,22 @@ export interface Theme {
   chordsIntro: readonly Chord[];
   chordsA: readonly Chord[];
   chordsB: readonly Chord[];
-  /** The players this song suits. The first verse, second verse and bridge each pick one. */
+  /** When the island plays this song. */
+  moods: readonly Mood[];
+  /** The players this song suits. The first verse, second verse, bridge and return each pick one. */
   pluck: readonly Plucked[];
   first: readonly InstrumentName[];
   second: readonly InstrumentName[];
   middle: readonly InstrumentName[];
-  /** Whether a soft frame drum may join in a lively town. */
+  finale: readonly InstrumentName[];
+  /** Sings under the tune in the return, in thirds and sixths. */
+  partner: readonly InstrumentName[];
+  /** A plucked bass, and drums in a lively town. */
   dance?: boolean;
+  /** Small bells answer the harp and mark the phrases. */
+  bells?: "glock" | "chimes";
+  /** How often each verse is played before the next one begins. */
+  rounds?: number;
 }
 
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
@@ -102,10 +116,13 @@ export const THEMES: Record<ThemeId, Theme> = {
     chordsIntro: [0, [3, 0], 0, [3, 0]],
     chordsA: [0, [3, 5], [0, 2], 4, 0, 5, 4, 0],
     chordsB: [5, 2, 3, 0, 1, 5, 3, 4],
+    moods: ["dawn", "day"],
     pluck: ["harp"],
-    first: ["flute"],
-    second: ["oboe", "lute"],
-    middle: ["cello"],
+    first: ["flute", "clarinet"],
+    second: ["oboe", "fiddle"],
+    middle: ["cello", "horn"],
+    finale: ["violins"],
+    partner: ["flute", "clarinet"],
   },
   // Market lanes: an easy 6/8 stroll in G mixolydian, counted in eighths.
   marktgassen: {
@@ -127,10 +144,13 @@ export const THEMES: Record<ThemeId, Theme> = {
     chordsIntro: [0, [6, 0], 0, [6, 0]],
     chordsA: [0, 6, 3, 0, 0, 3, [6, 1], 0],
     chordsB: [5, 3, 6, 4, 5, 3, 1, 4],
+    moods: ["day"],
     pluck: ["lute"],
-    first: ["flute", "lute"],
-    second: ["oboe", "flute"],
-    middle: ["oboe", "strings"],
+    first: ["recorder", "fiddle"],
+    second: ["clarinet", "oboe", "flute"],
+    middle: ["oboe", "violins"],
+    finale: ["fiddle"],
+    partner: ["recorder", "flute"],
     dance: true,
   },
   // Evening sails: a slow song in A aeolian. A falling sigh repeats a step lower over a
@@ -154,10 +174,13 @@ export const THEMES: Record<ThemeId, Theme> = {
     chordsIntro: [0, [5, 0]],
     chordsA: [0, [4, 6], 5, 6, 0, 3, 4, 0],
     chordsB: [2, [6, 1], 0, [4, 6], 5, [2, 4], 3, 4],
+    moods: ["dusk", "night"],
     pluck: ["harp"],
-    first: ["oboe", "flute"],
+    first: ["oboe", "clarinet"],
     second: ["flute", "cello"],
-    middle: ["cello", "strings"],
+    middle: ["cello", "violins"],
+    finale: ["violins", "flute"],
+    partner: ["clarinet", "horn"],
   },
   // The lighthouse fire: a hopeful, hymn-like air in F major that opens with a rising fifth.
   leuchtfeuer: {
@@ -179,10 +202,13 @@ export const THEMES: Record<ThemeId, Theme> = {
     chordsIntro: [0, [3, 0]],
     chordsA: [0, 1, [4, 6], 0, 0, 3, 4, 0],
     chordsB: [5, 2, 3, [0, 2], 1, 5, 3, 4],
-    pluck: ["harp", "lute"],
-    first: ["flute", "oboe"],
-    second: ["strings", "oboe", "lute"],
+    moods: ["day", "dusk", "night"],
+    pluck: ["harp"],
+    first: ["horn", "clarinet"],
+    second: ["oboe", "flute", "violins"],
     middle: ["oboe", "cello"],
+    finale: ["violins"],
+    partner: ["horn"],
   },
   // A fisher's tune: a rocking boat song in E dorian, counted in slow eighths.
   fischerweise: {
@@ -204,10 +230,111 @@ export const THEMES: Record<ThemeId, Theme> = {
     chordsIntro: [0, [3, 0], 0, [3, 0]],
     chordsA: [0, 3, [6, 1], 4, 0, [3, 5], 6, 0],
     chordsB: [2, [6, 1], 0, 4, 2, [3, 5], [6, 1], 4],
-    pluck: ["harp", "lute"],
-    first: ["oboe", "flute", "lute"],
+    moods: ["dawn", "day"],
+    pluck: ["lute", "harp"],
+    first: ["fiddle", "recorder", "oboe"],
     second: ["flute", "cello"],
+    middle: ["clarinet", "cello"],
+    finale: ["fiddle", "violins"],
+    partner: ["flute", "oboe"],
+    dance: true,
+  },
+  // Harbour fair: a bright jig in A major. Fiddle and recorder chase each other over a
+  // plucked bass, and everybody gets the tune twice.
+  hafenfest: {
+    id: "hafenfest",
+    tonic: 69,
+    scale: MAJOR,
+    beatsPerBar: 6,
+    beatSeconds: 0.21,
+    a: [
+      [0, 1], [1, 1], [2, 1], [4, 2], [2, 1], [3, 1], [2, 1], [1, 1], [3, 2], [1, 1],
+      [2, 1], [1, 1], [0, 1], [2, 1], [3, 1], [4, 1], [1, 4], [null, 2],
+    ],
+    b: [
+      [0, 1], [1, 1], [2, 1], [4, 2], [2, 1], [5, 1], [4, 1], [3, 1], [5, 2], [3, 1],
+      [4, 2], [2, 1], [1, 2], [-1, 1], [0, 4], [null, 2],
+    ],
+    bridge: [
+      [7, 1], [6, 1], [5, 1], [7, 2], [5, 1], [6, 1], [5, 1], [4, 1], [6, 2], [4, 1],
+      [5, 1], [4, 1], [3, 1], [5, 2], [7, 1], [4, 4], [null, 2],
+      [5, 1], [6, 1], [7, 1], [5, 2], [2, 1], [3, 1], [4, 1], [5, 1], [3, 2], [1, 1],
+      [5, 1], [4, 1], [3, 1], [5, 2], [3, 1], [4, 2], [6, 1], [4, 2], [null, 1],
+    ],
+    counter: [
+      [-3, 3], [-5, 3], [-6, 3], [-4, 3], [-5, 3], [-3, 3], [-6, 3], [-3, 3],
+      [-7, 3], [-5, 3], [-4, 3], [-2, 3], [-3, 3], [-6, 3], [-7, 6],
+    ],
+    chordsIntro: [0, [3, 0], 0, 4],
+    chordsA: [0, 1, 0, 4, 0, 3, 4, 0],
+    chordsB: [5, 2, 3, 0, 5, 1, 3, 4],
+    moods: ["day"],
+    pluck: ["lute"],
+    first: ["fiddle"],
+    second: ["recorder", "clarinet"],
+    middle: ["flute", "oboe"],
+    finale: ["fiddle"],
+    partner: ["recorder", "flute"],
+    dance: true,
+    rounds: 2,
+  },
+  // Winter light: a still waltz in G major for snow on the roofs, with bells like frost.
+  winterlicht: {
+    id: "winterlicht",
+    tonic: 67,
+    scale: MAJOR,
+    beatsPerBar: 3,
+    beatSeconds: 60 / 76,
+    a: [[4, 2], [2, 1], [3, 1], [2, 1], [1, 1], [2, 2], [0, 1], [1, 2], [null, 1]],
+    b: [[4, 2], [5, 1], [7, 1.5], [6, 0.5], [5, 1], [4, 1], [2, 1], [1, 1], [0, 2], [null, 1]],
+    bridge: [
+      [7, 2], [5, 1], [6, 2], [4, 1], [5, 1.5], [4, 0.5], [3, 1], [4, 2], [null, 1],
+      [5, 2], [3, 1], [7, 1.5], [6, 0.5], [5, 1], [5, 1], [4, 1], [3, 1], [4, 1], [6, 1], [null, 1],
+    ],
+    counter: [
+      [-3, 3], [-6, 3], [-5, 3], [-6, 2], [-3, 1],
+      [-5, 2], [-3, 1], [-2, 3], [-3, 2], [-6, 1], [-7, 3],
+    ],
+    chordsIntro: [0, [3, 0], 0, [3, 0]],
+    chordsA: [0, 1, [0, 2], 4, 0, 3, 4, 0],
+    chordsB: [5, 2, 3, 0, 1, 5, 3, 4],
+    moods: ["winter"],
+    pluck: ["harp"],
+    first: ["clarinet", "chimes"],
+    second: ["recorder", "flute"],
     middle: ["cello", "oboe"],
+    finale: ["violins"],
+    partner: ["clarinet", "horn"],
+    bells: "glock",
+  },
+  // The night watch: a cradle song in E flat major. Everything moves by small steps.
+  nachtwache: {
+    id: "nachtwache",
+    tonic: 63,
+    scale: MAJOR,
+    beatsPerBar: 4,
+    beatSeconds: 60 / 58,
+    a: [[2, 3], [1, 1], [0, 2], [4, 2], [3, 1.5], [2, 0.5], [1, 2], [2, 3], [null, 1]],
+    b: [[2, 3], [1, 1], [0, 2], [5, 2], [4, 1.5], [2, 0.5], [1, 2], [0, 3], [null, 1]],
+    bridge: [
+      [5, 2], [7, 2], [4, 3], [2, 1], [3, 2], [5, 1], [3, 1], [4, 3], [null, 1],
+      [7, 2], [5, 1], [4, 1], [6, 2], [4, 2], [5, 1.5], [4, 0.5], [3, 1], [5, 1], [4, 3], [null, 1],
+    ],
+    counter: [
+      [-3, 4], [-5, 2], [-3, 2], [-6, 2], [-4, 2], [-7, 2], [-5, 2],
+      [-3, 2], [-5, 2], [-4, 2], [-2, 2], [-3, 2], [-6, 2], [-7, 4],
+    ],
+    chordsIntro: [0, [3, 0]],
+    chordsA: [0, [0, 2], 1, 5, 0, 3, 4, 0],
+    chordsB: [3, [0, 2], 1, 4, 5, 2, 3, 4],
+    moods: ["night"],
+    pluck: ["harp"],
+    first: ["clarinet", "horn"],
+    second: ["cello", "oboe"],
+    middle: ["violins", "flute"],
+    finale: ["flute", "clarinet"],
+    partner: ["violins", "clarinet"],
+    bells: "chimes",
   },
 };
 
@@ -331,10 +458,12 @@ function metricWeight(offset: number, bpb: number): number {
   return offset === bpb / 2 ? 0.4 : 0.35;
 }
 
-/** A soft pulse for the 6/8 dance. */
-const DRUMS: ReadonlyArray<ReadonlyArray<readonly [beat: number, kind: "drum" | "tap", level: number]>> = [
-  [[0, "drum", 0.8], [3, "tap", 0.5]],
-  [[0, "drum", 0.8], [3, "tap", 0.5], [5, "tap", 0.3]],
+type Drum = "drum" | "tap" | "jingle";
+
+/** A soft pulse for the 6/8 dances. The second shape answers the first. */
+const DRUMS: ReadonlyArray<ReadonlyArray<readonly [beat: number, kind: Drum, level: number]>> = [
+  [[0, "drum", 0.8], [2, "tap", 0.3], [3, "tap", 0.55], [3, "jingle", 0.45]],
+  [[0, "drum", 0.8], [3, "tap", 0.55], [3, "jingle", 0.45], [5, "tap", 0.35]],
 ];
 
 /** Places a pitch class at or above `low`. */
@@ -344,6 +473,8 @@ function placeAbove(pitchClass: number, low: number): number {
 
 interface Voicing {
   bass: number;
+  /** The chord's fifth, at or above the bass where the double bass can reach it. */
+  fifth: number;
   /** Plucked tones, indexed by `Tone`. */
   tones: number[];
   /** Three string parts from low to high. */
@@ -355,17 +486,21 @@ interface SectionPlan {
   melody: readonly Step[] | null;
   chords: readonly Chord[];
   lead: InstrumentName;
-  /** Scale degrees added to the melody, for leads that sing an octave lower. */
-  transpose?: number;
   /** Null leaves the harmony to the strings alone. */
   pluck: Plucked | null;
   density: Density;
+  /** Violins and violas hold the harmony. */
   pad: boolean;
   /** The cello holds the bass line. */
   bass: boolean;
+  /** A double bass plucks the first beat, and the middle of longer bars. */
+  pizz?: boolean;
   counter?: boolean;
-  /** Strings double long melody notes an octave below, for a warm tutti. */
-  doubling?: boolean;
+  /** Joins the melody from below. */
+  partner?: InstrumentName | null;
+  /** The horn holds the fifth, for a warm middle. */
+  horn?: boolean;
+  bells?: boolean;
   drums?: boolean;
   /** Chance that a long downbeat note gets a short grace note from above. */
   grace?: number;
@@ -377,7 +512,23 @@ interface SectionPlan {
   rest?: number;
 }
 
-const isPlucked = (instrument: InstrumentName): instrument is Plucked => instrument === "harp" || instrument === "lute";
+const RINGING: readonly InstrumentName[] = ["harp", "lute", "glock", "chimes"];
+const isPlucked = (instrument: InstrumentName): boolean => RINGING.includes(instrument);
+
+/** The lute has no strings as low as the harp's. */
+const reach = (player: InstrumentName, midi: number): number => (midi < INSTRUMENTS[player].range[0] ? midi + 12 : midi);
+
+/** Moves a line by whole octaves to where the player reaches most of it, as near as possible to where it is written. */
+function home(theme: Theme, steps: readonly Step[], player: InstrumentName): number {
+  const [low, high] = INSTRUMENTS[player].range;
+  const notes = steps.flatMap(([d]) => (d === null ? [] : [degreeToMidi(theme, d)]));
+  // Ornaments reach one step higher than the written line.
+  const top = Math.max(...notes) + 2, bottom = Math.min(...notes);
+  const beyond = (octave: number) => Math.max(0, low - bottom - 12 * octave) + Math.max(0, top + 12 * octave - high);
+  let best = 0;
+  for (const octave of [-1, 1, -2]) if (beyond(octave) < beyond(best)) best = octave;
+  return 7 * best;
+}
 
 /** Converts a melody section in beats into timed events with a tempo map and dynamics. */
 class Arranger {
@@ -415,7 +566,8 @@ class Arranger {
         pad = voicing;
       }
     }
-    return { bass, tones, pad };
+    const fifth = placeAbove(pc(rootDegree + 4), 40);
+    return { bass, fifth, tones, pad };
   }
 
   public section(name: SectionName, plan: SectionPlan): void {
@@ -442,11 +594,14 @@ class Arranger {
     const human = (beat: number) => Math.max(start, at(beat) + this.rng.range(-0.009, 0.009));
 
     if (plan.melody) {
-      const transpose = plan.transpose ?? 0;
-      this.sing(plan.melody, plan.lead, transpose, 0.74, at, dynAt, plan.grace ?? 0);
-      if (plan.doubling) this.sing(plan.melody.map(([d, beats]) => [beats >= 1 ? d : null, beats]), "strings", transpose - 7, 0.3, at, dynAt, 0);
+      const octave = home(t, plan.melody, plan.lead);
+      this.sing(plan.melody, plan.lead, octave, 0.74, at, dynAt, plan.grace ?? 0);
+      if (plan.partner) {
+        const below = this.second(plan.melody, plan.chords);
+        this.sing(below, plan.partner, home(t, below, plan.partner), 0.44, at, dynAt, 0);
+      }
     }
-    if (plan.counter) this.sing(t.counter, "cello", 0, 0.46, at, dynAt, 0);
+    if (plan.counter) this.sing(this.repeat(t.counter, plan.chords.length / 8), "cello", 0, 0.5, at, dynAt, 0);
 
     const voicings: Voicing[] = [];
     for (const chord of plan.chords) {
@@ -466,7 +621,7 @@ class Arranger {
           this.note({
             time: human(beat),
             duration: at(beat + beats) - at(beat),
-            midi: voicing.tones[tone]!,
+            midi: reach(plan.pluck!, voicing.tones[tone]!),
             instrument: plan.pluck!,
             velocity: metricWeight(offset, bpb) * dynAt(beat),
           });
@@ -496,8 +651,36 @@ class Arranger {
         }
       }
     };
-    if (plan.pad) sustain("strings", [0, 1, 2].map((i) => voicings.map((v) => v.pad[i]!)), 0.3);
-    if (plan.bass) sustain("cello", [voicings.map((v) => v.bass)], 0.36);
+    if (plan.pad) {
+      sustain("violas", [0, 1].map((i) => voicings.map((v) => v.pad[i]!)), 0.34);
+      sustain("violins", [voicings.map((v) => v.pad[2]!)], 0.36);
+    }
+    if (plan.bass) sustain("cello", [voicings.map((v) => v.bass)], 0.4);
+    if (plan.horn) sustain("horn", [voicings.map((v) => v.pad[1]!)], 0.34);
+
+    if (plan.pizz) {
+      voicings.forEach(({ bass, fifth }, bar) => {
+        const beats: Array<[offset: number, midi: number, level: number]> = [[0, bass - 12, 0.62]];
+        if (bpb > 3 && bar % 4 !== 3) beats.push([bpb / 2, fifth - 12, 0.46]);
+        for (const [offset, midi, level] of beats) {
+          const beat = bar * bpb + offset;
+          this.note({ time: human(beat), duration: t.beatSeconds * bpb * 0.45, midi, instrument: "bass", velocity: level * dynAt(beat) });
+        }
+      });
+    }
+
+    if (plan.bells && t.bells) {
+      const bell = t.bells;
+      voicings.forEach(({ tones }, bar) => {
+        // One bell opens every second bar; three fall like frost where a phrase takes its breath.
+        const high = tones.slice(2).map((midi) => placeAbove(midi % 12, INSTRUMENTS[bell].range[0]));
+        const strokes = bar % 4 === 3 ? high.map((midi, i) => [bpb - 1.5 + i * 0.5, midi] as const) : bar % 2 === 0 ? [[0, high[0]!] as const] : [];
+        for (const [offset, midi] of strokes) {
+          const beat = bar * bpb + offset;
+          this.note({ time: human(beat), duration: 1.5, midi, instrument: bell, velocity: 0.5 * dynAt(beat) });
+        }
+      });
+    }
 
     if (plan.drums) {
       plan.chords.forEach((_, bar) => {
@@ -512,6 +695,23 @@ class Arranger {
 
     this.time = at(totalBeats) + (plan.rest ?? 0) * t.beatSeconds;
     this.sections.push({ name, start, end: this.time });
+  }
+
+  private repeat(steps: readonly Step[], times: number): Step[] {
+    return Array.from({ length: Math.max(1, Math.round(times)) }, () => steps).flat();
+  }
+
+  /** A second voice below the tune: the nearest chord tone a third to a sixth down, and plain thirds in passing. */
+  private second(steps: readonly Step[], chords: readonly Chord[]): Step[] {
+    let beat = 0;
+    return steps.map(([degree, beats]) => {
+      const chord = chords[Math.floor(beat / this.theme.beatsPerBar + 1e-9)]!;
+      const root = typeof chord === "number" ? chord : chord[0];
+      beat += beats;
+      if (degree === null) return [null, beats];
+      if (beats >= 1) for (const step of [2, 3, 4, 5]) if ([0, 2, 4].includes((((degree - step - root) % 7) + 7) % 7)) return [degree - step, beats];
+      return [degree - 2, beats];
+    });
   }
 
   /** Plays one melodic line with phrase arches, slurs between rests, and swells on long notes. */
@@ -563,17 +763,23 @@ class Arranger {
     }
   }
 
-  /** The closing chord: a slow roll under held strings and, sometimes, the flute's tonic. */
-  public finalChord(pluck: Plucked, withFlute: boolean): void {
+  /** The closing chord: a slow roll under held strings, with a last long note from a wind player. */
+  public finalChord(pluck: Plucked, wind: InstrumentName | null): void {
     const voicing = this.voice(0);
     const start = this.time;
-    const level = 0.31 * (0.8 + 0.2 * this.intensity);
+    const level = 0.34 * (0.8 + 0.2 * this.intensity);
     voicing.tones.forEach((midi, i) =>
-      this.note({ time: start + i * 0.11, duration: 4, midi, instrument: pluck, velocity: level * (1 - i * 0.07) }),
+      this.note({ time: start + i * 0.11, duration: 4, midi: reach(pluck, midi), instrument: pluck, velocity: level * (1 - i * 0.07) }),
     );
-    for (const midi of voicing.pad) this.note({ time: start + 0.05, duration: 4.2, midi, instrument: "strings", velocity: level * 0.55, swell: 0.9 });
-    this.note({ time: start + 0.05, duration: 4.2, midi: voicing.bass, instrument: "cello", velocity: level * 0.6, swell: 0.9 });
-    if (withFlute) this.note({ time: start + 0.5, duration: 3.2, midi: degreeToMidi(this.theme, 4), instrument: "flute", velocity: level * 0.8, swell: 1 });
+    voicing.pad.forEach((midi, i) =>
+      this.note({ time: start + 0.05, duration: 4.2, midi, instrument: i < 2 ? "violas" : "violins", velocity: level * 0.7, swell: 0.9 }));
+    this.note({ time: start + 0.05, duration: 4.2, midi: voicing.bass, instrument: "cello", velocity: level * 0.8, swell: 0.9 });
+    this.note({ time: start, duration: 2.5, midi: voicing.bass - 12, instrument: "bass", velocity: level });
+    if (wind) this.note({ time: start + 0.5, duration: 3.2, midi: degreeToMidi(this.theme, 4 + home(this.theme, [[4, 1]], wind)), instrument: wind, velocity: level * 0.9, swell: 1 });
+    if (this.theme.bells) {
+      const bell = this.theme.bells;
+      [0, 2, 4].forEach((degree, i) => this.note({ time: start + 0.7 + i * 0.28, duration: 3, midi: placeAbove(degreeToMidi(this.theme, degree) % 12, INSTRUMENTS[bell].range[0]), instrument: bell, velocity: level * 0.8 }));
+    }
     this.time = start + 4.6;
     const last = this.sections[this.sections.length - 1];
     if (last?.name === "coda") last.end = this.time;
@@ -596,71 +802,78 @@ export function composePiece(themeId: ThemeId, seed: number, intensity = 0.5): P
   const level = Math.min(1, Math.max(0, intensity));
   const arranger = new Arranger(theme, rng, level);
   const bpb = theme.beatsPerBar;
-  const themeSteps = [...theme.a, ...theme.b];
+  const verse = [...theme.a, ...theme.b];
+  const rounds = theme.rounds ?? 1;
+  const turn = <T,>(part: readonly T[]): T[] => Array.from({ length: rounds }, () => part).flat();
+  /** The tune as often as the song asks for it, more richly ornamented each time. */
+  const tune = (amount: number): Step[] => Array.from({ length: rounds }, (_, i) => (amount + i === 0 ? verse : ornament(verse, rng, amount + i * 0.2))).flat();
 
   // The harbor waltz greets every new player, so even a tiny settlement hears its strings.
   const harborWaltz = themeId === "morgenhafen";
   const pluck = rng.pick(theme.pluck);
   const first = rng.pick(theme.first);
   const second = rng.pick(theme.second.filter((name) => name !== first));
-  const middle = rng.pick(theme.middle);
-  // The cello sings the tunes an octave below the woodwinds.
-  const octave = (lead: InstrumentName) => (lead === "cello" ? -7 : 0);
-  /** A plucked melody is answered by the other plucked instrument, never by itself. */
-  const under = (lead: InstrumentName): Plucked => (lead === pluck ? (pluck === "harp" ? "lute" : "harp") : pluck);
+  const middle = rng.pick(theme.middle.filter((name) => name !== second));
+  const finale = rng.pick(theme.finale);
+  const partner = rng.pick(theme.partner.filter((name) => name !== finale));
   const ramp = (from: number, to: number) => (pos: number) => from + (to - from) * pos;
+  const dance = theme.dance === true;
+  const drums = dance && level > 0.4;
 
   arranger.section("intro", {
     melody: null,
     chords: theme.chordsIntro,
     lead: first,
-    pluck: under(first),
+    pluck,
     density: "simple",
     pad: harborWaltz || level > 0.4,
     bass: false,
+    pizz: dance,
+    bells: true,
     dyn: ramp(0.48, 0.56),
   });
+  // One player alone with the harp or lute, the way a tune is first heard across the water.
   arranger.section("theme", {
-    melody: themeSteps,
-    chords: theme.chordsA,
+    melody: tune(0),
+    chords: turn(theme.chordsA),
     lead: first,
-    transpose: octave(first),
-    pluck: under(first),
-    // A plucked melody gets room: only the bass and one or two tones beneath it.
+    pluck,
     density: isPlucked(first) ? "sparse" : "simple",
     pad: false,
-    bass: harborWaltz || level > 0.3,
+    bass: !dance && (harborWaltz || level > 0.3),
+    pizz: dance,
     dyn: ramp(0.54, 0.6),
-    rest: bpb / 2,
+    rest: bpb / 3,
   });
   // A quiet settlement sometimes goes straight to the bridge.
   if (level > 0.3 || rng.chance(0.5)) {
-    const choir = !isPlucked(second) && rng.chance(0.4);
+    const choir = !dance && rng.chance(0.4);
     arranger.section("variation", {
-      melody: ornament(themeSteps, rng, 0.3),
-      chords: theme.chordsA,
+      melody: tune(0.3),
+      chords: turn(theme.chordsA),
       lead: second,
-      transpose: octave(second),
       // Sometimes the strings carry the harmony alone and the plucked strings rest.
-      pluck: choir ? null : under(second),
-      density: isPlucked(second) ? "sparse" : "flow",
-      pad: second !== "strings",
-      bass: second !== "cello" && (choir || second === "strings"),
-      grace: isPlucked(second) ? 0 : 0.2,
+      pluck: choir ? null : pluck,
+      density: "flow",
+      pad: true,
+      bass: second !== "cello" && choir,
+      pizz: !choir,
+      grace: 0.2,
       dyn: ramp(0.56, 0.64),
-      rest: bpb,
+      rest: bpb / 2,
     });
   }
-  const drums = theme.dance === true && level > 0.45;
   arranger.section("bridge", {
     melody: ornament(theme.bridge, rng, 0.12),
     chords: theme.chordsB,
     lead: middle,
-    transpose: octave(middle),
     pluck,
     density: "simple",
-    pad: middle !== "strings",
+    pad: true,
     bass: middle !== "cello" && level > 0.35,
+    pizz: dance || middle === "cello",
+    horn: !dance && level > 0.5 && middle !== "horn",
+    bells: true,
     drums,
     dyn: ramp(0.6, 0.74),
     // The dominant hangs in the air before the tune comes home.
@@ -668,42 +881,67 @@ export function composePiece(themeId: ThemeId, seed: number, intensity = 0.5): P
   });
   const ensemble = level > 0.25 || rng.chance(0.4);
   arranger.section("return", {
-    melody: ornament(themeSteps, rng, 0.2),
-    chords: theme.chordsA,
-    lead: "flute",
-    doubling: level > 0.55 && rng.chance(0.5),
+    melody: tune(0.2),
+    chords: turn(theme.chordsA),
+    lead: finale,
+    partner: ensemble ? partner : null,
     pluck,
     density: level > 0.25 ? "flow" : "simple",
     pad: ensemble,
     bass: false,
+    pizz: ensemble,
     counter: ensemble,
+    horn: level > 0.6 && !dance && partner !== "horn",
+    bells: true,
     drums,
     grace: 0.2,
     // Full for the first half, then a long diminuendo into the coda.
-    dyn: (pos) => (pos < 0.5 ? 0.75 : 0.75 - (pos - 0.5) * 0.45),
+    dyn: (pos) => (pos < 0.5 ? 0.78 : 0.78 - (pos - 0.5) * 0.45),
     rest: bpb / 3,
   });
 
-  const closing: InstrumentName = pluck === "lute" ? "lute" : rng.pick(["harp", "oboe"] as const);
+  // The first player closes the song alone.
   arranger.section("coda", {
     melody: splitBars(theme.b, bpb).slice(-2).flat(),
     chords: theme.chordsA.slice(-2),
-    lead: closing,
-    pluck: under(closing),
+    lead: first,
+    pluck,
     density: "sparse",
     pad: false,
     bass: false,
     dyn: ramp(0.4, 0.32),
     ritard: 0.6,
   });
-  arranger.finalChord(pluck, rng.chance(0.6));
+  arranger.finalChord(pluck, rng.chance(0.7) ? rng.pick(["flute", "clarinet", "horn"] as const) : null);
 
   const events = arranger.events.sort((x, y) => x.time - y.time);
   return { themeId, events, sections: arranger.sections, duration: arranger.now + 3 };
 }
 
-/** Picks the next theme at random, never repeating the one just played. */
-export function nextTheme(previous: ThemeId | null, rng: Rng): ThemeId {
-  const options = THEME_IDS.filter((id) => id !== previous);
-  return rng.pick(options);
+export interface Moment {
+  phase: "dawn" | "day" | "dusk" | "night";
+  winter: boolean;
+  /** Fairs need people: 0 is an empty shore, 1 a full town. */
+  intensity: number;
+}
+
+/** The songs that suit the hour and the season. */
+export function songsFor({ phase, winter, intensity }: Moment): ThemeId[] {
+  return THEME_IDS.filter((id) => {
+    const { moods } = THEMES[id];
+    if (id === "hafenfest" && intensity < 0.3) return false;
+    return moods.includes(phase) || (winter && moods.includes("winter"));
+  });
+}
+
+/** Picks a song for the moment. It never repeats the last one and avoids the one before. */
+export function nextTheme(recent: readonly ThemeId[], rng: Rng, moment: Moment): ThemeId {
+  const songs = songsFor(moment).filter((id) => id !== recent.at(-1));
+  const fresh = songs.filter((id) => id !== recent.at(-2));
+  return rng.pick(fresh.length ? fresh : songs);
+}
+
+/** The players a piece needs, those of its opening first. */
+export function castOf(piece: Piece): InstrumentName[] {
+  return [...new Set(piece.events.map((event) => event.instrument))];
 }

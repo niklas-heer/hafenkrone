@@ -5,7 +5,7 @@ export const AUDIO = {
   music: "Music",
   effects: "Sound effects",
   voice: "Harbour Master",
-  instruments: "Harp, oboe and cello",
+  instruments: "Fiddle, woodwinds, strings and harp",
   harbor: "Waves, gulls and town life",
   narrator: "The Harbour Master’s AI voice",
   themes: {
@@ -14,6 +14,9 @@ export const AUDIO = {
     abendsegel: "Sails at Sunset",
     leuchtfeuer: "By the Lighthouse",
     fischerweise: "The Fishers’ Tune",
+    hafenfest: "Harbour Fair",
+    winterlicht: "Winter Light",
+    nachtwache: "The Night Watch",
   } satisfies Record<ThemeId, string>,
   rest: "Between pieces",
   off: "Off",

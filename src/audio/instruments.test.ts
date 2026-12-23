@@ -1,82 +1,81 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { midiToHz, peak, rms } from "./dsp.ts";
-import { INSTRUMENTS, noteShape, renderCello, renderDrum, renderFlute, renderHarp, renderLute, renderOboe, renderReverbImpulse, renderStrings, sampleFor, type RenderedSample } from "./instruments.ts";
-import { energyAbove, estimatePitch, isFinite32 } from "./testing/signal.ts";
+import { INSTRUMENTS, noteShape, recordingFor, type InstrumentName } from "./instruments.ts";
+import { MARK, RECORDINGS } from "./recordings.ts";
+import { instrumentPath } from "./orchestra.ts";
 
-const SR = 32000;
+const names = Object.keys(INSTRUMENTS) as InstrumentName[];
 
-function cents(measured: number, expected: number): number {
-  return Math.abs(1200 * Math.log2(measured / expected));
+/** Length of a constant-rate-agnostic MP3 stream from its frame headers. */
+function mp3Seconds(bytes: Uint8Array): number {
+  const kbps = [[0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320], [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]];
+  let at = 0, seconds = 0;
+  if (String.fromCharCode(...bytes.subarray(0, 3)) === "ID3") at = 10 + ((bytes[6]! << 21) | (bytes[7]! << 14) | (bytes[8]! << 7) | bytes[9]!);
+  while (at + 4 < bytes.length && bytes[at] === 0xff && (bytes[at + 1]! & 0xe0) === 0xe0) {
+    const mpeg1 = (bytes[at + 1]! & 0x18) === 0x18;
+    const rate = [44100, 48000, 32000][(bytes[at + 2]! >> 2) & 3]! / (mpeg1 ? 1 : 2);
+    const samples = mpeg1 ? 1152 : 576;
+    seconds += samples / rate;
+    at += Math.floor((samples / 8) * kbps[mpeg1 ? 0 : 1]![bytes[at + 2]! >> 4]! * 1000 / rate) + ((bytes[at + 2]! >> 1) & 1);
+  }
+  return seconds;
 }
 
-/** The jump at the loop seam compared with the largest ordinary step inside the loop. */
-function seamJump(s: RenderedSample): { jump: number; typical: number } {
-  const start = Math.round(s.loopStart! * s.sampleRate);
-  const end = Math.round(s.loopEnd! * s.sampleRate);
-  let typical = 0;
-  for (let i = start + 1; i < end; i++) typical = Math.max(typical, Math.abs(s.data[i]! - s.data[i - 1]!));
-  return { jump: Math.abs(s.data[start]! - s.data[end - 1]!), typical };
-}
+describe("the recorded orchestra", () => {
+  it("ships one small file per instrument that holds every note in its table", () => {
+    let bytes = 0;
+    for (const name of names) {
+      const path = `public/${instrumentPath(name)}`;
+      expect(existsSync(path), name).toBe(true);
+      bytes += statSync(path).size;
+      const last = RECORDINGS[name].reduce((a, b) => (a.at > b.at ? a : b));
+      expect(mp3Seconds(readFileSync(path)), name).toBeGreaterThan(last.at + last.seconds);
+    }
+    expect(bytes / 1e6).toBeLessThan(4);
+  });
 
-describe("synthesized instruments render clean, in-tune acoustic tones", () => {
-  it.each([["lute", renderLute], ["harp", renderHarp]] as const)("plucks the %s in tune, lets it ring and then fade", (_name, render) => {
-    for (const midi of INSTRUMENTS.lute.roots) {
-      const { data } = render(midi, SR, 1);
-      expect(isFinite32(data)).toBe(true);
-      expect(peak(data)).toBeLessThanOrEqual(0.9 + 1e-6);
-      expect(cents(estimatePitch(data, SR, 0.15, 0.2, 60, 1500), midiToHz(midi))).toBeLessThan(15);
-      const body = rms(data, Math.round(0.05 * SR), Math.round(0.35 * SR));
-      expect(rms(data, data.length - Math.round(0.3 * SR))).toBeLessThan(body * 0.15);
-      expect(Math.abs(data[0]!)).toBeLessThan(0.01);
-      expect(Math.abs(data[data.length - 1]!)).toBeLessThan(0.001);
-      // Gut strings and a wooden body: warm, little energy in the top octaves.
-      expect(energyAbove(data, SR, 5000)).toBeLessThan(0.03);
+  it("keeps notes apart, behind the opening click, with loops inside their own note", () => {
+    for (const name of names) {
+      const takes = [...RECORDINGS[name]].sort((a, b) => a.at - b.at);
+      takes.forEach((take, i) => {
+        expect(take.at, name).toBeGreaterThan(MARK + 0.1);
+        const next = takes[i + 1];
+        if (next) expect(next.at - take.at - take.seconds, name).toBeGreaterThan(0.1);
+        if (!take.loop) return;
+        expect(take.loop[0], name).toBeGreaterThan(take.at + 0.5);
+        expect(take.loop[1] - take.loop[0], name).toBeGreaterThan(0.8);
+        // Decoders may shift the sound by a few hundredths of a second.
+        expect(take.loop[1], name).toBeLessThan(take.at + take.seconds - 0.04);
+      });
     }
   });
 
-  it("gives the flute a soft breathy onset, a steady in-tune tone and a seamless sustain loop", () => {
-    for (const midi of INSTRUMENTS.flute.roots) {
-      const sr = INSTRUMENTS.flute.sampleRate;
-      const sample = renderFlute(midi, sr, 1);
-      const { data } = sample;
-      expect(isFinite32(data)).toBe(true);
-      expect(cents(estimatePitch(data, sr, 1.4, 0.2, 200, 2000), midiToHz(midi))).toBeLessThan(12);
-      expect(rms(data, 0, Math.round(0.01 * sr))).toBeLessThan(rms(data, Math.round(0.5 * sr), Math.round(0.8 * sr)) * 0.6);
-      const { jump, typical } = seamJump(sample);
-      expect(jump).toBeLessThanOrEqual(typical * 1.2);
-      expect(energyAbove(data, sr, 6000)).toBeLessThan(0.02);
+  it("holds winds and bowed strings and lets everything else ring out", () => {
+    for (const name of names) {
+      const held = INSTRUMENTS[name].slurFrom !== undefined;
+      for (const take of RECORDINGS[name]) expect(take.loop !== undefined, name).toBe(held);
     }
   });
 
-  it("bows strings with a gradual attack, ensemble warmth and a seamless sustain loop", () => {
-    for (const midi of INSTRUMENTS.strings.roots) {
-      const sr = INSTRUMENTS.strings.sampleRate;
-      const sample = renderStrings(midi, sr, 1);
-      const { data } = sample;
-      expect(isFinite32(data)).toBe(true);
-      expect(cents(estimatePitch(data, sr, 1.3, 0.25, 70, 1500), midiToHz(midi))).toBeLessThan(15);
-      const sustain = rms(data, Math.round(1.2 * sr), Math.round(1.6 * sr));
-      expect(rms(data, 0, Math.round(0.06 * sr))).toBeLessThan(sustain * 0.2);
-      const { jump, typical } = seamJump(sample);
-      expect(jump).toBeLessThanOrEqual(typical * 1.2);
-      expect(energyAbove(data, sr, 5000)).toBeLessThan(0.02);
+  it("covers every playable note with a small change of speed", () => {
+    for (const name of names) {
+      const [low, high] = INSTRUMENTS[name].range;
+      for (let midi = low; midi <= high; midi++) {
+        const { rate } = recordingFor(name, midi);
+        expect(Math.abs(12 * Math.log2(rate)), `${name} ${midi}`).toBeLessThanOrEqual(name === "horn" ? 7.1 : 4.2);
+      }
     }
   });
 
-  it.each([["oboe", renderOboe, 350], ["cello", renderCello, 250]] as const)("sings the %s in tune without harshness, over a seamless loop", (name, render, warmth) => {
-    for (const midi of INSTRUMENTS[name].roots) {
-      const sr = INSTRUMENTS[name].sampleRate;
-      const sample = render(midi, sr, 1);
-      const { data } = sample;
-      expect(isFinite32(data)).toBe(true);
-      expect(cents(estimatePitch(data, sr, 1.3, 0.25, 60, 1500), midiToHz(midi))).toBeLessThan(15);
-      expect(rms(data, 0, Math.round(0.01 * sr))).toBeLessThan(rms(data, Math.round(1.2 * sr), Math.round(1.6 * sr)) * 0.5);
-      const { jump, typical } = seamJump(sample);
-      expect(jump).toBeLessThanOrEqual(typical * 1.2);
-      // A gentle top keeps room for the harbor master's voice.
-      expect(energyAbove(data, sr, 4000)).toBeLessThan(0.02);
-      expect(energyAbove(data, sr, warmth)).toBeGreaterThan(0.02);
-    }
+  it("gives repeated drum strokes a different take", () => {
+    expect(recordingFor("drum", 0, 0).take).not.toBe(recordingFor("drum", 0, 1).take);
+    expect(recordingFor("drum", 0, 1).rate).toBe(1);
+  });
+
+  it("darkens soft notes", () => {
+    const loud = noteShape({ instrument: "violins", duration: 1, velocity: 0.8 });
+    const soft = noteShape({ instrument: "violins", duration: 1, velocity: 0.2 });
+    expect(soft.tone).toBeLessThan(loud.tone * 0.5);
   });
 
   it("shapes notes: fresh ones speak from the start, slurred ones flow on, held ones swell and taper", () => {
@@ -95,56 +94,5 @@ describe("synthesized instruments render clean, in-tune acoustic tones", () => {
     // Short notes stay level, and a plucked string stops when its sample has rung out.
     expect(noteShape({ instrument: "flute", duration: 0.3, velocity: 0.5, swell: 1 }).points[1]![1]).toBeCloseTo(0.5 ** 1.4);
     expect(noteShape({ instrument: "harp", duration: 9, velocity: 0.5, slur: true }, 3)).toMatchObject({ offset: 0, end: 3 });
-  });
-
-  it("keeps the whole orchestra small in memory", () => {
-    let bytes = 0;
-    for (const spec of Object.values(INSTRUMENTS)) {
-      for (const root of spec.roots) bytes += spec.render(root, spec.sampleRate, 1).data.byteLength;
-    }
-    expect(bytes / 1e6).toBeLessThan(12);
-  });
-
-  it("keeps the frame drum low and soft and lets it die away", () => {
-    for (const tap of [false, true]) {
-      const sr = INSTRUMENTS.drum.sampleRate;
-      const { data } = renderDrum(tap, sr, 1);
-      expect(isFinite32(data)).toBe(true);
-      expect(energyAbove(data, sr, tap ? 3000 : 1000)).toBeLessThan(0.12);
-      expect(rms(data, data.length - Math.round(0.05 * sr))).toBeLessThan(rms(data, 0, Math.round(0.1 * sr)) * 0.02);
-    }
-  });
-
-  it("covers the arranged range with small resampling steps", () => {
-    const ranges: Array<[keyof typeof INSTRUMENTS, number, number]> = [
-      ["harp", 41, 81],
-      ["lute", 41, 81],
-      ["flute", 60, 84],
-      ["oboe", 58, 82],
-      ["strings", 48, 84],
-      ["cello", 36, 71],
-    ];
-    for (const [instrument, low, high] of ranges) {
-      for (let midi = low; midi <= high; midi++) {
-        const { rate } = sampleFor(instrument, midi);
-        expect(Math.abs(12 * Math.log2(rate))).toBeLessThanOrEqual(4);
-      }
-    }
-  });
-
-  it("builds a decorrelated stereo hall whose tail fades out", () => {
-    const sr = 44100;
-    const [left, right] = renderReverbImpulse(sr, 1.9, 7);
-    expect(isFinite32(left) && isFinite32(right)).toBe(true);
-    const head = rms(left, 0, Math.round(0.2 * sr));
-    expect(rms(left, left.length - Math.round(0.2 * sr))).toBeLessThan(head * 0.05);
-    let lr = 0;
-    for (let i = 0; i < left.length; i++) lr += left[i]! * right[i]!;
-    expect(Math.abs(lr) / (rms(left) * rms(right) * left.length)).toBeLessThan(0.3);
-  });
-
-  it("renders the same seed identically", () => {
-    expect(renderLute(57, SR, 4).data).toEqual(renderLute(57, SR, 4).data);
-    expect(renderLute(57, SR, 4).data).not.toEqual(renderLute(57, SR, 5).data);
   });
 });

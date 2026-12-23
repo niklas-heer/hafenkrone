@@ -3,10 +3,10 @@ schema_version = 1
 id = "01M9VBAFJ93FTZ71AEXSC40N1D"
 title = "Synthesize the harbor score and effects on the device"
 date = "2026-12-14"
-status = "accepted"
+status = "superseded"
 tags = ["audio", "offline"]
 supersedes = []
-superseded_by = []
+superseded_by = ["01MAHY3NVEF4VDS21SX2J2PH4C"]
 depends_on = []
 related_to = []
 +++

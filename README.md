@@ -40,7 +40,7 @@ What would you suggest to Jette? Roses outside the door, or a bench under the vi
   <a href="docs/images/ausstellung.jpg"><img src="docs/images/ausstellung.jpg" width="49%" alt="A floating festival hall with a green dome lies off the harbour. A greenhouse, a clock tower and a signal station stand on the quays behind it."></a>
 </p>
 
-For an evening stroll, open **Menu → Lighting** and switch to **Day and night**. Residents walk home by lantern light while the lighthouse reflects on the water. Open **Music & sound** for five original harbour themes on harp, oboe, flute and cello. The Harbour Master speaks in English or German.
+For an evening stroll, open **Menu → Lighting** and switch to **Day and night**. Residents walk home by lantern light while the lighthouse reflects on the water. Open **Music & sound** for eight original songs, played by fiddle, woodwinds, horn, strings, harp and small drums. The hour and the season choose the song. The Harbour Master speaks in English or German.
 
 ## Where to begin
 
@@ -54,7 +54,7 @@ For an evening stroll, open **Menu → Lighting** and switch to **Day and night*
 - **Simulation**: Runs on a seeded clock in [`src/engine/`](src/engine/), accelerated by a Rust/WebAssembly kernel in [`crates/simulation/`](crates/simulation/) for path searches, cart traffic and economic summaries.
 - **Island graphics**: Uses a [TypeScript scene](src/render/native/) and a [Rust/wgpu renderer](crates/renderer/) bridged through [`src/render/gpu/`](src/render/gpu/). The game tries WebGPU first and falls back to WebGL 2. The developer lab keeps Three.js for reference comparisons.
 - **Daily routes**: A Rust/WebAssembly route planner in [`crates/mobility/`](crates/mobility/) running in a Web Worker for up to 10,000 residents.
-- **Audio**: Synthesised harbour music and effects in [`src/audio/`](src/audio/), paired with bundled offline Harbour Master recordings in English and German.
+- **Audio**: Original songs composed on the device in [`src/audio/`](src/audio/) and played on recorded instruments. Effects and waves are synthesised. The single notes come from two public-domain libraries by Versilian Studios, [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) and the [Versilian Community Sample Library](https://github.com/sgossner/VCSL). The Harbour Master's lines are bundled in English and German.
 - **Hosting and sync**: Offline PWA served through Cloudflare Workers Static Assets, with optional D1 and WebAuthn passkey sync in [`worker/`](worker/).
 
 ## Run it locally

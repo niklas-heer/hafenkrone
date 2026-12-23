@@ -5,7 +5,7 @@ export const AUDIO = {
   music: "Musik",
   effects: "Geräusche",
   voice: "Hafenmeister",
-  instruments: "Harfe, Oboe und Cello",
+  instruments: "Fiedel, Holzbläser, Streicher und Harfe",
   harbor: "Wellen, Möwen und Stadtleben",
   narrator: "KI-Stimme des Hafenmeisters",
   themes: {
@@ -14,6 +14,9 @@ export const AUDIO = {
     abendsegel: "Segel im Abendrot",
     leuchtfeuer: "Am Leuchtfeuer",
     fischerweise: "Die Weise der Fischer",
+    hafenfest: "Hafenfest",
+    winterlicht: "Winterlicht",
+    nachtwache: "Nachtwache",
   } satisfies Record<ThemeId, string>,
   rest: "Zwischen den Stücken",
   off: "Aus",

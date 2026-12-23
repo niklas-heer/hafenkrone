@@ -190,6 +190,7 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     docListeners = new Map();
     winListeners = new Map();
     docHidden = false;
+    vi.stubGlobal("fetch", async () => new Response(new Uint8Array([1])));
 
     originalWindow = globalThis.window;
     originalDocument = globalThis.document;
@@ -417,14 +418,14 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
   it("lets waves play alone overnight and brings back gulls in daylight", async () => {
     const sound = new SoundEngine();
     sound.musicEnabled = false;
-    sound.setNight(true);
+    sound.setMoment("night");
     sound.unlock();
     await Promise.resolve();
     const ctx = FakeAudioContext.instances[0]!;
     vi.advanceTimersByTime(40_000);
     expect(ctx.bufferSources.filter((s) => s.loop && !s.stopped)).toHaveLength(2);
     expect(ctx.oscillators).toHaveLength(2);
-    sound.setNight(false);
+    sound.setMoment("day");
     vi.advanceTimersByTime(37_000);
     expect(ctx.oscillators.length).toBeGreaterThan(2);
     sound.dispose();
@@ -554,16 +555,16 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     return { sound, ctx: FakeAudioContext.instances[0]! };
   }
 
-  /** Synthesized music and effect sources (the waves play the context-rate surf buffer). */
+  /** Music and effect sources (the waves play the context-rate surf buffer). */
   function rendered(ctx: FakeAudioContext): FakeBufferSourceNode[] {
     return ctx.bufferSources.filter((s) => s.buffer !== null && s.buffer.sampleRate !== ctx.sampleRate);
   }
 
   /** Advances the audio clock and the timers together, like a real running context. */
-  function play(ctx: FakeAudioContext, ms: number): void {
+  async function play(ctx: FakeAudioContext, ms: number): Promise<void> {
     for (let t = 0; t < ms; t += 200) {
       ctx.currentTime += 0.2;
-      vi.advanceTimersByTime(200);
+      await vi.advanceTimersByTimeAsync(200);
     }
   }
 
@@ -600,6 +601,8 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
   });
 
   it.each(["hide", "master", "voice"])("keeps narration history but clears pending lines on %s", async (mode) => {
+    // Only the narrator may ask for downloads here.
+    storage.setItem(MUSIC_STORAGE_KEY, "false");
     const get = vi.fn(async () => new Response(new Uint8Array([1])));
     vi.stubGlobal("fetch", get);
     const sound = new SoundEngine();
@@ -679,7 +682,7 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     sound.toggleChannel("effects");
     expect(sound.mix).toMatchObject({ effects: 0, music: 75 });
     expect(ctx.bufferSources.every((s) => s.disconnected)).toBe(true);
-    play(ctx, 22_000);
+    await play(ctx, 22_000);
     const count = rendered(ctx).length;
     expect(count).toBeGreaterThan(0);
     expect(ctx.oscillators).toHaveLength(2); // Only the two original swell oscillators.
@@ -694,7 +697,7 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     expect(ctx.gains.map((g) => g.gain.linearRampToValueAtTime.mock.calls.length)).toEqual(ramps);
     emitVisibility(true);
     emitVisibility(false);
-    play(ctx, 4_000);
+    await play(ctx, 4_000);
     expect(ctx.oscillators).toHaveLength(2);
     expect(rendered(ctx).length).toBeGreaterThan(count);
     sound.dispose();
@@ -748,13 +751,13 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
 
   it("keeps the previous fade intact through rapid track skips", async () => {
     const { sound, ctx } = await unlocked();
-    play(ctx, FIRST_MUSIC_DELAY_MS + 800);
+    await play(ctx, FIRST_MUSIC_DELAY_MS + 800);
     expect(sound.mix.theme).toBe("morgenhafen");
     sound.nextPiece();
     sound.nextPiece();
-    play(ctx, 200);
+    await play(ctx, 200);
     expect(sound.mix.theme).toBeNull();
-    play(ctx, 400);
+    await play(ctx, 400);
     expect(sound.mix.theme).toBe("marktgassen");
     sound.dispose();
   });
@@ -774,16 +777,16 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
 
   it("opens quietly at night and can skip without restarting the waves", async () => {
     const { sound, ctx } = await unlocked();
-    sound.setNight(true);
-    play(ctx, FIRST_MUSIC_DELAY_MS + 800);
-    expect(sound.mix.theme).toBe("abendsegel");
+    sound.setMoment("night");
+    await play(ctx, FIRST_MUSIC_DELAY_MS + 800);
+    expect(sound.mix.theme).toBe("nachtwache");
     sound.nextPiece();
-    play(ctx, 800);
-    expect(sound.mix.theme).toBe("leuchtfeuer");
+    await play(ctx, 800);
+    expect(sound.mix.theme).toBe("morgenhafen");
     expect(ctx.oscillators).toHaveLength(2);
     sound.toggleChannel("music");
     sound.nextPiece();
-    play(ctx, 2_000);
+    await play(ctx, 2_000);
     expect(sound.mix.theme).toBeNull();
     sound.dispose();
   });
@@ -795,13 +798,13 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     vi.advanceTimersByTime(FIRST_MUSIC_DELAY_MS - 100);
     expect(rendered(ctx).length).toBe(0);
 
-    play(ctx, 60_000);
+    await play(ctx, 60_000);
     const notes = rendered(ctx);
     expect(notes.length).toBeGreaterThan(80);
-    // Many distinct pitches (melody and harmony), all resampled close to a rendered root.
-    const pitches = new Set(notes.map((n) => `${n.buffer!.length}@${n.playbackRate.value.toFixed(4)}`));
+    // Many distinct pitches (melody and harmony), all resampled close to a recorded note.
+    const pitches = new Set(notes.map((n) => `${(n.start.mock.calls[0] as unknown[])[1]}@${n.playbackRate.value.toFixed(4)}`));
     expect(pitches.size).toBeGreaterThan(10);
-    expect(notes.every((n) => n.playbackRate.value > 0.75 && n.playbackRate.value < 1.33)).toBe(true);
+    expect(notes.every((n) => n.playbackRate.value > 0.66 && n.playbackRate.value < 1.51)).toBe(true);
     // Sustained flute or string notes loop a seamless region of their sample.
     const held = notes.filter((n) => n.loop);
     expect(held.length).toBeGreaterThan(0);
@@ -811,9 +814,36 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     sound.dispose();
   });
 
+  it("keeps the waves alone when the instruments cannot be loaded, and tries again later", async () => {
+    let online = false;
+    vi.stubGlobal("fetch", async () => new Response(new Uint8Array([1]), { status: online ? 200 : 503 }));
+    const { sound, ctx } = await unlocked();
+    await play(ctx, 10_000);
+    expect(rendered(ctx)).toHaveLength(0);
+    expect(sound.mix.theme).toBeNull();
+    online = true;
+    await play(ctx, 30_000);
+    expect(sound.mix.theme).toBe("morgenhafen");
+    expect(rendered(ctx).length).toBeGreaterThan(0);
+    sound.dispose();
+  });
+
+  it("never starts a piece that was stopped while its instruments were loading", async () => {
+    let arrive!: () => void;
+    const gate = new Promise<void>((resolve) => { arrive = resolve; });
+    vi.stubGlobal("fetch", async () => { await gate; return new Response(new Uint8Array([1])); });
+    const { sound, ctx } = await unlocked();
+    await play(ctx, FIRST_MUSIC_DELAY_MS + 1_000);
+    sound.toggleMusic();
+    arrive();
+    await play(ctx, 5_000);
+    expect(rendered(ctx)).toHaveLength(0);
+    sound.dispose();
+  });
+
   it("toggleMusic fades out only the music, persists the choice, and brings it back", async () => {
     const { sound, ctx } = await unlocked();
-    play(ctx, FIRST_MUSIC_DELAY_MS + 3_000);
+    await play(ctx, FIRST_MUSIC_DELAY_MS + 3_000);
     const music = rendered(ctx);
     expect(music.length).toBeGreaterThan(0);
 
@@ -826,12 +856,12 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     const waves = ctx.bufferSources.filter((s) => s.buffer?.sampleRate === ctx.sampleRate);
     expect(waves.some((w) => !w.stopped)).toBe(true);
 
-    play(ctx, 60_000);
+    await play(ctx, 60_000);
     expect(rendered(ctx).length).toBe(music.length);
 
     expect(sound.toggleMusic()).toBe(true);
     expect(storage.setItem).toHaveBeenCalledWith(MUSIC_STORAGE_KEY, "true");
-    play(ctx, 2_000);
+    await play(ctx, 2_000);
     expect(rendered(ctx).length).toBeGreaterThan(music.length);
     sound.dispose();
   });
@@ -842,7 +872,7 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
     expect(sound.musicEnabled).toBe(false);
     expect(ctx.bufferSources.filter((s) => s.loop).length).toBe(2);
 
-    play(ctx, 60_000);
+    await play(ctx, 60_000);
     expect(rendered(ctx).length).toBe(0);
 
     sound.playBuild();
@@ -852,45 +882,45 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
 
   it("master mute and a hidden tab stop the music at once; it returns when allowed again", async () => {
     const { sound, ctx } = await unlocked();
-    play(ctx, FIRST_MUSIC_DELAY_MS + 3_000);
+    await play(ctx, FIRST_MUSIC_DELAY_MS + 3_000);
     let music = rendered(ctx);
     expect(music.length).toBeGreaterThan(0);
 
     sound.enabled = false;
     expect(music.every((n) => n.stopped && n.disconnected)).toBe(true);
-    play(ctx, 60_000);
+    await play(ctx, 60_000);
     expect(rendered(ctx).length).toBe(music.length);
     expect(sound.musicEnabled).toBe(true);
 
     sound.enabled = true;
     await Promise.resolve();
-    play(ctx, 4_000);
+    await play(ctx, 4_000);
     music = rendered(ctx);
     expect(music.length).toBeGreaterThan(0);
 
     emitVisibility(true);
     expect(music.every((n) => n.stopped && n.disconnected)).toBe(true);
-    play(ctx, 60_000);
+    await play(ctx, 60_000);
     expect(rendered(ctx).length).toBe(music.length);
 
     emitVisibility(false);
     await Promise.resolve();
-    play(ctx, 4_000);
+    await play(ctx, 4_000);
     expect(rendered(ctx).length).toBeGreaterThan(music.length);
     sound.dispose();
   });
 
   it("rests in silence between pieces, then starts a new one", async () => {
     const { sound, ctx } = await unlocked();
-    play(ctx, FIRST_MUSIC_DELAY_MS + 1_000);
+    await play(ctx, FIRST_MUSIC_DELAY_MS + 1_000);
     // Jump past the end of any piece; the remaining notes are skipped, not crammed in.
     ctx.currentTime += 1_000;
     vi.advanceTimersByTime(200);
     const before = rendered(ctx).length;
 
-    play(ctx, 23_000);
+    await play(ctx, 23_000);
     expect(rendered(ctx).length).toBe(before);
-    play(ctx, 40_000);
+    await play(ctx, 40_000);
     expect(rendered(ctx).length).toBeGreaterThan(before);
     sound.dispose();
   });
@@ -977,10 +1007,10 @@ describe("SoundEngine coastal ambience, gesture unlock, mute, and lifecycle", ()
 
   it("keeps waves and music playing in real time through a pause", async () => {
     const { sound, ctx } = await unlocked();
-    play(ctx, FIRST_MUSIC_DELAY_MS + 2_000);
+    await play(ctx, FIRST_MUSIC_DELAY_MS + 2_000);
     const notesBefore = rendered(ctx).length;
     sound.playSpeedChange(1, 0);
-    play(ctx, 4_000);
+    await play(ctx, 4_000);
     expect(ctx.bufferSources.filter((s) => s.loop && s.buffer?.sampleRate === ctx.sampleRate && !s.stopped)).toHaveLength(2);
     expect(rendered(ctx).length).toBeGreaterThan(notesBefore + 1);
     sound.dispose();

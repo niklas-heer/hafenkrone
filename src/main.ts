@@ -2374,8 +2374,8 @@ function loop(nowMs: number): void {
     setTimeout(() => { if (!atTitle) persist(); }, 0);
   }
 
-  const { hour, phase } = islandTime(islandMs / TICK_MS);
-  sound.setNight(!hud.daylightOnly && phase === "night");
+  const { hour, phase, season } = islandTime(islandMs / TICK_MS);
+  sound.setMoment(hud.daylightOnly ? "day" : phase, season === 3);
   // Compare against the last *drawn* camera, so even tiny drags accumulate.
   if (sceneDirty || lastIslandMs !== islandMs || lastDaylight !== hud.daylightOnly ||
       Math.abs(camera.targetX - drawnCamera.targetX) > 1e-5 ||

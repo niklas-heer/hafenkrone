@@ -22,7 +22,7 @@ import {
   swell,
   type Mode,
 } from "./dsp.ts";
-import { renderFlute, renderLute } from "./instruments.ts";
+import { renderFlute, renderLute } from "./tones.ts";
 
 export const SFX_SAMPLE_RATE = 32000;
 

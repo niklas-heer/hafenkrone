@@ -1,4 +1,4 @@
-import { renderReverbImpulse } from "./instruments.ts";
+import { renderReverbImpulse } from "./tones.ts";
 
 /** Five seconds of warm pink noise (Paul Kellet's filter) with a click-free loop seam. */
 function renderSurf(sampleRate: number): Float32Array {
@@ -33,7 +33,7 @@ function renderSurf(sampleRate: number): Float32Array {
 
 /** The first gesture only has to unlock the device. Synthesize at its actual sample rate. */
 export function renderCoast(sampleRate: number) {
-  const [left, right] = renderReverbImpulse(sampleRate, 1.9, 7);
+  const [left, right] = renderReverbImpulse(sampleRate, 2.3, 7);
   return { left, right, surf: renderSurf(sampleRate) };
 }
 
