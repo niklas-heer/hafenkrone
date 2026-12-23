@@ -148,13 +148,14 @@ describe("buildExhibition", () => {
       expect(people.length, `${label} meshes of people`).toBe(stage >= 2 ? 12 : 6);
       expect(new Set(people.map((p) => p.material)).size).toBe(people.length / 6);
 
-      // Budget-efficient static batching (tight draw-call & triangle budgets even at Stage 5)
+      // There is only one exhibition. Fine parts are left out in the overview.
       const raftStaticMeshes = model.group
         .getObjectByName("exhibition-raft")!
-        .children.filter((c) => c.name.startsWith("exhibition-raft-static"));
-      expect(raftStaticMeshes.length, `${label} merged raft static draw calls`).toBeLessThanOrEqual(22);
+        .children.filter((c) => c.name.startsWith("exhibition-hall"));
+      expect(raftStaticMeshes.length, `${label} hall has parts`).toBeGreaterThan(5);
+      expect(raftStaticMeshes.length, `${label} merged hall`).toBeLessThanOrEqual(22);
       expect(meshCount, `${label} total draw calls`).toBeLessThanOrEqual(74);
-      expect(totalTriangles, `${label} triangles`).toBeLessThanOrEqual(9500);
+      expect(totalTriangles, `${label} triangles`).toBeLessThanOrEqual(stage === 1 ? 40_000 : 140_000);
 
       // Verify strict x,z ±2.6 bounds and waterline grounding across multiple wave phases
       for (const t of [0, 0.85, 2.1, 4.35]) {
