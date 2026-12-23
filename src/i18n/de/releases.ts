@@ -11,6 +11,18 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.2.0",
+    date: "2026-12-23",
+    title: "Die Insel in neuem Licht",
+    art: "kontor",
+    changes: [
+      ["island", "Neu gemaltes Meer, Wiesen und Wälder", "Wellen brechen am Strand, Gras und Blumen bewegen sich im Wind, und die Ufer verlaufen in weichen Linien statt entlang der Felder. Tagsüber spiegeln die Fenster den Himmel. Abends beleuchten Laternen die Straßen."],
+      ["people", "Neue Bewohner in Kleidung des 19. Jahrhunderts", "Die Menschen auf der Insel tragen Gehrock, Kleid, Schürze oder Arbeitskleidung und haben passende Namen. Spaziergänger und Handkarren biegen sauber um die Ecken und benutzen die Türen. Auch die Musiker und Verkäufer auf den Festen sind neu."],
+      ["compass", "Neue Gebäude für Hafenrat, Festhalle und Erzgrube", "Der Hafengarten hat ein neues Gewächshaus. Auch das Werkhaus mit Turmuhr und das Seglerheim sind neu gebaut. Die schwimmende Festhalle zeigt jede ihrer fünf Etappen und sieht für jede der zehn Gilden anders aus. Die Erzgrube liegt jetzt in einer Felswand mit sichtbarer Erzader."],
+      ["gauge", "Neuer Ladebildschirm und etwas mehr Arbeit fürs Gerät", "Während die Insel lädt, siehst du jetzt Leben im Hafen. Der erste Start nach dem Update kann ein paar Sekunden länger dauern. Die neue Grafik fordert dein Gerät etwas mehr als bisher. Spielstände, Kosten und Zeiten bleiben gleich."],
+    ],
+  },
+  {
     version: "1.1.0",
     date: "2026-12-17",
     title: "Frischer Wind über dem Hafen",

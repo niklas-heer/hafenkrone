@@ -4,6 +4,18 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.2.0",
+    date: "2026-12-23",
+    title: "The island in a new light",
+    art: "kontor",
+    changes: [
+      ["island", "Repainted sea, meadows and woods", "Waves break on the beach, grass and flowers move in the wind, and the shore follows smooth lines instead of tile edges. Windows mirror the sky by day. Lanterns light the streets in the evening."],
+      ["people", "New islanders in 19th-century clothes", "The people of the island wear frock coats, dresses, aprons or work clothes and have names to match. Walkers and handcarts turn corners cleanly and use the doors. The musicians and sellers at the festivals are new too."],
+      ["compass", "New buildings for the council, festival hall and mine", "The Harbour Garden has a new greenhouse. The Clock Tower Workshop and the Sailors’ Rest are rebuilt too. The floating festival hall shows each of its five stages and looks different for each of the ten guilds. The Iron Mine now sits in a rock face with a visible vein of ore."],
+      ["gauge", "New loading screen, slightly more work for your device", "You now see life in the harbour while the island loads. The first start after the update can take a few seconds longer. The new graphics ask a little more of your device than before. Saves, costs and timing stay the same."],
+    ],
+  },
+  {
     version: "1.1.0",
     date: "2026-12-17",
     title: "A fresh wind over the harbour",
