@@ -15,12 +15,13 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261210.1",
+    "@types/node": "^24.19.5",
     "@types/three": "^0.187.0",
     "playwright": "^1.66.0",
     "three": "^0.187.0",
     "typescript": "^5.8.2",
     "vite": "^6.2.2",
-    "vitest": "^3.0.9",
+    "vitest": "^4.1.12",
     "wrangler": "^4.173.1"
   },
   "dependencies": {
