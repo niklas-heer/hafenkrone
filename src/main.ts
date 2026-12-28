@@ -966,7 +966,7 @@ async function handleTitle(action: string, slot?: string, name?: string, guide =
         prompt.action === "load" ? START.loaded : prompt.action === "begin" ? DE.toasts.newIsland : START.restarted,
       );
       setTutorial(guide);
-      void count(prompt.action === "load" ? "resume" : "start");
+      void count(prompt.action === "load" ? "resume" : "start", audience());
       if (guide && !saveFailed) toast = null;
       void profile.sync();
     }
