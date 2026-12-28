@@ -321,9 +321,8 @@ function leaveTitle() {
     const fresh = isFreshGame(state, profile.archive.towns.length);
     void count(fresh ? "start" : "resume", audience());
     const returned = fresh || trial ? [] : returnEvents(lastPlayed, Date.now());
-    for (const event of returned) void count(event, audience());
-    // Date the save now, so a reload cannot count the same gap again.
-    if (returned.length) persist();
+    if (returned.length && profile.claimReturn(Date.now()))
+      for (const event of returned) void count(event, audience());
   }
   returnCamera = undefined;
   openModal(null);
@@ -1228,8 +1227,7 @@ const hud = new HudController(hudRoot, {
   onTitle: handleTitle,
   onQuestion(answer) {
     if (question !== "open") return;
-    settleQuestion();
-    if (answer) void count(`stop-${answer}`, audience());
+    if (settleQuestion() && answer) void count(`stop-${answer}`, audience());
     question = answer ? "thanks" : undefined;
     sound.playTap();
     refreshHud(true);
@@ -2394,7 +2392,8 @@ function loop(nowMs: number): void {
   const clockState = { debtMs: simDebtMs, renderMs: simAccumulator };
   // The player may have changed the speed or closed a dialog during a long
   // frame. The slower pace counts, so the island never runs ahead of the choice.
-  const plan = planIslandFrame(clockState, rawDt, Math.min(speed, lastSpeed) as GameState["speed"], stopped);
+  const pacedSpeed = Math.min(speed, lastSpeed) as GameState["speed"];
+  const plan = planIslandFrame(clockState, rawDt, pacedSpeed, stopped);
   lastSpeed = speed;
   const dt = plan.cameraDtMs;
   probe?.begin();
@@ -2484,7 +2483,7 @@ function loop(nowMs: number): void {
     sceneDirty = false;
   }
 
-  pace.frame({ now: nowMs, town: state, island: islandMs, speed, drawn });
+  pace.frame({ now: nowMs, town: state, island: islandMs, speed: pacedSpeed, drawn });
   refreshHud();
   hud.syncTraderPulse(islandMs);
   probe?.frame(nowMs);

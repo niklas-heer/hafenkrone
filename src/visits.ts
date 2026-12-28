@@ -72,7 +72,8 @@ export function forgetQuestion() {
   write({});
 }
 
-/** Answered, dismissed or left behind by starting to play. */
-export function settleQuestion() {
-  write({ asked: read().asked });
+/** Answered, dismissed or left behind by starting to play. False if another tab has settled it already. */
+export function settleQuestion(): boolean {
+  const { due, asked } = read();
+  return write({ asked }) && due === true;
 }

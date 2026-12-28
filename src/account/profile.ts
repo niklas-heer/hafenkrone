@@ -268,6 +268,19 @@ export class Profile {
     return ok;
   }
 
+  /**
+   * Dates the stored save when somebody comes back, so a reload cannot count the same gap again.
+   * The stored town stays as it is. False if another tab has played it since this page opened.
+   */
+  claimReturn(now: number): boolean {
+    const key = storageKey(this.user);
+    const stored = read<LocalSnapshot>(key);
+    if (!stored || stored.updatedAt !== this.updatedAt || stored.played !== this.played) return false;
+    if (this.user) this.played = Math.floor(now / DAY);
+    else this.updatedAt = now;
+    return store(key, { ...stored, ...(this.user ? { played: this.played } : { updatedAt: now }) });
+  }
+
   expire() {
     this.status = "expired";
     if (this.user) {

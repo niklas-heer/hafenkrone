@@ -56,6 +56,18 @@ it("ignores pauses, dialogs, settled frames, hidden tabs, sleep and another isla
   expect(meter.report()).toEqual(before);
 });
 
+it("counts a stall that drew nothing as one long wait", () => {
+  run(2000, 20);
+  meter.restart();
+  run(2000, 20);
+  // The loop drops a wait over a second and has nothing new to show until the next picture.
+  at = { ...at, now: at.now + 1500, drawn: false };
+  meter.frame(at);
+  at = { ...at, now: at.now + 20, island: at.island + 20, drawn: true };
+  meter.frame(at);
+  expect(meter.report()).toMatchObject({ time: 3520, frames: 101, slow: 1520, clock: 2020 });
+});
+
 it("leaves out the first two seconds after opening an island or coming back", () => {
   meter.restart();
   run(1500, 500);

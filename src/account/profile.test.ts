@@ -100,6 +100,31 @@ describe("device and cloud saves", () => {
     }
   });
 
+  it("claims a return once across two tabs and never writes the older town over the newer one", async () => {
+    const DAY = 86_400_000;
+    vi.useFakeTimers({ now: 20_000 * DAY });
+    try {
+      Profile.guest().save(true);
+      const [first, second] = [Profile.guest(), Profile.guest()];
+      vi.setSystemTime(20_002 * DAY);
+      expect(first.claimReturn(Date.now())).toBe(true);
+      activeTown(first.archive).gold = 7654;
+      first.save(true);
+      expect(second.claimReturn(Date.now())).toBe(false);
+      expect(activeTown(Profile.guest().archive).gold).toBe(7654);
+      expect(Profile.guest().lastPlayed).toBe(20_002 * DAY);
+
+      request.mockResolvedValueOnce(cloud(4, 1492));
+      const captain = await Profile.open(user);
+      const other = await Profile.open(user, true);
+      expect(captain.claimReturn(Date.now())).toBe(true);
+      expect(other.claimReturn(Date.now())).toBe(false);
+      expect((await Profile.open(user, true)).lastPlayed).toBe(20_003 * DAY);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("moves legacy guests and offline accounts into the latest slots", async () => {
     const snapshot = (seed: number) => {
       const data = JSON.parse(encodeArchive(startArchive(createInitialState(seed))));

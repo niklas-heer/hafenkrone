@@ -70,6 +70,8 @@ export class PaceMeter {
   /** Call once per animation frame. Only the time between two running, drawn frames of one island counts. */
   frame(frame: Frame) {
     const last = this.last;
+    // A running island that shows nothing new is a stall. The wait goes on until the next picture.
+    if (last?.speed && last.drawn && frame.speed && !frame.drawn && last.town === frame.town) return;
     this.last = frame;
     if (last?.town !== frame.town) this.warm = 0;
     if (!last || !last.speed || !frame.speed || !last.drawn || !frame.drawn || last.town !== frame.town) return;

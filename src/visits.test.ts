@@ -34,7 +34,9 @@ it("asks on the next visit after a long game, and only once in seven days", () =
   expect(askNow(NOW - DAY, NOW)).toBe("first");
   // The start screen loads an update while the question is open.
   expect(askNow(NOW - DAY, NOW + 20_000)).toBe("again");
-  settleQuestion();
+  expect(settleQuestion()).toBe(true);
+  // A second tab may still show the card. Its answer no longer counts.
+  expect(settleQuestion()).toBe(false);
   expect(askNow(NOW - DAY, NOW + 30_000)).toBeNull();
   noteLongGame();
   expect(askNow(NOW + 5 * DAY, NOW + 6 * DAY)).toBeNull();
