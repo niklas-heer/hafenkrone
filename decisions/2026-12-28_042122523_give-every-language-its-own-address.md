@@ -3,7 +3,7 @@ schema_version = 1
 id = "01MAXE3BYVKBQXM97N0HY5DZ7X"
 title = "Give every language its own address"
 date = "2026-12-28"
-status = "proposed"
+status = "accepted"
 tags = ["i18n", "offline", "discovery"]
 +++
 

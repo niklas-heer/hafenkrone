@@ -3,7 +3,7 @@ schema_version = 1
 id = "01MAXDG7SQAQRCAYN4MEY8EMJH"
 title = "Lead from the charter into optional steps"
 date = "2026-12-28"
-status = "proposed"
+status = "accepted"
 tags = ["progression", "interface", "saves"]
 related_to = ["01M9VAW5E6AEW5TZF7TMJPJSKT"]
 +++
