@@ -26,6 +26,7 @@ import { encodeFrontierSeed, FRONTIER_SIZES, FRONTIER_NUMBER_MAX, type FrontierS
 import type { RoadKind, Facing } from "../engine/types.ts";
 import type { RoadPlan } from "../engine/roads.ts";
 import { renderSurvey } from "./planning.ts";
+import type { RoadEnd } from "./roadEnds.ts";
 import { readTradeAmount, writeTradeAmount, type Traded } from "./trade.ts";
 import type { AccountView } from "../account/profile.ts";
 import { ISLANDS, type Progress } from "../engine/voyages.ts";
@@ -134,6 +135,7 @@ export interface HudViewState {
   mix: AudioMix;
   showSites: boolean;
   roadPlan: RoadPlan | null;
+  roadPick?: RoadEnd | null;
   roadKind: RoadKind;
   movingHouseId: number | null;
   gardenHome?: number;
@@ -571,7 +573,7 @@ export class HudController {
         view.demolishTargetId,
         view.justBuilt,
         view.roadPlan,
-        view.roadKind, view.movingHouseId, view.facing, view.gardenHome,
+        view.roadKind, view.movingHouseId, view.facing, view.gardenHome, view.roadPick,
       ),
     );
     this.patch(

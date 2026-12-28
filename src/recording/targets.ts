@@ -5,7 +5,7 @@
 const targets: ReadonlySet<string> = new Set(
   [
     // Buildings, tools and roads
-    "kontor road woodcutter fishery sheep_farm weaver grain_farm windmill bakery iron_mine smithy",
+    "kontor road road_start road_end woodcutter fishery sheep_farm weaver grain_farm windmill bakery iron_mine smithy",
     "orchard cider_press market chapel fire_station healer rose_garden linden fountain tavern",
     "guildhall school library observatory house demolish dirt stone",
     // Goods and treasury

@@ -31,6 +31,26 @@ export function groundWorld(cam: Camera3D, x: number, y: number, width: number, 
   };
 }
 
+/** Where a point on the land appears on screen. The inverse of `groundWorld`; null behind the camera. */
+export function groundToScreen(cam: Camera3D, x: number, z: number, width: number, height: number) {
+  const pitch = cameraPitch(cam);
+  const rise = Math.sin(pitch) * cam.distance;
+  const run = Math.cos(pitch) * cam.distance;
+  const down = rise - CAMERA_AIM_HEIGHT;
+  const length = Math.hypot(run, down);
+  const c = Math.cos(cam.yaw);
+  const s = Math.sin(cam.yaw);
+  const dx = x - cam.targetX;
+  const dz = z - cam.targetZ;
+  const right = dx * c - dz * s;
+  const ahead = run - (dx * s + dz * c);
+  const depth = (ahead * run + rise * down) / length;
+  if (depth <= 0) return null;
+  const up = (ahead * down - rise * run) / length;
+  const scale = height / (2 * HALF_VIEW * depth);
+  return { x: width / 2 + right * scale, y: height / 2 - up * scale };
+}
+
 /** Ground hit relative to the camera target, without changing the renderer or its shadow frustum. */
 export function groundOffset(cam: Camera3D, x: number, y: number, width: number, height: number) {
   const pitch = cameraPitch(cam);

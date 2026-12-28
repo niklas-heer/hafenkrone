@@ -51,7 +51,7 @@ import {
 } from "./threeRoads.ts";
 import { surveySites } from "../engine/sites.ts";
 import type { RoadPlan } from "../engine/roads.ts";
-import { deliveryTrail, gardenPins, siteMarkers, previewRoad, FacingMarker } from "./threePlanning.ts";
+import { deliveryTrail, gardenPins, siteMarkers, previewRoad, FacingMarker, type RoadHandles } from "./threePlanning.ts";
 import { buildIndustry3D } from "./threeIndustries.ts";
 import * as THREE from "#island-scene";
 import { IslandLife } from "./threeIslandLife.ts";
@@ -130,6 +130,7 @@ export interface RenderOverlayState {
   facing?: Facing;
   roadKind?: RoadKind;
   roadPlan?: RoadPlan | null;
+  roadPick?: "from" | "to" | null;
   showSites?: boolean;
   selectedTool: BuildingType | "demolish" | null;
   previewPos: GridPos | null;
@@ -647,7 +648,7 @@ export class ThreeIslandRenderer {
   private lastSurvey = "";
 
   private overlayGroup = new THREE.Group();
-  private facingMarker?: FacingMarker;
+  private facingMarker?: FacingMarker | RoadHandles;
   private viewportHeight = 820;
   private resolution = new IslandResolution(1);
   private canvasRatio = 1;
@@ -2872,7 +2873,7 @@ export class ThreeIslandRenderer {
       const p = overlay.roadPlan;
       const upgrades = p.upgrades ?? [];
       const kind = p.kind ?? overlay.roadKind ?? "dirt";
-      previewSig = `way:${kind}:${p.from.x},${p.from.y}:${p.to?.x},${p.to?.y}:${p.path.length}:${p.fresh.length}:${upgrades.length}:${p.gold}:${Number(state.gold >= p.gold)}`;
+      previewSig = `way:${kind}:${p.from.x},${p.from.y}:${p.to?.x},${p.to?.y}:${p.path.length}:${p.fresh.length}:${upgrades.length}:${p.gold}:${Number(state.gold >= p.gold)}:${overlay.roadPick}`;
     }
     const selectedFacing = selBuilding ? this.buildingEntries.get(selBuilding.id)?.facing : undefined;
     const selSig = selBuilding
@@ -3050,7 +3051,7 @@ export class ThreeIslandRenderer {
 
     if (overlay.roadPlan) {
       const affordable = state.gold >= overlay.roadPlan.gold;
-      previewRoad(this.overlayGroup, overlay.roadPlan, affordable, this.sampleOverlayY.bind(this));
+      this.facingMarker = previewRoad(this.overlayGroup, overlay.roadPlan, affordable, this.sampleOverlayY.bind(this), overlay.roadPick);
       const upgrades = overlay.roadPlan.upgrades ?? [];
       if (upgrades.length > 0) {
         const capGeo = new THREE.BoxGeometry(0.66, 0.055, 0.66);

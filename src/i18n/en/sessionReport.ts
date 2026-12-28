@@ -242,6 +242,8 @@ export const SESSIONS = {
   /** Recorded target words. Buildings and goods use their names in de.ts. */
   targets: {
     demolish: "Demolition",
+    road_start: "Road start moved",
+    road_end: "Road destination moved",
     dirt: "Dirt road",
     stone: "Paving",
     gold: "Coins",

@@ -126,3 +126,12 @@ it("shares merchant rules with a town and keeps automatic trades apart from the 
   expect(packet.stats).toMatchObject({ last: "open", lastTarget: "trader", counts: { trade: 2 } });
   expect(parsePacket(packet)).toBe(packet);
 });
+
+it("tells a moved road end from a new route and still counts both as a checked spot", () => {
+  const session = new PlaySession(0, "landscape", "local");
+  for (const target of ["road", "road_start", "road_end"]) session.note(1, "preview", "touch", target, { x: 4, y: 7 });
+  const packet = session.packet(state);
+  expect(packet.events.map((e) => e.target)).toEqual(["road", "road_start", "road_end"]);
+  expect(packet.stats.counts).toEqual({ preview: 3 });
+  expect(parsePacket(packet)).toBe(packet);
+});

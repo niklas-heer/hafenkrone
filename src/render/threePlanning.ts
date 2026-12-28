@@ -149,6 +149,50 @@ export class FacingMarker extends THREE.Group {
   }
 }
 
+/**
+ * Two signs for the ends of a planned road: a dot where it starts, a flag where it goes. They keep
+ * their size on screen at every zoom, so a finger can always grab them. A picked end turns brass.
+ */
+export class RoadHandles extends THREE.Group {
+  constructor(start: THREE.Vector3, end: THREE.Vector3, picked: "from" | "to" | null) {
+    super();
+    this.name = "road-handles";
+    const flag = new THREE.Shape();
+    flag.moveTo(-0.32, -0.56);
+    flag.lineTo(-0.32, 0.58);
+    flag.lineTo(0.54, 0.24);
+    flag.lineTo(-0.16, -0.08);
+    flag.lineTo(-0.16, -0.56);
+    flag.closePath();
+    for (const [index, end3] of [start, end].entries()) {
+      const active = picked === (index ? "to" : "from");
+      const sign = new THREE.Group();
+      sign.name = index ? "road-end" : "road-start";
+      sign.position.copy(end3);
+      const layer = (geometry: THREE.BufferGeometry, color: number, order: number) => {
+        const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+          color, transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false,
+        }));
+        mesh.renderOrder = 20 + index * 4 + order;
+        sign.add(mesh);
+      };
+      layer(new THREE.CircleGeometry(1, 32), active ? 0x073938 : 0xffffff, 1);
+      layer(new THREE.CircleGeometry(0.86, 32), active ? 0xffda82 : 0x073938, 2);
+      layer(index ? new THREE.ShapeGeometry(flag) : new THREE.CircleGeometry(0.38, 24), active ? 0x073938 : 0xffe399, 3);
+      this.add(sign);
+    }
+  }
+
+  align(camera: THREE.PerspectiveCamera, height: number): void {
+    for (const sign of this.children) {
+      const depth = -sign.position.clone().applyMatrix4(camera.matrixWorldInverse).z;
+      sign.quaternion.copy(camera.quaternion);
+      // 20 CSS pixels at the sign's depth, see FacingMarker.
+      sign.scale.setScalar(40 * depth / (height * camera.projectionMatrix.elements[5]!));
+    }
+  }
+}
+
 export function siteMarkers(type: BuildingType, sites: Iterable<Site>, height: Height): THREE.Group {
   const group = new THREE.Group();
   const shift = Math.floor((BUILDING_DEFS[type].footprint - 1) / 2);
@@ -201,7 +245,10 @@ export function siteMarkers(type: BuildingType, sites: Iterable<Site>, height: H
   return group;
 }
 
-export function previewRoad(group: THREE.Group, plan: RoadPlan, affordable: boolean, height: Height): void {
+/** Draws the route. A route with two free ends returns the handles that move them. */
+export function previewRoad(
+  group: THREE.Group, plan: RoadPlan, affordable: boolean, height: Height, picked: "from" | "to" | null = null,
+): RoadHandles | undefined {
   const points = plan.path.length ? plan.path : [plan.from, ...(plan.to ? [plan.to] : [])];
   const color = !plan.path.length || !affordable ? 0xff5d3e : plan.kind === "stone" ? 0xb5acff : 0x54f6ad;
   const fresh = new Set(plan.fresh.map((p) => p.x + "," + p.y));
@@ -213,13 +260,14 @@ export function previewRoad(group: THREE.Group, plan: RoadPlan, affordable: bool
   );
   ribbon.name = "planned-road";
   ribbon.renderOrder = 5;
+  const movable = plan.to && !plan.connection;
   for (const [i, p] of points.entries()) {
     const y = height(p.x, p.y, 0.127);
     const existing = plan.path.length && !fresh.has(p.x + "," + p.y);
     const tint = affordable && existing ? 0x80eaff : color;
     ribbon.setColorAt(i, new THREE.Color(tint));
     ribbon.setMatrixAt(i, new THREE.Matrix4().makeTranslation(p.x, y, p.y));
-    if (i === 0 || i === points.length - 1) {
+    if (!movable && (i === 0 || i === points.length - 1)) {
       const marker = new THREE.Mesh(
         new THREE.RingGeometry(0.43, 0.56, 32),
         new THREE.MeshBasicMaterial({
@@ -236,4 +284,9 @@ export function previewRoad(group: THREE.Group, plan: RoadPlan, affordable: bool
     }
   }
   group.add(ribbon);
+  if (!movable) return;
+  const [start, end] = [points[0]!, points.at(-1)!].map((p) => new THREE.Vector3(p.x, height(p.x, p.y, 0.127), p.y));
+  const handles = new RoadHandles(start!, end!, picked);
+  group.add(handles);
+  return handles;
 }

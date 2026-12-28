@@ -34,9 +34,16 @@ export const PLAN = {
   roadIntro: "Tippe Start und Ziel an. Durchgehend zum Markt oder Kontor · +5 Zufriedenheit.",
   roadEnd: "Tippe auf ein Feld oder Gebäude. Nur Neubau und Pflasterung kosten Taler.",
   route: (n: number, gold: number) => `${n === 1 ? "1 neues Feld" : n + " neue Felder"} · ${gold} Taler`,
-  moveEnd: "Zum Markt oder Kontor · +5 Zufriedenheit auf Feldwegen, +10 auf durchgehendem Pflaster.",
+  moveEnd: "Start und Ziel kannst du ziehen oder antippen und neu setzen.",
+  pickedStart: "Tippe auf das neue Feld für den Start.",
+  pickedEnd: "Tippe auf das neue Feld für das Ziel.",
   blocked: "Kein Weg möglich. Wähle ein anderes Ziel oder setze den Start neu.",
   badStart: "Wähle ein freies Feld, einen Weg oder ein zugängliches Gebäude in deinem Gebiet.",
+  startIssue: {
+    water: "Der Start liegt im Wasser.",
+    territory: "Der Start liegt außerhalb deines Gebiets.",
+    bounds: "Der Start liegt außerhalb der Karte.",
+  },
   already: "Dieser Weg besteht bereits.",
   funds: "Dafür fehlen Taler.",
   again: "Weg fertig. Wähle den nächsten Start.",
@@ -124,9 +131,9 @@ export const PLAN = {
     boundsHint: "Tippe weiter ins Landesinnere auf deine Insel.",
     buildingBlockedTitle: (name: string) => `Kein freier Zugang zu „${name}“.`,
     buildingBlockedHint: "Lass mindestens ein Nachbarfeld frei oder wähle ein anderes Ziel.",
-    corridorHint: "Gebäude oder Wasser versperren den Weg. Wähle ein anderes Ziel oder tippe auf „Abbrechen“ für einen neuen Start.",
+    corridorHint: "Gebäude oder Wasser versperren den Weg. Versetze Start oder Ziel.",
     alreadyCanPave: "Dieser Feldweg liegt schon. Tippe auf „Pflaster“, um ihn auszubauen, oder wähle ein anderes Ziel.",
-    alreadyPaved: "Diese Strecke ist schon gepflastert. Wähle ein anderes Ziel oder tippe auf „Abbrechen“.",
+    alreadyPaved: "Diese Strecke ist schon gepflastert. Versetze Start oder Ziel.",
     fundsShort: (missing: number, canUseDirt: boolean) =>
       canUseDirt
         ? `Es fehlen ${formatNumber(missing)} Taler. Wähle eine kürzere Strecke oder wechsle auf Feldweg.`

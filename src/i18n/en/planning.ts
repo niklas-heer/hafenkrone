@@ -34,9 +34,16 @@ export const PLAN = {
   roadIntro: "Tap a start and a destination. All the way to a market or the Trading Post · +5 satisfaction.",
   roadEnd: "Tap a tile or building. Only new road and paving cost coins.",
   route: (n: number, gold: number) => `${n === 1 ? "1 new tile" : n + " new tiles"} · ${gold} coins`,
-  moveEnd: "To a market or the Trading Post · +5 satisfaction on dirt roads, +10 if paved all the way.",
+  moveEnd: "Drag the start or the destination, or tap one and then its new tile.",
+  pickedStart: "Tap the new tile for the start.",
+  pickedEnd: "Tap the new tile for the destination.",
   blocked: "No route possible. Choose another destination or set a new start.",
   badStart: "Choose a free tile, a road or an accessible building in your territory.",
+  startIssue: {
+    water: "The start is in the water.",
+    territory: "The start is outside your territory.",
+    bounds: "The start is outside the map.",
+  },
   already: "This road already exists.",
   funds: "You don't have enough coins for this.",
   again: "Road finished. Choose the next start.",
@@ -124,9 +131,9 @@ export const PLAN = {
     boundsHint: "Tap further inland on your island.",
     buildingBlockedTitle: (name: string) => `No clear access to “${name}”.`,
     buildingBlockedHint: "Leave at least one neighbouring tile free or choose another destination.",
-    corridorHint: "Buildings or water block the way. Choose another destination or tap “Cancel” to set a new start.",
+    corridorHint: "Buildings or water block the way. Move the start or the destination.",
     alreadyCanPave: "This dirt road already exists. Tap “Paving” to upgrade it or choose another destination.",
-    alreadyPaved: "This route is already paved. Choose another destination or tap “Cancel”.",
+    alreadyPaved: "This route is already paved. Move the start or the destination.",
     fundsShort: (missing: number, canUseDirt: boolean) =>
       canUseDirt
         ? `You are ${formatNumber(missing)} ${missing === 1 ? "coin" : "coins"} short. Choose a shorter route or switch to dirt road.`

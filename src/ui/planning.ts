@@ -5,6 +5,7 @@ import { buildingAccess } from "../engine/connections.ts";
 import { getBuildingAt } from "../engine/simulation.ts";
 import { meetsStreetGrade, streetBonus, streetNetwork } from "../engine/streetNetwork.ts";
 import type { RoadPlan } from "../engine/roads.ts";
+import type { RoadEnd } from "./roadEnds.ts";
 import type { BuildingType, Facing, GameState, GridPos, RoadKind } from "../engine/types.ts";
 import { surveySites } from "../engine/sites.ts";
 import { BUILDING_DEFS } from "../engine/buildings.ts";
@@ -73,6 +74,7 @@ export function roadPanel(
   cancel: string,
   built: boolean,
   kind: RoadKind = "dirt",
+  picked: RoadEnd | null = null,
 ): string {
   const path = plan?.path.length;
   const cost = plan?.gold ?? 0;
@@ -105,7 +107,9 @@ export function roadPanel(
       <div class="place-actions">${cancel}</div>
     </div>`;
   }
-  const hint = !plan
+  const hint = picked
+    ? picked === "from" ? PLAN.pickedStart : PLAN.pickedEnd
+    : !plan
     ? kind === "stone"
       ? PLAN.stoneHint
       : PLAN.roadIntro

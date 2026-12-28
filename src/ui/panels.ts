@@ -17,13 +17,14 @@ import { C } from "../i18n/campaign.ts";
 import { STAGES } from "../engine/destinations.ts";
 import { AUDIO } from "../i18n/audio.ts";
 import type { AudioMix } from "../audio/sound.ts";
-import { roadAccess, type RoadPlan } from "../engine/roads.ts";
+import type { RoadPlan } from "../engine/roads.ts";
 import { buildingAccess } from "../engine/connections.ts";
 import { meetsStreetGrade } from "../engine/streetNetwork.ts";
-import { getTile, isLandTile, roadKindOf } from "../engine/pathfinding.ts";
+import { getTile, roadKindOf } from "../engine/pathfinding.ts";
 import type { Building, Facing, PlacementError, RoadKind } from "../engine/types.ts";
 import { previewHouseMove } from "../engine/housing.ts";
 import { roadPanel, facingControls } from "./planning.ts";
+import { roadEndIssue, type RoadEnd } from "./roadEnds.ts";
 import { PLAN } from "../i18n/planning.ts";
 import { renderMedalBadge } from "./atlasBadges.ts";
 /** Always-visible HUD regions: top bar, goal card, notices, camera controls, build dock, placement bar. */
@@ -35,7 +36,6 @@ import { traderCountdown } from "../engine/harbor.ts";
 import {
   getBuildingAt,
   isCoveredByMarketOrKontor,
-  isWithinTerritory,
   type computeEconomySummary,
 } from "../engine/simulation.ts";
 import type { BuildingType, GameState, GridPos } from "../engine/types.ts";
@@ -484,6 +484,7 @@ function renderRoadPlacement(
   cancel: string,
   justBuilt: boolean,
   kind: RoadKind,
+  picked: RoadEnd | null,
 ): string {
   const source = plan?.connection ? getBuildingAt(state, plan.from.x, plan.from.y) : undefined;
   const access = source ? buildingAccess(state, source) : null;
@@ -494,7 +495,7 @@ function renderRoadPlacement(
   const already = plan.to !== null && plan.path.length > 0 && plan.gold === 0;
   const unaffordable = plan.gold > state.gold;
   if (!blocked && !already && !unaffordable) {
-    return roadPanel(state, plan, cancel, justBuilt, kind);
+    return roadPanel(state, plan, cancel, justBuilt, kind, picked);
   }
 
   let title = "";
@@ -505,24 +506,9 @@ function renderRoadPlacement(
 
   if (blocked && plan.to) {
     titleClass = "tone-bad";
-    const toTile = getTile(state, plan.to.x, plan.to.y);
-    const toBuilding = getBuildingAt(state, plan.to.x, plan.to.y);
-    if (!toTile) {
-      title = PLAN.roadIssue.boundsTitle;
-      hint = PLAN.roadIssue.boundsHint;
-    } else if (!isLandTile(toTile)) {
-      title = PLAN.roadIssue.waterTitle;
-      hint = PLAN.roadIssue.waterHint;
-    } else if (toBuilding && toBuilding.type !== "road" && roadAccess(state, plan.to).length === 0) {
-      title = PLAN.roadIssue.buildingBlockedTitle(buildingDisplayName(toBuilding));
-      hint = PLAN.roadIssue.buildingBlockedHint;
-    } else if (!toBuilding && !isWithinTerritory(state, plan.to.x, plan.to.y)) {
-      title = PLAN.roadIssue.territoryTitle;
-      hint = PLAN.roadIssue.territoryHint;
-    } else {
-      title = PLAN.blocked;
-      hint = PLAN.roadIssue.corridorHint;
-    }
+    const issue = roadEndIssue(state, plan.to, "to") ?? roadEndIssue(state, plan.from, "from");
+    title = issue?.title ?? PLAN.blocked;
+    hint = issue?.hint ?? PLAN.roadIssue.corridorHint;
   } else if (already) {
     panelState = "is-already";
     title = PLAN.already;
@@ -542,6 +528,10 @@ function renderRoadPlacement(
         : PLAN.end;
     hint = PLAN.roadIssue.fundsShort(plan.gold - state.gold, kind === "stone" && !access);
     hintClass = "place-hint tone-bad";
+  }
+  if (picked) {
+    hint = picked === "from" ? PLAN.pickedStart : PLAN.pickedEnd;
+    hintClass = "place-hint muted";
   }
 
   return `<div class="panel place-bar road-panel ${panelState}">
@@ -568,11 +558,12 @@ export function renderPlacementBar(
   movingHouseId: number | null = null,
   facing?: Facing,
   gardenHome?: number,
+  roadPick: RoadEnd | null = null,
 ): string {
   if (!tool) return "";
   const cancel = `<button class="btn btn-ghost" data-action="cancel-placement">${icon("close")}<span>${DE.ui.cancel}</span></button>`;
 
-  if (tool === "road") return renderRoadPlacement(state, roadPlan, cancel, justBuilt, roadKind);
+  if (tool === "road") return renderRoadPlacement(state, roadPlan, cancel, justBuilt, roadKind, roadPick);
   if (tool === "house" && movingHouseId !== null) {
     const house = state.buildings.find((b) => b.id === movingHouseId);
     const houseName = house ? DE.tierHouse[house.tier] : DE.buildings.house.name;

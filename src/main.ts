@@ -49,6 +49,7 @@ import { meetsStreetGrade } from "./engine/streetNetwork.ts";
 import { buildRoad, planRoad, roadAccess, type RoadPlan } from "./engine/roads.ts";
 import { surveySites } from "./engine/sites.ts";
 import { PLAN } from "./i18n/planning.ts";
+import { endTile, moveRoadEnd, nearestRoadStart, roadEndAt, roadEndIssue, type RoadEnd } from "./ui/roadEnds.ts";
 import "./styles/atlas.css";
 import "./styles/account.css";
 import "./styles/frontier.css";
@@ -177,6 +178,8 @@ let previewPos: GridPos | null = null;
 let demolishTargetId: number | null = null;
 let justBuilt = false;
 let roadPlan: RoadPlan | null = null;
+/** The end of the route the player tapped. The next tap on the map moves it. */
+let roadPick: RoadEnd | null = null;
 let roadKind: RoadKind = "dirt";
 let movingHouseId: number | null = null;
 let gardenHome: number | undefined;
@@ -395,6 +398,7 @@ function findBuilding(id: number | null): Building | undefined {
 
 function clearPlacement(): void {
   roadPlan = null;
+  roadPick = null;
   previewPos = null;
   demolishTargetId = null;
   justBuilt = false;
@@ -1498,7 +1502,7 @@ function refreshHud(force = false): void {
       justBuilt,
       mix: sound.mix,
       showSites,
-      roadPlan, roadKind, movingHouseId, gardenHome, facing,
+      roadPlan, roadPick, roadKind, movingHouseId, gardenHome, facing,
       activeModal,
       toast,
     },
@@ -1570,24 +1574,27 @@ function resolveRoadAnchor(clientX: number, clientY: number, allowSnap: boolean)
   return { point, valid: false };
 }
 
-function planRoadToCursor(from: GridPos, clientX: number, clientY: number, allowSnap: boolean): { point: GridPos; plan: RoadPlan } {
+function planEndToCursor(plan: RoadPlan, end: RoadEnd, clientX: number, clientY: number, allowSnap: boolean): { point: GridPos; plan: RoadPlan } {
   const p = canvasPoint(clientX, clientY);
   const grid = gridAt(p);
   const building = pickBuilding(p);
-  let point: GridPos = building && building.type !== "road" ? { x: building.x, y: building.y } : grid;
-  let nextPlan = planRoad(state, from, point, roadKind);
-  if (allowSnap && nextPlan.to && !nextPlan.path.length) {
+  const point: GridPos = building && building.type !== "road" ? { x: building.x, y: building.y } : grid;
+  const next = moveRoadEnd(state, plan, end, point, roadKind);
+  if (allowSnap && next.to && !next.path.length) {
     const world = worldAt(p);
     for (const cand of nearbyByProximity(world.x, world.z, grid)) {
-      const alt = planRoad(state, from, cand, roadKind);
-      if (alt.path.length > 0) {
-        point = cand;
-        nextPlan = alt;
-        break;
-      }
+      const alt = moveRoadEnd(state, plan, end, cand, roadKind);
+      if (alt.path.length > 0) return { point: cand, plan: alt };
     }
   }
-  return { point, plan: nextPlan };
+  return { point, plan: next };
+}
+
+/** Records a new route or a moved end, and why the result cannot be built. */
+function noteRoadPlan(plan: RoadPlan, moved: RoadEnd | null): void {
+  recorder?.event("preview", moved === "from" ? "road_start" : moved === "to" ? "road_end" : "road", previewPos ?? undefined);
+  if (plan.to && !plan.path.length) recorder?.event("reject", "blocked", previewPos ?? undefined);
+  else if (plan.gold > state.gold) recorder?.event("reject", "not_enough_gold", previewPos ?? undefined);
 }
 
 function handleMapTap(clientX: number, clientY: number, isTouch = false): void {
@@ -1613,21 +1620,38 @@ function handleMapTap(clientX: number, clientY: number, isTouch = false): void {
     if (roadPlan?.connection) return;
     if (!roadPlan) {
       const anchor = resolveRoadAnchor(clientX, clientY, isTouch);
+      const near = !anchor.valid && isTouch ? nearestRoadStart(state, camera, p, worldAt(p)) : null;
+      if (near) Object.assign(anchor, { point: near, valid: true });
       if (!anchor.valid) {
         recorder?.event("reject", "road", anchor.point);
-        showToast(PLAN.badStart, "error");
+        const issue = roadEndIssue(state, anchor.point, "from");
+        showToast(issue ? `${issue.title} ${issue.hint}` : PLAN.badStart, "error");
         return;
       }
       roadPlan = planRoad(state, anchor.point, null, roadKind);
       previewPos = anchor.point;
+      noteRoadPlan(roadPlan, null);
     } else {
-      const planned = planRoadToCursor(roadPlan.from, clientX, clientY, isTouch);
+      const grid = gridAt(p);
+      const onEnd = (end: RoadEnd) => {
+        const tile = endTile(roadPlan!, end);
+        return tile?.x === grid.x && tile.y === grid.y;
+      };
+      const hit = roadEndAt(roadPlan, camera, p, isTouch);
+      // With an end picked, only the marker's own tile counts as the marker. Close tiles are targets.
+      if (hit && (!roadPick || onEnd(hit))) {
+        roadPick = roadPick === hit ? null : hit;
+        sound.playTap();
+        refreshHud(true);
+        return;
+      }
+      const moved = roadPlan.to ? (roadPick ?? "to") : null;
+      const planned = planEndToCursor(roadPlan, moved ?? "to", clientX, clientY, isTouch);
       roadPlan = planned.plan;
       previewPos = planned.point;
+      roadPick = null;
+      noteRoadPlan(roadPlan, moved);
     }
-    recorder?.event("preview", "road", previewPos);
-    if (roadPlan.to && !roadPlan.path.length) recorder?.event("reject", "blocked", previewPos);
-    else if (roadPlan.gold > state.gold) recorder?.event("reject", "not_enough_gold", previewPos);
     justBuilt = false;
     sound.playTap();
     refreshHud(true);
@@ -1709,11 +1733,17 @@ interface TrackedPointer {
 
 const activePointers = new Map<number, TrackedPointer>();
 let dragMode: "pan" | "orbit" | "road" | null = null;
-let roadDragFrom: GridPos | null = null;
-let roadDragPrior: RoadPlan | null = null;
-let roadDragPriorPreview: GridPos | null = null;
-let roadDragLastKey: string | null = null;
-let roadDragLastTile: GridPos | null = null;
+/** A route being drawn or changed: which end follows the finger, and what to restore if the drag is broken off. */
+let roadDrag: {
+  plan: RoadPlan;
+  end: RoadEnd;
+  /** True when both ends were set before, so this drag moves one of them. */
+  moving: boolean;
+  prior: RoadPlan | null;
+  priorPreview: GridPos | null;
+  key: string;
+  tile: GridPos | null;
+} | null = null;
 let pressStart: { x: number; y: number } | null = null;
 let lastPointer: { x: number; y: number } | null = null;
 let dragging = false;
@@ -1780,14 +1810,20 @@ function applyPinch() {
   moveGround(from, pinch.midX, pinch.midY, true);
 }
 
+/** A second finger, a cancelled touch or a lost window brings back the route from before the drag. */
+function dropRoadDrag(): void {
+  if (roadDrag && dragging && selectedTool === "road") {
+    roadPlan = roadDrag.prior;
+    previewPos = roadDrag.priorPreview;
+    refreshHud(true);
+  }
+  roadDrag = null;
+}
+
 function resetGesture(): void {
+  dropRoadDrag();
   activePointers.clear();
   dragMode = null;
-  roadDragFrom = null;
-  roadDragPrior = null;
-  roadDragPriorPreview = null;
-  roadDragLastKey = null;
-  roadDragLastTile = null;
   pressStart = null;
   lastPointer = null;
   dragging = false;
@@ -1796,7 +1832,7 @@ function resetGesture(): void {
 }
 
 function updateRoadDragAt(clientX: number, clientY: number, isTouch: boolean, force = false): void {
-  if (!roadDragFrom) return;
+  if (!roadDrag || selectedTool !== "road") return;
   const p = canvasPoint(clientX, clientY);
   const rawGrid = gridAt(p);
   let key = `${rawGrid.x},${rawGrid.y}`;
@@ -1805,16 +1841,16 @@ function updateRoadDragAt(clientX: number, clientY: number, isTouch: boolean, fo
     const nearest = nearbyByProximity(world.x, world.z, rawGrid)[0]!;
     key += `:${nearest.x},${nearest.y}`;
   }
-  if (!force && roadDragLastKey === key) return;
-  roadDragLastKey = key;
-  const planned = planRoadToCursor(roadDragFrom, clientX, clientY, isTouch);
+  if (!force && roadDrag.key === key) return;
+  roadDrag.key = key;
+  const planned = planEndToCursor(roadDrag.plan, roadDrag.end, clientX, clientY, isTouch);
   if (
     force ||
-    !roadDragLastTile ||
-    roadDragLastTile.x !== planned.point.x ||
-    roadDragLastTile.y !== planned.point.y
+    roadDrag.tile?.x !== planned.point.x ||
+    roadDrag.tile.y !== planned.point.y
   ) {
-    roadDragLastTile = planned.point;
+    roadDrag.tile = planned.point;
+    roadPick = null;
     roadPlan = planned.plan;
     previewPos = planned.point;
     justBuilt = false;
@@ -1830,43 +1866,30 @@ canvas.addEventListener("pointerdown", (ev) => {
   activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
 
   if (activePointers.size === 1) {
-    roadDragFrom = null;
-    roadDragPrior = null;
-    roadDragPriorPreview = null;
-    roadDragLastKey = null;
-    roadDragLastTile = null;
+    roadDrag = null;
     if (ev.button === 2 || ev.shiftKey) {
       dragMode = "orbit";
     } else if (selectedTool === "road" && !roadPlan?.connection && !hudRoot!.classList.contains("observing") && !visit) {
       const isTouch = ev.pointerType === "touch";
-      if (roadPlan) {
-        // When a road plan is already open, preserve its start: only drag to adjust its endpoint when pressing
-        // on the start/end handle (within 1 tile on touch), otherwise let the player pan across the island freely.
-        const g = gridAt(canvasPoint(ev.clientX, ev.clientY));
-        const tol = isTouch ? 1 : 0;
-        const nearStart = Math.abs(g.x - roadPlan.from.x) <= tol && Math.abs(g.y - roadPlan.from.y) <= tol;
-        const nearEnd = Boolean(
-          roadPlan.to && Math.abs(g.x - roadPlan.to.x) <= tol && Math.abs(g.y - roadPlan.to.y) <= tol,
-        );
-        if (nearStart || nearEnd) {
-          dragMode = "road";
-          roadDragFrom = roadPlan.from;
-          roadDragPrior = roadPlan;
-          roadDragPriorPreview = previewPos;
-        } else {
-          dragMode = "pan";
-        }
-      } else {
+      // With a finished route, only its two markers can be dragged. Anywhere else the map pans.
+      const p = canvasPoint(ev.clientX, ev.clientY);
+      let plan = roadPlan;
+      let end = roadEndAt(roadPlan, camera, p, isTouch);
+      if (!plan) {
         const anchor = resolveRoadAnchor(ev.clientX, ev.clientY, isTouch);
         if (anchor.valid) {
-          dragMode = "road";
-          roadDragFrom = anchor.point;
-          roadDragPrior = null;
-          roadDragPriorPreview = previewPos;
-        } else {
-          dragMode = "pan";
+          plan = planRoad(state, anchor.point, null, roadKind);
+          end = "to";
         }
+      } else if (!plan.to) {
+        // Only the start is set. Dragging from it draws the route.
+        const g = gridAt(p);
+        const tol = isTouch ? 1 : 0;
+        if (Math.abs(g.x - plan.from.x) <= tol && Math.abs(g.y - plan.from.y) <= tol) end = "to";
       }
+      dragMode = plan && end ? "road" : "pan";
+      if (plan && end)
+        roadDrag = { plan, end, moving: !!roadPlan?.to, prior: roadPlan, priorPreview: previewPos, key: "", tile: null };
     } else {
       dragMode = "pan";
     }
@@ -1876,16 +1899,7 @@ canvas.addEventListener("pointerdown", (ev) => {
     tapCandidate = ev.button === 0;
   } else if (activePointers.size === 2) {
     // A second finger cancels any in-flight road drag preview and turns the gesture into pinch/twist.
-    if (dragMode === "road" && dragging) {
-      roadPlan = roadDragPrior;
-      previewPos = roadDragPriorPreview;
-      refreshHud(true);
-    }
-    roadDragFrom = null;
-    roadDragPrior = null;
-    roadDragPriorPreview = null;
-    roadDragLastKey = null;
-    roadDragLastTile = null;
+    dropRoadDrag();
     tapCandidate = false;
     dragMode = null;
     if (!visit) Object.assign(goalCam, camera);
@@ -1915,7 +1929,7 @@ canvas.addEventListener("pointermove", (ev) => {
   if (!dragging) return;
   if (visit) leaveVisit(false);
 
-  if (dragMode === "road" && roadDragFrom) {
+  if (dragMode === "road" && roadDrag) {
     // Recalculate whenever either the raw tile or its nearest cardinal snap neighbor changes.
     updateRoadDragAt(ev.clientX, ev.clientY, ev.pointerType === "touch", false);
   } else if (dragMode === "orbit") {
@@ -1935,20 +1949,16 @@ function endPointer(ev: PointerEvent, cancelled: boolean): void {
   if (!cancelled) applyPinch();
   const wasTap = !cancelled && tapCandidate && activePointers.size === 1 && !dragging;
   const wasRoadDrag = dragMode === "road" && dragging && activePointers.size === 1;
-  if (cancelled && wasRoadDrag) {
-    roadPlan = roadDragPrior;
-    previewPos = roadDragPriorPreview;
-    refreshHud(true);
-  } else if (!cancelled && wasRoadDrag) {
+  if (cancelled && wasRoadDrag) dropRoadDrag();
+  else if (!cancelled && wasRoadDrag) {
     // Resolve the exact final pointer position on release so rapid drags never leave a stale endpoint.
     updateRoadDragAt(ev.clientX, ev.clientY, ev.pointerType === "touch", true);
-    if (roadPlan && previewPos) {
-      recorder?.event("preview", "road", previewPos);
-      if (roadPlan.to && !roadPlan.path.length) recorder?.event("reject", "blocked", previewPos);
-      else if (roadPlan.gold > state.gold) recorder?.event("reject", "not_enough_gold", previewPos);
+    if (roadPlan && roadDrag) {
+      noteRoadPlan(roadPlan, roadDrag.moving ? roadDrag.end : null);
       sound.playTap();
       refreshHud(true);
     }
+    roadDrag = null;
   } else if (!cancelled && pinch && activePointers.size === 2) {
     recorder?.event(pinch.twisting ? "turn" : "zoom", "map");
   } else if (
@@ -1968,11 +1978,7 @@ function endPointer(ev: PointerEvent, cancelled: boolean): void {
     const rest = [...activePointers.values()][0]!;
     pinch = null;
     dragMode = "pan";
-    roadDragFrom = null;
-    roadDragPrior = null;
-    roadDragPriorPreview = null;
-    roadDragLastKey = null;
-    roadDragLastTile = null;
+    roadDrag = null;
     dragging = true;
     tapCandidate = false;
     pressStart = { x: rest.x, y: rest.y };
@@ -2429,7 +2435,7 @@ function loop(nowMs: number): void {
     renderer.setStreetFrame(frame, !probe?.classic);
     renderer.render(
       state, camera,
-      { selectedTool, previewPos, selectedBuildingId, roadPlan, showSites, roadKind, movingHouseId, gardenHome, facing, following: visit?.subject },
+      { selectedTool, previewPos, selectedBuildingId, roadPlan, roadPick, showSites, roadKind, movingHouseId, gardenHome, facing, following: visit?.subject },
       islandMs, probe?.lightHour ?? (hud.daylightOnly ? 11 : hour), hour, { frameMs: nowMs, paused: !speed },
     );
     probe?.drawn();
