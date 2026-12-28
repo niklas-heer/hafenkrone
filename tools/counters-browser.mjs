@@ -2,7 +2,7 @@
 // Intercept every request, including the account API and the failing counter.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { gameOrigin } from "../src/site-events.ts";
+import { gameOrigin, siteEvents } from "../src/site-events.ts";
 import { launch } from "./browser-kit.mjs";
 
 const browser = await launch();
@@ -12,6 +12,8 @@ try {
   page.setDefaultTimeout(45000);
   const errors = [];
   const actions = [];
+  // Milestones such as the device depend on timing. The original five must arrive exactly once.
+  const site = () => actions.filter(a => siteEvents.includes(a.split("/")[0]));
   let admitted = true;
   page.on("pageerror", err => errors.push(err.message));
   await page.addInitScript(() => Object.defineProperty(navigator, "webdriver", { value: false }));
@@ -54,18 +56,23 @@ try {
   await guide.tap();
   await title("home").tap();
   await title("continue").tap();
-  assert.deepEqual(actions.splice(0), ["view", "start", "build", "guide"]);
+  assert.deepEqual(site(), ["view", "start/guest", "build/guest", "guide/guest"]);
+  assert.ok(actions.includes("landscape/guest"));
+  assert.ok(actions.includes("language-en/guest"));
+  assert.equal(actions.filter(a => /^webg(pu|l)\/guest$/.test(a)).length, 1);
+  assert.equal(new Set(actions).size, actions.length);
+  actions.length = 0;
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(gameOrigin + "/?lang=de");
-  assert.match(await page.locator(".title-counts").innerText(), /Kurzanleitung/);
-  const resumed = page.waitForRequest(gameOrigin + "/_events/resume");
+  assert.match(await page.locator(".title-counts").innerText(), /als Gast oder mit Konto/);
+  const resumed = page.waitForRequest(gameOrigin + "/_events/resume/guest");
   await title("continue").tap();
   await resumed;
   admitted = false;
   await page.goto(gameOrigin + "/?lang=en");
   assert.match(await page.locator(".entry-card").innerText(), /Daily totals/);
-  assert.deepEqual(actions, ["view", "resume", "view"]);
+  assert.deepEqual(site(), ["view", "resume/guest", "view"]);
   assert.deepEqual(errors, []);
   console.log("Website counts, guest save, quick guide and invitation screen passed");
 } finally {

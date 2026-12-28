@@ -16,7 +16,7 @@ interface View {
 }
 const clock = () => Math.floor(performance.now());
 const bundle = import.meta.url.match(/\/(?:main|index)-([\w-]+)\.js/)?.[1] ?? "local";
-function layout() {
+export function layout() {
   if (innerWidth <= 580 || innerHeight <= 580) return "phone";
   return innerWidth < innerHeight ? "portrait" : matchMedia("(pointer:coarse)").matches ? "landscape" : "desktop";
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { gameOrigin, siteEvents } from "./site-events.ts";
+import { gameEvents, gameOrigin } from "./site-events.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -25,11 +25,11 @@ describe("daily website totals", () => {
     doc.visibilityState = "visible";
     doc.dispatchEvent(new Event("visibilitychange"));
     expect(send).toHaveBeenCalledOnce();
-    for (const action of siteEvents) {
-      await count(action);
-      await count(action);
+    for (const action of gameEvents) {
+      await count(action, "guest");
+      await count(action, "captain");
     }
-    expect(send.mock.calls).toEqual(siteEvents.map(action => ["/_events/" + action, {
+    expect(send.mock.calls).toEqual(gameEvents.map(action => ["/_events/" + action + (action === "view" ? "" : "/guest"), {
       method: "POST", credentials: "omit", referrerPolicy: "no-referrer",
       headers: { "X-Site-Event": "1" }, redirect: "error", keepalive: true,
     }]));

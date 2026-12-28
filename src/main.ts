@@ -6,7 +6,7 @@ import { checkAccess, forgetAccess, offlineAccess } from "./account/admission.ts
 import { initSimulation, setSimulationBackendMode } from "./simulation/init.ts";
 import { breathe, launchProgress, revealIsland } from "./ui/launch.ts";
 import { registerServiceWorker } from "./pwa/register.ts";
-import { Recorder } from "./recording/recorder.ts";
+import { layout, Recorder } from "./recording/recorder.ts";
 import { previewHouseMove } from "./engine/housing.ts";
 import { openTrial, Trial } from "./account/trial.ts";
 import { PLAY } from "./i18n/playtest.ts";
@@ -70,6 +70,8 @@ import { encodeFrontierSeed, FRONTIER_NUMBER_MAX } from "./engine/frontiers.ts";
 import { beginWait, waitEnded, type ShortWait } from "./ui/shortWait.ts";
 import { firstLetter, isFreshGame, tutorialStep, type LibraryView } from "./ui/start.ts";
 import { count } from "./metrics.ts";
+import { watchPlay } from "./pulse.ts";
+import type { Audience } from "./site-events.ts";
 import { START, gameIsland } from "./i18n/start.ts";
 import { gathering, islandDay } from "./engine/islandLife.ts";
 import { advanceIslandClock, interpolatePendingTick, islandTime } from "./engine/calendar.ts";
@@ -193,6 +195,20 @@ let lastSeenNoticeId = state.notices[0]?.id ?? 0;
 let resumeSpeed: 1 | 2 | 3 = state.speed === 0 ? 1 : state.speed;
 let saveFailed = false;
 
+const audience = (): Audience => (!profile.user ? "guest" : profile.user.admin ? "owner" : "captain");
+// Anonymous milestones for everyone. The voluntary recording below is a separate choice.
+if (!trial && !lab)
+  watchPlay(
+    () => ({ state, playing: !atTitle && !accountBusy && !document.hidden }),
+    (event) => void count(event, audience()),
+    () => [
+      layout(),
+      document.documentElement.dataset.renderer?.includes("WebGPU") ? "webgpu" : "webgl",
+      `language-${language}`,
+      ...(matchMedia("(display-mode: standalone)").matches ? (["installed"] as const) : []),
+    ],
+  );
+
 // Only game actions enter the playtest. Private dialogs and isolated trials
 // have no recording surface. Keep account changes out of a guest session.
 const recorder =
@@ -275,7 +291,7 @@ function leaveTitle() {
   if (returnCamera) Object.assign(goalCam, returnCamera);
   else {
     centerOnKontor(true);
-    void count(isFreshGame(state, profile.archive.towns.length) ? "start" : "resume");
+    void count(isFreshGame(state, profile.archive.towns.length) ? "start" : "resume", audience());
   }
   returnCamera = undefined;
   openModal(null);
@@ -595,7 +611,7 @@ function confirmPlacement(): void {
     }
     const res = placeBuilding(state, selectedTool, previewPos.x, previewPos.y);
     if (res.ok) {
-      void count("build");
+      void count("build", audience());
       recorder?.event("place", res.building.type, previewPos, res.building.id);
       if (facing !== undefined) rotateBuilding(state, res.building.id, facing);
       // The next plot may have a different street or shoreline.
@@ -805,7 +821,7 @@ function setTutorial(value: boolean) {
 // Native details toggles do not bubble. Count the opened guide, never a click to close it.
 hudRoot.addEventListener("toggle", ({ target }) => {
   if (target instanceof HTMLDetailsElement && target.open && target.classList.contains("quick-guide"))
-    void count("guide");
+    void count("guide", audience());
 }, true);
 
 hudRoot.addEventListener("change", (event) => {
@@ -1442,13 +1458,13 @@ const hud = new HudController(hudRoot, {
     if (!window.confirm(archive ? ACCOUNT.importQuestion : ACCOUNT.importSingle)) return;
     if (archive) profile.archive = archive;
     startNewState(loaded, DE.toasts.imported);
-    void count("resume");
+    void count("resume", audience());
   },
   onNewIsland(seed) {
     if (trial) return manageTrial();
     sound.playSail();
     startNewState(createInitialState(seed, undefined, state.mode ?? "classic"), DE.toasts.newIsland);
-    void count("start");
+    void count("start", audience());
     void profile.sync();
   },
 }, state.tick === 0, !!trial);

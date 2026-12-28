@@ -7,7 +7,7 @@ export const ENTRANCE = {
   building: "Die Häuser werden gebaut …",
   lighting: "Die Laternen werden angezündet …",
   tagline: "Baue deine eigene Hafenstadt.",
-  totals: "Wir zählen täglich Aufrufe, Spielstarts, Fortsetzungen, Bauaktionen und Aufrufe der Kurzanleitung. Je einmal pro Seitenaufruf, ohne Namen oder Spielstände.",
+  totals: "Wir zählen pro Tag, wie oft jemand als Gast oder mit Konto spielt, wie lange ungefähr, welche Ziele und Spielteile vorkommen, Gerätetyp, Grafikmodus, Sprache und Fehler. Nur als Summen, ohne Namen, Kennungen oder Spielstände.",
   title: "Willkommen im Hafen",
   intro: "Hafenkrone kannst du zurzeit nur mit einer Einladung spielen.",
   readyTitle: "Deine Einladung ist da",
