@@ -148,8 +148,8 @@ export const KONTOR_BEACON_LOCAL_OFFSET = KONTOR_BEACON_CANDIDATES[0]!;
 const PIER_GROUND_Y = LAND_ELEVATION - 0.14;
 /** Terrain drop under a footprint below which no foundation skirt is needed. */
 const SKIRT_MIN_DROP = 0.08;
-/** Max per-frame simulation delta (100ms real frame clamp × 3x speed). */
-const MAX_RENDER_DT_SEC = 0.3;
+/** Max per-frame simulation delta (500ms real frame clamp × 3x speed). */
+const MAX_RENDER_DT_SEC = 1.5;
 const WALKER_SHADOW_DISTANCE = 42;
 
 /**

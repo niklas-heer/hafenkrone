@@ -1,5 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { advanceIslandClock, interpolatePendingTick, TICKS_PER_DAY, islandTime, phaseForHour, yearProgress } from "./calendar.ts";
+import { TICK_MS } from "./buildings.ts";
+import {
+  advanceIslandClock,
+  finishIslandFrame,
+  interpolatePendingTick,
+  islandTime,
+  MAX_CAMERA_DT_MS,
+  MAX_CARRY_DEBT_MS,
+  MAX_PLANNING_DEBT_MS,
+  MAX_STEPS_PER_FRAME,
+  phaseForHour,
+  planIslandFrame,
+  STALL_FRAME_MS,
+  TICKS_PER_DAY,
+  yearProgress,
+  type IslandClockState,
+} from "./calendar.ts";
 
 const at = (day: number, hour: number) => (day - 1) * TICKS_PER_DAY + (hour - 9) * 60;
 
@@ -35,6 +51,148 @@ describe("advanceIslandClock", () => {
     expect(normal).toEqual({ steps: 2, remainderMs: 10, islandMs: 5260 });
     expect(advanceIslandClock(19, 210, 150, 2)).toEqual(normal);
     expect(advanceIslandClock(19, 210, 100, 3)).toEqual(normal);
+  });
+});
+
+describe("planIslandFrame and finishIslandFrame", () => {
+  function runFrames(fps: number, durationSec: number, speed: 0 | 1 | 2 | 3) {
+    const dt = 1000 / fps;
+    const totalFrames = Math.round(fps * durationSec);
+    let tick = 0;
+    let clock: IslandClockState = { debtMs: 0, renderMs: 0 };
+    let lastIslandMs = 0;
+    let maxSteps = 0;
+    for (let i = 0; i < totalFrames; i++) {
+      const plan = planIslandFrame(clock, dt, speed, false);
+      maxSteps = Math.max(maxSteps, plan.steps);
+      tick += plan.steps;
+      const settled = finishIslandFrame(tick, clock, plan, plan.steps, false);
+      clock = settled.clock;
+      expect(clock.renderMs).toBeGreaterThanOrEqual(0);
+      expect(clock.renderMs).toBeLessThan(TICK_MS);
+      expect(settled.islandMs).toBeGreaterThanOrEqual(lastIslandMs);
+      lastIslandMs = settled.islandMs;
+    }
+    return { tick, clock, islandMs: lastIslandMs, maxSteps };
+  }
+
+  it.each([60, 30, 10, 6, 3, 2])("keeps real time at %i fps across 1x, 2x, and 3x", (fps) => {
+    for (const speed of [1, 2, 3] as const) {
+      const { tick, islandMs, maxSteps } = runFrames(fps, 10, speed);
+      const expectedTicks = 40 * speed;
+      // Within 1 tick of exact real time over 10 seconds (accounts for sub-tick remainder).
+      expect(Math.abs(tick - expectedTicks)).toBeLessThanOrEqual(1);
+      expect(islandMs).toBeCloseTo(10_000 * speed, 1);
+      expect(maxSteps).toBeLessThanOrEqual(MAX_STEPS_PER_FRAME);
+    }
+  });
+
+  it("separates uncapped quality time, 100 ms camera clamp, and bounded simulation time", () => {
+    const clock: IslandClockState = { debtMs: 0, renderMs: 0 };
+    const slow = planIslandFrame(clock, 333, 1, false);
+    expect(slow.cameraDtMs).toBe(MAX_CAMERA_DT_MS);
+    expect(slow.qualityDtMs).toBe(333);
+    expect(slow.steps).toBe(1);
+    expect(slow.availableMs).toBe(333);
+
+    const verySlow = planIslandFrame(clock, 750, 1, false);
+    expect(verySlow.cameraDtMs).toBe(MAX_CAMERA_DT_MS);
+    expect(verySlow.qualityDtMs).toBe(750);
+    expect(verySlow.availableMs).toBe(500);
+    expect(verySlow.steps).toBe(2);
+  });
+
+  it("discards long stalls, device sleep, hidden tabs, and dialogs without fast-forwarding", () => {
+    const start: IslandClockState = { debtMs: 420, renderMs: 120 };
+    for (const [elapsed, speed, stopped] of [
+      [STALL_FRAME_MS + 1, 1, false],
+      [60_000, 3, false],
+      [400, 1, true],
+      [400, 0, false],
+    ] as const) {
+      const plan = planIslandFrame(start, elapsed, speed, stopped);
+      expect(plan.discarded).toBe(true);
+      expect(plan.steps).toBe(0);
+      expect(plan.qualityDtMs).toBe(0);
+      const settled = finishIslandFrame(50, start, plan, 0, false);
+      expect(settled.clock.renderMs).toBe(120);
+      expect(settled.clock.debtMs).toBe(120);
+      expect(settled.islandMs).toBe(50 * TICK_MS + 120);
+    }
+  });
+
+  it("bounds work per frame and carried debt when CPU budget interrupts stepping", () => {
+    let tick = 10;
+    let clock: IslandClockState = { debtMs: 0, renderMs: 0 };
+    let lastIslandMs = tick * TICK_MS;
+    // Simulate a slow CPU that can only complete 1 tick per 300 ms frame at 3x.
+    for (let i = 0; i < 20; i++) {
+      const plan = planIslandFrame(clock, 300, 3, false);
+      expect(plan.steps).toBeLessThanOrEqual(MAX_STEPS_PER_FRAME);
+      const executed = Math.min(1, plan.steps);
+      tick += executed;
+      const settled = finishIslandFrame(tick, clock, plan, executed, false);
+      clock = settled.clock;
+      expect(clock.debtMs).toBeLessThanOrEqual(MAX_CARRY_DEBT_MS);
+      expect(clock.renderMs).toBeGreaterThanOrEqual(0);
+      expect(clock.renderMs).toBeLessThan(TICK_MS);
+      expect(settled.islandMs).toBeGreaterThanOrEqual(lastIslandMs);
+      lastIslandMs = settled.islandMs;
+    }
+    expect(tick).toBe(30);
+  });
+
+  it("holds small bounded catch-up during short street planner waits and eases animation smoothly", () => {
+    let tick = 224;
+    let clock: IslandClockState = { debtMs: 180, renderMs: 180 };
+    let lastIslandMs = tick * TICK_MS + clock.renderMs;
+
+    // 100 ms async route wait at 1x: no ticks run, render eases < TICK_MS, debt carries 280 ms.
+    const wait1 = planIslandFrame(clock, 100, 1, false);
+    const s1 = finishIslandFrame(tick, clock, wait1, 0, true);
+    expect(s1.clock.renderMs).toBeGreaterThan(180);
+    expect(s1.clock.renderMs).toBeLessThan(TICK_MS);
+    expect(s1.clock.debtMs).toBe(280);
+    expect(s1.islandMs).toBeGreaterThan(lastIslandMs);
+    clock = s1.clock;
+    lastIslandMs = s1.islandMs;
+
+    // Once the fresh plan arrives on the next 16 ms frame, the missed tick catches up cleanly.
+    const resume = planIslandFrame(clock, 16, 1, false);
+    expect(resume.steps).toBe(1);
+    tick += resume.steps;
+    const s2 = finishIslandFrame(tick, clock, resume, resume.steps, false);
+    expect(s2.clock.renderMs).toBeCloseTo(46, 5);
+    expect(s2.clock.debtMs).toBeCloseTo(46, 5);
+    expect(s2.islandMs).toBeGreaterThan(lastIslandMs);
+
+    // Long route waits stay bounded at MAX_PLANNING_DEBT_MS and never burst after a pause.
+    let longClock: IslandClockState = { debtMs: 0, renderMs: 0 };
+    for (let i = 0; i < 10; i++) {
+      const p = planIslandFrame(longClock, 200, 3, false);
+      longClock = finishIslandFrame(tick, longClock, p, 0, true).clock;
+      expect(longClock.renderMs).toBeLessThan(TICK_MS);
+      expect(longClock.debtMs).toBeLessThanOrEqual(MAX_PLANNING_DEBT_MS);
+    }
+    const paused = planIslandFrame(longClock, 16, 0, false);
+    const afterPause = finishIslandFrame(tick, longClock, paused, 0, true);
+    expect(afterPause.clock.debtMs).toBe(afterPause.clock.renderMs);
+  });
+
+  it("changes speed smoothly mid-tick without jumping backwards or ahead", () => {
+    let tick = 10;
+    let clock: IslandClockState = { debtMs: 100, renderMs: 100 };
+    let lastIslandMs = tick * TICK_MS + 100;
+    for (const [dt, speed] of [[166, 1], [166, 3], [50, 0], [166, 2], [16, 1]] as const) {
+      const plan = planIslandFrame(clock, dt, speed, false);
+      tick += plan.steps;
+      const settled = finishIslandFrame(tick, clock, plan, plan.steps, false);
+      clock = settled.clock;
+      expect(settled.islandMs).toBeGreaterThanOrEqual(lastIslandMs);
+      expect(clock.renderMs).toBeGreaterThanOrEqual(0);
+      expect(clock.renderMs).toBeLessThan(TICK_MS);
+      lastIslandMs = settled.islandMs;
+    }
   });
 });
 

@@ -14,6 +14,41 @@ export const DAYS_PER_YEAR = DAYS_PER_SEASON * SEASONS_PER_YEAR;
 /** Year 1, Day 1 begins at 09:00. */
 export const START_HOUR = 9;
 
+/** Longest real frame interval that advances the island clock in full real time. */
+export const MAX_SIM_FRAME_MS = 500;
+/** Wall-clock gap above this counts as a hidden tab, device sleep, or long stall (no catch-up). */
+export const STALL_FRAME_MS = 1000;
+/** Hard cap on simulation ticks executed in one animation frame (6 ticks = 500 ms at 3x). */
+export const MAX_STEPS_PER_FRAME = 6;
+/** Maximum banked island time carried across frames when capped by step limit or CPU budget. */
+export const MAX_CARRY_DEBT_MS = 2 * TICK_MS;
+/** Maximum banked island time carried across a short asynchronous street-plan wait. */
+export const MAX_PLANNING_DEBT_MS = 2 * TICK_MS;
+/** Maximum CPU milliseconds spent stepping simulation in one frame before yielding to draw. */
+export const MAX_SIM_BUDGET_MS = 40;
+/** Camera and UI animation delta clamp so a slow frame never flings the camera. */
+export const MAX_CAMERA_DT_MS = 100;
+
+export interface IslandClockState {
+  /** Bounded island-time bank (ms) waiting to be spent on whole ticks. */
+  debtMs: number;
+  /** Sub-tick animation offset in [0, TICK_MS) for the current unfinished tick. */
+  renderMs: number;
+}
+
+export interface IslandFramePlan {
+  /** Bounded real-time delta for camera and UI smoothing. */
+  cameraDtMs: number;
+  /** Uncapped real-time delta for adaptive quality control (0 when paused, hidden, or stalled). */
+  qualityDtMs: number;
+  /** Total island time (ms) available to spend in this frame. */
+  availableMs: number;
+  /** Number of whole simulation ticks requested for this frame (0..MAX_STEPS_PER_FRAME). */
+  steps: number;
+  /** True when elapsed wall time was discarded (hidden, paused, dialog, or long stall). */
+  discarded: boolean;
+}
+
 /**
  * The simulation consumes whole ticks. The renderer and sun also see the
  * fraction left over, even on a frame where the island is paused.
@@ -26,6 +61,75 @@ export function advanceIslandClock(tick: number, remainderMs: number, elapsedMs:
     remainderMs: availableMs - steps * TICK_MS,
     islandMs: tick * TICK_MS + availableMs,
   };
+}
+
+/**
+ * Separates raw frame time into bounded simulation work, smooth camera delta,
+ * and uncapped quality-control cadence. Slow frames up to 500 ms keep full real
+ * time; gaps over STALL_FRAME_MS, hidden tabs, dialogs, and pause discard time
+ * instead of fast-forwarding the island.
+ */
+export function planIslandFrame(
+  clock: IslandClockState,
+  rawElapsedMs: number,
+  speed: GameState["speed"],
+  stopped: boolean,
+): IslandFramePlan {
+  const raw = Number.isFinite(rawElapsedMs) && rawElapsedMs > 0 ? rawElapsedMs : 0;
+  const stalled = raw > STALL_FRAME_MS;
+  const cameraDtMs = stopped || stalled ? 0 : Math.min(MAX_CAMERA_DT_MS, raw);
+  if (stopped || speed === 0 || stalled) {
+    return {
+      cameraDtMs,
+      qualityDtMs: 0,
+      availableMs: Math.min(clock.debtMs, clock.renderMs),
+      steps: 0,
+      discarded: true,
+    };
+  }
+  const simDtMs = Math.min(MAX_SIM_FRAME_MS, raw);
+  const availableMs = clock.debtMs + simDtMs * speed;
+  const steps = Math.min(MAX_STEPS_PER_FRAME, Math.floor(availableMs / TICK_MS));
+  return {
+    cameraDtMs,
+    qualityDtMs: raw,
+    availableMs,
+    steps,
+    discarded: false,
+  };
+}
+
+/**
+ * Settles the island clock after executing `executedSteps` (which may be fewer
+ * than `plan.steps` when street planning begins or the per-frame CPU budget is
+ * reached). Keeps `renderMs` strictly in [0, TICK_MS) for smooth interpolation
+ * while bounding any carried simulation debt.
+ */
+export function finishIslandFrame(
+  tick: number,
+  clock: IslandClockState,
+  plan: IslandFramePlan,
+  executedSteps: number,
+  planning: boolean,
+): { clock: IslandClockState; islandMs: number } {
+  if (plan.discarded) {
+    const renderMs = Math.max(0, Math.min(TICK_MS - 1e-6, clock.renderMs));
+    const debtMs = Math.min(Math.max(0, clock.debtMs), renderMs);
+    return { clock: { debtMs, renderMs }, islandMs: tick * TICK_MS + renderMs };
+  }
+  const executed = Math.max(0, Math.min(plan.steps, executedSteps));
+  const unspentMs = Math.max(0, plan.availableMs - executed * TICK_MS);
+  if (planning) {
+    const renderMs = interpolatePendingTick(executed > 0 ? 0 : clock.renderMs, unspentMs);
+    const debtMs = Math.max(renderMs, Math.min(unspentMs, MAX_PLANNING_DEBT_MS));
+    return { clock: { debtMs, renderMs }, islandMs: tick * TICK_MS + renderMs };
+  }
+  if (unspentMs < TICK_MS) {
+    return { clock: { debtMs: unspentMs, renderMs: unspentMs }, islandMs: tick * TICK_MS + unspentMs };
+  }
+  const renderMs = interpolatePendingTick(executed > 0 ? 0 : clock.renderMs, unspentMs);
+  const debtMs = Math.max(renderMs, Math.min(unspentMs, MAX_CARRY_DEBT_MS));
+  return { clock: { debtMs, renderMs }, islandMs: tick * TICK_MS + renderMs };
 }
 
 /**

@@ -74,7 +74,7 @@ import { watchPlay } from "./pulse.ts";
 import type { Audience } from "./site-events.ts";
 import { START, gameIsland } from "./i18n/start.ts";
 import { gathering, islandDay } from "./engine/islandLife.ts";
-import { advanceIslandClock, interpolatePendingTick, islandTime } from "./engine/calendar.ts";
+import { finishIslandFrame, islandTime, MAX_SIM_BUDGET_MS, planIslandFrame } from "./engine/calendar.ts";
 import { buildingFacing, moveHouse, rotateBuilding, turnFacing } from "./engine/housing.ts";
 import { research } from "./engine/discoveries.ts";
 import type { RoadKind, Facing } from "./engine/types.ts";
@@ -165,6 +165,7 @@ sampleStock(state);
 sound.enterIsland(state.tick > 0 ? "return" : "welcome");
 let accountBusy = false;
 let simAccumulator = 0;
+let simDebtMs = 0;
 let autosaveCounter = 0;
 
 // --- Interaction state ------------------------------------------------------------
@@ -687,6 +688,7 @@ function startNewState(next: GameState, message: string): void {
   tutorial = readTutorial();
   sound.enterIsland(state.tick === 0 ? "voyage" : null);
   simAccumulator = 0;
+  simDebtMs = 0;
   autosaveCounter = 0;
   lastSeenNoticeId = state.notices[0]?.id ?? 0;
   resumeSpeed = state.speed === 0 ? 1 : state.speed;
@@ -2094,6 +2096,7 @@ document.addEventListener("visibilitychange", () => {
   // A background tab has no reliable frame cadence. Discard its elapsed wall time.
   hud.performanceOverlay.suspend();
   lastFrameMs = performance.now();
+  simDebtMs = simAccumulator;
   restoreView();
   if (document.hidden) {
     shortWait = null;
@@ -2318,6 +2321,7 @@ const probe = lab?.attach({
   stepped() {
     if (shortWait && waitEnded(state, shortWait)) shortWait = null;
     simAccumulator = 0;
+  simDebtMs = 0;
     checkAwards();
     refreshHud(true);
   },
@@ -2332,20 +2336,24 @@ function loop(nowMs: number): void {
   const overlay = hud.performanceOverlay;
   const started = overlay.mode === "bar" || overlay.mode === "details" ? performance.now() : 0;
   let drawn = false;
-  const dt = Math.min(100, Math.max(0, nowMs - lastFrameMs));
+  const rawDt = Math.max(0, nowMs - lastFrameMs);
   lastFrameMs = nowMs;
 
   const useStreets = !probe?.classic && !atTitle;
   if (useStreets) streets.prepare(state,false,sceneDirty);
   // A dialog stops the island without changing the player's chosen speed.
-  const stopped = activeModal || accountBusy || renderFailure || (trial && document.querySelector("dialog[open]")) || document.hidden;
+  const stopped = Boolean(activeModal || accountBusy || renderFailure || (trial && document.querySelector("dialog[open]")) || document.hidden);
   if (stopped) shortWait = null;
   const speed = stopped || probe?.hold || (!useStreets && probe?.planning) ? 0 : shortWait ? 3 : state.speed;
-  const requested = advanceIslandClock(state.tick, simAccumulator, dt, speed);
+  const clockState = { debtMs: simDebtMs, renderMs: simAccumulator };
+  const plan = planIslandFrame(clockState, rawDt, speed, stopped);
+  const dt = plan.cameraDtMs;
   probe?.begin();
+  const simStart = performance.now();
   let steps = 0;
-  for (; steps < requested.steps; steps++) {
+  for (; steps < plan.steps; steps++) {
     if (useStreets && streets.planning) break;
+    if (steps > 0 && performance.now() - simStart >= MAX_SIM_BUDGET_MS) break;
     const { year, phase: previousPhase } = islandTime(state.tick);
     stepSimulation(state, useStreets ? streets.beginStep() : probe?.services());
     // Start planning as soon as a house opens or residents move in. Even a
@@ -2363,12 +2371,10 @@ function loop(nowMs: number): void {
     autosaveCounter += 1;
   }
 
-  // Only the unfinished interval can be animated. Never carry a backlog
-  // of simulation steps into the frame when the worker answers.
-  simAccumulator = useStreets && streets.planning
-    ? interpolatePendingTick(steps ? 0 : simAccumulator, requested.remainderMs + (requested.steps - steps) * TICK_MS)
-    : requested.remainderMs;
-  const islandMs = state.tick * TICK_MS + simAccumulator;
+  const settled = finishIslandFrame(state.tick, clockState, plan, steps, useStreets && streets.planning);
+  simDebtMs = settled.clock.debtMs;
+  simAccumulator = settled.clock.renderMs;
+  const islandMs = settled.islandMs;
   probe?.simulated(steps);
   const frame = useStreets ? streets.frame(state,simAccumulator/TICK_MS) : null;
   if (!stopped && !visit) hud.advanceCamera(nowMs, dt);
@@ -2405,7 +2411,7 @@ function loop(nowMs: number): void {
       Math.abs(camera.distance - drawnCamera.distance) > 1e-5 ||
       Math.abs(camera.yaw - drawnCamera.yaw) > 1e-6 ||
       Math.abs(camera.pitchOffset - drawnCamera.pitchOffset) > 1e-6) {
-    if (speed) renderer.sampleFrame(dt);
+    if (plan.qualityDtMs > 0) renderer.sampleFrame(plan.qualityDtMs);
     // Pavements belong to the island even on the title screen or while routes load.
     renderer.setStreetFrame(frame, !probe?.classic);
     renderer.render(

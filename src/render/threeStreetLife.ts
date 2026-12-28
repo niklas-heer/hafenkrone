@@ -140,7 +140,7 @@ export class StreetLife {
     // A new day, another island or a street that changes while time stands
     // still is a cut: everyone is simply where they belong.
     const cut = replanned || seed !== state.seed || (before !== walkers && gap === 0);
-    if (cut || !(gap >= 0 && gap < 0.25)) {
+    if (cut || !(gap >= 0 && gap < 1.6)) {
       this.stepsOut.clear();
       this.stepsIn.length = 0;
       return;
@@ -163,7 +163,7 @@ export class StreetLife {
     const elapsed = time - (this.sightings[id] ?? -Infinity);
     this.sightings[id] = time;
     const from = this.headings[id];
-    if (from === undefined || !(elapsed >= 0 && elapsed < 0.25)) return this.headings[id] = target;
+    if (from === undefined || !(elapsed >= 0 && elapsed < 1.6)) return this.headings[id] = target;
     const left = Math.atan2(Math.sin(target - from), Math.cos(target - from));
     return this.headings[id] = from + left * (1 - Math.exp(-elapsed * TURN_RATE));
   }
