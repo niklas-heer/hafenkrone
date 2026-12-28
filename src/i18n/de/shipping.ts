@@ -118,6 +118,27 @@ export const SHIP = {
     befriend: (port: string, missing: number, level: string) => `Noch ${formatNumber(missing)} Ansehen, dann bist du in ${port} „${level}“.`,
     done: "Alle Häfen sind verbündet. Deine Flotte segelt unter bester Flagge.",
   },
+  first: {
+    title: "Dein erstes Schiff",
+    build: "Die Küstenjolle fährt für dich in fremde Häfen. Sie nimmt mit, was du übrig hast, und bringt Taler heim.",
+    missing: "Was rot markiert ist, fehlt noch. Holz und Werkzeug verkauft auch der Händler.",
+    missingGold: "Es fehlen noch Taler. Deine Stadt verdient sie mit der Zeit von allein.",
+    buildNow: "Jolle bauen",
+    trip: "Vorschlag für die erste Fahrt",
+    idea: (n: number, g: string, port: string, keep: number) =>
+      `${formatNumber(n)} ${g} nach ${port} bringen. ${formatNumber(keep)} ${g} bleiben immer im Lager.`,
+    ideaLater: (g: string, port: string, need: number, keep: number) =>
+      `${g} nach ${port} bringen, sobald ${formatNumber(need)} im Lager liegen. ${formatNumber(keep)} bleiben immer zu Hause.`,
+    earns: (n: number) => `≈ ${formatNumber(n)} Taler`,
+    duration: (time: string) => `${time} Minuten hin und zurück`,
+    go: "Fahrt starten",
+    again: "Danach fährt das Schiff von allein weiter. Du kannst die Route jederzeit anhalten oder unten selbst planen.",
+    leaving: (ship: string) => `Alles bereit. Die ${ship} legt ab, sobald du wieder auf der Insel bist.`,
+    waiting: (ship: string, n: number, g: string) => `Die ${ship} wartet auf Ladung. Es fehlen noch ${formatNumber(n)} ${g} im Lager.`,
+    pausedHint: "Solange dieses Fenster offen ist, steht die Zeit still.",
+    island: "Zur Insel",
+    home: (time: string) => `Zurück in ${time}`,
+  },
   jump: {fleet:"Flotte",yard:"Werft",chart:"Seekarte",log:"Logbuch"},
   sections: {
     fleet: "Deine Schiffe",

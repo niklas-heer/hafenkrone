@@ -91,6 +91,14 @@ Baue eine Taverne oder ein Gildehaus zwischen Wohnhäusern. Die Bewohner zahlen 
 
 ## Nach dem Leuchtfeuer
 
+Sobald alle fünf Hafenziele erfüllt sind, zeigt dir die Karte links oben drei freiwillige Schritte:
+
+1. **Deine erste Entdeckung.** Du gibst eine Erkenntnis und Taler aus und verbesserst damit deine Insel dauerhaft. Das Spiel schlägt dir eine Entdeckung vor, die gerade hilft. Du kannst jede andere wählen.
+2. **Dein erstes Schiff.** Du siehst, was die Jolle kostet und was dir noch fehlt. Liegt sie am Kai, schlägt dir die Reederei eine erste Fahrt vor. Unterwegs zeigt die Karte, wann das Schiff zurück ist.
+3. **Die große Hafenreise.** Du gründest eine zweite Stadt auf einer fernen Insel. Deine jetzige Insel bleibt gespeichert.
+
+Mit **Überspringen** lässt du einen Schritt aus. Du findest alles später im Menü wieder. Unter **Für deine Stadt** steht weiterhin der nächste nützliche Bau. Wenn deiner Stadt etwas Wichtiges fehlt, zeigt die Karte zuerst das. Sind alle drei Schritte erledigt oder übersprungen, siehst du den Inseltraum, dem deine Stadt am nächsten ist.
+
 Öffne **Hafenbuch → Chronik**. Tippe auf den Einzug der ersten Familie, um ihr Haus zu besuchen. Auch wenn du es abreißt, bleibt das Datum in der Chronik.
 
 Unter **Ziele → Inselträume** kannst du dir nach dem Leuchtfeuer ein Ziel aussuchen. Mit **Im Blick behalten** zeigst du den Fortschritt direkt auf der Insel. Alle fünf Ziele zählen gleichzeitig. Erst wenn du eine Stadtehre stiftest und den Preis bestätigst, zahlst du einmalig Taler. Das Wappen und sein Vorteil bleiben deiner Insel erhalten.
@@ -163,7 +171,7 @@ Erst mit **Insel besiedeln** ersetzt du die bisherige freie Insel. Die fünf St�
 
 ## Reederei und Seehandel
 
-Sobald Holzfäller und Fischerhütte arbeiten, öffnet die Werft. Unter **Menü → Reederei & Seehandel** baust du deine erste Küstenjolle. Wähle einen Zielhafen und eine Ware. Lege fest, wie viel zu Hause bleiben soll. Als Rückfracht kannst du Taler oder eine Ware bestellen. Starte die Route. Das Schiff legt ab, sobald der Überschuss für mindestens eine halbe Ladung reicht.
+Sobald Holzfäller und Fischerhütte arbeiten, öffnet die Werft. Unter **Menü → Reederei & Seehandel** baust du deine erste Küstenjolle. Für die erste Fahrt gibt es einen Vorschlag, den du mit **Fahrt starten** übernimmst. Du kannst die Route auch selbst planen. Wähle einen Zielhafen und eine Ware. Lege fest, wie viel zu Hause bleiben soll. Als Rückfracht kannst du Taler oder eine Ware bestellen. Starte die Route. Das Schiff legt ab, sobald der Überschuss für mindestens eine halbe Ladung reicht.
 
 Auf der **Seekarte** siehst du, was die fünf Häfen gerade suchen. Wer immer dasselbe liefert, drückt den Preis. Regelmäßige Fahrten bringen dir bessere Konditionen, weitere Liegeplätze und Baupläne für Lastkoggen und Windfleuten.
 

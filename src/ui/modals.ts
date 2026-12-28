@@ -359,6 +359,7 @@ function renderCelebration(state: GameState, econ: Economy): string {
           ${statGrid(state, econ)}
           <p class="muted small">${DE.celebration.sandboxNote}</p>
           <button class="btn" data-action="open-modal" data-modal="atlas" data-tab="maps">${icon("compass")}${ACCOUNT.maps}</button>
+          <button class="btn" data-action="open-modal" data-modal="campaign">${icon("flag")}${C.title}</button>
           <button class="btn btn-teal btn-lg" data-action="open-modal" data-modal="">${icon("house")}<span>${DE.celebration.continue}</span></button>
         </div>
       </div>

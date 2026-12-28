@@ -24,6 +24,10 @@ import {
   isWanted,
   loadable,
   minLoad,
+  quoteTrade,
+  roundTripTicks,
+  suggestTrip,
+  ticksUntilHome,
   portLevel,
   portOpen,
   routeForecast,
@@ -59,6 +63,8 @@ import {
 import type { CostLine } from "./advice.ts";
 import { coinIcon, costChips, escapeHtml, goodIcon, meter } from "./format.ts";
 import { icon } from "./icons.ts";
+import { firstShip, missingCargo } from "./charterPath.ts";
+import { homeClock } from "./charterPathCard.ts";
 
 // --- Illustrations -----------------------------------------------------------------------
 
@@ -208,6 +214,58 @@ function renderLedger(state: GameState, s: ShippingState): string {
       <p class="shp-guide" role="status"><span class="shp-guide-label">${icon("compass")}${SHIP.guideTitle}</span>${escapeHtml(shippingGuide(state, s))}</p>
     </div>
   </section>`;
+}
+
+/** The first voyage in one place: build the ship, start a sensible trip and see when it is back. */
+function renderFirstVoyage(state: GameState, s: ShippingState): string {
+  const copy = SHIP.first;
+  const ship = firstShip(s);
+  const frame = (title: string, body: string) => `<section class="shp-first" aria-labelledby="shp-first-title">
+    <div class="shp-ledger-art">${shipArt(ship?.kind ?? "jolle")}</div>
+    <div class="shp-ledger-text"><h3 id="shp-first-title">${escapeHtml(title)}</h3>${body}</div>
+  </section>`;
+  const island = `<p class="muted small">${copy.pausedHint}</p>
+    <div class="shp-first-actions"><button class="btn btn-teal" data-action="open-modal" data-modal="">${icon("island")}<span>${copy.island}</span></button></div>`;
+  if (!ship) {
+    const lines = costLines(state, buildCost(s, "jolle"));
+    const goods = lines.some((line) => line.res !== "gold" && line.have < line.need);
+    const gold = lines.some((line) => line.res === "gold" && line.have < line.need);
+    const ready = buildBlock(state, s, "jolle") === null;
+    return frame(copy.title, `<p>${copy.build}</p>
+      <span class="shp-cost">${costChips(lines, true)}</span>
+      ${goods ? `<p class="small">${copy.missing}</p>` : gold ? `<p class="small">${copy.missingGold}</p>` : ""}
+      <div class="shp-first-actions">
+        <button class="btn ${ready ? "btn-teal" : ""}" ${action("build:jolle")} ${ready ? "" : "disabled"}>${icon("plus")}<span>${copy.buildNow}</span></button>
+        ${goods ? `<button class="btn btn-ghost" data-action="open-modal" data-modal="trader">${icon("coin")}<span>${DE.adviceActions.trader}</span></button>` : ""}
+      </div>`);
+  }
+  const name = shipName(ship.id);
+  const status = shipStatus(state, s, ship);
+  if (ship.status !== "docked") {
+    return frame(status.label, `${meter(status.progress ?? 0, "meter-brass")}
+      <p class="shp-first-home">${icon("clock")}<strong>${copy.home(homeClock(ticksUntilHome(state, s, ship)))}</strong></p>${island}`);
+  }
+  if (ship.blocked) return frame(name, `<p>${escapeHtml(shippingGuide(state, s))}</p>${island}`);
+  const trip = suggestTrip(state, s, ship);
+  const { route } = ship;
+  const missing = missingCargo(state, s, ship);
+  const idle = !route.auto;
+  if (!idle && !missing) return frame(name, `<p>${copy.leaving(name)}</p>${island}`);
+  // An own plan stays as it is. Offer the suggestion while there is none, or while it waits for cargo.
+  if (idle && route.export)
+    return frame(name, `<p>${escapeHtml(shippingGuide(state, s))}</p>
+      <div class="shp-first-actions"><button class="btn btn-teal" ${action(`auto:${ship.id}:on`)}>${icon("play")}<span>${SHIP.start}</span></button></div>`);
+  const wait = idle ? "" : `<p>${copy.waiting(name, missing, goodName(route.export!))}</p>`;
+  if (!idle && !trip.ready) return frame(name, wait + island);
+  const need = trip.reserve + minLoad(s, ship);
+  const idea = trip.ready
+    ? copy.idea(trip.load, goodName(trip.good), portName(trip.port), trip.reserve)
+    : copy.ideaLater(goodName(trip.good), portName(trip.port), need, trip.reserve);
+  const quote = quoteTrade(state, s, ship, trip.port, trip.good, Math.max(trip.load, minLoad(s, ship)), "gold");
+  return frame(copy.trip, `${wait}<p class="shp-first-cargo">${goodIcon(trip.good)}<span>${escapeHtml(idea)}</span></p>
+    <p class="shp-first-facts"><span>${coinIcon()}${copy.earns(quote.revenue)}</span><span>${icon("clock")}${copy.duration(homeClock(roundTripTicks(s, ship, trip.port, state)))}</span></p>
+    <div class="shp-first-actions"><button class="btn btn-teal" ${action(`trip:${ship.id}`)}>${icon("play")}<span>${copy.go}</span></button></div>
+    <p class="muted small">${copy.again}</p>`);
 }
 
 function renderFleet(state: GameState, s: ShippingState, focus: Ship | undefined): string {
@@ -484,7 +542,7 @@ export function renderShipping(state: GameState): string {
   const s = shippingOf(state) ?? createShipping(state);
   const focus = s.ships.find((x) => x.id === s.focus) ?? s.ships[0];
   return `<div class="shp">
-    ${renderLedger(state, s)}
+    ${s.voyages === 0 && s.ships.length < 2 ? renderFirstVoyage(state, s) : renderLedger(state, s)}
     ${renderFleet(state, s, focus)}
     ${focus ? renderRoute(state, s, focus) : ""}
     ${renderYard(state, s)}

@@ -69,6 +69,8 @@ export const C = {
   seals: (n: number) => `${n} of 100 seals`,
   intro:
     "Choose a guild and a harbour. On each island you build a floating festival hall in five stages. You decide the order.",
+  newcomer:
+    "You found a second town on a distant island. Your current island stays saved, and the menu takes you back to it. The finished festival hall earns you a seal that brings you supplies on later voyages.",
   chapter: (n: number) => `Guild ${n + 1} of 10`,
   previous: "Previous guild",
   next: "Next guild",

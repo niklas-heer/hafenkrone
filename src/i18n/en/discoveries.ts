@@ -15,6 +15,13 @@ export const DISC = {
   earned: (earned: number, total: number) => `${earned} of ${total} milestones reached`,
   made: (n: number, total: number) => `${n} of ${total} discoveries made`,
   noPoints: "Reach another milestone to earn your next insight.",
+  tip: {
+    label: "Suggestion",
+    depots: "Your wood store is full. Storehouses make room for more.",
+    forestry: "Forestry brings more wood into storage. That helps with building and with your first ship.",
+    free: "You can choose any other first discovery instead.",
+    show: (name: string) => `See ${name}`,
+  },
   tier: ["I", "II", "III"] as const,
   effect: "Effect",
   requires: "Requirements",

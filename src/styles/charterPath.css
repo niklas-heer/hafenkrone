@@ -1,0 +1,70 @@
+/* The goal card after the Harbour Charter: one optional step, or the nearest island dream. */
+.path-cost {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.path-trip {
+  margin-bottom: 10px;
+}
+
+.path-town {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(168, 123, 50, 0.55);
+}
+
+.path-town .goal-actions {
+  margin-top: 4px;
+}
+
+.path-card .goal-actions .btn {
+  min-height: 44px;
+}
+
+.path-dream {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+  font-size: 13.5px;
+}
+
+.path-dream li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+}
+
+.path-dream .meter {
+  grid-column: 1 / -1;
+}
+
+/* Short screens hide secondary goal buttons. The skip has no other place. */
+@media (max-height: 580px) {
+  .path-card .goal-actions .btn[data-action="path-skip"] {
+    display: inline-flex;
+  }
+
+  .path-town {
+    display: none;
+  }
+}
+
+/* A phone shares its height with the dock. Tighter rows keep the last button in view. */
+@media (max-width: 580px) {
+  .path-dream {
+    gap: 3px;
+    margin-bottom: 6px;
+    font-size: 13px;
+    line-height: 1.2;
+  }
+
+  .path-town {
+    margin-top: 6px;
+    padding-top: 4px;
+  }
+}

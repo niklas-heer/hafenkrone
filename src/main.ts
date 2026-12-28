@@ -63,6 +63,7 @@ import "./styles/islandView.css";
 import "./styles/start.css";
 import "./styles/title.css";
 import "./styles/nudges.css";
+import "./styles/charterPath.css";
 import "./styles/trade.css";
 import { changeGame } from "./account/playthrough.ts";
 import { SaveLibrary, SaveError } from "./account/saves.ts";
@@ -1114,7 +1115,7 @@ const hud = new HudController(hudRoot, {
     else
       recorder?.event(
         "ship",
-        verb === "auto" ? choice : verb,
+        verb === "auto" ? choice : verb === "trip" ? "on" : verb,
         undefined,
         verb === "reserve" ? Number(choice) : Number(ship),
       );

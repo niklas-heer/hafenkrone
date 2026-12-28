@@ -121,6 +121,27 @@ export const SHIP = {
     befriend: (port: string, missing: number, level: string) => `${formatNumber(missing)} more standing to become “${level}” in ${port}.`,
     done: "All ports are allied. Your fleet sails under the finest colours.",
   },
+  first: {
+    title: "Your first ship",
+    build: "The Coastal Skiff sails to foreign ports for you. It takes what you can spare and brings coins home.",
+    missing: "You still need whatever is marked in red. The trader sells wood and tools too.",
+    missingGold: "You still need more coins. Your town earns them by itself over time.",
+    buildNow: "Build the skiff",
+    trip: "A suggestion for the first voyage",
+    idea: (n: number, g: string, port: string, keep: number) =>
+      `Take ${formatNumber(n)} ${unit(n, g)} to ${port}. ${formatNumber(keep)} ${unit(keep, g)} always stay in storage.`,
+    ideaLater: (g: string, port: string, need: number, keep: number) =>
+      `Take ${lower(g)} to ${port} once you have ${formatNumber(need)} in storage. ${formatNumber(keep)} always stay at home.`,
+    earns: (n: number) => `≈ ${formatNumber(n)} coins`,
+    duration: (time: string) => `${time} minutes there and back`,
+    go: "Start the voyage",
+    again: "After that, the ship keeps sailing by itself. You can stop the route at any time or plan your own below.",
+    leaving: (ship: string) => `All set. The ${ship} casts off as soon as you return to the island.`,
+    waiting: (ship: string, n: number, g: string) => `The ${ship} is waiting for cargo. You still need ${formatNumber(n)} more ${unit(n, g)} in storage.`,
+    pausedHint: "Time stands still while this window is open.",
+    island: "To the island",
+    home: (time: string) => `Back in ${time}`,
+  },
   jump: { fleet: "Fleet", yard: "Shipyard", chart: "Sea chart", log: "Logbook" },
   sections: {
     fleet: "Your ships",

@@ -13,6 +13,7 @@ import { TITLES } from "../i18n/story.ts";
 import type { Nudge, NudgeAction } from "./advice.ts";
 import { actionAttrs, buildingVisual, escapeHtml, formatAdvice } from "./format.ts";
 import { nextAim } from "./story.ts";
+import { PATH_ICONS, pathTitle } from "./charterPathCard.ts";
 import { icon, type IconName } from "./icons.ts";
 
 export function isFreshGame(state: GameState, towns: number): boolean {
@@ -152,6 +153,7 @@ const nudgeIcons = {
   market: "market",
   stall: "market",
   dream: "crown",
+  ...PATH_ICONS,
   garden: "garden",
   council: "people",
   walk: "chart",
@@ -161,6 +163,7 @@ function nudgeText(state: GameState, nudge: Nudge): readonly string[] {
   const first = (person: number) => PEOPLE.people[person]!.name.split(" ")[0]!;
   switch (nudge.code) {
     case "resume": {
+      if (nudge.step) return [N.resume, pathTitle(state, nudge.step)];
       const focus = nudge.action.kind === "modal" && nudge.action.tab === "goals" ? state.story?.focus : undefined;
       return [N.resume, focus ? `${TITLES[focus][0]}: ${nextAim(state, focus)}` : formatAdvice(nudge.advice)];
     }

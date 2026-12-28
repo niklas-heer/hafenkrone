@@ -1,6 +1,16 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { RELATION_LEVELS, PORT_IDS, ensureShipping, shippingAction, shippingOf, updateShipping } from "../engine/shipping.ts";
+import {
+  RELATION_LEVELS,
+  PORT_IDS,
+  ensureShipping,
+  roundTripTicks,
+  shippingAction,
+  shippingOf,
+  suggestTrip,
+  ticksUntilHome,
+  updateShipping,
+} from "../engine/shipping.ts";
 import { createInitialState } from "../engine/simulation.ts";
 import type { GameState } from "../engine/types.ts";
 import { SHIP, SHIP_KIND_COPY, SHIP_PORTS, formatShippingLog, shipName } from "../i18n/shipping.ts";
@@ -50,7 +60,7 @@ describe("shipping modal", () => {
   it("guides a new captain to the first ship and shows the whole sea chart", () => {
     const state = island();
     const html = renderShipping(state);
-    expect(html).toContain(SHIP.guide.build);
+    expect(html).toContain(SHIP.first.build);
     for (const id of PORT_IDS) expect(html).toContain(SHIP_PORTS[id].name);
     for (const kind of Object.values(SHIP_KIND_COPY)) expect(html).toContain(kind.name);
     expect(button(html, "build:jolle").disabled).toBe(false);
@@ -65,7 +75,7 @@ describe("shipping modal", () => {
     expect(shippingAction(state, "build:jolle")).toBe(true);
     let html = renderShipping(state);
     expect(html).toContain(shipName(1));
-    expect(html).toContain(SHIP.guide.export(shipName(1)));
+    expect(html).toContain(SHIP.first.idea(12, "Holz", SHIP_PORTS.salzwiek.name, 15));
     expect(button(html, "auto:1:on").disabled).toBe(true);
     expect(button(html, "port:1:salzwiek").pressed).toBe(true);
     expect(button(html, "port:1:sonnenkap").disabled).toBe(true);
@@ -85,6 +95,57 @@ describe("shipping modal", () => {
     expect(html).toContain(SHIP.status.outbound(SHIP_PORTS.salzwiek.name));
     expect(button(html, "recall:1").disabled).toBe(false);
     expect(html).toContain(formatShippingLog(shippingOf(state)!.log[0]!));
+  });
+
+  it("offers a first trip in one tap and says when the ship is back", () => {
+    const state = island();
+    shippingAction(state, "build:jolle");
+    expect(button(renderShipping(state), "trip:1").disabled).toBe(false);
+    expect(shippingAction(state, "trip:1")).toBe(true);
+    const s = shippingOf(state)!;
+    expect(s.ships[0]!.route).toEqual({ port: "salzwiek", export: "wood", reserve: 15, back: "gold", auto: true });
+    expect(renderShipping(state)).toContain(SHIP.first.leaving(shipName(1)));
+    state.tick++;
+    updateShipping(state);
+    expect(state.goods.wood).toBe(70 - 12);
+    const ship = s.ships[0]!;
+    const promised = ticksUntilHome(state, s, ship);
+    expect(promised).toBe(roundTripTicks(s, ship, "salzwiek", state));
+    expect(renderShipping(state)).toContain(SHIP.first.home("3:40"));
+    // The promise holds in every phase of the trip.
+    for (let left = promised; left > 0; left--) {
+      expect(ticksUntilHome(state, s, ship)).toBe(left);
+      state.tick++;
+      updateShipping(state);
+    }
+    expect(s.voyages).toBe(1);
+    expect(renderShipping(state)).toContain(SHIP.stats.voyages);
+  });
+
+  it("names what is missing for the first ship and points to the trader", () => {
+    const state = island();
+    state.goods.wood = 18;
+    const html = renderShipping(state);
+    expect(button(html, "build:jolle").disabled).toBe(true);
+    expect(html).toContain(SHIP.first.missing);
+    expect(html).toContain('data-modal="trader"');
+    state.goods.wood = 40;
+    state.gold = 100;
+    expect(renderShipping(state)).toContain(SHIP.first.missingGold);
+  });
+
+  it("suggests another surplus while wood is short and leaves an own plan alone", () => {
+    const state = island();
+    shippingAction(state, "build:jolle");
+    const s = shippingOf(state)!;
+    state.goods.wood = 20;
+    expect(suggestTrip(state, s, s.ships[0]!)).toMatchObject({ port: "birkenholm", good: "fish", load: 12, ready: true });
+    Object.assign(state.goods, { fish: 0, cloth: 0, tools: 0 });
+    expect(suggestTrip(state, s, s.ships[0]!)).toMatchObject({ good: "wood", ready: false });
+    expect(shippingAction(state, "trip:1")).toBe(true);
+    expect(renderShipping(state)).toContain(SHIP.first.waiting(shipName(1), 1, "Holz"));
+    shippingAction(state, "auto:1:off");
+    expect(buttons(renderShipping(state)).some((b) => b.id === "trip:1")).toBe(false);
   });
 
   it("only offers buttons whose ids the engine accepts", () => {

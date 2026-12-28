@@ -11,6 +11,10 @@ import { STORY, TITLES } from "../i18n/story.ts";
 import { hasPost } from "../engine/neighbors.ts";
 import { PEOPLE } from "../i18n/neighbors.ts";
 import { campaignLink } from "./campaign.ts";
+import { charterPath, nearestDream, type CharterPath } from "./charterPath.ts";
+import { collapsedPath, renderNearestDream, renderPathCard } from "./charterPathCard.ts";
+import { C } from "../i18n/campaign.ts";
+import { STAGES } from "../engine/destinations.ts";
 import { AUDIO } from "../i18n/audio.ts";
 import type { AudioMix } from "../audio/sound.ts";
 import { roadAccess, type RoadPlan } from "../engine/roads.ts";
@@ -142,6 +146,7 @@ export function renderGoalCard(
   collapsed: boolean | null,
   waitControl?: (goal: GoalView) => string,
   goal = currentGoal(state),
+  path: CharterPath | null = charterPath(state, goal.advice),
 ): string {
   const sandbox = goal.index >= goal.total;
   // Surface a stalled supply chain without forgetting the player's chosen ambition.
@@ -159,23 +164,37 @@ export function renderGoalCard(
     return `<span class="pip ${cls}"></span>`;
   }).join("");
 
-  collapsed ??= sandbox && !urgent;
+  collapsed ??= false;
+  // With every step done or skipped, the path leads on to the dream this town is closest to.
+  const dream = path && !path.open.length ? nearestDream(state) : null;
   const toggle = `<button class="icon-btn goal-toggle" data-action="toggle-goal" aria-expanded="${!collapsed}" title="${collapsed ? DE.goals.expand : DE.goals.collapse}" aria-label="${collapsed ? DE.goals.expand : DE.goals.collapse}">${icon(collapsed ? "chevronDown" : "chevronUp")}</button>`;
 
   if (collapsed) {
+    const next = path && collapsedPath(state, path, dream);
+    // A guild commission has its own stages. Everything else keeps the general title.
+    const stage = state.expedition?.stage;
+    const idle = stage === undefined ? STORY.title : stage === STAGES ? C.completed : C.stage(stage);
     return `
       <section class="panel goal-card is-collapsed${hasReady ? " has-ready-honor" : ""}" aria-label="${DE.goals.sectionLabel}">
         <div class="goal-head">
-          <span class="goal-emblem">${icon(hasReady ? "crown" : sandbox ? "lighthouse" : "flag")}</span>
+          <span class="goal-emblem">${icon(hasReady ? "crown" : next ? next.icon : sandbox ? "lighthouse" : "flag")}</span>
           <div class="goal-head-text">
-            <span class="goal-title">${escapeHtml(sandbox && !track ? (scarce ? DE.goals.bottleneck(DE.goods[scarce]) : urgent ? DE.goals.nextStep : STORY.title) : title)}</span>
-            ${sandbox ? renderCollapsedHonorPill(state) : `<span class="goal-mini">${meter(ratio, "meter-brass")}<span class="num">${DE.goals.progress(goal.current, goal.target)}</span></span>`}
+            <span class="goal-title">${escapeHtml(next ? next.title : sandbox && !track ? (scarce ? DE.goals.bottleneck(DE.goods[scarce]) : urgent ? DE.goals.nextStep : idle) : title)}</span>
+            ${next ? next.mini : sandbox ? renderCollapsedHonorPill(state) : `<span class="goal-mini">${meter(ratio, "meter-brass")}<span class="num">${DE.goals.progress(goal.current, goal.target)}</span></span>`}
           </div>
           ${toggle}
         </div>
       </section>`;
   }
 
+  if (path && (path.open.length || dream)) {
+    const { action } = goal.advice;
+    const build = action?.kind === "tool"
+      ? `<button class="btn btn-ghost btn-sm" ${actionAttrs(action)} data-guided="1">${actionIcon(action)}<span>${escapeHtml(actionLabel(action))}</span></button>`
+      : "";
+    const town = (waitControl?.(goal) ?? "") + build;
+    return dream ? renderNearestDream(dream, toggle, town) : renderPathCard(state, path, toggle, town);
+  }
   if (track) {
     const trackReady = ready.includes(track);
     return `<section class="panel goal-card${hasReady ? " has-ready-honor" : ""}" aria-label="${STORY.title}">

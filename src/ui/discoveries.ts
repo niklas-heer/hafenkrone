@@ -20,6 +20,7 @@ import {
   type Milestone,
   type MilestoneKind,
 } from "../engine/discoveries.ts";
+import { getStorageCapacity } from "../engine/common.ts";
 import type { BuildingType, GameState } from "../engine/types.ts";
 import { DE, formatNumber } from "../i18n/de.ts";
 import { DISC } from "../i18n/discoveries.ts";
@@ -210,6 +211,17 @@ function renderMilestones(state: GameState): string {
   </section>`;
 }
 
+/** The first discovery is a free choice. This names one that helps the town right now. */
+export function firstDiscoveryTip(state: GameState): "depots" | "forestry" {
+  return state.goods.wood >= getStorageCapacity(state) ? "depots" : "forestry";
+}
+
+function renderTip(state: GameState): string {
+  const tip = firstDiscoveryTip(state);
+  return `<div class="disc-tip"><p><strong>${icon("sparkle")}${DISC.tip.label}</strong> ${DISC.tip[tip]} ${DISC.tip.free}</p>
+    <button class="btn btn-teal" data-action="discovery-show" data-id="${tip}"><span>${DISC.tip.show(DISC.nodes[tip].name)}</span></button></div>`;
+}
+
 /** The complete discoveries modal, in the same frame as the other dialogs. */
 export function renderDiscoveries(state: GameState): string {
   const points = discoveryPoints(state);
@@ -232,6 +244,7 @@ export function renderDiscoveries(state: GameState): string {
         ${points === 0 && made < DISCOVERIES.length ? `<p class="disc-hint">${DISC.noPoints}</p>` : ""}
       </div>
     </section>
+    ${made === 0 && points > 0 ? renderTip(state) : ""}
     <div class="disc-chart">
       <div class="disc-root">${compassRose()}<span><strong>${DISC.root}</strong><small>${DISC.rootNote}</small></span></div>
       ${forkRoutes()}

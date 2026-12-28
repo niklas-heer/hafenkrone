@@ -65,6 +65,8 @@ export const C = {
   seals: (n: number) => `${n} von 100 Siegeln`,
   intro:
     "Wähle eine Gilde und einen Hafen. Auf jeder Insel baust du eine schwimmende Festhalle in fünf Etappen. Du bestimmst die Reihenfolge.",
+  newcomer:
+    "Du gründest eine zweite Stadt auf einer fernen Insel. Deine jetzige Insel bleibt gespeichert, und im Menü findest du den Weg zurück. Für die fertige Festhalle bekommst du ein Siegel, das dir bei späteren Reisen Vorräte schenkt.",
   chapter: (n: number) => `Gilde ${n + 1} von 10`,
   previous: "Vorige Gilde",
   next: "Nächste Gilde",

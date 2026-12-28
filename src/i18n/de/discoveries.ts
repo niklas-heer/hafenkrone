@@ -15,6 +15,13 @@ export const DISC = {
   earned: (earned: number, total: number) => `${earned} von ${total} Meilensteinen erreicht`,
   made: (n: number, total: number) => `${n} von ${total} Entdeckungen gemacht`,
   noPoints: "Erreiche einen weiteren Meilenstein, um die nächste Erkenntnis zu verdienen.",
+  tip: {
+    label: "Vorschlag",
+    depots: "Dein Holzlager ist voll. Mit Speicherbau passt mehr hinein.",
+    forestry: "Mit Forstkunde kommt mehr Holz ins Lager. Das hilft beim Bauen und bei deinem ersten Schiff.",
+    free: "Du kannst auch jede andere erste Entdeckung wählen.",
+    show: (name: string) => `${name} ansehen`,
+  },
   tier: ["I", "II", "III"] as const,
   effect: "Wirkung",
   requires: "Voraussetzungen",

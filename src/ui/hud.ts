@@ -34,6 +34,7 @@ import { streetHit, streetPoint, streetBounds } from "./streetChart.ts";
 import { PerformanceOverlay } from "./performanceOverlay.ts";
 import { computeEconomySummary, getBuildingAt } from "../engine/simulation.ts";
 import type { GameState, GoodType, GridPos, TaxLevel } from "../engine/types.ts";
+import { charterPath, PATH_STEPS } from "./charterPath.ts";
 import { currentGoal, NudgeGuide, TRADE_STEP, type GoalView } from "./advice.ts";
 import { renderInspector } from "./inspector.ts";
 import { ReleaseHistory } from "./releases.ts";
@@ -530,9 +531,12 @@ export class HudController {
         title="${hint}" aria-label="${label}. ${hint}">${icon(view.waiting ? "close" : "clock")}${label}</button>`;
     };
     const goalView = lesson ? undefined : currentGoal(state);
+    const path = goalView
+      ? charterPath(state, goalView.advice, { skipped: this.nudges.skipped(state), seals: view.seals?.length ?? 0, voyage: saved })
+      : null;
     this.patch("goal", lesson
       ? renderTutorial(state, waitControl())
-      : renderGoalCard(state, tool ? !this.expandedDuringPlacement : this.goalCollapsed, waitControl, goalView));
+      : renderGoalCard(state, tool ? !this.expandedDuringPlacement : this.goalCollapsed, waitControl, goalView, path));
     this.patch("town",lesson || view.selectedTool || selected || (!state.stats.peakPopulation && state.tick < 240) ? "" : renderTownLinks(state));
     this.root.classList.toggle("visiting", Boolean(view.visit));
     this.patch("visit",view.visit?renderVisit(view.visit):"");
@@ -549,7 +553,7 @@ export class HudController {
     this.patch("notices", notices);
     // News and toasts come first. The suggestion waits until the player has free hands.
     const free = !view.tutorial && !tool && !selected && !view.visit && !view.activeModal && !view.toast && !notices && !honorBanner;
-    this.patch("nudge", renderNudge(state, this.nudges.update(state, free, goalOpen, goalView)));
+    this.patch("nudge", renderNudge(state, this.nudges.update(state, free, goalOpen, goalView, path)));
     this.patch("camera", renderCameraControls());
     this.patch(
       "place",
@@ -686,6 +690,18 @@ export class HudController {
         this.nudges.settle(false);
         this.repaint();
         return;
+      case "path-skip": {
+        const step = PATH_STEPS.find((step) => step === d.id);
+        if (step && this.lastView) this.nudges.skip(this.lastView.state, step);
+        this.repaint();
+        return;
+      }
+      case "discovery-show": {
+        const node = this.root.querySelector<HTMLElement>(`.modal-discoveries [data-discovery="${CSS.escape(d.id ?? "")}"]`);
+        node?.scrollIntoView({ block: "center" });
+        node?.querySelector<HTMLElement>("[data-action=research]")?.focus({ preventScroll: true });
+        return;
+      }
       case "honor-dismiss":
         if (this.lastView) this.honorTracker.dismiss(this.lastView.state);
         this.repaint();

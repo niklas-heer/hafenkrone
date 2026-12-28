@@ -16,7 +16,7 @@ import {
   ALL_GOODS,
   UPGRADE_SATISFACTION,
 } from "../engine/buildings.ts";
-import { DISCOVERY_EFFECTS, hasDiscovery } from "../engine/discoveries.ts";
+import { DISCOVERY_EFFECTS, DISCOVERY_TIER_GOLD, hasDiscovery } from "../engine/discoveries.ts";
 import { HARBOR_STAGE_COUNT, getHarborStage, harborGoals, harborOrder, orderReserve, traderCountdown } from "../engine/harbor.ts";
 import {
   DROUGHT_FARMS,
@@ -33,6 +33,7 @@ import {
 } from "../engine/simulation.ts";
 import { expeditionYield } from "../engine/campaign.ts";
 import { quoteTrade, type TradeQuote } from "../engine/trade.ts";
+import { buildCost, canAfford as canAffordShip, createShipping } from "../engine/shipping.ts";
 import { INCIDENT_MIN_POPULATION, deliveryToStock, hasPickupRoute } from "../engine/townCare.ts";
 import { TICKS_PER_DAY, islandTime } from "../engine/calendar.ts";
 import { gardenCoverage } from "../engine/gardens.ts";
@@ -40,6 +41,7 @@ import { fairOn, gathering, islandDay } from "../engine/islandLife.ts";
 import { hasSquare } from "../engine/market.ts";
 import { pendingCount, productionMultiplier } from "../engine/neighborhood.ts";
 import { PROJECTS, projectProgress, residentHome } from "../engine/neighbors.ts";
+import { firstShip, PATH_STEPS, type CharterPath, type PathStep } from "./charterPath.ts";
 import type {
   Building,
   BuildingType,
@@ -834,14 +836,14 @@ export function currentGoal(state: GameState): GoalView {
 export type NudgeAction =
   | GoalAction
   | { kind: "open"; modal: "neighbors"; person: number }
-  | { kind: "open"; modal: "calendar" | "council" | "chart" };
+  | { kind: "open"; modal: "calendar" | "council" | "chart" | PathStep };
 
 /** `key` identifies the suggestion for this town. `person` indexes the neighbor album. */
 export type Nudge =
   | { key: `post-${number}` | "meet" | `meet-${number}`; code: "post" | "meet"; person: number; action: NudgeAction }
-  | { key: string; code: "resume"; advice: Advice; action: NudgeAction }
+  | { key: string; code: "resume"; advice: Advice; step?: PathStep; action: NudgeAction }
   | { key: string; code: "market"; book: boolean; action: NudgeAction }
-  | { key: string; code: "stall" | "dream" | "garden" | "council" | "walk"; action: NudgeAction };
+  | { key: string; code: "stall" | "dream" | "garden" | "council" | "walk" | PathStep; action: NudgeAction };
 
 /** Nothing to build, buy or repair: the harbor book itself says to let time pass. */
 const WAITING = new Set<AdviceCode>([
@@ -884,13 +886,27 @@ function isLull(goal: GoalView): boolean {
 const GARDEN_RESERVE = { gold: 150, wood: 12 };
 
 /** Suggestions for this lull, most timely first. Market day does not wait for a repair once the town stands. */
-export function nudges(state: GameState, goal = currentGoal(state)): Nudge[] {
-  if (isLull(goal)) return suggestions(state, goal);
-  return goal.index >= goal.total ? suggestions(state, goal).filter((n) => n.code === "market") : [];
+export function nudges(
+  state: GameState,
+  goal = currentGoal(state),
+  path: CharterPath | null = null,
+  goalOpen = false,
+): Nudge[] {
+  if (isLull(goal)) return suggestions(state, goal, path, goalOpen);
+  return goal.index >= goal.total ? suggestions(state, goal, path, goalOpen).filter((n) => n.code === "market") : [];
+}
+
+/** Whether the player can act on a step of the charter path right away. */
+function pathStepReady(state: GameState, step: PathStep): boolean {
+  if (step === "discoveries") return state.gold >= DISCOVERY_TIER_GOLD[1];
+  if (step === "campaign") return true;
+  const ship = firstShip(state.shipping);
+  if (ship) return ship.status === "docked" && !ship.route.auto && !ship.blocked;
+  return canAffordShip(state, buildCost(state.shipping ?? createShipping(state), "jolle"));
 }
 
 /** Every open suggestion, lull or not. Each opens an existing screen or tool. */
-function suggestions(state: GameState, goal: GoalView): Nudge[] {
+function suggestions(state: GameState, goal: GoalView, path: CharterPath | null, goalOpen: boolean): Nudge[] {
   const list: Nudge[] = [];
   const day = islandDay(state.tick);
   const { hour } = islandTime(state.tick);
@@ -923,7 +939,12 @@ function suggestions(state: GameState, goal: GoalView): Nudge[] {
       if (n.path === undefined && homes.some((b) => b.id === n.home))
         list.push({ key: `meet-${person}`, code: "meet", person, action: { kind: "open", modal: "neighbors", person } });
   }
-  if (goal.index >= goal.total && !state.story?.focus && !Object.keys(state.story?.honors ?? {}).length)
+  // An open goal card already shows the path, and the dreams once the path is done.
+  const onCard = path !== null && goalOpen;
+  if (path && !onCard)
+    for (const step of path.open)
+      if (pathStepReady(state, step)) list.push({ key: step, code: step, action: { kind: "open", modal: step } });
+  if (!onCard && goal.index >= goal.total && !state.story?.focus && !Object.keys(state.story?.honors ?? {}).length)
     list.push({ key: "dream", code: "dream", action: { kind: "modal", modal: "harbor", tab: "goals" } });
   if (square && !stall) list.push({ key: "stall", code: "stall", action: { kind: "open", modal: "calendar" } });
   const cost = BUILDING_DEFS.rose_garden.cost;
@@ -944,8 +965,10 @@ function suggestions(state: GameState, goal: GoalView): Nudge[] {
   return list;
 }
 
-/** Where to pick up the thread after a break. The followed dream outranks an optional building. */
-function resumeNudge(state: GameState, goal = currentGoal(state)): Nudge | null {
+/** Where to pick up the thread after a break. The followed dream and the charter path outrank an optional building. */
+function resumeNudge(state: GameState, goal: GoalView, path: CharterPath | null): Nudge | null {
+  const step = path?.open[0];
+  if (step) return { key: "resume", code: "resume", advice: goal.advice, step, action: { kind: "open", modal: step } };
   const dream = goal.index >= goal.total && !REPAIRS.has(goal.advice.code) && state.story?.focus;
   const action: GoalAction | undefined = dream ? { kind: "modal", modal: "harbor", tab: "goals" } : goal.advice.action;
   return action ? { key: "resume", code: "resume", advice: goal.advice, action } : null;
@@ -974,6 +997,9 @@ export const NUDGE_TIMING = {
   returning: 240,
 } as const;
 
+/** A skipped step of the charter path shares the memory of answered suggestions. */
+const SKIP = "skip-";
+
 /** Shows at most one suggestion at a time, with long pauses in between. */
 export class NudgeGuide {
   private state: GameState | null = null;
@@ -998,7 +1024,13 @@ export class NudgeGuide {
    * `free` is false while the player builds, inspects, reads or follows the introduction.
    * `goalOpen` means that the goal card already shows the next step.
    */
-  public update(state: GameState, free: boolean, goalOpen: boolean, sharedGoal?: GoalView): Nudge | null {
+  public update(
+    state: GameState,
+    free: boolean,
+    goalOpen: boolean,
+    sharedGoal?: GoalView,
+    path: CharterPath | null = null,
+  ): Nudge | null {
     if (state !== this.state) this.enter(state);
     const passed = Math.max(0, state.tick - this.lastTick);
     this.lastTick = state.tick;
@@ -1007,7 +1039,7 @@ export class NudgeGuide {
       return null;
     }
     if (this.returning) {
-      const resume = goalOpen ? null : resumeNudge(state, sharedGoal);
+      const resume = goalOpen ? null : resumeNudge(state, sharedGoal ?? currentGoal(state), path);
       if (resume) return this.show(resume, passed);
       this.returning = false;
       this.current = null;
@@ -1018,12 +1050,12 @@ export class NudgeGuide {
       const { key } = this.current;
       const goal = sharedGoal ?? currentGoal(state);
       const kept =
-        (goal.index >= goal.total || isLull(goal)) && suggestions(state, goal).find((n) => n.key === key);
+        (goal.index >= goal.total || isLull(goal)) && suggestions(state, goal, path, goalOpen).find((n) => n.key === key);
       if (kept) return this.show(kept, passed);
       this.rest(NUDGE_TIMING.afterInterruption);
       return null;
     }
-    const next = nudges(state, sharedGoal).find((n) => !this.done.has(n.key) && !this.ignored.has(n.key) && !this.tooSoon(n));
+    const next = nudges(state, sharedGoal, path, goalOpen).find((n) => !this.done.has(n.key) && !this.ignored.has(n.key) && !this.tooSoon(n));
     this.calmFor = next ? this.calmFor + passed : 0;
     return next && this.calmFor >= NUDGE_TIMING.settle ? this.show(next, passed) : null;
   }
@@ -1038,6 +1070,18 @@ export class NudgeGuide {
       this.memory.write(this.state.seed, [...this.done]);
     }
     this.rest(used ? NUDGE_TIMING.afterUse : NUDGE_TIMING.afterDismiss);
+  }
+
+  /** Steps of the charter path this town's player chose to leave out. */
+  public skipped(state: GameState): ReadonlySet<PathStep> {
+    if (state !== this.state) this.enter(state);
+    return new Set(PATH_STEPS.filter((step) => this.done.has(SKIP + step)));
+  }
+
+  public skip(state: GameState, step: PathStep): void {
+    if (state !== this.state) this.enter(state);
+    this.done.add(SKIP + step);
+    this.memory.write(state.seed, [...this.done]);
   }
 
   /** An interrupted introduction may return. Another resident waits. */

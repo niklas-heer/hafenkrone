@@ -130,7 +130,7 @@ export function renderCampaign(s: GameState, view: CampaignView) {
     map = frontierSettings(seed)!;
   const resume = saved !== null ? action("resume", icon("ship") + C.resume + " · " + C.name(saved), true) : "";
   return `<div class="journey">
-    <div class="journey-row"><b>${C.seals(seals.length)}</b>${resume}</div><p>${C.intro}</p>
+    <div class="journey-row"><b>${C.seals(seals.length)}</b>${resume}</div>${seals.length || saved !== null ? "" : `<p class="journey-newcomer">${icon("flag")}<span>${C.newcomer}</span></p>`}<p>${C.intro}</p>
     <div class="journey-row journey-pager">${action("prev", icon("chevronLeft") + C.previous)}
       <strong>${goodIcon(GUILDS[n]!)} ${C.guild(id)} · ${n + 1}/10</strong>${action("next", C.next + icon("chevronRight"))}</div>
     <div class="journey-map">

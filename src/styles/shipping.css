@@ -910,3 +910,74 @@
     transition: none !important;
   }
 }
+
+/* The first voyage takes the place of an empty ledger. */
+.shp-first {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(168, 123, 50, 0.5);
+  background: linear-gradient(90deg, rgba(232, 199, 125, 0.32), rgba(232, 199, 125, 0.08));
+}
+
+.shp-first .shp-ledger-text {
+  flex: 1;
+}
+
+.shp-first-actions,
+.shp-first-facts,
+.shp-first-facts span,
+.shp-first-home {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.shp-first-facts span,
+.shp-first-home,
+.shp-first-cargo {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 5px;
+}
+
+.shp-first-facts span,
+.shp-first-home {
+  font-weight: 700;
+}
+
+.shp-first .icon {
+  flex: none;
+}
+
+/* The text column stacks its children, so the meter must keep its own height. */
+.shp-first .meter {
+  flex: none;
+  margin-block: 6px;
+}
+
+.shp-first-actions .btn {
+  min-height: 48px;
+}
+
+@media (max-width: 620px) {
+  .shp-first {
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .shp-first .shp-ledger-art {
+    align-self: flex-start;
+    width: 60px;
+    height: 60px;
+  }
+
+  .shp-first .shp-ship-art {
+    width: 50px;
+    height: 34px;
+  }
+}
