@@ -182,6 +182,18 @@ let justBuilt = false;
 let roadPlan: RoadPlan | null = null;
 /** The end of the route the player tapped. The next tap on the map moves it. */
 let roadPick: RoadEnd | null = null;
+let dragMode: "pan" | "orbit" | "road" | null = null;
+/** A route being drawn or changed: which end follows the finger, and what to restore if the drag is broken off. */
+let roadDrag: {
+  plan: RoadPlan;
+  end: RoadEnd;
+  /** True when both ends were set before, so this drag moves one of them. */
+  moving: boolean;
+  prior: RoadPlan | null;
+  priorPreview: GridPos | null;
+  key: string;
+  tile: GridPos | null;
+} | null = null;
 let roadKind: RoadKind = "dirt";
 let movingHouseId: number | null = null;
 let gardenHome: number | undefined;
@@ -425,6 +437,9 @@ function findBuilding(id: number | null): Building | undefined {
 function clearPlacement(): void {
   roadPlan = null;
   roadPick = null;
+  // A finger may still hold one end. Its next move must not bring the route back.
+  roadDrag = null;
+  if (dragMode === "road") dragMode = null;
   previewPos = null;
   demolishTargetId = null;
   justBuilt = false;
@@ -714,6 +729,7 @@ function startNewState(next: GameState, message: string): void {
   seenFirsts = new Set(Object.keys(state.story?.firsts ?? {}));
   sampleStock(state);
   atTitle = false;
+  if (question) settleQuestion();
   question = undefined;
   returnCamera = undefined;
   libraryView = {entries: []};
@@ -1767,18 +1783,6 @@ interface TrackedPointer {
 }
 
 const activePointers = new Map<number, TrackedPointer>();
-let dragMode: "pan" | "orbit" | "road" | null = null;
-/** A route being drawn or changed: which end follows the finger, and what to restore if the drag is broken off. */
-let roadDrag: {
-  plan: RoadPlan;
-  end: RoadEnd;
-  /** True when both ends were set before, so this drag moves one of them. */
-  moving: boolean;
-  prior: RoadPlan | null;
-  priorPreview: GridPos | null;
-  key: string;
-  tile: GridPos | null;
-} | null = null;
 let pressStart: { x: number; y: number } | null = null;
 let lastPointer: { x: number; y: number } | null = null;
 let dragging = false;
@@ -1920,7 +1924,9 @@ canvas.addEventListener("pointerdown", (ev) => {
         // Only the start is set. Dragging from it draws the route.
         const g = gridAt(p);
         const tol = isTouch ? 1 : 0;
-        if (Math.abs(g.x - plan.from.x) <= tol && Math.abs(g.y - plan.from.y) <= tol) end = "to";
+        // At a large building the marker stands on the doorstep, away from the tapped tile.
+        const starts = [plan.from, endTile(plan, "from")!];
+        if (starts.some((tile) => Math.abs(g.x - tile.x) <= tol && Math.abs(g.y - tile.y) <= tol)) end = "to";
       }
       dragMode = plan && end ? "road" : "pan";
       if (plan && end)

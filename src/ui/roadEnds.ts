@@ -38,7 +38,9 @@ export function roadEndAt(plan: RoadPlan | null, cam: Camera3D, p: ScreenPoint, 
   for (const end of ["from", "to"] as const) {
     const tile = endTile(plan, end)!;
     const at = groundToScreen(cam, tile.x, tile.y, p.w, p.h);
-    const distance = at ? Math.hypot(at.x - p.x, at.y - p.y) : Infinity;
+    // A marker beyond the edge is out of sight, so a touch there means the map.
+    const visible = at && at.x >= 0 && at.x <= p.w && at.y >= 0 && at.y <= p.h;
+    const distance = visible ? Math.hypot(at.x - p.x, at.y - p.y) : Infinity;
     if (distance <= reach) {
       best = end;
       reach = distance;

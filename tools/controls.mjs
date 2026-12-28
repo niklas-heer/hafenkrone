@@ -122,6 +122,20 @@ export async function roadTouch(page, tap, shot = async () => {}) {
     await input("touchCancel");
     await expectRoute(a, b, "a cancelled touch restores the route");
 
+    // Cancelling the plan while a finger still holds one end must not bring the route back.
+    await input("touchStart", [sx, sy]);
+    await input("touchMove", [cx, cy]);
+    await expectRoute(c, b, "the start follows the finger");
+    await page.evaluate(() => document.querySelector('[data-action="cancel-placement"]').click());
+    await input("touchMove", [sx, sy]);
+    await input("touchEnd");
+    const left = await page.locator(PLACE + " strong").allInnerTexts();
+    for (const from of [a, c]) assert.ok(!left.includes((await route(from, b)).title), "a cancelled route came back");
+    if (!left.length) await tap('.dock-item[data-tool="road"]');
+    await touch(a);
+    await touch(b);
+    await expectRoute(a, b, "a new route after cancelling");
+
     // Far out a tile is smaller than a finger. The marker still catches it 20 px away.
     await aim(60);
     await frames(page, 2);

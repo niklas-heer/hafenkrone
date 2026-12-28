@@ -42,6 +42,17 @@ describe("ends of a planned road", () => {
     expect(roadEndAt(plan, far, at(far, to), true)).toBe("to");
   });
 
+  it("leaves a marker beyond the screen edge alone", () => {
+    // Pan until the marker sits just left of the picture.
+    const pans = Array.from({ length: 400 }, (_, i) => ({ ...camera(22), targetX: from.x + i * 0.1, targetZ: from.y - i * 0.1 }));
+    const x = (cam: (typeof pans)[number]) => groundToScreen(cam, from.x, from.y, 1180, 820)!.x;
+    const outside = pans.find((cam) => x(cam) < 0 && x(cam) > -20)!;
+    const inside = pans.find((cam) => x(cam) >= 0 && x(cam) < 20)!;
+    const y = groundToScreen(outside, from.x, from.y, 1180, 820)!.y;
+    expect(roadEndAt(plan, outside, { x: 2, y, w: 1180, h: 820 }, true)).toBeNull();
+    expect(roadEndAt(plan, inside, at(inside, from), true)).toBe("from");
+  });
+
   it("stays fixed on a suggested connection and before the route has a destination", () => {
     const cam = camera(22);
     expect(roadEndAt({ ...plan, connection: true }, cam, at(cam, from), true)).toBeNull();
