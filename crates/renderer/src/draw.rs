@@ -350,7 +350,14 @@ impl Viewer {
             }
         }
 
-        self.waves.draw(&self.queue, &mut cmd, seconds, quality.wave_interval);
+        let water_visible = self
+            .world_chunks
+            .values()
+            .any(|chunk| chunk.role == ROLE_WATER && main_frustum.intersects_aabb(chunk.bounds));
+        if water_visible || !self.waves.initialized() {
+            self.waves
+                .draw(&self.queue, &mut cmd, seconds, quality.wave_interval);
+        }
         if let Some(sea) = &self.ocean {
             sea.reflect(self, &mut tapes.mirror, &mut cmd, walker_count, cart_count, cam_pos);
         }

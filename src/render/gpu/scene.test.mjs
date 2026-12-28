@@ -146,10 +146,12 @@ test("seasons tint the meadow through the shader and re-upload only the repainte
     // Each canopy uploads its solid core and its leaf cards.
     assert.equal(initialForestUploads, 2);
 
-    // Unchanged frame performs zero redundant uploads.
+    // Unchanged frame performs zero redundant uploads and zero redundant set_season writes.
+    const seasonsAfterFirst = seasons.length;
     update(r, state, frame, false);
     assert.equal(worldUploads.filter(u => u.role === 1).length, 1);
     assert.equal(instancedUploads.length, 2);
+    assert.equal(seasons.length, seasonsAfterFirst);
 
     // A new season repaints the oak canopy; the meadow mesh stays as it is.
     canopyColors.setXYZ(0, 0.91, 0.42, 0.18);
@@ -164,10 +166,16 @@ test("seasons tint the meadow through the shader and re-upload only the repainte
     assert.equal(instancedUploads.length, 4);
     assert.ok(Math.abs(instancedUploads[3].verts[8] - 0.91) < 1e-4);
 
-    // Subsequent frame at same season step stays cached.
+    // Subsequent frame at same season step stays cached without resending season or rescanning blocks.
+    const seasonsAfterWinter = seasons.length;
+    const origEntries = r.blocks.entries.bind(r.blocks);
+    let blockScans = 0;
+    r.blocks.entries = () => { blockScans++; return origEntries(); };
     update(r, state, frame, false);
     assert.equal(worldUploads.filter(u => u.role === 1).length, 1);
     assert.equal(instancedUploads.length, 4);
+    assert.equal(seasons.length, seasonsAfterWinter);
+    assert.equal(blockScans, 0);
   } finally {
     if (previousDoc === undefined) delete globalThis.document;
     else globalThis.document = previousDoc;

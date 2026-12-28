@@ -132,6 +132,10 @@ impl Waves {
         }
     }
 
+    pub fn initialized(&self) -> bool {
+        !self.drawn.is_nan()
+    }
+
     pub fn draw(&mut self, queue: &Queue, cmd: &mut CommandEncoder, seconds: f32, min_interval: f32) {
         // Above sixty pictures a second (or at lowered quality), skip redundant wave bakes.
         if (seconds - self.drawn).abs() < min_interval {

@@ -279,9 +279,18 @@ export function islandEffects(viewer, r, stats, textureLayer) {
     if (cast) casts.add(obj);
     objects.push(obj);
   }
+  function updateVisibleWorld(node) {
+    if (!node.visible) return;
+    if (node.matrixAutoUpdate) node.updateMatrix();
+    if (node.parent) node.matrixWorld.multiplyMatrices(node.parent.matrixWorld, node.matrix);
+    else node.matrixWorld.copy(node.matrix);
+    const children = node.children;
+    for (let i = 0; i < children.length; i++) updateVisibleWorld(children[i]);
+  }
   function collect(root, filter=add) {
     if (!root?.visible || (root.isGroup && !root.children.length)) return;
-    root.updateWorldMatrix(true,true);
+    root.parent?.updateWorldMatrix(true, false);
+    updateVisibleWorld(root);
     root.traverseVisible(filter);
   }
   function collectStatic(root, filter=add) {

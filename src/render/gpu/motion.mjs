@@ -377,9 +377,12 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}, lea
           const moved = record.facing !== entry.facing || record.progress !== building.buildProgress;
           // Houses share instanced villager batches; step them on a shared clock
           // so unchanged frames skip rewriting and uploading all shared house batches.
-          const hz = isHouse
-            ? (distSq > 196 ? 10 : 20)
-            : (distSq > 1024 ? 15 : distSq > 256 ? 30 : 0);
+          const slowQuality = (r.qualityLevel ?? 0) >= 2;
+          const hz = slowQuality
+            ? (isHouse ? 5 : (distSq > 256 ? 10 : 15))
+            : isHouse
+              ? (distSq > 196 ? 10 : 20)
+              : (distSq > 1024 ? 15 : distSq > 256 ? 30 : 0);
           const phase = isHouse || entry.reach ? 0 : (id * 0.61803398875) % 1;
           const due = (time === record.time && hour !== record.hour) || time !== record.time && (!hz || entry.isSite || appeared || record.time === undefined ||
             Math.floor(time * hz + phase) !== Math.floor(record.time * hz + phase));
@@ -425,12 +428,18 @@ export function createMotion(viewer, richGeometry, textureLayer, stats = {}, lea
       let i=0, offset=0;
       for (const batch of batches.values()) {
         if (!batch.uploaded) continue;
-        for (const key of batch.leaves ? [batch.key, batch.key + LEAF_KEY_OFFSET] : [batch.key]) {
-          ranges[i++] = key;
+        const end = batch.count * FLOATS;
+        ranges[i++] = batch.key;
+        ranges[i++] = batch.count;
+        if (end) {
+          poses.set(batch.data.subarray(0, end), offset);
+          offset += end;
+        }
+        if (batch.leaves) {
+          ranges[i++] = batch.key + LEAF_KEY_OFFSET;
           ranges[i++] = batch.count;
-          if (batch.count) {
-            const end = batch.count*FLOATS;
-            poses.set(batch.data.subarray(0,end),offset);
+          if (end) {
+            poses.set(batch.data.subarray(0, end), offset);
             offset += end;
           }
         }

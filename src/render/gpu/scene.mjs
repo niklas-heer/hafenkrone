@@ -109,7 +109,9 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
   let forestKeys = new Set();
   let natureKeys = new Set();
   let layout, forestHash, occupancyHash, terrainRef, siteSig, fixtures;
-  let canopyColorSig = "";
+  let roadVersion, honorMask, buildingChildren, districtMode, blockCount;
+  let lastSeasonR = NaN, lastSeasonG = NaN, lastSeasonB = NaN, lastSeasonF = NaN;
+  const canopyVersions = [];
   let motionTick, motionState, planning;
   let shipRoot, sailPosition, mooring, sailVersion, tied;
   const traderInst = new Float32Array(20);
@@ -308,17 +310,130 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
     }
   }
 
+  function syncTrader(r) {
+    // Keep the hull in local space. The same model changes shape when the
+    // crew gathers the sails and attaches the gangplank at the quay.
+    if (!r.traderShip?.group) return;
+    const shipGroup = r.traderShip.group;
+    if (shipGroup.visible && shipRoot !== shipGroup) {
+      sailPosition = shipGroup.getObjectByName("trader-main")?.geometry.attributes.position;
+      mooring = shipGroup.getObjectByName("trader-mooring");
+    }
+    if (!shipGroup.visible) {
+      if (shipRoot) viewer.remove_instanced(900);
+      shipRoot = undefined;
+    } else if (shipRoot !== shipGroup || sailVersion !== sailPosition?.version || tied !== mooring?.visible) {
+      shipGroup.updateMatrixWorld(true);
+      const parts = [];
+      shipGroup.traverseVisible(obj => {
+        if (
+          obj.isMesh &&
+          !obj.isInstancedMesh &&
+          obj.material &&
+          !Array.isArray(obj.material) &&
+          !obj.material.transparent
+        ) {
+          const localMat = { elements: identity() };
+          for (let part = obj; part !== shipGroup; part = part.parent) {
+            product(localMat.elements,part.matrix.elements,localMat.elements);
+          }
+          parts.push([obj, obj.geometry?.index?.array ?? null, { worldMatrix: localMat }]);
+        }
+      });
+      const { verts, indices } = richGeometry(parts, textureLayer);
+      if (indices.length) {
+        traderInst.set(shipGroup.matrixWorld.elements, 0);
+        viewer.upload_instanced(900, verts, indices, traderInst);
+        shipRoot = shipGroup;
+        sailVersion = sailPosition?.version;
+        tied = mooring?.visible;
+        stats.uploads++;
+      }
+    } else {
+      shipGroup.updateMatrixWorld(true);
+      const els = shipGroup.matrixWorld.elements;
+      let moved = false;
+      for (let i = 0; i < 16; i++) {
+        if (traderInst[i] !== els[i]) {
+          moved = true;
+          break;
+        }
+      }
+      if (moved) {
+        traderInst.set(els, 0);
+        viewer.update_instances(900, traderInst);
+      }
+    }
+  }
+
   function update(r, state, frame, district) {
     const start = performance.now();
     const before = stats.uploads;
     const t = r.terrainRig;
+
+    const season = meadowSeason(state.tick);
+    if (
+      season.red !== lastSeasonR ||
+      season.green !== lastSeasonG ||
+      season.blue !== lastSeasonB ||
+      season.frost !== lastSeasonF
+    ) {
+      lastSeasonR = season.red;
+      lastSeasonG = season.green;
+      lastSeasonB = season.blue;
+      lastSeasonF = season.frost;
+      viewer.set_season(season.red, season.green, season.blue, season.frost);
+    }
+
+    const canopies = r.forestLayer?.canopyGroup?.children;
+    const canopyCount = canopies?.length ?? 0;
+    let canopyChanged = canopyVersions.length !== canopyCount;
+    if (!canopyChanged) {
+      for (let i = 0; i < canopyCount; i++) {
+        if (canopyVersions[i] !== (canopies[i].geometry?.attributes?.color?.version ?? 0)) {
+          canopyChanged = true;
+          break;
+        }
+      }
+    }
+
+    const curBuildingChildren = r.buildingGroup?.children?.length ?? 0;
+    const curBlockCount = r.blocks?.size ?? 0;
+    const harbor = motion && (r.landmarks?.size || r.exhibition) ? harborModels(r) : [];
+    const curHarborSig = harbor.length ? harbor.map(([, model]) => model.group.id).join() : "";
+    const forestChanged =
+      terrainRef !== t ||
+      forestHash !== r.forestHash ||
+      planning !== r.forestPlanning ||
+      canopyChanged;
+    const curNatureHash = r.natureHash ?? r.occupancyHash;
+    const natureChanged = terrainRef !== t || occupancyHash !== curNatureHash;
+    const staticUnchanged =
+      fixtures !== undefined &&
+      preparedRef === null &&
+      terrainRef === t &&
+      roadVersion === r.roadTopologyVersion &&
+      layout === r.lastBuildingLayoutHash &&
+      honorMask === r.honorMask &&
+      buildingChildren === curBuildingChildren &&
+      blockCount === curBlockCount &&
+      districtMode === Boolean(district) &&
+      harborSig === curHarborSig &&
+      !r.hasConstructionSites &&
+      (!motion || motionState === state) &&
+      !forestChanged &&
+      !natureChanged;
+
+    if (staticUnchanged) {
+      motion?.pose(r, r.crowdCacheTimeSec, r.crowdCacheHour);
+      syncTrader(r);
+      return fixtures;
+    }
+
     next = new Map();
     // Two islands can have the same topology version and building layout.
     if (terrainRef !== t && preparedRef !== t) splitGroups.clear();
     preparedRef = null;
-
-    const season = meadowSeason(state.tick);
-    viewer.set_season(season.red, season.green, season.blue, season.frost);
 
     // 1. Terrain, Water & Coastal Surf/Foam (synced on terrain rebuild or seasonal recolor)
     if (t) syncTerrain(t);
@@ -348,15 +463,13 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
     const leafParts = [];
 
     // 5. Unbatched building meshes (construction sites, small buildings, piers, landmarks)
-    const harbor = motion ? harborModels(r) : [];
-    const curHarborSig = harbor.map(([, model]) => model.group.id).join();
     if (motion && (harborSig !== curHarborSig || motionState !== state || terrainRef !== t || layout !== r.lastBuildingLayoutHash || r.hasConstructionSites)) {
       motion.sync(r, state);
       motionTick = state.tick;
       motionState = state;
       harborSig = curHarborSig;
     }
-    let curSiteSig = `${r.lastBuildingLayoutHash}:${r.honorMask}:${r.buildingGroup?.children?.length ?? 0}`;
+    let curSiteSig = `${r.lastBuildingLayoutHash}:${r.honorMask}:${curBuildingChildren}`;
     if (r.hasConstructionSites) {
       for (const entry of r.buildingEntries.values()) {
         if (entry.isSite) curSiteSig += `:${entry.x},${entry.y}`;
@@ -404,19 +517,6 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
     }
 
     // 7. Real sculpted GPU-instanced forest trees & natural ground details
-    let curCanopySig = "";
-    const canopies = r.forestLayer?.canopyGroup?.children;
-    if (canopies) {
-      for (let i = 0; i < canopies.length; i++) {
-        curCanopySig += `${canopies[i].geometry?.attributes?.color?.version ?? 0},`;
-      }
-    }
-    const forestChanged =
-      terrainRef !== t ||
-      forestHash !== r.forestHash ||
-      planning !== r.forestPlanning ||
-      canopyColorSig !== curCanopySig;
-    const natureChanged = terrainRef !== t || occupancyHash !== r.occupancyHash;
     if (forestChanged) {
       const all = { intersectsBox: () => true };
       const nextForest = new Set();
@@ -457,7 +557,10 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
       forestKeys = nextForest;
       forestHash = r.forestHash;
       planning = r.forestPlanning;
-      canopyColorSig = curCanopySig;
+      canopyVersions.length = canopyCount;
+      for (let i = 0; i < canopyCount; i++) {
+        canopyVersions[i] = canopies[i].geometry?.attributes?.color?.version ?? 0;
+      }
     }
 
     if (natureChanged) {
@@ -494,58 +597,21 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
         if (!nextNature.has(oldKey)) viewer.remove_instanced(oldKey);
       }
       natureKeys = nextNature;
-      occupancyHash = r.occupancyHash;
+      occupancyHash = curNatureHash;
     }
 
-    // Keep the hull in local space. The same model changes shape when the
-    // crew gathers the sails and attaches the gangplank at the quay.
-    if (r.traderShip?.group) {
-      const shipGroup = r.traderShip.group;
-      if (shipGroup.visible && shipRoot !== shipGroup) {
-        sailPosition = shipGroup.getObjectByName("trader-main")?.geometry.attributes.position;
-        mooring = shipGroup.getObjectByName("trader-mooring");
-      }
-      if (!shipGroup.visible) {
-        if (shipRoot) viewer.remove_instanced(900);
-        shipRoot = undefined;
-      } else if (shipRoot !== shipGroup || sailVersion !== sailPosition?.version || tied !== mooring?.visible) {
-        shipGroup.updateMatrixWorld(true);
-        const parts = [];
-        shipGroup.traverseVisible(obj => {
-          if (
-            obj.isMesh &&
-            !obj.isInstancedMesh &&
-            obj.material &&
-            !Array.isArray(obj.material) &&
-            !obj.material.transparent
-          ) {
-            const localMat = { elements: identity() };
-            for (let part = obj; part !== shipGroup; part = part.parent) {
-              product(localMat.elements,part.matrix.elements,localMat.elements);
-            }
-            parts.push([obj, obj.geometry?.index?.array ?? null, { worldMatrix: localMat }]);
-          }
-        });
-        const { verts, indices } = richGeometry(parts, textureLayer);
-        if (indices.length) {
-          traderInst.set(shipGroup.matrixWorld.elements, 0);
-          viewer.upload_instanced(900, verts, indices, traderInst);
-          shipRoot = shipGroup;
-          sailVersion = sailPosition?.version;
-          tied = mooring?.visible;
-          stats.uploads++;
-        }
-      } else {
-        shipGroup.updateMatrixWorld(true);
-        traderInst.set(shipGroup.matrixWorld.elements, 0);
-        viewer.update_instances(900, traderInst);
-      }
-    }
+    syncTrader(r);
 
     const changed = before !== stats.uploads || chunks.size !== next.size || terrainRef !== t;
     chunks = next;
     terrainRef = t;
     siteSig = curSiteSig;
+    roadVersion = r.roadTopologyVersion;
+    honorMask = r.honorMask;
+    buildingChildren = curBuildingChildren;
+    blockCount = curBlockCount;
+    districtMode = Boolean(district);
+    harborSig = curHarborSig;
 
     if (changed || layout !== r.lastBuildingLayoutHash || !fixtures) {
       fixtures = objects(r, state, !r.forestLayer, !motion).fixtures;

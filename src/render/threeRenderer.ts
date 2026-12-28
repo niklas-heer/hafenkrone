@@ -96,7 +96,6 @@ import {
 } from "./threeDaylight.ts";
 import {
   animateWater,
-  animateSparkles,
   buildThreeTerrain,
   updateGroundWear,
   cullTerrainToFrustum,
@@ -1294,7 +1293,7 @@ export class ThreeIslandRenderer {
     const shouldScanTiles = worldReset || layoutChanged;
 
     this.ensureForest(state, shouldScanTiles);
-    if (this.forestLayer && this.terrainRig) colourSeasons(state.tick, this.terrainRig, this.forestLayer);
+    if (this.forestLayer && this.terrainRig) colourSeasons(state.tick, this.terrainRig, this.forestLayer, !external);
     if (!external) {
       this.forestLayer?.cullToFrusta?.(this.camFrustum, this.shadowFrustum);
     }
@@ -1490,12 +1489,11 @@ export class ThreeIslandRenderer {
     this.syncTraderAndBirds(state, timeSec, dtSec, worldReset);
     this.syncLandmarks(state, timeSec, worldReset);
     if (effects) {
-      this.bay.update(state, timeSec, lightHour, this.traderShip.group.visible ? this.traderShip.group : null, worldReset, !!this.ocean && !external);
+      this.bay.update(state, timeSec, lightHour, this.traderShip.group.visible ? this.traderShip.group : null, worldReset, Boolean(this.ocean || this.externalEffects));
     }
     this.syncOverlay(state, overlay, layoutHash);
     if (this.externalEffects && this.terrainRig) {
       this.facingMarker?.align(this.camera, this.viewportHeight);
-      animateSparkles(this.terrainRig, timeSec);
       const stars = this.terrainRig.starsMesh;
       if (stars) {
         stars.visible = this.daylight.starOpacity > 0.005;

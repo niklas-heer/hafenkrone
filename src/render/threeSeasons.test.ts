@@ -33,6 +33,14 @@ it("colours the island from its calendar without accumulating tint or changing t
   expect(oak.array.every((v, i) => v === leaves[i])).toBe(true);
   expect(meadow.array.every((v, i) => v === green[i])).toBe(true);
   expect(rig.waterMesh.geometry.getAttribute("color").array.every((v, i) => v === sea[i])).toBe(true);
+
+  // Rust renderer path can skip repainting terrain vertices while still tinting tree canopies.
+  const terrainVersion = meadow.version;
+  const oakVersion = oak.version;
+  colourSeasons(6 * TICKS_PER_DAY, rig, trees, false);
+  expect(meadow.version).toBe(terrainVersion);
+  expect(oak.version).toBeGreaterThan(oakVersion);
+
   disposeObject3D(trees.group, collectBankMaterials(bank));
   disposeTerrainRig(rig);
   disposePaintedMaterialBank(bank);

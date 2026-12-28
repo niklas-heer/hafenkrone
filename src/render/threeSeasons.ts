@@ -65,9 +65,9 @@ function paint(mesh: THREE.Mesh, surface: Surface, step: number) {
 }
 
 /** At most one buffer update per 11 simulated seconds. Always tint from the painted original. */
-export function colourSeasons(tick: number, ground: TerrainRig, trees: InstancedForestLayer) {
+export function colourSeasons(tick: number, ground: TerrainRig, trees: InstancedForestLayer, paintGround = true) {
   const step = seasonStep(tick);
-  paint(ground.terrainMesh, "meadow", step);
+  if (paintGround) paint(ground.terrainMesh, "meadow", step);
   for (const tree of trees.canopyGroup.children) {
     const kind = tree.name.includes("-oak-") ? "oak" : tree.name.includes("-beech-") ? "beech" : "fir";
     paint(tree as THREE.Mesh, kind, step);
