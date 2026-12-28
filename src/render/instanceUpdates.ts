@@ -81,7 +81,7 @@ const INITIAL_RETRY_WINDOWS = 15;
 const MAX_RETRY_WINDOWS = 80;
 /** Average frame time (ms) considered severely slow: jump straight past partial effect trim. */
 const SEVERE_FRAME_MS = 80;
-/** Windows without a single fast frame before a 120 Hz display counts as slowed down to 60 Hz. */
+/** Windows with hardly a fast frame before a 120 Hz display counts as slowed down to 60 Hz. */
 const SLOWED_WINDOWS = 4;
 /** Average frame times that look like a display held at 30 Hz. */
 const HELD_MIN_MS = 30;
@@ -105,6 +105,8 @@ export class IslandResolution {
   private _level = 0;
   private trial?: { fromLevel: number; lateRate: number; meanDt: number; triedResolution: boolean };
   private backoff = 0;
+  /** Pace at which less detail did not help. */
+  private failedDt = Infinity;
   private retryWindows = INITIAL_RETRY_WINDOWS;
   private quick = 0;
   private fast = false;
@@ -155,7 +157,7 @@ export class IslandResolution {
     }
 
     // Battery saving can slow the display itself. Judge it by its new pace then.
-    this.slowed = this.fast && quick === 0 ? this.slowed + 1 : 0;
+    this.slowed = this.fast && quick <= frames * 0.05 ? this.slowed + 1 : 0;
     if (this.slowed >= SLOWED_WINDOWS) {
       this.fast = false;
       this.slowed = 0;
@@ -214,6 +216,7 @@ export class IslandResolution {
         this._level = this.trial.fromLevel;
         this.trial = undefined;
         this.backoff = this.retryWindows;
+        this.failedDt = meanDt;
         this.retryWindows = Math.min(MAX_RETRY_WINDOWS, this.retryWindows * 2);
         return this._level !== beforeLevel ? this.ratio : undefined;
       }
@@ -221,6 +224,11 @@ export class IslandResolution {
       this.retryWindows = INITIAL_RETRY_WINDOWS;
     }
 
+    // Far slower than when less detail failed to help: a heavier town, so ask again now.
+    if (this.backoff && isSlow && meanDt > this.failedDt * 1.5) {
+      this.backoff = 0;
+      this.retryWindows = INITIAL_RETRY_WINDOWS;
+    }
     if (this.backoff) this.backoff--;
     if (!this.backoff && isSlow && this._level < MAX_QUALITY_LEVEL) {
       this.trial = { fromLevel: this._level, lateRate, meanDt, triedResolution: this._level >= 3 };

@@ -248,3 +248,24 @@ it("keeps reducing when a heavy town loads in the middle of a window", () => {
     expect(scale.level).toBeGreaterThanOrEqual(3);
   }
 });
+
+it("reacts to a heavy town at once after giving up on a 30 Hz display", () => {
+  const scale = new IslandResolution(1.2);
+  settle(scale, 300, () => 33.3);
+  while (scale.level > 0) scale.sample(33.3);
+  settle(scale, 9, level => [166, 140, 125, 100, 80, 60][level]!);
+  expect(scale.level).toBeGreaterThanOrEqual(3);
+});
+
+it("notices the slower display even when a single fast frame slips in", () => {
+  const scale = new IslandResolution(1.5);
+  settle(scale, 4, () => 8.3);
+  let n = 0;
+  settle(scale, 60, () => ++n % 100 === 0 ? 8.3 : 16.7);
+  expect(scale.level).toBe(0);
+  // Sixty pictures a second are now the promised pace.
+  n = 0;
+  let reduced = 0;
+  settle(scale, 60, level => { if (level) reduced++; return 16.7; });
+  expect(reduced).toBe(0);
+});
