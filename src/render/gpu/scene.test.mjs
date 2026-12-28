@@ -176,6 +176,14 @@ test("seasons tint the meadow through the shader and re-upload only the repainte
     assert.equal(instancedUploads.length, 4);
     assert.equal(seasons.length, seasonsAfterWinter);
     assert.equal(blockScans, 0);
+
+    // A rebuilt town block is read again, even when the number of blocks stays the same.
+    r.blocks.revision = 1;
+    update(r, state, frame, false);
+    assert.ok(blockScans > 0);
+    blockScans = 0;
+    update(r, state, frame, false);
+    assert.equal(blockScans, 0);
   } finally {
     if (previousDoc === undefined) delete globalThis.document;
     else globalThis.document = previousDoc;

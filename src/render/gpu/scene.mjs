@@ -109,7 +109,7 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
   let forestKeys = new Set();
   let natureKeys = new Set();
   let layout, forestHash, occupancyHash, terrainRef, siteSig, fixtures;
-  let roadVersion, honorMask, buildingChildren, districtMode, blockCount;
+  let roadVersion, honorMask, buildingChildren, districtMode, blockRevision;
   let lastSeasonR = NaN, lastSeasonG = NaN, lastSeasonB = NaN, lastSeasonF = NaN;
   const canopyVersions = [];
   let motionTick, motionState, planning;
@@ -398,7 +398,7 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
     }
 
     const curBuildingChildren = r.buildingGroup?.children?.length ?? 0;
-    const curBlockCount = r.blocks?.size ?? 0;
+    const curBlockRevision = r.blocks?.revision ?? 0;
     const harbor = motion && (r.landmarks?.size || r.exhibition) ? harborModels(r) : [];
     const curHarborSig = harbor.length ? harbor.map(([, model]) => model.group.id).join() : "";
     const forestChanged =
@@ -416,7 +416,7 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
       layout === r.lastBuildingLayoutHash &&
       honorMask === r.honorMask &&
       buildingChildren === curBuildingChildren &&
-      blockCount === curBlockCount &&
+      blockRevision === curBlockRevision &&
       districtMode === Boolean(district) &&
       harborSig === curHarborSig &&
       !r.hasConstructionSites &&
@@ -609,7 +609,7 @@ export function stream(viewer, partition = true, animate = false, nativeCells = 
     roadVersion = r.roadTopologyVersion;
     honorMask = r.honorMask;
     buildingChildren = curBuildingChildren;
-    blockCount = curBlockCount;
+    blockRevision = curBlockRevision;
     districtMode = Boolean(district);
     harborSig = curHarborSig;
 

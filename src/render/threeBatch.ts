@@ -112,6 +112,8 @@ export class TownBlocks {
   private blocks = new Map<string, { members: Set<THREE.Group>; mesh: THREE.Group }>();
   private dirty = new Set<string>();
   private blockSize = 12;
+  /** Rises with every rebuilt or cleared block, so a presenter can tell when to upload again. */
+  revision = 0;
 
   change(model: THREE.Group, add: boolean) {
     const key = Math.floor(model.position.x / this.blockSize) + "," + Math.floor(model.position.z / this.blockSize);
@@ -130,6 +132,7 @@ export class TownBlocks {
   /** Rebuilds changed blocks, but no more than `most` at once. */
   flush(most = Infinity): boolean {
     if (this.dirty.size === 0) return false;
+    this.revision++;
     for (const key of this.dirty) {
       if (most-- <= 0) break;
       this.dirty.delete(key);
@@ -174,6 +177,7 @@ export class TownBlocks {
   clear(blockSize: 6 | 12 = 12) {
     for (const block of this.blocks.values()) this.release(block.mesh);
     this.blockSize = blockSize;
+    this.revision++;
     this.group.clear();
     this.blocks.clear();
     this.dirty.clear();
