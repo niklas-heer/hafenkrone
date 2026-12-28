@@ -2,7 +2,8 @@
 import { formatNumber } from "./de.ts";
 
 const insights = (n: number) => (n === 1 ? "an insight" : `${formatNumber(n)} insights`);
-const lower = (name: string) => name.toLowerCase();
+const unit = (n: number, name: string) =>
+  n === 1 ? name.toLowerCase().replace(/^(tool|apple)s$/, "$1") : name.toLowerCase();
 
 export const PATH = {
   step: (n: number, total: number) => `Optional · ${n} of ${total}`,
@@ -26,7 +27,7 @@ export const PATH = {
     plan: (ship: string) => `The ${ship} is at the quay. A suggestion for its first voyage is waiting at the shipping office.`,
     planGo: "See the voyage",
     waiting: (ship: string, n: number, good: string) =>
-      `The ${ship} is waiting for cargo. It needs ${formatNumber(n)} more ${lower(good)} in storage to set sail.`,
+      `The ${ship} is waiting for cargo. It needs ${formatNumber(n)} more ${unit(n, good)} in storage to set sail.`,
     leaving: (ship: string) => `The ${ship} is loaded and about to set sail.`,
     sailing: (ship: string, port: string) => `The ${ship} is on its voyage to ${port}.`,
     returning: (ship: string) => `The ${ship} is on its way home.`,

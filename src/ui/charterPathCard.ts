@@ -12,6 +12,7 @@ import type { CostLine } from "./advice.ts";
 import { firstShip, missingCargo, PATH_STEPS, type CharterPath, type NearestDream, type PathStep } from "./charterPath.ts";
 import { costChips, escapeHtml, meter } from "./format.ts";
 import { icon, type IconName } from "./icons.ts";
+import { shippingGuide } from "./shipping.ts";
 
 export const PATH_ICONS = { discoveries: "sparkle", shipping: "ship", campaign: "flag" } as const satisfies Record<PathStep, IconName>;
 
@@ -58,7 +59,11 @@ function shippingView(state: GameState): StepView {
     };
   }
   if (ship.blocked) return { title: copy.trip, text: SHIP.guide.storage(name), go: copy.fleet };
-  if (!ship.route.auto) return { title: copy.trip, text: copy.plan(name), go: copy.planGo };
+  // The office only suggests a trip for a single ship without a plan of its own. Otherwise repeat its advice.
+  if (!ship.route.auto) {
+    const suggested = s.ships.length < 2 && !ship.route.export;
+    return { title: copy.trip, text: suggested ? copy.plan(name) : shippingGuide(state, s), go: suggested ? copy.planGo : copy.fleet };
+  }
   const missing = missingCargo(state, s, ship);
   const text = missing > 0 ? copy.waiting(name, missing, DE.goods[ship.route.export!]) : copy.leaving(name);
   return { title: copy.trip, text, go: copy.fleet };

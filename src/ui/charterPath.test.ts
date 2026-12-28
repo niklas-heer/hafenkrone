@@ -9,6 +9,7 @@ import { computeEconomySummary, createInitialState, stepSimulation } from "../en
 import type { GameState } from "../engine/types.ts";
 import { C } from "../i18n/campaign.ts";
 import { PATH } from "../i18n/charterPath.ts";
+import { SHIP } from "../i18n/shipping.ts";
 import { DISC } from "../i18n/discoveries.ts";
 import { NUDGES } from "../i18n/nudges.ts";
 import { STORY, TITLES } from "../i18n/story.ts";
@@ -77,6 +78,11 @@ describe("order of the path", () => {
     s.goods.wood = 60;
     shippingAction(s, "build:jolle");
     expect(card(s)).toContain(PATH.shipping.plan("Möwe"));
+    // With a plan of its own the office repeats that instead of a suggestion.
+    const own = structuredClone(s);
+    own.shipping!.ships[0]!.route.export = "wood";
+    expect(card(own)).not.toContain(PATH.shipping.plan("Möwe"));
+    expect(card(own)).toContain(SHIP.guide.start("Möwe"));
     shippingAction(s, "trip:1");
     expect(card(s)).toContain(PATH.shipping.leaving("Möwe"));
     s.goods.wood = 11;
