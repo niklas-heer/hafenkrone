@@ -13,6 +13,10 @@
 
 Hafenkrone is a peaceful island city-builder. You play straight in your browser on desktop or iPad, in English or German, with no account required.
 
+[![A harbour town at dusk. The lighthouse beam crosses the water. A button says: Watch the video, 56 seconds.](docs/images/video-en.jpg)](https://youtu.be/Ludw1V_wwV4)
+
+The opening and the ending of the video are rendered from the game's models. Everything in between is the real game.
+
 The trader has docked and wants to buy wood. Do you sell the cargo, or keep it for your first windmill? Take your time. The trader will be back.
 
 [![The harbour town of Cape Land with 158 residents. The trader is moored at the quay, and the build menu is open at the bottom.](docs/images/kapland-en.jpg)](docs/images/kapland-en.jpg)

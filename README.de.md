@@ -13,6 +13,10 @@
 
 Hafenkrone ist ein ruhiges Aufbauspiel. Du spielst direkt im Browser am Rechner oder auf dem iPad, auf Deutsch oder Englisch und auch ohne Konto.
 
+[![Eine Hafenstadt in der Dämmerung. Das Licht des Leuchtturms fällt über das Wasser. Auf einem Knopf steht: Video ansehen, 56 Sekunden.](docs/images/video-de.jpg)](https://youtu.be/Ludw1V_wwV4)
+
+Das Video ist auf Englisch. Anfang und Ende sind aus den Modellen des Spiels gerendert. Alles dazwischen ist das echte Spiel.
+
 Der Händler hat angelegt und möchte Holz kaufen. Gibst du ihm die Ladung oder brauchst du das Holz für deine erste Mühle? Lass dir Zeit. Der Händler kommt wieder.
 
 [![Die Hafenstadt Kapland mit 158 Einwohnern. Am Kai liegt der Händler, unten ist das Baumenü geöffnet.](docs/images/kapland.jpg)](docs/images/kapland.jpg)
