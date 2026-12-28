@@ -1,23 +1,31 @@
 import "./styles/language.css";
-import { isLanguage, language, languageKey } from "./i18n/locale.ts";
+import { isLanguage, language, languageKey, manifestPath, pagePath, pathLanguage } from "./i18n/locale.ts";
 import { LANGUAGE } from "./i18n/language.ts";
 import { ENTRANCE } from "./i18n/entrance.ts";
 import { startAuthentication } from "@simplewebauthn/browser";
 import { checkAccess, offlineAccess } from "./account/admission.ts";
 import { countVisiblePage } from "./metrics.ts";
+import { gameOrigin } from "./site-events.ts";
 import { launchProgress, restHarbour, wakeHarbour } from "./ui/launch.ts";
 
 countVisiblePage();
-document.documentElement.lang = language;
 document.title = LANGUAGE.title;
-if (language !== "de") {
-  document.querySelector<HTMLLinkElement>('link[rel="manifest"]')!.href = `/manifest.${language}.webmanifest`;
+// A saved language or the offline copy can put another language on this page.
+// Browsers share the canonical address and install from the manifest.
+if (document.documentElement.lang !== language) {
+  document.documentElement.lang = language;
+  document.querySelector<HTMLLinkElement>('link[rel="manifest"]')!.href = manifestPath(language);
+  document.querySelector<HTMLLinkElement>('link[rel="canonical"]')!.href = gameOrigin + pagePath(language);
 }
 document.getElementById("game-canvas")!.setAttribute("aria-label", LANGUAGE.canvas);
 document.querySelector("#launch .launch-name span")!.textContent = ENTRANCE.loading;
-if (isLanguage(new URLSearchParams(location.search).get("lang"))) {
-  try { localStorage.setItem(languageKey, language); } catch { /* The link still selects a language. */ }
-}
+try {
+  // A new browser keeps the language of the address it first opened. Someone who
+  // already plays here only changes it with ?lang= or the menu.
+  const newcomer = !Object.keys(localStorage).some((key) => key.startsWith("hafenkrone."));
+  if (isLanguage(new URLSearchParams(location.search).get("lang")) || (newcomer && pathLanguage(location.pathname)))
+    localStorage.setItem(languageKey, language);
+} catch { /* The link still selects a language. */ }
 
 // On a cold connection the small ship can arrive before the sea beneath it.
 const harbor = document.querySelector<HTMLImageElement>("#launch picture img")!;

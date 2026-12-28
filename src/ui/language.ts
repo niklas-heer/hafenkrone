@@ -1,4 +1,4 @@
-import { language, languageCodes, languages, languageKey, isLanguage } from "../i18n/locale.ts";
+import { language, languageCodes, languages, languageKey, isLanguage, pagePath, type Language } from "../i18n/locale.ts";
 import { LANGUAGE as T } from "../i18n/language.ts";
 
 export function languagePicker(inGame = false) {
@@ -16,12 +16,19 @@ export function languagePicker(inGame = false) {
   </label>`;
 }
 
+/** The same page in another language. Keeps options such as ?engine=. */
+function languageUrl(code: Language): string {
+  const search = new URLSearchParams(globalThis.location?.search);
+  search.set("lang", code);
+  return `${pagePath(code)}?${search}`;
+}
+
 // Restart the page so every formatter, canvas, menu and audio queue starts in
 // the same language. The caller must finish saving before leaving a live game.
 export function switchLanguage(value: string, invitation?: string | null) {
   if (!isLanguage(value) || value === language) return;
-  const url = new URL(location.href);
-  url.searchParams.set("lang", value);
+  const url = new URL(languageUrl(value), location.href);
+  url.hash = location.hash;
   if (invitation) url.hash = new URLSearchParams({ invite: invitation }).toString();
   try { localStorage.setItem(languageKey, value); } catch { /* The URL works without storage. */ }
   location.replace(url.href);

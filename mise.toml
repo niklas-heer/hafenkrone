@@ -22,8 +22,8 @@ description = "Start the local Vite dev server"
 run = "pnpm run dev"
 
 [tasks.build]
-description = "Build the production web bundle"
-run = "pnpm run build"
+description = "Build the production web bundle and check its pages"
+run = ["pnpm run build", "node tools/pages.mjs"]
 
 [tasks.typecheck]
 description = "Run strict TypeScript checks"
@@ -173,13 +173,18 @@ description = "Check local production build, migration, worker transition and of
 depends = ["build"]
 run = "node tools/release.mjs"
 
+[tasks.addresses]
+description = "Check / and /en/ in the local build: no scripts, invitation, offline and update"
+depends = ["build"]
+run = "node tools/addresses.mjs"
+
 [tasks.deployment-check]
 description = "Smoke-test an existing HTTPS deployment in an empty browser context"
 usage = 'arg "<url>" help="URL of the deployment"'
 run = 'node tools/release.mjs --url="$usage_url"'
 
 [tasks.verify]
-description = "Run full checks, toolkit tests, all scenarios, four layouts and offline upgrade"
+description = "Run full checks, toolkit tests, all scenarios, four layouts, both addresses and offline upgrade"
 depends = ["check"]
 run = [
  "node --test tools/lab.test.mjs tools/recordings.test.mjs src/render/gpu/*.test.mjs",
@@ -188,6 +193,7 @@ run = [
  "node tools/scenario.mjs --verify",
  "node tools/browser.mjs",
  "node tools/counters-browser.mjs",
+ "node tools/addresses.mjs",
  "node tools/release.mjs"
 ]
 

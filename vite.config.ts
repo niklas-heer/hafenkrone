@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { defaultClientConditions, defineConfig, type Plugin, type ResolvedConfig } from "vite";
-import { ENTRANCE } from "./src/i18n/de/entrance.ts";
+import { languageCodes, pagePath } from "./src/i18n/locale.ts";
 import { launchImages } from "./src/pwa/ipad.ts";
+import { fillPage, translatePage } from "./src/pwa/page.ts";
 import {
   normalizePrecachePaths,
   renderServiceWorker,
@@ -92,13 +93,29 @@ export default defineConfig({
       name: "hafenkrone-launch",
       transformIndexHtml(html) {
         return {
-          html: html.replace("{{launchTitle}}", ENTRANCE.game),
+          html: fillPage(html),
           tags: launchImages.map(({ href, media }) => ({
             tag: "link",
             injectTo: "head" as const,
             attrs: { rel: "apple-touch-startup-image", href, media },
           })),
         };
+      },
+      // Give every other language its own address with readable text and link previews.
+      generateBundle: {
+        order: "post",
+        handler(_, bundle) {
+          const page = bundle["index.html"];
+          if (page?.type !== "asset") return this.error("Missing index.html");
+          for (const code of languageCodes) {
+            if (code === "de") continue;
+            this.emitFile({
+              type: "asset",
+              fileName: pagePath(code).slice(1) + "index.html",
+              source: translatePage(String(page.source), code),
+            });
+          }
+        },
       },
     },
     hafenkronePwaPlugin(),

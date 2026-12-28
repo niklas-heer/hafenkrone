@@ -1,7 +1,7 @@
 export const LANGUAGE = {
   label: "Language",
   change: "Change language",
-  title: "Hafenkrone · Island city builder",
+  title: "Hafenkrone · Peaceful island city builder, free in your browser",
   canvas: "Hafenkrone island map",
   description: "A peaceful island city builder for browsers and iPad.",
   restart: "When you change language, Hafenkrone saves your island and opens the start menu.",

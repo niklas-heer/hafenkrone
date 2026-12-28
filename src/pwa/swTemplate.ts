@@ -9,6 +9,7 @@ const EXCLUDED_ROOT_FILES = new Set([
   "_redirects",
   "_routes.json",
   "robots.txt",
+  "sitemap.xml",
 ]);
 
 /**
@@ -31,6 +32,12 @@ export function shouldPrecacheAsset(relativePath: string): boolean {
   // iPadOS picks one launch still at installation. The page uses the two
   // responsive WebPs offline, so avoid downloading every iPad resolution.
   if (normalized.endsWith(".map") || normalized.startsWith("launch/ipad/")) {
+    return false;
+  }
+
+  // Link previews and search engines read these online. Without a connection
+  // the shell opens every address and picks the language itself.
+  if (normalized.startsWith("share/") || normalized.endsWith("/index.html")) {
     return false;
   }
 

@@ -175,6 +175,23 @@ html { background: #064676; }
   50% { transform: scaleY(1.05) skewX(1.8deg); opacity: 0.96; }
 }
 
+/* Without JavaScript the painting stays and this text explains the game. */
+noscript {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 201;
+  max-height: 60%;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 18px max(20px, 50% - 340px) max(18px, env(safe-area-inset-bottom));
+  color: #fff6dd;
+  background: #052f4ff2;
+  font: 17px/1.5 system-ui, sans-serif;
+}
+noscript h1 { margin: 0; font-size: 24px; }
+noscript p { margin: 10px 0 0; }
+noscript a { color: #ffdc97; display: inline-block; padding: 10px 0; }
+
 .voyage-loading {
   position: fixed;
   inset: 0;

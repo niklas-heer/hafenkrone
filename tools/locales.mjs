@@ -2,7 +2,7 @@
 // before admission without pulling in the simulation or the rest of the UI.
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { languageCodes } from "../src/i18n/locale.ts";
+import { languageCodes, pagePath } from "../src/i18n/locale.ts";
 
 const root = "src/i18n/";
 const files = language => readdirSync(root + language).filter(file => file.endsWith(".ts")).sort();
@@ -30,7 +30,7 @@ for (const code of languageCodes) {
   if (code !== "de") {
     const { LANGUAGE } = await load(code, "language.ts");
     const file = "public/manifest." + code + ".webmanifest";
-    const localised = { ...manifest, description: LANGUAGE.description, lang: code };
+    const localised = { ...manifest, description: LANGUAGE.description, lang: code, start_url: pagePath(code) };
     if (write) writeFileSync(file, JSON.stringify(localised, null, 2) + "\n");
     else assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), localised, "Run mise run locales");
   }

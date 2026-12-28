@@ -1,7 +1,6 @@
-import { preview } from "vite";
 import { launch, frames } from "./browser-kit.mjs";
+import { serveReleases } from "./release-server.mjs";
 import { parseArgs } from "node:util";
-import { resolve } from "node:path";
 import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import { scenarioFile } from "../src/dev/scenarios.ts";
@@ -150,10 +149,7 @@ const {
 } = parseArgs({ options: { url: { type: "string" }, previous: { type: "string" } } });
 assert.ok(!previous || !url, "--previous is only for a local upgrade");
 const start = performance.now();
-let server,
-  priorServer,
-  releasePrefix = "",
-  browser;
+let server, browser;
 try {
   if (!url) {
     assert.equal(readdirSync("dist/play").filter((name) => /^main-.*\.js$/.test(name)).length, 1);
@@ -164,58 +160,14 @@ try {
           /__hk|__setCamera|hafenkrone\.lab|Scenario generation in progress/,
         );
       }
-    const sw = readFileSync("dist/sw.js", "utf8");
-    if (previous) {
-      const outDir = resolve(previous);
-      assert.notEqual(readFileSync(resolve(outDir, "sw.js"), "utf8"), sw, "Use a different release for --previous");
-      // Serve both builds at one browser origin, through the same access
-      // stub. The old worker must see the real new files on reconnect.
-      priorServer = await preview({
-        configFile: false, build: {outDir}, preview: { host: "127.0.0.1", port: 0, open: false },
-      });
-    }
-    // Match the static host for both the page and the planner worker.
-    const csp = readFileSync("dist/_headers","utf8").match(/Content-Security-Policy: (.+)/)[1];
-    server = await preview({
-      preview: { host: "127.0.0.1", port: 0, open: false },
-      plugins: [
-        {
-          name: "simulate-previous-release",
-          configurePreviewServer(s) {
-            s.middlewares.use((req, res, next) => {
-              res.setHeader("Content-Security-Policy",csp);
-              // Vite preview has no Worker or D1. Exercise an open first visit.
-              if (req.url === "/api/access") {
-                res.setHeader("Content-Type", "application/json");
-                res.setHeader("Cache-Control", "no-store");
-                res.end(JSON.stringify({ allowed: true, closed: false, guest: false, account: false, until: Date.now() + 86400000 }));
-                return;
-              }
-              if (req.url === "/api/session") {
-                res.setHeader("Content-Type", "application/json");
-                return res.end(JSON.stringify({user:null}));
-              }
-              if (priorServer && releasePrefix === "previous-") return priorServer.middlewares(req, res);
-              if (req.url !== "/sw.js" || !releasePrefix) return next();
-              res.setHeader("Content-Type", "text/javascript");
-              res.end(
-                sw.replace(
-                  'const CACHE_NAME = "hafenkrone-precache-',
-                  'const CACHE_NAME = "hafenkrone-precache-' + releasePrefix,
-                ),
-              );
-            });
-          },
-        },
-      ],
-    });
+    server = await serveReleases(previous);
   }
-  const target = new URL(url ?? server.resolvedUrls.local[0]);
+  const target = new URL(url ?? server.url);
   if (target.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(target.hostname))
     throw Error("Offline verification requires HTTPS or localhost");
   browser = await launch();
   if (!url) await checkLaunch(browser, target);
-  releasePrefix = "previous-";
+  server?.release("previous-");
   const context = await browser.newContext();
   const errors = [];
   const page = async () => {
@@ -282,7 +234,7 @@ try {
       await p.locator('[data-speed="1"]').click();
       await context.setOffline(true);
       await p.waitForFunction(() => !navigator.onLine);
-      releasePrefix = "";
+      server.release("");
       // Reconnecting alone must discover the update. Never call update() from the test.
       await context.setOffline(false);
       const registration = await p.evaluateHandle(() => navigator.serviceWorker.ready);
@@ -340,7 +292,7 @@ try {
       // without a tap, without closing the app and without a manual refresh.
       await context.setOffline(true);
       await p.waitForFunction(() => !navigator.onLine);
-      releasePrefix = "next-";
+      server.release("next-");
       const automatic = p.waitForEvent("framenavigated", (frame) => frame === p.mainFrame());
       await context.setOffline(false);
       await automatic;
@@ -401,6 +353,5 @@ try {
   }
 } finally {
   await browser?.close();
-  if (server) await server.close();
-  if (priorServer) await priorServer.close();
+  await server?.close();
 }

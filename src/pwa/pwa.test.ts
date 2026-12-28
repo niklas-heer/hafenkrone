@@ -184,6 +184,9 @@ describe("PWA precache filtering and Service Worker behavior", () => {
     expect(shouldPrecacheAsset("launch/harbor.webp")).toBe(true);
     expect(shouldPrecacheAsset("launch/harbor-tall.webp")).toBe(true);
     expect(shouldPrecacheAsset("launch/ipad/1640x2360.jpg")).toBe(false);
+    for (const online of ["share/de.jpg", "en/index.html", "robots.txt", "sitemap.xml"])
+      expect(shouldPrecacheAsset(online)).toBe(false);
+    expect(shouldPrecacheAsset("index.html")).toBe(true);
     expect(shouldPrecacheAsset("assets/index-abc123.js")).toBe(true);
     expect(shouldPrecacheAsset("assets/index-abc123.css")).toBe(true);
     expect(shouldPrecacheAsset("sprites/kontor.webp")).toBe(true);

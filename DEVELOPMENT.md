@@ -162,11 +162,37 @@ The five specialist profiles are `study`, `garden`, `trade`, `craft` and `island
 
 ## Add or update a language
 
-Open `/?lang=en` or `/?lang=de` to choose a language. The device remembers your choice. German is the default. Changing the language during play saves the island and returns to the start menu. The simulation and save format stay the same.
+German is the default and lives at `/`. Every other language has its own address, such as `/en/`. All addresses open the same game with the same saves. The page picks its language in this order:
+
+1. `?lang=en` or `?lang=de` in the link. The device remembers this choice.
+2. The address, such as `/en/`. A new browser remembers it. For someone who already plays, the saved language stays as it was.
+3. The language saved on the device, then German.
+
+An installed game asks for the saved language before the address, because its start address never changes. The language menu saves the choice and opens the matching address. Changing the language during play saves the island and returns to the start menu. The simulation and save format stay the same.
+
+A newcomer sees one line about the game on the start screen. If their browser asks for another language, a button offers it. The game never switches on its own.
+
+### Text for search engines and link previews
+
+Search engines and chat apps read the page without running the game. [`src/pwa/page.ts`](src/pwa/page.ts) writes the title, description, link preview, structured data and a readable `<noscript>` text into each page. The words live in `page.ts` in each language folder. The build creates `dist/en/index.html` from the finished German page.
+
+- These texts and the pictures in `public/share/` stay out of the offline copy. Offline, the German page opens every address and the script picks the language.
+- `mise run build` ends with `tools/pages.mjs`. It checks the head data, the links between languages, the picture sizes, the sitemap and that only the preview hosts send `noindex`. List new preview hosts in [`public/_headers`](public/_headers).
+- `mise run addresses` checks both addresses in a browser: without JavaScript, first visit, invitation, language switch, installed game, offline start and an update. After a build, add `--previous DIR` to `mise exec -- node tools/addresses.mjs` to update from a real older build.
+- After `mise run readme-images`, cut the share pictures again. This removes the top bar, which leaves exactly the 1200 × 630 shape that link previews use.
+
+```sh
+for pair in kapland:de kapland-en:en; do
+  magick "docs/images/${pair%:*}.jpg" -crop 2160x1134+0+102 +repage -resize '1200x630!' \
+    -strip -interlace JPEG -quality 84 "public/share/${pair#*:}.jpg"
+done
+```
+
+### Edit the translations
 
 Edit the [German](src/i18n/de/) and [English](src/i18n/en/) files together. Keep the same keys, formatter arguments, event IDs and order of spoken variants. Leave personal names, ship names and island names intact. Use the region from [the language registry](src/i18n/locale.ts) for shared number and date formatters.
 
-1. To add a language, register its code, name in that language and region. Create a matching folder under `src/i18n/` using the German files as a template. Translate the copy, including dates, plural forms, narration and earlier release notes.
+1. To add a language, register its code, name in that language and region. Create a matching folder under `src/i18n/` using the German files as a template. Translate the copy, including dates, plural forms, narration and earlier release notes. Add the new `page.ts` to [`src/pwa/page.ts`](src/pwa/page.ts), the address to `public/sitemap.xml` and a share picture to `public/share/`.
 2. Put one MP3 per spoken line in `public/voice/<code>/`, for example `welcome-0.mp3`. To generate missing lines with OpenRouter, install FFmpeg with ffprobe, set `OPENROUTER_API_KEY` for the process and run `mise run voice -- en`. To replace a single recording, run `mise run voice -- en welcome-0`. Other languages require voice direction via `--style`. Use `--voice` to choose a speaker. Generation costs credits. Listen to the result before committing it. Players hear the bundled files offline.
 3. Run `mise run locales` to regenerate the shared imports and translated app manifests. Import the shared modules from game code. The build compares keys, variants, release metadata and audio filenames for every registered language.
 4. Run `mise run verify`. The offline check switches a saved town to English, plays the English sample and switches back. Use `mise run browser -- --layout=landscape --lang=en` to check the iPad layout. Substitute the new language code to review its screenshots.
@@ -177,7 +203,7 @@ Players open **Was ist neu?** from the title screen or the game menu. The badge 
 
 1. Add an entry at the top of the release notes in each language, including [German](src/i18n/de/releases.ts) and [English](src/i18n/en/releases.ts). Use a version such as `1.0.0-next.2` for a preview or `1.0.0` for the final release. Give it a calendar date, a title and an illustration from `public/sprites/`. Describe what changed and where to find it. Mention changes to timing, costs or saves. Keep earlier entries, including previews that players received.
 2. Run `mise run release-prepare`. It validates the entries and copies the first version to `package.json`. Check the diff. The command stays local. The production build also checks that the versions match.
-3. Run `mise run verify`. Inspect the title and notes captures in `.lab/releases/`. The offline test opens earlier notes, checks the update instructions and reloads to confirm that the badge cleared. Commit the notes and package version with the changes they describe.
+3. Run `mise run verify`. Inspect the title and notes captures in `.lab/releases/`. The offline test opens earlier notes, checks the update instructions and reloads to confirm that the badge cleared. The address test starts `/` and `/en/` offline and updates both from the previous release. Commit the notes and package version with the changes they describe.
 4. For the [iPad preview](https://hafenkrone-next.heer.family/), run `mise run deploy-next` from the checked `next` revision. It uses a separate Worker, database, accounts and saves. Run `mise run deployment-check https://hafenkrone-next.heer.family/`.
 5. For production, set [`COUNTER_SERVICE`](#daily-website-totals) and run `mise run deploy` to apply database migrations and deploy the Worker and game. If the schema is current, `mise run deploy-site` skips migrations. Then run `mise run deployment-check https://hafenkrone.heer.family/`. On an admitted device, return to the start menu and confirm the installed version under **Was ist neu?**.
 

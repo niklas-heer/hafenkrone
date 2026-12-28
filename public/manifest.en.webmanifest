@@ -4,7 +4,7 @@
   "short_name": "Hafenkrone",
   "description": "A peaceful island city builder for browsers and iPad.",
   "lang": "en",
-  "start_url": "/",
+  "start_url": "/en/",
   "scope": "/",
   "display": "standalone",
   "orientation": "landscape",

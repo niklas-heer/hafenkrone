@@ -761,7 +761,7 @@ async function handleAccount(command: AccountAction, name: string) {
       startNewState(activeTown(profile.archive), command === "delete" ? ACCOUNT.removed : ACCOUNT.out);
       if (import.meta.env.PROD) {
         forgetAccess();
-        if (!(await checkAccess().catch(() => null))?.allowed) return location.replace("/");
+        if (!(await checkAccess().catch(() => null))?.allowed) return location.replace(location.pathname);
       }
       if (failedCleanup) showToast(START.cleanup, "error", 6500);
       return;
@@ -2507,7 +2507,7 @@ if (import.meta.env.PROD && !trial) {
     try {
       if (navigator.onLine ? !(await checkAccess()).allowed : !offlineAccess(Date.now())) {
         persist();
-        location.replace("/");
+        location.replace(location.pathname);
       }
     } catch { /* A temporary outage must not discard the island. */ }
     finally { checking = false; }
