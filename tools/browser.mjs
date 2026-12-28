@@ -1,4 +1,5 @@
 import { cameraTouch } from "./camera-touch.mjs";
+import { roadTouch, traderRepeat } from "./controls.mjs";
 import { withLab, sizes, frames, start, watch } from "./browser-kit.mjs";
 import { runFolder, json } from "./runs.mjs";
 import { parseArgs } from "node:util";
@@ -358,6 +359,13 @@ async function play(browser, url, layout) {
     await load("town");
     await shot("town");
     await openAfterBuilding();
+    if (layout !== "desktop") {
+      await load("town");
+      await roadTouch(page, tap, shot);
+      await load("merchant");
+      await traderRepeat(page, tap, shot);
+      await page.evaluate(() => localStorage.removeItem("hafenkrone.ui.tradeAmount"));
+    }
     await load("town");
     for (const type of ["cart", "walk"]) {
       await open("chart");
