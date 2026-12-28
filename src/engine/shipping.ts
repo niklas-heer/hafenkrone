@@ -686,6 +686,41 @@ export function routeForecast(state: GameState, s: ShippingState, ship: Ship): R
   };
 }
 
+/** Ticks until a ship at sea is back at the quay, or 0 at home. */
+export function ticksUntilHome(state: GameState, s: ShippingState, ship: Ship): number {
+  if (ship.status === "docked") return 0;
+  if (ship.status === "inbound") return ship.ticks;
+  const back = legTicks(s, ship, ship.voyagePort ?? ship.route.port, state);
+  return ship.ticks + back + (ship.status === "outbound" ? PORT_TICKS : 0);
+}
+
+export interface TripIdea {
+  port: PortId;
+  good: GoodType;
+  reserve: number;
+  /** Units on board if the ship left now. */
+  load: number;
+  /** Enough above the reserve to cast off at once. */
+  ready: boolean;
+}
+
+/** Short trips with goods a young town has to spare. The reserve covers building and meals. */
+const TRIP_IDEAS: readonly Pick<TripIdea, "port" | "good" | "reserve">[] = [
+  { port: "salzwiek", good: "wood", reserve: 15 },
+  { port: "birkenholm", good: "fish", reserve: 20 },
+  { port: "birkenholm", good: "cloth", reserve: 15 },
+  { port: "birkenholm", good: "tools", reserve: 15 },
+];
+
+/** A sensible first trip: the first surplus that can leave now, or wood once there is enough. */
+export function suggestTrip(state: GameState, s: ShippingState, ship: Ship): TripIdea {
+  const ideas = TRIP_IDEAS.map((idea) => {
+    const load = Math.max(0, Math.min(shipCapacity(s, ship), Math.floor(state.goods[idea.good]) - idea.reserve));
+    return { ...idea, load, ready: load >= minLoad(s, ship) };
+  });
+  return ideas.find((idea) => idea.ready) ?? ideas[0]!;
+}
+
 // --- Simulation --------------------------------------------------------------------------
 
 function log(s: ShippingState, entry: ShippingLogEntry): void {
@@ -910,7 +945,8 @@ function setRoute(ship: Ship, patch: Partial<ShipRoute>): boolean {
 /**
  * Applies one UI action. Ids: `build:<kind>`, `focus:<ship>`, `upgrade:<ship>`,
  * `recall:<ship>`, `port:<ship>:<port>`, `export:<ship>:<good|none>`,
- * `reserve:<ship>:<n>`, `back:<ship>:<gold|good>`, `auto:<ship>:<on|off>`.
+ * `reserve:<ship>:<n>`, `back:<ship>:<gold|good>`, `auto:<ship>:<on|off>`,
+ * `trip:<ship>` (sets and starts the suggested first trip).
  * Returns true when the state changed; invalid or impossible actions change nothing.
  */
 export function shippingAction(state: GameState, id: string): boolean {
@@ -938,6 +974,11 @@ export function shippingAction(state: GameState, id: string): boolean {
       return b === undefined && upgradeShip(state, s, ship);
     case "recall":
       return b === undefined && recall(state, s, ship);
+    case "trip": {
+      if (b !== undefined || ship.status !== "docked") return false;
+      const { port, good, reserve } = suggestTrip(state, s, ship);
+      return setRoute(ship, { port, export: good, reserve, back: "gold", auto: true });
+    }
     case "port":
       return isPort(b) && portOpen(s, b) && setRoute(ship, { port: b });
     case "export":
