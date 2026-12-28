@@ -60,9 +60,9 @@ export interface QualityProfile {
  */
 export const QUALITY_PROFILES: readonly QualityProfile[] = [
   { level: 0, sceneScale: 1.0, canvasMode: "full", ao: true, bloom: true, mirror: true, grassScale: 1.0, edges: true, shadowCadence: 0, waveIntervalSec: 1 / 70, detailCharacters: 1.0 },
-  { level: 1, sceneScale: 1.0, canvasMode: "full", ao: false, bloom: false, mirror: false, grassScale: 0.45, edges: true, shadowCadence: 0, waveIntervalSec: 1 / 20, detailCharacters: 1.0 },
-  { level: 2, sceneScale: 1.0, canvasMode: "full", ao: false, bloom: false, mirror: false, grassScale: 0.0, edges: false, shadowCadence: 8, waveIntervalSec: 1 / 12, detailCharacters: 0.35 },
-  { level: 3, sceneScale: 0.8, canvasMode: "css", ao: false, bloom: false, mirror: false, grassScale: 0.0, edges: false, shadowCadence: 8, waveIntervalSec: 1 / 12, detailCharacters: 0.35 },
+  { level: 1, sceneScale: 1.0, canvasMode: "full", ao: false, bloom: false, mirror: false, grassScale: 0.45, edges: true, shadowCadence: 0, waveIntervalSec: 1 / 20, detailCharacters: 0.5 },
+  { level: 2, sceneScale: 1.0, canvasMode: "full", ao: false, bloom: false, mirror: false, grassScale: 0.0, edges: false, shadowCadence: 8, waveIntervalSec: 1 / 12, detailCharacters: 0.0 },
+  { level: 3, sceneScale: 0.8, canvasMode: "css", ao: false, bloom: false, mirror: false, grassScale: 0.0, edges: false, shadowCadence: 8, waveIntervalSec: 1 / 12, detailCharacters: 0.0 },
   { level: 4, sceneScale: 0.64, canvasMode: "scene", ao: false, bloom: false, mirror: false, grassScale: 0.0, edges: false, shadowCadence: 12, waveIntervalSec: 1 / 10, detailCharacters: 0.0 },
   { level: 5, sceneScale: 0.5, canvasMode: "scene", ao: false, bloom: false, mirror: false, grassScale: 0.0, edges: false, shadowCadence: 24, waveIntervalSec: 1 / 6, detailCharacters: 0.0 },
 ];
