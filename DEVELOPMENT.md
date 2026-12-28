@@ -87,6 +87,8 @@ Both tablet layouts run the [camera gesture check](tools/camera-touch.mjs) with 
 
 [The browser workflow](tools/browser.mjs) tests the real clock first. Then it holds automatic ticks and advances the engine explicitly between interactions. It checks control size and clickability along the path, visible control centers and dialog bounds at checkpoints, browser errors and state changes. The full run also downloads and reopens a lab snapshot. Find screenshots and failure archives under `.lab/browser/`. Comparisons reduce each image to roughly one sample per 8×8 pixels. Review a failure when at least 5% of samples differ by more than 36 in any color channel.
 
+Run `mise exec -- node tools/journey.mjs` after changing the goal card, the first voyage or the optional path after the lighthouse. [The journey run](tools/journey.mjs) starts one tick before the charter is complete. It makes the first discovery, builds the first ship, waits for its return, opens the guild voyage and ends on the nearest island dream. It covers both tablet layouts and the phone in German and English, checks button sizes and dialog bounds, and saves a screenshot of every step under `.lab/journey/`. Narrow it with `--layout=phone` or `--lang=de`.
+
 ## Check the Hafenamt
 
 Run `mise run playtest-server` and wait for `http://localhost:8791`. In another terminal run `mise run playtest-check`. This uses Chromium with a virtual passkey and a separate local D1 database in `.lab/account-check`. The test assigns the single local admin slot to its own test captain. Keep personal accounts out of that database. The test saves screenshots in `.lab/playtest-*`.
