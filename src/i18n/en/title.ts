@@ -5,6 +5,7 @@ import { DE, formatNumber } from "./de.ts";
 
 export const TITLE = {
   heading: DE.appTitle,
+  tagline: "A peaceful city builder: build your own harbour town. Free, no account needed.",
   navLabel: "Main menu",
   continue: "Keep building",
   freePlay: "Free play",

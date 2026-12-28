@@ -1,4 +1,4 @@
-import { languagePicker } from "./language.ts";
+import { languageOffer, languagePicker } from "./language.ts";
 import { newsLink } from "./releases.ts";
 import { recordingLink } from "./recording.ts";
 /**
@@ -284,6 +284,7 @@ export function renderTitle(
         <span class="title-rivet title-rivet-tr" aria-hidden="true"></span>
         <span class="title-rivet title-rivet-bl" aria-hidden="true"></span>
         <span class="title-rivet title-rivet-br" aria-hidden="true"></span>
+        ${fresh ? `<p class="title-tagline">${escapeHtml(TITLE.tagline)}</p>` : ""}
         ${islandPlaque}
         <nav class="title-nav" aria-label="${escapeHtml(TITLE.navLabel)}">
           ${renderNavButton(primaryEntry)}
@@ -300,6 +301,6 @@ export function renderTitle(
       ${newsLink(unread)}
       ${productionGame() ? `<small class="title-counts">${ENTRANCE.totals}</small>` : ""}
     </div>
-    ${languagePicker()}
+    <div class="title-language">${fresh ? languageOffer() : ""}${languagePicker()}</div>
   </div>`;
 }

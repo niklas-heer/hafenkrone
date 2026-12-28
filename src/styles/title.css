@@ -54,6 +54,14 @@
   font: 13px/1.4 var(--font-ui);
 }
 
+/* Tells a newcomer what this is. */
+.title-tagline {
+  margin: 0;
+  font: 15px/1.4 var(--font-ui);
+  text-align: center;
+  text-wrap: balance;
+}
+
 /* --- Illustrated maritime masthead ------------------------------------------------------- */
 
 .title-masthead {

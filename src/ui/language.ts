@@ -1,4 +1,4 @@
-import { language, languageCodes, languages, languageKey, isLanguage, pagePath, type Language } from "../i18n/locale.ts";
+import { language, languageCodes, languages, languageKey, isLanguage, pagePath, preferredLanguage, type Language } from "../i18n/locale.ts";
 import { LANGUAGE as T } from "../i18n/language.ts";
 
 export function languagePicker(inGame = false) {
@@ -21,6 +21,12 @@ function languageUrl(code: Language): string {
   const search = new URLSearchParams(globalThis.location?.search);
   search.set("lang", code);
   return `${pagePath(code)}?${search}`;
+}
+
+/** Offers a newcomer the language their browser asks for. Never switches on its own. */
+export function languageOffer(wanted = preferredLanguage()): string {
+  return wanted === language ? "" :
+    `<a class="title-offer" href="${languageUrl(wanted).replaceAll("&", "&amp;")}" lang="${wanted}" hreflang="${wanted}">${languages[wanted].play}</a>`;
 }
 
 // Restart the page so every formatter, canvas, menu and audio queue starts in

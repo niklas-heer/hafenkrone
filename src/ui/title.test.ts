@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CAMPAIGN_BASE } from "../engine/destinations.ts";
 import { encodeFrontierSeed } from "../engine/frontiers.ts";
 import { createInitialState } from "../engine/simulation.ts";
 import type { Building, GameState } from "../engine/types.ts";
 import { TITLE } from "../i18n/title.ts";
+import { languageOffer } from "./language.ts";
 import { renderTitle } from "./title.ts";
 
 function buttonMatches(html: string): Array<{ attrs: string; id: string; text: string }> {
@@ -99,6 +100,21 @@ describe("title screen", () => {
     expect(buttons[1]!.attrs).not.toContain("is-primary");
     expect(buttons[1]!.text).toBe("Freies Spiel");
     expect(buttons.filter((b) => b.attrs.includes("is-primary"))).toHaveLength(1);
+  });
+
+  it("tells only newcomers what the game is and offers the language their browser asks for", () => {
+    const line = `<p class="title-tagline">${TITLE.tagline}</p>`;
+    expect(TITLE.tagline).toMatch(/Aufbauspiel.*Kostenlos.*ohne Konto/);
+    expect(renderTitle(baseTown, true, null, false)).toContain(line);
+    const returning = renderTitle(baseTown, false, null, false);
+    expect(returning).not.toContain("title-tagline");
+    expect(returning).not.toContain("title-offer");
+
+    expect(languageOffer("de")).toBe("");
+    vi.stubGlobal("location", new URL("https://hafenkrone.example/?engine=webgl&lang=de"));
+    expect(languageOffer("en")).toBe(
+      '<a class="title-offer" href="/en/?engine=webgl&amp;lang=en" lang="en" hreflang="en">Play in English</a>');
+    vi.unstubAllGlobals();
   });
 
   it("shows Einführung fortsetzen and hides the tutorial button when already in the tutorial", () => {

@@ -48,12 +48,34 @@
 }
 .language-choice option { background: #0d2a30; }
 .language-choice select:focus-visible { outline: 3px solid #ffdc97; outline-offset: 2px; }
-.title-screen > .language-picker {
+.title-language {
   position: absolute;
+  left: max(14px, env(safe-area-inset-left));
   right: max(14px, env(safe-area-inset-right));
   top: max(14px, env(safe-area-inset-top));
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  pointer-events: none;
 }
-.title-screen > .language-picker > span:first-child { display: none; }
+.title-language > * { pointer-events: auto; }
+/* Offers a newcomer the language their browser asks for. */
+.title-offer {
+  display: grid;
+  place-items: center;
+  min-height: 46px;
+  box-sizing: border-box;
+  padding: 4px 14px;
+  border-radius: 12px;
+  background: linear-gradient(#f0d592, #dfb661);
+  border: 1px solid #8c6a34;
+  color: #2b1d0d;
+  font: 700 15px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  text-align: center;
+  text-decoration: none;
+  box-shadow: 0 3px 8px #04191b42;
+}
+.title-language > .language-picker > span:first-child { display: none; }
 .entry .language-picker { justify-content: center; margin-top: 16px; }
 .language-settings { color: var(--ink); margin-bottom: 14px; justify-content: space-between; }
 .language-settings small { display: block; color: var(--ink-soft); font-weight: 400; }
