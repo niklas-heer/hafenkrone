@@ -224,6 +224,7 @@ const pace = new PaceMeter((event) => void count(event, audience()), () => {
   return {
     dpr: Math.round(devicePixelRatio * 100),
     ...(ratio ? { drawn: Math.round(ratio * 100) } : {}),
+    quality: renderer.qualityLevel,
     graphics: document.documentElement.dataset.renderer?.includes("WebGPU") ? "webgpu" : "webgl",
   };
 });

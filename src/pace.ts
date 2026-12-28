@@ -59,7 +59,7 @@ export class PaceMeter {
   private graded = 0;
 
   private readonly emit: (event: PlayEventName) => void;
-  private readonly device: () => Pick<SessionPace, "dpr" | "drawn" | "graphics">;
+  private readonly device: () => Pick<SessionPace, "dpr" | "drawn" | "quality" | "graphics">;
 
   // Plain assignments, because tools/recordings.mjs loads this file without a build.
   constructor(emit: PaceMeter["emit"], device: PaceMeter["device"]) {

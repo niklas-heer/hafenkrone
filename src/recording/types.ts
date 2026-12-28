@@ -72,6 +72,7 @@ export interface SessionPace {
   clock: number; // ms the island clock advanced, at the chosen speed
   dpr: number; // device pixel ratio in percent
   drawn?: number; // resolution of the island picture per CSS pixel in percent, when the renderer reports one
+  quality?: number; // steps of detail the renderer has taken away for speed, 0 to 5
   graphics: "webgpu" | "webgl";
 }
 export interface SessionStats {

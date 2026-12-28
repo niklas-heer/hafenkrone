@@ -45,13 +45,14 @@ describe("parsePacket", () => {
   });
 
   it("accepts frame rates from newer games and still reads older ones without them", () => {
-    const pace = { time: 60_000, frames: 1500, slow: 900, clock: 60_100, dpr: 200, drawn: 150, graphics: "webgpu" };
+    const pace = { time: 60_000, frames: 1500, slow: 900, clock: 60_100, dpr: 200, drawn: 150, quality: 0, graphics: "webgpu" };
     expect(okStats({ pace })).toBe(true);
-    expect(okStats({ pace: { ...pace, drawn: undefined } })).toBe(true);
+    expect(okStats({ pace: { ...pace, drawn: undefined, quality: undefined } })).toBe(true);
+    expect(okStats({ pace: { ...pace, quality: 5 } })).toBe(true);
     expect(okStats({})).toBe(true);
     for (const bad of [
       null, 5, {}, { ...pace, time: undefined }, { ...pace, slow: 60_001 }, { ...pace, frames: 1.5 }, { ...pace, clock: -1 },
-      { ...pace, dpr: 0 }, { ...pace, graphics: "My GPU 3000" }, { ...pace, gpu: "x" },
+      { ...pace, dpr: 0 }, { ...pace, quality: 6 }, { ...pace, graphics: "My GPU 3000" }, { ...pace, gpu: "x" },
     ]) expect(okStats({ pace: bad }), JSON.stringify(bad)).toBe(false);
   });
 

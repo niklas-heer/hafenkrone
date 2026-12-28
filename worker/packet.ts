@@ -21,7 +21,7 @@ const STATS = keys<keyof SessionStats>({
   population: true, layout: true, mode: true, counts: true, last: true, lastTarget: true, build: true, pace: true,
 });
 const PACE = keys<keyof SessionPace>({
-  time: true, frames: true, slow: true, clock: true, dpr: true, drawn: true, graphics: true,
+  time: true, frames: true, slow: true, clock: true, dpr: true, drawn: true, quality: true, graphics: true,
 });
 const GRAPHICS = keys<SessionPace["graphics"]>({ webgpu: true, webgl: true });
 const EVENT = keys<keyof PlayEvent>({
@@ -55,6 +55,7 @@ function isPace(p: unknown): p is SessionPace {
     within(p.clock, 0, MAX_MS * 2) &&
     within(p.dpr, 1, 10_000) &&
     (p.drawn === undefined || within(p.drawn, 1, 10_000)) &&
+    (p.quality === undefined || within(p.quality, 0, 5)) &&
     GRAPHICS.has(p.graphics)
   );
 }

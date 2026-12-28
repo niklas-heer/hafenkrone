@@ -193,6 +193,7 @@ const sessionColumns = (names) => [
   ["clock_percent", ({ row }) => row.pace && Math.round(100 * clockShare(row.pace))],
   ["pixel_ratio", ({ row }) => row.pace && row.pace.dpr / 100],
   ["drawn_ratio", ({ row }) => row.pace?.drawn && row.pace.drawn / 100],
+  ["detail_steps_removed", ({ row }) => row.pace?.quality],
   ["graphics", ({ row }) => row.pace?.graphics],
   ["world_shared_utc", ({ row }) => utc(row.snapshot)],
   ["events_available", ({ row }) => row.recorded],
