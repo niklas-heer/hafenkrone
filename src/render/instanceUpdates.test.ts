@@ -269,3 +269,14 @@ it("notices the slower display even when a single fast frame slips in", () => {
   settle(scale, 60, level => { if (level) reduced++; return 16.7; });
   expect(reduced).toBe(0);
 });
+
+it("reacts to a heavy town at once after a step of detail came back at 30 Hz", () => {
+  const scale = new IslandResolution(1.2);
+  settle(scale, 30, level => 120 - level * 17);
+  expect(scale.level).toBe(5);
+  while (scale.level === 5) scale.sample(33.3);
+  settle(scale, 4, () => 33.3);
+  expect(scale.level).toBe(4);
+  settle(scale, 6, level => level < 5 ? 100 : 60);
+  expect(scale.level).toBe(5);
+});

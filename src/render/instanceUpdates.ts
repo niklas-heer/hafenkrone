@@ -180,6 +180,7 @@ export class IslandResolution {
       this.probeWindows = PROBE_WINDOWS;
       // The level below was no faster, so leave time for the next step up.
       this.backoff = PROBE_WINDOWS + 1;
+      this.failedDt = meanDt;
     }
     // A display held at 30 Hz never looks stable at 60 Hz, even with work to
     // spare. Try one more step of detail now and then.
