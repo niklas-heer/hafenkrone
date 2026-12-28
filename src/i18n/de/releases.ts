@@ -11,6 +11,15 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.3.1",
+    date: "2026-12-28",
+    title: "Ganze Wolken am Horizont",
+    art: "windmill",
+    changes: [
+      ["island", "Wolken ohne gerade Kante", "Am Horizont konnte eine Wolke bisher an einer senkrechten Kante enden, am deutlichsten an einem Winterabend. Jetzt sind alle Wolken ganz zu sehen und stehen dafür an neuen Stellen. Spielstände, Kosten und Zeiten bleiben gleich."],
+    ],
+  },
+  {
     version: "1.3.0",
     date: "2026-12-23",
     title: "Musik für jede Stunde",

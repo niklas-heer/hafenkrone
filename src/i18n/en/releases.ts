@@ -4,6 +4,15 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.3.1",
+    date: "2026-12-28",
+    title: "Whole clouds on the horizon",
+    art: "windmill",
+    changes: [
+      ["island", "Clouds without a straight edge", "A cloud on the horizon could end at an upright edge, most visibly on a winter evening. Now every cloud shows in full, so the clouds stand in new places. Saves, costs and timing stay the same."],
+    ],
+  },
+  {
     version: "1.3.0",
     date: "2026-12-23",
     title: "Music for every hour",
