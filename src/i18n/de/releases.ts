@@ -11,6 +11,15 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.4.1",
+    date: "2026-12-28",
+    title: "Gebaut und gleich nachgesehen",
+    art: "woodcutter",
+    changes: [
+      ["house", "Gebäude direkt nach dem Bauen öffnen", "Nach dem Bauen bleibt das Gebäude für den nächsten Platz ausgewählt. Tippst du jetzt auf ein anderes Gebäude, öffnet es sich. Bisher kam nur der Hinweis, dass das Feld schon bebaut ist. Auf freiem Land baust du wie gewohnt weiter. Spielstände, Kosten und Zeiten bleiben gleich."],
+    ],
+  },
+  {
     version: "1.4.0",
     date: "2026-12-28",
     title: "Zählen, was gut ankommt",

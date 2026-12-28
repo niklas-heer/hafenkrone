@@ -4,6 +4,15 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.4.1",
+    date: "2026-12-28",
+    title: "Build it, then take a look",
+    art: "woodcutter",
+    changes: [
+      ["house", "Open buildings right after building", "After you build something, it stays selected for the next spot. If you now tap another building, it opens. Until now you only saw a note that the tile was taken. On free land you keep building as before. Saves, costs and timing stay the same."],
+    ],
+  },
+  {
     version: "1.4.0",
     date: "2026-12-28",
     title: "Counting what works",
