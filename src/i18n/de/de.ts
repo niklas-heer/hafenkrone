@@ -523,7 +523,7 @@ export const DE = {
     nothingToDemolish: "Hier steht nichts, das abgerissen werden kann.",
     kontorStays: "Das Kontor bleibt stehen. Es ist das Herz deines Hafens.",
     missing: (amount: number) => `fehlt ${amount}`,
-    keepBuilding: "Gebaut! Wähle den nächsten Platz oder tippe auf „Abbrechen“.",
+    keepBuilding: "Gebaut! Wähle den nächsten Platz oder tippe auf ein Gebäude, um es zu öffnen.",
   },
 
   preview: {

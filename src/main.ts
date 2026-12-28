@@ -1630,6 +1630,12 @@ function handleMapTap(clientX: number, clientY: number, isTouch = false): void {
     refreshHud(true);
     return;
   }
+  // The tool stays selected after building. A tap on a building that cannot be the next plot means that building.
+  if (selectedTool && justBuilt && movingHouseId === null) {
+    const plot = anchorForTap(selectedTool, gridAt(p));
+    const hit = pickBuilding(p);
+    if (hit && hit.type !== "road" && !canPlaceBuilding(state, selectedTool, plot.x, plot.y).ok) selectTool(null);
+  }
   if (selectedTool) {
     const def = BUILDING_DEFS[selectedTool];
     const grid = gridAt(p);

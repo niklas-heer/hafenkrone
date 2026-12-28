@@ -530,7 +530,7 @@ export const DE = {
     nothingToDemolish: "There is nothing here to demolish.",
     kontorStays: "The Trading Post stays. It is the heart of your harbour.",
     missing: (amount: number) => `${amount} short`,
-    keepBuilding: "Built! Choose the next spot or tap “Cancel”.",
+    keepBuilding: "Built! Choose the next spot or tap a building to open it.",
   },
 
   preview: {

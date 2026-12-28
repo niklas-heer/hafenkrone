@@ -215,6 +215,65 @@ async function play(browser, url, layout) {
     }
     report.push(row);
   }
+  /** After a building is placed its tool stays selected, but a tap on another building opens that one. */
+  async function openAfterBuilding() {
+    stage = "open after building";
+    const site = await page.evaluate(async () => {
+      const { canPlaceBuilding } = await import("/src/engine/simulation.ts");
+      const { anchorForTap } = await import("/src/ui/advice.ts");
+      const s = __hk.state();
+      const free = ({ x, y }) => {
+        const at = anchorForTap("house", { x, y });
+        return canPlaceBuilding(s, "house", at.x, at.y).ok;
+      };
+      // A free plot with open ground around it, so no neighbouring model covers the tap.
+      const near = [-2, -1, 0, 1, 2].flatMap((x) => [-2, -1, 0, 1, 2].map((y) => [x, y]));
+      const tile = s.tiles.find((t) => near.every(([x, y]) => free({ x: t.x + x, y: t.y + y })));
+      const kontor = s.buildings.find((b) => b.type === "kontor");
+      return { tile: { x: tile.x, y: tile.y }, building: kontor.id };
+    });
+    const tapMap = async (x, y) => {
+      if (layout === "desktop") await page.mouse.click(x, y);
+      else await page.touchscreen.tap(x, y);
+      await frames(page, 3);
+    };
+    const focus = async () => {
+      await page.evaluate((id) => __hk.focus(id), site.building);
+      await page.evaluate(() => __hk.settle());
+      await frames(page, 3);
+      // focus() also selects the building. Escape clears that below.
+      return page.evaluate((id) => {
+        const b = __hk.state().buildings.find((b) => b.id === id);
+        return __hk.point(b.x + 0.5, b.y + 0.5);
+      }, site.building);
+    };
+    const inspector = page.locator(".panel.inspector");
+    const before = (await data()).count;
+    const at = await focus();
+    await page.keyboard.press("Escape");
+    await tap('[data-action="dock-page"][data-page="village"]');
+    await tap('.dock-item[data-tool="house"]');
+    // Before anything is built, the tap still explains why this plot is taken.
+    await tapMap(at.x, at.y);
+    await page.locator(".place-bar.is-invalid").waitFor();
+    assert.equal(await inspector.count(), 0);
+    await page.evaluate(({ x, y }) => __hk.camera({ targetX: x, targetZ: y, distance: 18 }), site.tile);
+    await frames(page, 3);
+    const plot = await page.evaluate(({ x, y }) => __hk.point(x, y), site.tile);
+    await tapMap(plot.x, plot.y);
+    await tap(act("confirm-placement"));
+    assert.equal((await data()).count, before + 1);
+    await page.evaluate((id) => {
+      const b = __hk.state().buildings.find((b) => b.id === id);
+      __hk.camera({ targetX: b.x + 0.5, targetZ: b.y + 0.5, distance: 12 });
+    }, site.building);
+    await frames(page, 3);
+    await tapMap(at.x, at.y);
+    await inspector.waitFor();
+    assert.equal(await page.locator(".place-bar").count(), 0);
+    assert.equal((await data()).count, before + 1);
+    clean();
+  }
   try {
     await start(page, url, "fresh", false, values.lang);
     if (layout === "landscape" || layout === "portrait") {
@@ -298,6 +357,8 @@ async function play(browser, url, layout) {
     await tap(act("visit-control", "exit"));
     await load("town");
     await shot("town");
+    await openAfterBuilding();
+    await load("town");
     for (const type of ["cart", "walk"]) {
       await open("chart");
       await tap(act("visit", type));
