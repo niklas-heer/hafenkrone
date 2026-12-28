@@ -11,6 +11,16 @@ export interface Release {
 // Newest first. The original package version predates dated release notes.
 export const releases = [
   {
+    version: "1.4.0",
+    date: "2026-12-28",
+    title: "Zählen, was gut ankommt",
+    art: "library",
+    changes: [
+      ["chart", "Mehr anonyme Tagessummen", "Das Spiel zählt jetzt genauer, wie es genutzt wird: als Gast oder mit Konto, ungefähr wie lange, welche Ziele erreicht und welche Spielteile benutzt werden. Dazu kommen Gerätetyp, Grafikmodus, Sprache und Fehler. So sehen wir, wo die Insel Spaß macht und wo sie hakt."],
+      ["shield", "Weiterhin ohne Namen und Kennungen", "Gespeichert werden nur Summen pro Tag. Sie enthalten keine Namen, Kennungen oder Spielstände. Schaltet dein Browser „Do Not Track“ oder „Global Privacy Control“ ein, zählt das Spiel nichts. Der freiwillige Spieltest bleibt eine eigene Entscheidung. Spielstände, Kosten und Zeiten bleiben gleich."],
+    ],
+  },
+  {
     version: "1.3.1",
     date: "2026-12-28",
     title: "Ganze Wolken am Horizont",

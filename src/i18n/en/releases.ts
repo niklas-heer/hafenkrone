@@ -4,6 +4,16 @@ export type { Release };
 // Newest first. Keep version, date, illustration and icons aligned across languages.
 export const releases = [
   {
+    version: "1.4.0",
+    date: "2026-12-28",
+    title: "Counting what works",
+    art: "library",
+    changes: [
+      ["chart", "More anonymous daily totals", "The game now counts in more detail how it is used: as a guest or with an account, roughly for how long, which goals people reach and which parts of the game they use. Device type, graphics mode, language and errors are counted too. This shows us where the island is fun and where it gets stuck."],
+      ["shield", "Still no names or IDs", "Only totals per day are stored. They contain no names, IDs or saved games. If your browser turns on Do Not Track or Global Privacy Control, the game counts nothing. The voluntary playtest remains a separate choice. Saves, costs and timing stay the same."],
+    ],
+  },
+  {
     version: "1.3.1",
     date: "2026-12-28",
     title: "Whole clouds on the horizon",
