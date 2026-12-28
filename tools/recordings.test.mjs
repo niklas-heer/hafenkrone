@@ -48,11 +48,12 @@ test("overlapping exports become one table per kind, whatever the file order", (
   const { save, run } = workspace(t);
   const old = session(1, { updated: START + 300000, stage: 0 });
   const twice = event(2000, "reject", { target: "occupied", input: "touch", x: 4, y: 9 });
+  const measured = session(1, { pace: { time: 100000, frames: 650, slow: 90000, clock: 65000, dpr: 200, graphics: "webgl" } });
   const files = [
-    report([session(1), session(2)]),
+    report([measured, session(2)]),
     report([old]),
     detail(old, [event(1000, "start"), twice, twice]),
-    detail(session(1), [twice, twice, event(200000, "place", { target: "house", value: -5 })]),
+    detail(measured, [twice, twice, event(200000, "place", { target: "house", value: -5 })]),
   ].map(save);
   const a = run(files);
   assert.equal(a.status, 0, a.log);
@@ -61,6 +62,9 @@ test("overlapping exports become one table per kind, whatever the file order", (
   assert.equal(rows[0].active_s, "300");
   assert.equal(rows[0].count_place, "2");
   assert.equal(rows[0].count_error, "0");
+  // Games before version 1.5 never measured. A newer one did.
+  assert.deepEqual([rows[0].pictures_per_s, rows[0].graphics], ["", ""]);
+  assert.deepEqual([rows[1].pictures_per_s, rows[1].slow_percent, rows[1].clock_percent, rows[1].graphics], ["6.5", "90", "65", "webgl"]);
   const events = table(a.read("timeline.csv"));
   assert.deepEqual(events.map((e) => [e.event, e.at_s, e.action]), [["1", "1", "start"], ["2", "2", "reject"], ["3", "2", "reject"], ["4", "200", "place"]]);
   assert.equal(events[3].value, "-5");

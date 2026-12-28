@@ -7,7 +7,7 @@ export const ENTRANCE = {
   building: "Raising the houses …",
   lighting: "Lighting the lanterns …",
   tagline: "Build your own harbour town.",
-  totals: "Each day we count how often people play as a guest or with an account, roughly for how long, which goals and parts of the game come up, device type, graphics mode, language and errors. Daily totals only, with no names, IDs or saved games.",
+  totals: "Each day we count how often people play as a guest or with an account and how often they continue after a day or a week, roughly for how long, how smoothly the game runs, which goals and parts of the game come up, device type, graphics mode, language, errors and optional answers on the start screen. Daily totals only, with no names, IDs or saved games.",
   title: "Welcome to the harbour",
   intro: "For now, you need an invitation to play Hafenkrone.",
   readyTitle: "Your invitation is here",

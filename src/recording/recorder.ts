@@ -4,6 +4,7 @@ import type { User } from "../account/profile.ts";
 import type { GameState, GridPos } from "../engine/types.ts";
 import { gameData } from "./world.ts";
 import { PlaySession } from "./session.ts";
+import type { PaceMeter } from "../pace.ts";
 import type { Action, Input, Packet } from "./types.ts";
 
 interface View {
@@ -46,7 +47,7 @@ export class Recorder extends EventTarget {
   private lesson = false;
   private generation = 0;
   private account: User | null = null;
-  constructor(private view: () => View) {
+  constructor(private view: () => View, private pace: Pick<PaceMeter, "restart" | "report">) {
     super();
     this.switchSlot();
     window.addEventListener("storage", (e) => {
@@ -206,6 +207,7 @@ export class Recorder extends EventTarget {
       festivals = v.state.stats.festivals ?? 0;
     if (!this.session && v.foreground && !document.hidden && !v.title) {
       this.session = new PlaySession(now, layout(), bundle);
+      this.pace.restart();
       this.stage = stage;
       this.festivals = festivals;
       this.lesson = v.tutorial;
@@ -278,7 +280,7 @@ export class Recorder extends EventTarget {
     this.lastAttempt = clock();
     try {
       const state = this.view().state;
-      const packet = this.retry ?? session.packet(state);
+      const packet = this.retry ?? session.packet(state, this.pace.report());
       this.retry = packet;
       const status = await post(grant.token, user, packet, false, leaving);
       if (generation !== this.generation) return false;

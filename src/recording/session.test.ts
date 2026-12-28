@@ -36,6 +36,15 @@ it("distinguishes time with input, paused time, background and a running island"
   });
 });
 
+it("carries frame rates only when the island has run", () => {
+  const session = new PlaySession(0, "phone", "local");
+  const pace = { time: 5000, frames: 120, slow: 0, clock: 4990, dpr: 300, graphics: "webgl" as const };
+  expect(session.packet(state)).not.toHaveProperty("stats.pace");
+  const packet = session.packet(state, pace);
+  expect(packet.stats.pace).toEqual(pace);
+  expect(parsePacket(packet)).toBe(packet);
+});
+
 it("marks repeats on one tile and quick reversals without labelling other tiles as mistakes", () => {
   const session = new PlaySession(0, "portrait", "local");
   const pos = { x: 2, y: 4 };

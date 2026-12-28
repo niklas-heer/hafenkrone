@@ -1,5 +1,5 @@
 import type { GameState, GridPos } from "../engine/types.ts";
-import type { Action, SessionStats, Packet, PlayEvent, Input } from "./types.ts";
+import type { Action, SessionStats, SessionPace, Packet, PlayEvent, Input } from "./types.ts";
 import { isTarget } from "./targets.ts";
 
 const passive = new Set<Action>(["hidden", "return", "end", "repeat", "undo", "stage", "festival", "error"]);
@@ -112,7 +112,7 @@ export class PlaySession {
   get queued() {
     return this.pending.length;
   }
-  packet(s: GameState): Packet {
+  packet(s: GameState, pace?: SessionPace): Packet {
     return {
       version: 1,
       seq: ++this.seq,
@@ -132,6 +132,7 @@ export class PlaySession {
         counts: { ...this.counts },
         last: this.last?.action ?? "start",
         lastTarget: this.last?.target,
+        ...(pace ? { pace } : {}),
       },
     };
   }

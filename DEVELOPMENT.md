@@ -113,7 +113,7 @@ Use `mise run playtest-check` against the local Worker above to test both modes.
 
 ## Investigate a playtest
 
-The Hafenamt opens on **Überblick**. It shows the [daily totals](#daily-website-totals) for guests and accounts, then one card per volunteer. **So spielt …** reads that person's newest twelve sessions and lists habits such as repeated taps, dropped roads, time in windows and unused parts of the game. [The rules](src/ui/habits.ts) only describe what happened. Ask the player before you change the game because of one person.
+The Hafenamt opens on **Überblick**. It shows the [daily totals](#daily-website-totals) for guests and accounts, then one card per volunteer. **So spielt …** reads that person's newest twelve sessions and lists habits such as repeated taps, dropped roads, time in windows and unused parts of the game. [The rules](src/ui/habits.ts) only describe what happened. **Bilder pro Sekunde und Inseluhr** shows how smoothly the newest sessions ran and names a device that is too slow. It compares the newest three measured sessions per kind of screen, so a faster version clears the finding. Ask the player before you change the game because of one person.
 
 Check **Hafenamt → Konten** next. **Spieltest eingeschaltet** counts each captain once, even across browsers. The line below counts captains with a session received in the last 28 days. **Teilen Tagesberichte** counts a separate choice for daily cloud save summaries. Either count can be zero while the other has data. Guest sessions appear under **Spieltests** only.
 
@@ -132,7 +132,7 @@ mise run lab
 
 Choose **Import** in the lab and open the generated `world-*.json`. Advance the simulation with `__hk.step(240)`. The world includes the active town, stock, buildings, carts, stories and random generator state. The recorder strips notices. Other islands, named saves, camera position and open dialogs stay out of the copy. A timeline helps reconstruct the player's steps by hand. It cannot reproduce every input.
 
-The command creates a new directory and refuses to overwrite an existing one. It writes `analysis.txt`, `sessions.csv`, `timeline.csv` and paused worlds when the corresponding inputs are present. Overlapping exports merge by session ID. The CSV files use commas and decimal points. Add `--names` only if you need captain names. Even without names, the rows still carry participant aliases, session IDs and times.
+The command creates a new directory and refuses to overwrite an existing one. It writes `analysis.txt`, `sessions.csv`, `timeline.csv` and paused worlds when the corresponding inputs are present. Overlapping exports merge by session ID. The CSV files use commas and decimal points. `sessions.csv` includes pictures per second, the share of the time with stutter, the clock speed in percent and the graphics path. These cells stay empty for games before version 1.5. Add `--names` only if you need captain names. Even without names, the rows still carry participant aliases, session IDs and times.
 
 ### Read the numbers
 
@@ -222,15 +222,28 @@ Only [the production game](https://hafenkrone.heer.family/) sends these counts. 
 | `guide` | The player opens the Quick guide in the game menu. |
 | `minutes5` to `minutes60` | Active play in this page load reaches 5, 15, 30 or 60 minutes. Input counts for up to 60 seconds. |
 | `step1` to `step5`, `residents50` to `residents200` | The town reaches a Harbour Charter step or a new peak population during this page load. |
-| `trade`, `order`, `festival`, `ship`, `council`, `campaign`, `honor` | The player uses this part of the game. Automatic trades count as trades. |
+| `festival` | A Town Festival took place. It starts by itself when enough homes are served and the stores hold bread and cider. |
+| `trade`, `order`, `ship`, `council`, `campaign`, `honor` | The player uses this part of the game. Automatic trades count as trades. |
 | `phone`, `portrait`, `landscape`, `desktop`, `webgpu`, `webgl`, `installed`, `language-*` | What the game runs on, sent once play begins. |
 | `error` | A script error or lost graphics context during play. |
+| `pace-smooth`, `pace-choppy`, `pace-slow` | One of the three, after three minutes with a running island. Slow means fewer than 15 pictures per second. Choppy means fewer than 25, or more than 15% of the time with waits over 50 ms. |
+| `later-smooth`, `later-choppy`, `later-slow` | The same for minutes 17 to 20, because towns get heavier. |
+| `pace-clock`, `later-clock` | The island clock ran at less than 90% of the chosen speed in that time. |
+| `return-day`, `return-week` | The player continues an island from the start screen at least one or seven days after they last played it. A week counts as both. |
+| `asked` | The start screen shows the optional question about stopping. |
+| `stop-time`, `stop-lost`, `stop-goal`, `stop-slow`, `stop-steps` | The answer to it, at most one. |
 
 Every action except `view` also names a group: `guest`, `captain` for an account or `owner` for the designated admin. The overview leaves the owner out. Versions before 1.4 send no group, so their counts appear as **Ohne Zuordnung**.
 
 The browser sends an empty POST to `/_events/<action>/<group>` without cookies or a referrer. The Worker adds one to that day, action and group in `play_counts`. It also passes the first five action names, without the group, to a private service for website totals. These counts are separate from voluntary playtests and account reports. They contain no player IDs or island data. With only a few accounts, a daily total can still hint at who played, so keep the overview private. [The decision record](decisions/2026-12-28_031737774_count-play-anonymously-guests-apart-from-accounts.md) explains the limits. Offline play, test towns, previews, automated browsers, Do Not Track and Global Privacy Control skip counting. Nothing queues for later.
 
-Run `mise exec -- node tools/counters-browser.mjs` after building to exercise the local files with the counter unavailable. It intercepts all requests. To check the production configuration without publishing, run these commands from the repository root.
+[The frame rate](src/pace.ts) divides the pictures by the time between consecutive drawn frames of a running, visible island. It leaves out pauses, dialogs, hidden tabs, gaps over five seconds and the first two seconds after an island opens or comes back. The clock speed compares the island's progress with the same uncapped time.
+
+A return needs the time of the last play. The local guest save stores it in `updatedAt`. A captain's save has the server's time, plus the last UTC day played in this browser as `played`. That day stays on the device and disappears with the account's local data. Continuing saves the island at once, so a reload cannot count the same gap twice. A missing time, a time in the future or a gap over a year counts nothing. Loading a named copy, a tab that stayed open and cleared browser data don't count as a return either.
+
+[The question](src/visits.ts) appears on the start screen at the next visit, at least an hour after a game with ten active minutes. It appears at most once in seven days, and never during the introduction, on a test island, offline or with a privacy signal. The browser remembers only that a question is due and when it last asked, under `hafenkrone.question.v1`. Deleting the account clears both. The answer never reaches a playtest recording.
+
+Run `mise exec -- node tools/counters-browser.mjs` after building to exercise the local files with the counter unavailable. It intercepts all requests, pretends that eight days have passed and saves pictures of the question in `.lab/counters`. To check the production configuration without publishing, run these commands from the repository root.
 
 ```sh
 mise run build

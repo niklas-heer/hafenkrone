@@ -1,5 +1,5 @@
 import { isTarget } from "../src/recording/targets.ts";
-import { actions, type Input, type Packet, type PlayEvent, type SessionStats } from "../src/recording/types.ts";
+import { actions, type Input, type Packet, type PlayEvent, type SessionPace, type SessionStats } from "../src/recording/types.ts";
 
 const MAX_MS = 48 * 60 * 60 * 1000;
 const MAX_TICK = 1e10;
@@ -18,8 +18,12 @@ const keys = <T extends string>(all: Record<T, true>): ReadonlySet<unknown> => n
 const PACKET = keys<keyof Packet>({ version: true, seq: true, stats: true, events: true });
 const STATS = keys<keyof SessionStats>({
   id: true, elapsed: true, visible: true, active: true, playing: true, stage: true, tick: true,
-  population: true, layout: true, mode: true, counts: true, last: true, lastTarget: true, build: true,
+  population: true, layout: true, mode: true, counts: true, last: true, lastTarget: true, build: true, pace: true,
 });
+const PACE = keys<keyof SessionPace>({
+  time: true, frames: true, slow: true, clock: true, dpr: true, drawn: true, graphics: true,
+});
+const GRAPHICS = keys<SessionPace["graphics"]>({ webgpu: true, webgl: true });
 const EVENT = keys<keyof PlayEvent>({
   at: true, tick: true, action: true, target: true, input: true, x: true, y: true, value: true,
 });
@@ -41,6 +45,20 @@ function within(value: unknown, min: number, max: number): value is number {
 
 const matches = (value: unknown, pattern: RegExp) => typeof value === "string" && pattern.test(value);
 
+function isPace(p: unknown): p is SessionPace {
+  return (
+    record(p, PACE) &&
+    within(p.time, 0, MAX_MS) &&
+    within(p.frames, 0, MAX_COUNT * 10) &&
+    within(p.slow, 0, p.time) &&
+    // A clock that catches up after a hitch can run slightly ahead of the measured time.
+    within(p.clock, 0, MAX_MS * 2) &&
+    within(p.dpr, 1, 10_000) &&
+    (p.drawn === undefined || within(p.drawn, 1, 10_000)) &&
+    GRAPHICS.has(p.graphics)
+  );
+}
+
 function isStats(s: unknown): s is SessionStats {
   if (
     !record(s, STATS) ||
@@ -57,6 +75,7 @@ function isStats(s: unknown): s is SessionStats {
     !MODES.has(s.mode) ||
     !ACTIONS.has(s.last) ||
     (s.lastTarget !== undefined && !isTarget(s.lastTarget)) ||
+    (s.pace !== undefined && !isPace(s.pace)) ||
     !record(s.counts, ACTIONS)
   )
     return false;

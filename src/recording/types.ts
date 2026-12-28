@@ -64,6 +64,16 @@ export interface PlayEvent {
   y?: number;
   value?: number;
 }
+/** Sums over the time the island was visible and running. Rates follow from them. */
+export interface SessionPace {
+  time: number; // ms
+  frames: number; // pictures drawn in that time
+  slow: number; // ms spent waiting more than 50 ms for a picture
+  clock: number; // ms the island clock advanced, at the chosen speed
+  dpr: number; // device pixel ratio in percent
+  drawn?: number; // resolution of the island picture per CSS pixel in percent, when the renderer reports one
+  graphics: "webgpu" | "webgl";
+}
 export interface SessionStats {
   id: string; // random UUID for this session
   elapsed: number; // ms
@@ -79,6 +89,7 @@ export interface SessionStats {
   last: Action; // last meaningful action
   lastTarget?: string;
   build: string; // app bundle hash
+  pace?: SessionPace; // missing before version 1.5 and until the island has run
 }
 export interface SessionRow extends SessionStats {
   player: string; // public random participant alias

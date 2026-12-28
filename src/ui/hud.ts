@@ -41,6 +41,7 @@ import { currentGoal, NudgeGuide, TRADE_STEP, type GoalView } from "./advice.ts"
 import { renderInspector } from "./inspector.ts";
 import { ReleaseHistory } from "./releases.ts";
 import { renderTitle } from "./title.ts";
+import { stopReasons, type StopReason } from "../site-events.ts";
 import { isFreshGame, renderLibrary, renderNudge, renderSaveActions, renderTutorial, type LibraryView } from "./start.ts";
 import { START } from "../i18n/start.ts";
 import { shell, renderModal, type BookTab, type ModalKind, type ModalUiState } from "./modals.ts";
@@ -81,6 +82,8 @@ export interface HudCallbacks {
   onDream: (kind: Ambition, fund: boolean) => void;
   onHonorReady?: (honors: readonly Ambition[]) => void;
   onTitle: (action: string, slot?: string, name?: string, guide?: boolean, mode?: string) => void;
+  /** Null dismisses the question on the start screen. */
+  onQuestion: (answer: StopReason | null) => void;
   onSuggest: () => void;
   onVolume: (channel: AudioChannel, volume: number, commit: boolean) => AudioMix;
   onOpenModal: (modal: ModalKind) => void;
@@ -120,6 +123,8 @@ export interface HudViewState {
   tutorial: boolean;
   waiting: boolean;
   library: LibraryView;
+  /** The optional question on the start screen. */
+  question?: "open" | "thanks";
   state: GameState;
   seals?: readonly number[];
   progress: Progress;
@@ -589,7 +594,7 @@ export class HudController {
     let modal = "";
     const redrawChart = dialogChanged || this.streets !== this.paintedStreets;
     if (view.activeModal==="chart" && !redrawChart) modal=this.lastHtml.get("modal") ?? "";
-    else if (view.activeModal === "title") modal = renderTitle(state, isFreshGame(state, view.visited.length), view.account.user?.name ?? null, view.tutorial, true, this.unreadReleases);
+    else if (view.activeModal === "title") modal = renderTitle(state, isFreshGame(state, view.visited.length), view.account.user?.name ?? null, view.tutorial, true, this.unreadReleases, view.question);
     else if (view.activeModal === "saves" || view.activeModal === "newgame") {
       const fresh = view.activeModal === "newgame";
       modal = shell(view.library.prompt ? "save-confirm" : view.activeModal, fresh ? "island" : "save",
@@ -752,6 +757,11 @@ export class HudController {
         this.cb.onTitle(d.id ?? "",d.slot,this.root.querySelector<HTMLInputElement>("#save-name")?.value,
           this.root.querySelector<HTMLInputElement>("#start-guide")?.checked,
           this.root.querySelector<HTMLInputElement>('[name="economy-mode"]:checked')?.value);
+        return;
+      case "question":
+        this.cb.onQuestion(stopReasons.find((reason) => reason === d.id) ?? null);
+        // The pressed button is gone. Keep the keyboard on the start screen.
+        this.root.querySelector<HTMLElement>(".title-btn.is-primary")?.focus({ preventScroll: true });
         return;
       case "short-wait":
         this.cb.onShortWait(el.getAttribute("aria-pressed") !== "true");

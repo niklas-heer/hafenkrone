@@ -9,7 +9,7 @@ export const R = {
   captain:
     "Niklas sieht diese Aufzeichnungen zusammen mit deinem Kapitänsnamen. Die Wahl gilt für dieses Konto in diesem Browser.",
   events:
-    "Niklas sieht Spielzeiten, Pausen, Spielfortschritt und deine Aktionen, etwa Bauplätze, Fehlversuche und Entscheidungen. Dazu kommen die Bildschirmklasse, die Eingabeart und die Spielversion. Wir zeichnen keine Texteingaben, Passkeys oder Bildschirmvideos auf.",
+    "Niklas sieht Spielzeiten, Pausen, Spielfortschritt und deine Aktionen, etwa Bauplätze, Fehlversuche und Entscheidungen. Dazu kommen die Bildschirmklasse, die Eingabeart, die Spielversion und wie flüssig das Spiel mit deiner Bildschirmauflösung und Grafik läuft. Wir zeichnen keine Texteingaben, Passkeys oder Bildschirmvideos auf.",
   duration:
     "Niklas kann die Daten auswerten und herunterladen. Sitzungen bleiben bis zu 28 Tage online. Du kannst den Test im Menü beenden und die Online-Daten löschen. Bereits heruntergeladene Kopien bleiben davon unberührt.",
   world: "Auch meine aktuelle Insel teilen",

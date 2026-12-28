@@ -51,6 +51,15 @@ it("counts only active foreground minutes", () => {
   expect(events).not.toContain("minutes15");
 });
 
+it("notes a long game once, after ten active minutes", () => {
+  let long = 0;
+  pulse = new Pulse(() => {}, () => [], () => long++);
+  play(590);
+  expect(long).toBe(0);
+  play(700);
+  expect(long).toBe(1);
+});
+
 it("reports what happens now, never what an opened town already had", () => {
   state.stats.harborStage = 3;
   state.stats.festivals = 7;

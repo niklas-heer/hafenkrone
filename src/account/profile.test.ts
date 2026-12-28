@@ -59,6 +59,47 @@ describe("device and cloud saves", () => {
     expect(request.mock.calls.at(-1)?.[1]?.method).toBe("GET");
   });
 
+  it("dates a guest save only when someone played", () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    try {
+      const guest = Profile.guest();
+      expect(guest.lastPlayed).toBe(0);
+      guest.save();
+      expect(Profile.guest().lastPlayed).toBe(0);
+      vi.setSystemTime(2_000_000);
+      guest.save(true);
+      vi.setSystemTime(9_000_000);
+      // Hiding the start screen saves again without playing.
+      const next = Profile.guest();
+      next.save();
+      expect(Profile.guest().lastPlayed).toBe(2_000_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("dates a captain's play by the server and unsent play by the end of its day", async () => {
+    const DAY = 86_400_000;
+    vi.useFakeTimers({ now: 20_000 * DAY + 5000 });
+    try {
+      request.mockResolvedValueOnce(cloud(4, 1492));
+      const captain = await Profile.open(user);
+      expect(captain.lastPlayed).toBe(123);
+      request.mockRejectedValue(new TypeError("offline"));
+      // Looking at a paused town changes nothing the server would store. A reload still must not count twice.
+      captain.save(true);
+      expect((await Profile.open(user, true)).lastPlayed).toBe(20_001 * DAY);
+      activeTown(captain.archive).gold += 5;
+      captain.save(true);
+      expect((await Profile.open(user, true)).lastPlayed).toBe(20_001 * DAY);
+      // The day stays in this browser.
+      for (const [, init] of request.mock.calls) expect(String(init?.body ?? "")).not.toContain("played");
+      await captain.signOut(true).catch(() => {});
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("moves legacy guests and offline accounts into the latest slots", async () => {
     const snapshot = (seed: number) => {
       const data = JSON.parse(encodeArchive(startArchive(createInitialState(seed))));

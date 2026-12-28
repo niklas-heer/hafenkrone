@@ -15,5 +15,18 @@ export const TITLE = {
   saves: "Spielstände",
   guest: ACCOUNT.guest,
   audio: AUDIO.title,
+  question: {
+    title: "Warum hast du beim letzten Mal aufgehört?",
+    skip: "Nicht antworten",
+    answers: {
+      time: "Ich hatte keine Zeit mehr",
+      lost: "Ich wusste nicht weiter",
+      goal: "Mir fehlte ein neues Ziel",
+      slow: "Das Spiel lief zu langsam",
+      steps: "Etwas war zu umständlich",
+    },
+    note: "Freiwillig und anonym. Wir zählen nur, wie oft jede Antwort vorkommt.",
+    thanks: "Danke! Das hilft Niklas beim Weiterbauen.",
+  },
   residents: (count: number) => `${formatNumber(count)} ${DE.ui.population}`,
 } as const;

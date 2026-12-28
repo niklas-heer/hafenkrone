@@ -19,6 +19,7 @@ import { FRONTIER_SHAPES } from "../i18n/frontier.ts";
 import { TITLE } from "../i18n/title.ts";
 import { ENTRANCE } from "../i18n/entrance.ts";
 import { productionGame } from "../metrics.ts";
+import { stopReasons } from "../site-events.ts";
 import { escapeHtml } from "./format.ts";
 import { icon, type IconName } from "./icons.ts";
 
@@ -220,6 +221,16 @@ function renderUtilityButton(id: "account" | "audio", symbol: IconName, label: s
   </button>`;
 }
 
+function renderQuestion(state: "open" | "thanks"): string {
+  const Q = TITLE.question;
+  if (state === "thanks") return `<section class="title-question"><p role="status">${Q.thanks}</p></section>`;
+  return `<section class="title-question" aria-labelledby="title-question-heading">
+    <header><h2 id="title-question-heading">${Q.title}</h2>
+      <button type="button" data-action="question" data-id="skip" title="${Q.skip}" aria-label="${Q.skip}">${icon("close")}</button></header>
+    <div class="title-answers">${stopReasons.map((id) => `<button type="button" data-action="question" data-id="${id}">${Q.answers[id]}</button>`).join("")}</div>
+    <small>${Q.note}</small></section>`;
+}
+
 /**
  * Renders the full-viewport title screen layer (`.modal.title-screen`) for
  * insertion inside `[data-region="modal"]`. Focus trapping and initial focus
@@ -232,6 +243,7 @@ export function renderTitle(
   tutorial: boolean,
   recording = false,
   unread = 0,
+  question?: "open" | "thanks",
 ): string {
   const continueLabel = tutorial
     ? TITLE.resumeTutorial
@@ -298,6 +310,7 @@ export function renderTitle(
         </div>
         ${recording ? recordingLink() : ""}
       </div>
+      ${question ? renderQuestion(question) : ""}
       ${newsLink(unread)}
       ${productionGame() ? `<small class="title-counts">${ENTRANCE.totals}</small>` : ""}
     </div>

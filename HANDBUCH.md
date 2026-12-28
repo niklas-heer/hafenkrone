@@ -246,7 +246,11 @@ Niklas sieht, wann du eine Einladung einlöst und ob du damit ein Konto erstells
 
 ### Was das Spiel täglich zählt
 
-Hafenkrone zählt Seitenaufrufe, neu gestartete und fortgesetzte Spiele, das Platzieren von Gebäuden und das Öffnen der Kurzanleitung. Jede Aktion zählt höchstens einmal pro Seitenaufruf. In diesen Summen stehen keine Namen, Kennungen oder Spielstände. Die Zählung ist unabhängig von freiwilligen Tagesberichten und Spieltests. Offline oder mit aktiviertem „Do Not Track“ oder „Global Privacy Control“ zählt das Spiel nichts.
+Hafenkrone zählt Seitenaufrufe, neu gestartete und fortgesetzte Spiele, wie lange ungefähr gespielt wird und welche Ziele und Spielteile vorkommen. Dazu kommen Gerätetyp, Grafikmodus, Sprache, Fehler und wie flüssig das Spiel läuft. Das Spiel zählt auch, wenn jemand nach mindestens einem Tag oder einer Woche weiterspielt. Den Zeitpunkt des letzten Spiels merkt sich dafür nur dein Browser.
+
+Nach einem längeren Spiel fragt der Startbildschirm höchstens einmal in sieben Tagen, warum du aufgehört hast. Du kannst eine Antwort antippen oder die Frage schließen. Gezählt wird nur, wie oft die Frage erscheint und wie oft jede Antwort vorkommt.
+
+Jede Aktion zählt höchstens einmal pro Seitenaufruf. In diesen Summen stehen keine Namen, Kennungen oder Spielstände. Die Zählung ist unabhängig von freiwilligen Tagesberichten und Spieltests. Offline oder mit aktiviertem „Do Not Track“ oder „Global Privacy Control“ zählt und fragt das Spiel nichts.
 
 ### Niklas eine Rückmeldung geben
 

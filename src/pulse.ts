@@ -4,6 +4,8 @@ import type { PlayEventName } from "./site-events.ts";
 /** Seconds without input before play stops counting as active. Playtest recordings use the same limit. */
 const IDLE = 60_000;
 const MINUTES = [5, 15, 30, 60] as const;
+/** Active play after which the next visit may ask why it ended. */
+const LONG_GAME = 10 * 60_000;
 const RESIDENTS = [50, 100, 200] as const;
 
 /** Progress read from the game state. A later sample with a higher value means something just happened. */
@@ -40,6 +42,7 @@ export class Pulse {
   constructor(
     private emit: (event: PlayEventName) => void,
     private context: () => PlayEventName[],
+    private longGame = () => {},
   ) {}
 
   touch(now: number) {
@@ -59,6 +62,7 @@ export class Pulse {
     const previous = this.active;
     this.active += Math.max(0, Math.min(this.input + IDLE, now) - before);
     for (const m of MINUTES) if (previous < m * 60_000 && this.active >= m * 60_000) this.emit(`minutes${m}`);
+    if (previous < LONG_GAME && this.active >= LONG_GAME) this.longGame();
 
     // Another island or an earlier save starts a new comparison. Its old progress is not today's.
     if (!last || last.seed !== state.seed || state.tick < last.tick) return;
@@ -69,8 +73,13 @@ export class Pulse {
   }
 }
 
-export function watchPlay(scene: () => Scene, emit: (event: PlayEventName) => void, context: () => PlayEventName[]) {
-  const pulse = new Pulse(emit, context);
+export function watchPlay(
+  scene: () => Scene,
+  emit: (event: PlayEventName) => void,
+  context: () => PlayEventName[],
+  longGame: () => void,
+) {
+  const pulse = new Pulse(emit, context, longGame);
   const touch = () => pulse.touch(performance.now());
   document.addEventListener("pointerdown", touch, true);
   document.addEventListener("keydown", touch, true);

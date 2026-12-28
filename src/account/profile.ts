@@ -17,7 +17,10 @@ interface Snapshot {
 }
 interface LocalSnapshot extends Snapshot {
   dirty: boolean;
+  /** UTC day this captain last played in this browser. It stays here and never reaches the server. */
+  played?: number;
 }
+const DAY = 86_400_000;
 export type SyncState = "guest" | "ready" | "pending" | "saving" | "offline" | "conflict" | "expired" | "tooLarge" | "failed";
 export interface AccountView {
   trial?: boolean;
@@ -144,6 +147,7 @@ export class Profile {
   private revision = 0;
   private encoded = "";
   private dirty = false;
+  private played?: number;
   private pending?: Promise<void>;
   private lastAttempt = 0;
 
@@ -152,6 +156,23 @@ export class Profile {
     public archive: Archive,
   ) {
     this.status = user ? "pending" : "guest";
+  }
+
+  static guest(): Profile {
+    const profile = new Profile(null, guestArchive());
+    const at = localSnapshot(null)?.updatedAt;
+    if (Number.isFinite(at)) profile.updatedAt = at!;
+    return profile;
+  }
+
+  /**
+   * When this voyage was last played, or 0 if nobody knows. The server dates a captain's save. Play it
+   * has not seen counts until the end of its day, so one gap never looks like two returns.
+   */
+  get lastPlayed(): number {
+    const { user, dirty, played, updatedAt } = this;
+    if (user && played !== undefined && (dirty || played > Math.floor(updatedAt / DAY))) return (played + 1) * DAY;
+    return dirty ? 0 : updatedAt;
   }
 
   static async open(user: User, offline = false): Promise<Profile> {
@@ -163,6 +184,7 @@ export class Profile {
       profile.revision = local.revision;
       profile.updatedAt = local.updatedAt;
       profile.dirty = local.dirty;
+      if (Number.isInteger(local.played)) profile.played = local.played;
     }
     store(lastPlayer, { id:user.id, name:user.name });
     if (offline) profile.status = "offline";
@@ -210,6 +232,7 @@ export class Profile {
       archive: this.encoded,
       updatedAt: this.updatedAt,
       dirty: this.dirty,
+      ...(this.user && this.played !== undefined ? { played: this.played } : {}),
     });
   }
 
@@ -230,7 +253,10 @@ export class Profile {
     return true;
   }
 
-  save(): boolean {
+  /** The server dates a captain's save. A guest save gets the time of play here and keeps it in this browser. */
+  save(played = false): boolean {
+    if (played && this.user) this.played = Math.floor(Date.now() / DAY);
+    else if (played) this.updatedAt = Date.now();
     const next = encodeArchive(this.archive);
     if (this.encoded !== next) {
       this.encoded = next;

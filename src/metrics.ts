@@ -8,12 +8,16 @@ export function productionGame(): boolean {
     !new URLSearchParams(location.search).has("spielprobe");
 }
 
+/** The public game in a real browser whose owner has not asked to be left alone. */
+export function countable(): boolean {
+  return productionGame() && !navigator.webdriver && navigator.doNotTrack !== "1" &&
+    !(navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl;
+}
+
 /** Sends the action and whether a guest, a captain or the owner played. Nothing else leaves the browser. */
 export async function count(action: GameEvent, who?: Audience): Promise<void> {
   try {
-    if (!productionGame() || attempted.has(action) || !navigator.onLine || navigator.webdriver ||
-      navigator.doNotTrack === "1" || (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl)
-      return;
+    if (!countable() || attempted.has(action) || !navigator.onLine) return;
     attempted.add(action);
     await fetch("/_events/" + action + (who ? "/" + who : ""), {
       method: "POST",

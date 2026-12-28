@@ -9,7 +9,7 @@ export const R = {
   captain:
     "Niklas sees these recordings together with your captain’s name. Your choice applies to this account in this browser.",
   events:
-    "Niklas sees play times, breaks, game progress and your actions, such as building sites, failed attempts and decisions. The screen category, input method and game version are included too. We don’t record typed text, passkeys or screen videos.",
+    "Niklas sees play times, breaks, game progress and your actions, such as building sites, failed attempts and decisions. The screen category, input method, game version and how smoothly the game runs with your screen resolution and graphics are included too. We don’t record typed text, passkeys or screen videos.",
   duration:
     "Niklas can analyse and download the data. Sessions stay online for up to 28 days. You can end the test in the menu and delete the online data. This doesn’t affect copies that have already been downloaded.",
   world: "Share my current island too",

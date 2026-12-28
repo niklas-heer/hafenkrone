@@ -73,6 +73,8 @@ import { beginWait, waitEnded, type ShortWait } from "./ui/shortWait.ts";
 import { firstLetter, isFreshGame, tutorialStep, type LibraryView } from "./ui/start.ts";
 import { count } from "./metrics.ts";
 import { watchPlay } from "./pulse.ts";
+import { PaceMeter } from "./pace.ts";
+import { askNow, forgetQuestion, noteLongGame, returnEvents, settleQuestion } from "./visits.ts";
 import type { Audience } from "./site-events.ts";
 import { START, gameIsland } from "./i18n/start.ts";
 import { gathering, islandDay } from "./engine/islandLife.ts";
@@ -81,7 +83,7 @@ import { buildingFacing, moveHouse, rotateBuilding, turnFacing } from "./engine/
 import { research } from "./engine/discoveries.ts";
 import type { RoadKind, Facing } from "./engine/types.ts";
 import { activeTown, recordVictory, canVisit, decodeArchive, encodeArchive, selectTown } from "./account/archive.ts";
-import { ApiError, authenticate, guestArchive, Profile, lastPlayer, resumeUser } from "./account/profile.ts";
+import { ApiError, authenticate, Profile, lastPlayer, resumeUser } from "./account/profile.ts";
 import { ISLANDS, rankFor, updateProgress, xpFor } from "./engine/voyages.ts";
 import { ACCOUNT } from "./i18n/account.ts";
 import { ATLAS_DE, achievementName, islandName, rankName } from "./i18n/atlas.ts";
@@ -160,7 +162,7 @@ if (exampleId !== null && !trial) {
   // Stop before opening any real profile. A failed trial must never lead to edits on a real island.
   await new Promise<never>(() => {});
 }
-let profile: Profile = trial ?? (lab ? lab.createProfile() : user ? await Profile.open(user, offline) : new Profile(null, guestArchive()));
+let profile: Profile = trial ?? (lab ? lab.createProfile() : user ? await Profile.open(user, offline) : Profile.guest());
 let state = activeTown(profile.archive);
 let seenFirsts = new Set(Object.keys(state.story?.firsts ?? {}));
 sampleStock(state);
@@ -199,6 +201,9 @@ let toastTimer: number | null = null;
 let lastSeenNoticeId = state.notices[0]?.id ?? 0;
 let resumeSpeed: 1 | 2 | 3 = state.speed === 0 ? 1 : state.speed;
 let saveFailed = false;
+// Read before anything on the start screen can save the island again.
+const lastPlayed = profile.lastPlayed;
+let question: "open" | "thanks" | undefined;
 
 const audience = (): Audience => (!profile.user ? "guest" : profile.user.admin ? "owner" : "captain");
 // Anonymous milestones for everyone. The voluntary recording below is a separate choice.
@@ -212,7 +217,21 @@ if (!trial && !lab)
       `language-${language}`,
       ...(matchMedia("(display-mode: standalone)").matches ? (["installed"] as const) : []),
     ],
+    noteLongGame,
   );
+const pace = new PaceMeter((event) => void count(event, audience()), () => {
+  const ratio = renderer.externalViewport?.ratio;
+  return {
+    dpr: Math.round(devicePixelRatio * 100),
+    ...(ratio ? { drawn: Math.round(ratio * 100) } : {}),
+    graphics: document.documentElement.dataset.renderer?.includes("WebGPU") ? "webgpu" : "webgl",
+  };
+});
+if (!trial && !lab && !tutorial && !offline && !isFreshGame(state, profile.archive.towns.length)) {
+  const asking = askNow(lastPlayed, Date.now());
+  if (asking) question = "open";
+  if (asking === "first") void count("asked", audience());
+}
 
 // Only game actions enter the playtest. Private dialogs and isolated trials
 // have no recording surface. Keep account changes out of a guest session.
@@ -236,7 +255,7 @@ const recorder =
           );
         },
         running: !activeModal && !accountBusy && state.speed !== 0,
-      }));
+      }), pace);
 if (recorder) {
   document.body.classList.add("can-record");
   hudRoot.addEventListener(
@@ -293,10 +312,17 @@ function frameTitle() {
 
 function leaveTitle() {
   atTitle = false;
+  if (question) settleQuestion();
+  question = undefined;
   if (returnCamera) Object.assign(goalCam, returnCamera);
   else {
     centerOnKontor(true);
-    void count(isFreshGame(state, profile.archive.towns.length) ? "start" : "resume", audience());
+    const fresh = isFreshGame(state, profile.archive.towns.length);
+    void count(fresh ? "start" : "resume", audience());
+    const returned = fresh || trial ? [] : returnEvents(lastPlayed, Date.now());
+    for (const event of returned) void count(event, audience());
+    // Date the save now, so a reload cannot count the same gap again.
+    if (returned.length) persist();
   }
   returnCamera = undefined;
   openModal(null);
@@ -363,7 +389,7 @@ function showToast(text: string, tone: ToastTone = "info", durationMs = 2800, me
 
 /** Saves to browser storage. Reports the first failure (and every explicit one) to the player. */
 function persist(explicit = false): boolean {
-  const ok = profile.save();
+  const ok = profile.save(!atTitle);
   if (explicit) void profile.sync();
   if (!ok && (explicit || !saveFailed)) showToast(DE.toasts.saveFailed, "error", 6000);
   else if (ok && explicit) showToast(DE.toasts.saved, "success");
@@ -688,6 +714,7 @@ function startNewState(next: GameState, message: string): void {
   seenFirsts = new Set(Object.keys(state.story?.firsts ?? {}));
   sampleStock(state);
   atTitle = false;
+  question = undefined;
   returnCamera = undefined;
   libraryView = {entries: []};
   tutorial = readTutorial();
@@ -759,9 +786,10 @@ async function handleAccount(command: AccountAction, name: string) {
       if (owner && command === "delete") {
         recorder?.forgetDeletedAccount(owner);
         setTutorial(false);
+        forgetQuestion();
         await new SaveLibrary(owner).clear().catch(() => { failedCleanup = true; });
       }
-      profile = new Profile(null, guestArchive());
+      profile = Profile.guest();
       startNewState(activeTown(profile.archive), command === "delete" ? ACCOUNT.removed : ACCOUNT.out);
       if (import.meta.env.PROD) {
         forgetAccess();
@@ -1197,6 +1225,14 @@ const hud = new HudController(hudRoot, {
   },
   onSuggest: suggestSite,
   onTitle: handleTitle,
+  onQuestion(answer) {
+    if (question !== "open") return;
+    settleQuestion();
+    if (answer) void count(`stop-${answer}`, audience());
+    question = answer ? "thanks" : undefined;
+    sound.playTap();
+    refreshHud(true);
+  },
   onCommission(id) {
     if (activeModal !== "harbor") return;
     const plan = commission(state, id);
@@ -1485,7 +1521,7 @@ function refreshHud(force = false): void {
   hud.render(
     {
       state,
-      tutorial, waiting: !!shortWait, library: libraryView,
+      tutorial, waiting: !!shortWait, library: libraryView, question,
       progress: profile.archive.progress,
       point: { x:camera.targetX,y:camera.targetZ,yaw:camera.yaw,distance:camera.distance,
         conversation: activeModal === "chart" && !!streetMeeting(renderer.pedestrians),
@@ -2102,6 +2138,7 @@ window.addEventListener("blur", () => {
 document.addEventListener("visibilitychange", () => {
   // A background tab has no reliable frame cadence. Discard its elapsed wall time.
   hud.performanceOverlay.suspend();
+  pace.suspend();
   lastFrameMs = performance.now();
   simDebtMs = simAccumulator;
   restoreView();
@@ -2446,6 +2483,7 @@ function loop(nowMs: number): void {
     sceneDirty = false;
   }
 
+  pace.frame({ now: nowMs, town: state, island: islandMs, speed, drawn });
   refreshHud();
   hud.syncTraderPulse(islandMs);
   probe?.frame(nowMs);

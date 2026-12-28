@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { activeTown, decodeArchive, encodeArchive } from "../src/account/archive.ts";
 import { restore, snapshot } from "../src/dev/scenarios.ts";
+import { clockShare, perSecond } from "../src/pace.ts";
 import { actions } from "../src/recording/types.ts";
 import { parsePacket } from "../worker/packet.ts";
 import { summarize } from "../worker/progress.ts";
@@ -185,6 +186,14 @@ const sessionColumns = (names) => [
   ["last_action", ({ row }) => row.last],
   ["last_target", ({ row }) => row.lastTarget],
   ["build", ({ row }) => row.build],
+  // Blank for games before version 1.5 and until the island has run.
+  ["measured_s", ({ row }) => row.pace && seconds(row.pace.time)],
+  ["pictures_per_s", ({ row }) => row.pace && Number(perSecond(row.pace).toFixed(1))],
+  ["slow_percent", ({ row }) => row.pace && Math.round((100 * row.pace.slow) / Math.max(1, row.pace.time))],
+  ["clock_percent", ({ row }) => row.pace && Math.round(100 * clockShare(row.pace))],
+  ["pixel_ratio", ({ row }) => row.pace && row.pace.dpr / 100],
+  ["drawn_ratio", ({ row }) => row.pace?.drawn && row.pace.drawn / 100],
+  ["graphics", ({ row }) => row.pace?.graphics],
   ["world_shared_utc", ({ row }) => utc(row.snapshot)],
   ["events_available", ({ row }) => row.recorded],
   ["events_exported", ({ events }) => events?.length], // blank without a detail export

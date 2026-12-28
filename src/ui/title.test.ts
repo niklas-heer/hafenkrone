@@ -57,6 +57,15 @@ describe("title screen", () => {
     expect(html).not.toContain("<script");
   });
 
+  it("asks the optional question below the menu with five answers and a way out", () => {
+    const html = renderTitle(baseTown, false, null, false, true, 0, "open");
+    const card = html.slice(html.indexOf('class="title-question"'));
+    expect([...card.matchAll(/data-action="question" data-id="([^"]+)"/g)].map((m) => m[1])).toEqual(["skip", "time", "lost", "goal", "slow", "steps"]);
+    expect(html.indexOf('data-id="continue"')).toBeLessThan(html.indexOf('class="title-question"'));
+    expect(renderTitle(baseTown, false, null, false, true, 0, "thanks")).toContain('role="status"');
+    expect(renderTitle(baseTown, false, null, false)).not.toContain("title-question");
+  });
+
   it("shows returning island name, resident count, and Weiterbauen as the primary action", () => {
     const populated = withHouses(baseTown, [
       { residents: 18 },
