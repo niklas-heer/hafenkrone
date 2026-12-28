@@ -11,9 +11,9 @@ export const releases = [
     changes: [
       ["island", "In step on slow tablets too", "On slow devices the island clock used to fall behind. It now keeps time even at a few pictures per second. If your device is too slow, the game first drops costly effects and only then draws the island softer. Text and buttons stay sharp."],
       ["compass", "More to do after the town charter", "The goal card now suggests your first discovery, your first ship and the Great Harbour Voyage, one after the other. You can skip each step. After that it names your next island dream."],
-      ["market", "Trade faster", "The trader remembers your amount, even after you reload the game. After a trade, larger amounts appear right beside it with their price. When you sell, enough stays for deliveries and town projects."],
+      ["market", "Trade faster", "The trader remembers your amount, even after you reload the game. After a trade, larger amounts appear right beside it with their price. These larger sales leave enough for deliveries and town projects."],
       ["road", "Move both ends of a road", "Drag the start or destination of a planned road, or tap it and pick a new spot. Until now you had to cancel and start over. Only “Build road” spends coins."],
-      ["people", "Easier to find and to understand", "The start screen tells new players in one sentence what the game is about, and lets you switch language right there. In English, the game now has its own address: hafenkrone.heer.family/en/. Shared links show a picture."],
+      ["people", "Easier to find and to understand", "The start screen tells new players in one sentence what the game is about and offers them their own language. In English, the game now has its own address: hafenkrone.heer.family/en/. Shared links show a picture."],
       ["chart", "One optional question", "After a longer game, the start screen asks at most once a week why you stopped. You don't have to answer. The game also counts anonymously how smoothly it runs and whether someone plays again after a day or a week. Saves and costs stay the same."],
     ],
   },

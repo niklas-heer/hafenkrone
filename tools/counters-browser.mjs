@@ -94,6 +94,11 @@ try {
     const picker = await page.locator(".title-screen .language-picker").boundingBox();
     const menu = await page.locator(".title-panel").boundingBox();
     assert.ok(menu.x + menu.width <= picker.x || menu.y >= picker.y + picker.height, "The menu slides under the language picker at " + name);
+    const asked = await card.boundingBox();
+    assert.ok(
+      asked.x + asked.width <= picker.x || asked.x >= picker.x + picker.width || asked.y >= picker.y + picker.height,
+      "The question covers the language picker at " + name,
+    );
     for (const button of await card.locator("button").all()) {
       const box = await button.boundingBox();
       assert.ok(box.width >= 44 && box.height >= 44, "Small target in the question at " + name);

@@ -18,9 +18,9 @@ export const releases = [
     changes: [
       ["island", "Auch auf langsamen Tablets im Takt", "Die Inseluhr blieb auf langsamen Geräten bisher zurück. Jetzt läuft sie auch bei wenigen Bildern pro Sekunde richtig. Ist dein Gerät zu langsam, lässt das Spiel zuerst aufwendige Effekte weg und zeichnet die Insel erst danach weicher. Schrift und Knöpfe bleiben scharf."],
       ["compass", "Nach dem Stadtrecht geht es weiter", "Die Zielkarte schlägt dir jetzt nacheinander deine erste Entdeckung, dein erstes Schiff und die große Hafenreise vor. Jeden Schritt kannst du überspringen. Danach nennt sie dir den nächsten Inseltraum."],
-      ["market", "Schneller handeln", "Der Händler merkt sich deine Menge, auch wenn du das Spiel neu lädst. Nach einem Geschäft stehen größere Mengen mit ihrem Preis direkt daneben. Beim Verkaufen bleibt genug für Lieferungen und Stadtprojekte übrig."],
+      ["market", "Schneller handeln", "Der Händler merkt sich deine Menge, auch wenn du das Spiel neu lädst. Nach einem Geschäft stehen größere Mengen mit ihrem Preis direkt daneben. Diese größeren Verkäufe lassen genug für Lieferungen und Stadtprojekte übrig."],
       ["road", "Wege an beiden Enden verschieben", "Start und Ziel eines geplanten Wegs kannst du ziehen oder antippen und neu setzen. Bisher musstest du abbrechen und neu beginnen. Taler kostet erst „Weg bauen“."],
-      ["people", "Leichter zu finden, leichter zu verstehen", "Der Startbildschirm sagt neuen Spielern in einem Satz, worum es geht, und die Sprache lässt sich dort direkt wechseln. Auf Englisch hat das Spiel jetzt die eigene Adresse hafenkrone.heer.family/en/. Geteilte Links zeigen ein Bild."],
+      ["people", "Leichter zu finden, leichter zu verstehen", "Der Startbildschirm sagt neuen Spielern in einem Satz, worum es geht, und bietet ihnen ihre eigene Sprache an. Auf Englisch hat das Spiel jetzt die eigene Adresse hafenkrone.heer.family/en/. Geteilte Links zeigen ein Bild."],
       ["chart", "Eine freiwillige Frage", "Nach einem längeren Spiel fragt der Startbildschirm höchstens einmal pro Woche, warum du aufgehört hast. Antworten musst du nicht. Außerdem zählt das Spiel anonym, wie flüssig es läuft und ob jemand nach einem Tag oder einer Woche weiterspielt. Spielstände und Kosten bleiben gleich."],
     ],
   },
