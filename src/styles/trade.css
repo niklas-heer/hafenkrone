@@ -135,3 +135,10 @@
     grid-column: 1 / -1;
   }
 }
+
+/* On the narrowest phones the label needs the room more than the coin does. */
+@media (max-width: 370px) {
+  .trade-table tr:not(.trade-more) .trade-actions .btn :is(svg, .icon, .btn-icon) {
+    display: none;
+  }
+}
