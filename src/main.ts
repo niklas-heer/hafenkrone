@@ -75,7 +75,7 @@ import { watchPlay } from "./pulse.ts";
 import type { Audience } from "./site-events.ts";
 import { START, gameIsland } from "./i18n/start.ts";
 import { gathering, islandDay } from "./engine/islandLife.ts";
-import { finishIslandFrame, islandTime, MAX_SIM_BUDGET_MS, planIslandFrame } from "./engine/calendar.ts";
+import { endPlanAt, finishIslandFrame, islandTime, MAX_SIM_BUDGET_MS, planIslandFrame } from "./engine/calendar.ts";
 import { buildingFacing, moveHouse, rotateBuilding, turnFacing } from "./engine/housing.ts";
 import { research } from "./engine/discoveries.ts";
 import type { RoadKind, Facing } from "./engine/types.ts";
@@ -2322,13 +2322,14 @@ const probe = lab?.attach({
   stepped() {
     if (shortWait && waitEnded(state, shortWait)) shortWait = null;
     simAccumulator = 0;
-  simDebtMs = 0;
+    simDebtMs = 0;
     checkAwards();
     refreshHud(true);
   },
 });
 
 let lastFrameMs = performance.now();
+let lastSpeed = 0;
 let lastIslandMs = -1;
 let lastDaylight = false;
 const drawnCamera = { ...camera };
@@ -2347,12 +2348,16 @@ function loop(nowMs: number): void {
   if (stopped) shortWait = null;
   const speed = stopped || probe?.hold || (!useStreets && probe?.planning) ? 0 : shortWait ? 3 : state.speed;
   const clockState = { debtMs: simDebtMs, renderMs: simAccumulator };
-  const plan = planIslandFrame(clockState, rawDt, speed, stopped);
+  // The player may have changed the speed or closed a dialog during a long
+  // frame. The slower pace counts, so the island never runs ahead of the choice.
+  const plan = planIslandFrame(clockState, rawDt, Math.min(speed, lastSpeed) as GameState["speed"], stopped);
+  lastSpeed = speed;
   const dt = plan.cameraDtMs;
   probe?.begin();
   const simStart = performance.now();
   let steps = 0;
-  for (; steps < plan.steps; steps++) {
+  let waitOver = false;
+  for (; steps < plan.steps && !waitOver; steps++) {
     if (useStreets && streets.planning) break;
     if (steps > 0 && performance.now() - simStart >= MAX_SIM_BUDGET_MS) break;
     const { year, phase: previousPhase } = islandTime(state.tick);
@@ -2360,7 +2365,12 @@ function loop(nowMs: number): void {
     // Start planning as soon as a house opens or residents move in. Even a
     // second tick in this frame must never force a synchronous Wasm replan.
     if (useStreets) streets.prepare(state, false, false);
-    if (shortWait && waitEnded(state, shortWait)) shortWait = null;
+    if (shortWait && waitEnded(state, shortWait)) {
+      shortWait = null;
+      // A fire or a docking ship ends the fast stretch at once. The rest of
+      // this frame was planned at 3x and must not run past it.
+      waitOver = true;
+    }
     checkAwards();
     const now = islandTime(state.tick);
     if (!hud.daylightOnly && previousPhase !== "dusk" && now.phase === "dusk") sound.narrate(["sunset"]);
@@ -2372,7 +2382,9 @@ function loop(nowMs: number): void {
     autosaveCounter += 1;
   }
 
-  const settled = finishIslandFrame(state.tick, clockState, plan, steps, useStreets && streets.planning);
+  const settled = finishIslandFrame(
+    state.tick, clockState, waitOver ? endPlanAt(plan, steps) : plan, steps, useStreets && streets.planning,
+  );
   simDebtMs = settled.clock.debtMs;
   simAccumulator = settled.clock.renderMs;
   const islandMs = settled.islandMs;
@@ -2398,7 +2410,7 @@ function loop(nowMs: number): void {
   if (!atTitle && activeModal !== "audio" && !accountBusy) sound.updateNarration(nowMs);
 
   if (autosaveCounter >= 60) {
-    autosaveCounter = 0;
+    autosaveCounter -= 60;
     // Defer periodic autosave out of the active render frame so serialization never hitches animation.
     setTimeout(() => { if (!atTitle) persist(); }, 0);
   }

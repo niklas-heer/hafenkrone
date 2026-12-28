@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { TICK_MS } from "./buildings.ts";
 import {
   advanceIslandClock,
+  endPlanAt,
   finishIslandFrame,
   interpolatePendingTick,
   islandTime,
@@ -177,6 +178,16 @@ describe("planIslandFrame and finishIslandFrame", () => {
     const paused = planIslandFrame(longClock, 16, 0, false);
     const afterPause = finishIslandFrame(tick, longClock, paused, 0, true);
     expect(afterPause.clock.debtMs).toBe(afterPause.clock.renderMs);
+  });
+
+  it("keeps nothing of a fast stretch that a fire or ship ended early", () => {
+    const clock: IslandClockState = { debtMs: 200, renderMs: 200 };
+    const plan = planIslandFrame(clock, 500, 3, false);
+    expect(plan.steps).toBe(6);
+    const settled = finishIslandFrame(11, clock, endPlanAt(plan, 1), 1, false);
+    expect(settled.clock).toEqual({ debtMs: 0, renderMs: 0 });
+    // One whole tick later, so nothing on screen jumps back.
+    expect(settled.islandMs).toBe(11 * TICK_MS);
   });
 
   it("changes speed smoothly mid-tick without jumping backwards or ahead", () => {

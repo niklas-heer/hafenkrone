@@ -99,6 +99,11 @@ export function planIslandFrame(
   };
 }
 
+/** Drops the time a frame had left after `steps` ticks, for a stretch that ended early. */
+export function endPlanAt(plan: IslandFramePlan, steps: number): IslandFramePlan {
+  return { ...plan, steps, availableMs: steps * TICK_MS };
+}
+
 /**
  * Settles the island clock after executing `executedSteps` (which may be fewer
  * than `plan.steps` when street planning begins or the per-frame CPU budget is
