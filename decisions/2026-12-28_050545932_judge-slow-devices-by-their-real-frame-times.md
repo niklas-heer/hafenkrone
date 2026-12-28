@@ -3,7 +3,7 @@ schema_version = 1
 id = "01MAXGMMYCY35VPV9NBH81C12D"
 title = "Judge slow devices by their real frame times"
 date = "2026-12-28"
-status = "proposed"
+status = "accepted"
 tags = ["rendering"]
 related_to = ["01M9XCVCDEHABKG9T1X6S3SBAV", "01M9XTJFQNS84A52RQXJ0GXQFS"]
 +++
