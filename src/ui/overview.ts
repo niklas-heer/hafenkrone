@@ -11,7 +11,8 @@ import type { CountReport, GameEvent } from "../site-events.ts";
 import { escapeHtml } from "./format.ts";
 import { habits, type Habits } from "./habits.ts";
 import { icon, type IconName } from "./icons.ts";
-import { activeDays, GROUPS, recentPlayers, SPANS, totals, type GameDay, type Span, type Totals } from "./overviewData.ts";
+import { clockShare, grade, perSecond, type Tally } from "../pace.ts";
+import { activeDays, GROUPS, measuredSessions, recentPlayers, slowDevices, SPANS, totals, type GameDay, type Span, type Totals } from "./overviewData.ts";
 import { participants, targetName, type Participant } from "./sessionReport.ts";
 import { DAY, dayOf, formatDuration, median } from "./sessionTrendsData.ts";
 
@@ -30,11 +31,20 @@ const hint = (text: string) => `<p class="admin-hint">${icon("info")}<span>${tex
 
 /** Below this many games, one evening moves a share by several points. */
 const FEW_GAMES = 20;
-const PARTS: Record<keyof typeof T.parts, (keyof typeof T.events)[]> = {
+type Row = keyof typeof T.events;
+type Measure = keyof typeof T.partNotes;
+const PARTS: Record<Exclude<keyof typeof T.parts, Measure>, Row[]> = {
   stay: ["minutes5", "minutes15", "minutes30", "minutes60"],
-  progress: ["build", "step1", "step2", "step3", "step4", "step5", "residents50", "residents100", "residents200"],
-  use: ["trade", "order", "festival", "council", "ship", "campaign", "honor", "guide"],
+  progress: ["build", "step1", "step2", "step3", "step4", "step5", "residents50", "residents100", "residents200", "festival"],
+  use: ["trade", "order", "council", "ship", "campaign", "honor", "guide"],
   device: ["phone", "portrait", "landscape", "desktop", "installed", "webgpu", "webgl", "language-de", "language-en", "error"],
+};
+/** These shares have their own whole: the events in `of` instead of every opened game. */
+const MEASURES: Record<Measure, { of: GameEvent[]; rows: Row[] }> = {
+  pace: { of: ["pace-smooth", "pace-choppy", "pace-slow"], rows: ["pace-smooth", "pace-choppy", "pace-slow", "pace-clock"] },
+  later: { of: ["later-smooth", "later-choppy", "later-slow"], rows: ["later-smooth", "later-choppy", "later-slow", "later-clock"] },
+  back: { of: ["resume"], rows: ["return-day", "return-week"] },
+  stop: { of: ["asked"], rows: ["stop-time", "stop-lost", "stop-goal", "stop-slow", "stop-steps"] },
 };
 
 function tiles({ report, sessions, counts }: OverviewData, t: Totals, span: Span) {
@@ -89,23 +99,53 @@ const plain = (html: string) => html.replace(/<[^>]+>/g, "");
 function comparison(t: Totals) {
   const opened = { guest: t.opened("guest"), captain: t.opened("captain") };
   if (t.split === null) return hint(T.noSplit);
-  const cell = (event: GameEvent, who: "guest" | "captain") => {
-    const total = opened[who];
+  const cell = (hits: number, total: number, who: "guest" | "captain") => {
     // One page load can open two islands, so a share never exceeds the whole.
-    const share = total ? Math.min(100, Math.round((t.hits(event, who) / total) * 100)) : 0;
-    return `<span class="overview-share"><span class="num"><span class="overview-who">${T.groups[who]}: </span>${total ? T.of(t.hits(event, who), total) : T.empty}</span><i aria-hidden="true"><b class="is-${who}" style="width:${share}%"></b></i></span>`;
+    const share = total ? Math.min(100, Math.round((hits / total) * 100)) : 0;
+    return `<span class="overview-share"><span class="num"><span class="overview-who">${T.groups[who]}: </span>${total ? T.of(hits, total) : T.empty}</span><i aria-hidden="true"><b class="is-${who}" style="width:${share}%"></b></i></span>`;
   };
   const part = (key: keyof typeof PARTS) => {
     // Rows without a single hit would only add noise, except where a zero is the finding.
     const rows = PARTS[key].filter((e) => key !== "device" || t.hits(e, "guest") + t.hits(e, "captain"));
     return `<section><h4>${T.parts[key]}</h4><ul class="overview-shares">${rows
-      .map((e) => `<li><span>${T.events[e]}</span>${cell(e, "guest")}${cell(e, "captain")}</li>`)
+      .map((e) => `<li><span>${T.events[e]}</span>${cell(t.hits(e, "guest"), opened.guest, "guest")}${cell(t.hits(e, "captain"), opened.captain, "captain")}</li>`)
       .join("")}</ul></section>`;
   };
+  const measure = (key: Measure) => {
+    const { of, rows } = MEASURES[key];
+    const whole = (who: "guest" | "captain") => of.reduce((sum, e) => sum + t.since(e, who), 0);
+    const [guest, captain] = [whole("guest"), whole("captain")];
+    return `<section><h4>${T.parts[key]}</h4><p>${T.partNotes[key]}</p>${guest + captain ? `<ul class="overview-shares">${rows
+      .map((e) => `<li><span>${T.events[e]}</span>${cell(t.since(e, "guest"), guest, "guest")}${cell(t.since(e, "captain"), captain, "captain")}</li>`)
+      .join("")}</ul>` : `<p class="admin-reading">${T.partEmpty}</p>`}</section>`;
+  };
+  const legend = `<ul class="overview-legend">${(["guest", "captain"] as const).map((g) => `<li><i class="is-${g}" aria-hidden="true"></i>${T.groups[g]}</li>`).join("")}</ul>`;
   return `<p>${T.journeyNote} ${T.since(dateOf(t.split))}</p>
     ${Math.min(opened.guest, opened.captain) < FEW_GAMES ? hint(T.few) : ""}
-    <ul class="overview-legend">${(["guest", "captain"] as const).map((g) => `<li><i class="is-${g}" aria-hidden="true"></i>${T.groups[g]}</li>`).join("")}</ul>
-    <div class="admin-charts">${(Object.keys(PARTS) as (keyof typeof PARTS)[]).map(part).join("")}</div>`;
+    ${legend}
+    <div class="admin-charts">${(Object.keys(PARTS) as (keyof typeof PARTS)[]).map(part).join("")}</div>
+    ${t.measured === null ? "" : `<p>${T.partSince(dateOf(t.measured))}</p>`}
+    ${legend}
+    <div class="admin-charts">${(Object.keys(MEASURES) as Measure[]).map(measure).join("")}</div>`;
+}
+
+/** 60 pictures a second fill the bar. Faster screens gain nothing the eye would miss. */
+const FULL_RATE = 60;
+const percent = (t: Tally) => Math.round(clockShare(t) * 100);
+function paceOf(p: Participant) {
+  const rows = measuredSessions(p.sessions).slice(0, 6);
+  if (!rows.length) return `<div><h5>${T.pace}</h5><p>${T.paceNone}</p></div>`;
+  const findings = slowDevices(p.sessions).map((d) =>
+    T.tooSlow(SESSIONS.layouts[d.layout], Math.round(perSecond(d.sum)), percent(d.sum), d.sessions));
+  return `<div class="overview-pace"><h5>${T.pace}</h5><p>${T.paceNote}</p>
+    ${findings.length ? `<ul class="admin-patterns">${findings.map(([title, text]) => `<li>${icon("warning")}<div><strong>${title}</strong><p>${text}</p></div></li>`).join("")}</ul>` : ""}
+    <ul class="admin-bars">${rows
+      .map(({ started, layout, pace }) => {
+        const rate = perSecond(pace);
+        const how = grade(pace);
+        return `<li><span>${shortDate.format(started)} · ${SESSIONS.layouts[layout]} · ${T.grades[how]}</span><span class="num">${T.paceRow(Math.round(rate), percent(pace))}</span><i aria-hidden="true"><b class="is-${how}" style="width:${Math.min(100, Math.round((rate / FULL_RATE) * 100))}%"></b></i></li>`;
+      })
+      .join("")}</ul></div>`;
 }
 
 const nameOf = (p: Participant) => escapeHtml(p.name ?? SESSIONS.guestName(p.player.slice(0, 8)));
@@ -134,6 +174,7 @@ function player(p: Participant, now: number, open: boolean) {
         .map((ms, i) => (ms ? `<i class="has-data" title="${dateOf(today - 27 + i)}: ${formatDuration(ms)}"><b style="height:${Math.max(3, (ms / longest) * 100)}%"></b></i>` : "<i></i>"))
         .join("")}</div>
       <div class="admin-axis" aria-hidden="true"><span>${dateOf(today - 27)}</span><span>${T.today}</span></div></div></div>
+    ${paceOf(p)}
     <details class="admin-more" data-style="${escapeHtml(p.player)}"${open ? " open" : ""}><summary>${T.style(nameOf(p))}${icon("chevronDown")}</summary><div data-style-body><p role="status">${T.loading}</p></div></details>
     <button type="button" class="btn" data-overview-session="${escapeHtml(p.sessions[0]!.id)}">${T.latest}${icon("chevronRight")}</button></li>`;
 }

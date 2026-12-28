@@ -192,3 +192,17 @@
     forced-color-adjust: none;
   }
 }
+
+/* Frame rate per session */
+.overview-pace {
+  display: grid;
+  gap: 10px;
+}
+.overview-pace .admin-patterns .icon {
+  color: var(--guest);
+}
+.overview-pace .admin-patterns strong {
+  color: var(--ink);
+}
+.overview-pace .is-choppy { background: #a89c89; }
+.overview-pace .is-slow { background: var(--guest); }

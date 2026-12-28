@@ -83,6 +83,8 @@ try {
   await page.keyboard.press("Escape");
   await page.locator(".account-modal .modal-head button").click();
   assert.equal((await firstPacket).status(), 200);
+  // Past the warm-up, so the report below carries a real frame rate from this session.
+  await page.waitForTimeout(5000);
   await page.locator(".voyage-user").click();
   await page.click('.account-modal [data-command="recording"]');
   await page.locator("[data-session-status]").filter({ hasText: "angekommen" }).waitFor();
@@ -126,7 +128,12 @@ try {
       "--persist-to",
       db,
       "--command",
-      "INSERT OR REPLACE INTO play_counts VALUES (date('now'),'start','guest',4),(date('now'),'minutes5','guest',3),(date('now'),'start','captain',2),(date('now'),'start','owner',1)",
+      `INSERT OR REPLACE INTO play_counts VALUES (date('now'),'start','guest',4),(date('now'),'minutes5','guest',3),(date('now'),'start','captain',2),(date('now'),'start','owner',1),
+        (date('now'),'resume','captain',5),(date('now'),'return-day','captain',3),(date('now'),'return-week','captain',1),(date('now'),'festival','guest',1),
+        (date('now'),'pace-smooth','guest',2),(date('now'),'pace-slow','guest',1),(date('now'),'pace-clock','guest',1),(date('now'),'pace-choppy','captain',2),
+        (date('now'),'asked','captain',4),(date('now'),'stop-goal','captain',2),(date('now'),'stop-slow','captain',1);
+        UPDATE play_sessions SET stats=json_set(stats,'$.pace',json('{"time":600000,"frames":4200,"slow":600000,"clock":390000,"dpr":200,"graphics":"webgl"}'))
+        WHERE owner IN (SELECT digest FROM recorders WHERE user_id IS NULL)`,
     ],
     { stdio: "pipe" },
   );
@@ -139,10 +146,23 @@ try {
   await overview.locator("[data-overview-chart]").press("Home");
   assert.doesNotMatch(await overview.locator("[data-overview-day]").innerText(), /: 4/);
   await overview.locator("[data-overview-chart]").press("End");
-  assert.match(await overview.locator("[data-overview-day]").innerText(), /Gäste: 4 · Mit Konto: 2/);
+  assert.match(await overview.locator("[data-overview-day]").innerText(), /Gäste: 4 · Mit Konto: 7/);
   await page.click('[data-span="7"]');
   await page.waitForSelector('[data-span="7"][aria-pressed="true"]');
   await page.screenshot({ path: out + "/overview.png" });
+  const text = (await overview.innerText()).replace(/\s+/g, " ");
+  assert.match(text, /zu langsam für das Spiel \(Smartphone\)/);
+  assert.match(text, /langsam 7 Bilder\/s · Uhr 65 %/);
+  assert.match(text, /Nach mindestens einem Tag (Gäste: )?– (Mit Konto: )?3 von 5/);
+  assert.match(text, /Neues Ziel fehlte (Gäste: )?– (Mit Konto: )?2 von 4/);
+  assert.match(text, /Stadtfest, beginnt von selbst/);
+  for (const [name, width, height] of [["desktop", 1440, 900], ["phone", 390, 844]]) {
+    await page.setViewportSize({ width, height });
+    const parts = { pace: overview.locator(".overview-pace").first(), measures: overview.locator(".admin-charts").last() };
+    for (const [part, box] of Object.entries(parts)) await box.screenshot({ path: `${out}/overview-${part}-${name}.png` });
+    assert.ok(await overview.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "The overview scrolls sideways at " + name);
+  }
+  await page.setViewportSize({ width: 1180, height: 820 });
   await overview.locator("[data-overview-session]").first().click();
   await page.waitForSelector("#session-report [data-session-export]");
   await page.click('label[for="admin-view-report"]');
@@ -170,6 +190,10 @@ try {
   };
   const report = await download("[data-report-export]", "report");
   assert.ok(report.sessions.some((s) => s.name === name && !s.snapshot));
+  const { pace } = report.sessions.find((s) => s.name === name);
+  assert.ok(pace?.frames > 0 && pace.time > 1000 && pace.dpr > 0, "The session has no frame rate");
+  assert.ok(pace.clock > 0 && pace.clock < pace.time * 1.2, "The island clock is off: " + JSON.stringify(pace));
+  console.log("Measured " + JSON.stringify(pace));
   const sample = report.sessions.find((s) => s.name === null && s.snapshot);
   assert.ok(sample);
   const row = page.locator('.session-people [data-session="' + sample.id + '"]');

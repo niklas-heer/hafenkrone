@@ -4,12 +4,13 @@ import type { PlayEvent, SessionDetail, SessionRow } from "../recording/types.ts
 import type { CountedAudience, DailyCount, GameEvent } from "../site-events.ts";
 import { habits } from "./habits.ts";
 import { renderHabits, renderOverview } from "./overview.ts";
-import { activeDays, recentPlayers, totals } from "./overviewData.ts";
+import { activeDays, recentPlayers, slowDevices, totals } from "./overviewData.ts";
 
 const NOW = Date.parse("2026-12-15T12:00:00Z");
 const DAY = 86_400_000;
 const MINUTE = 60_000;
 let serial = 0;
+const plain = (html: string) => html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
 
 const count = (ago: number, action: GameEvent, who: CountedAudience, hits: number): DailyCount => ({
   day: new Date(NOW - ago * DAY).toISOString().slice(0, 10), action, who, hits,
@@ -91,6 +92,54 @@ it("stays readable without any data", () => {
   expect(html).toContain("Noch gibt es keine getrennten Zahlen");
   expect(html).toContain("Zurzeit teilt niemand außer dir Sitzungen");
   expect(html).not.toMatch(/undefined|NaN|Infinity/);
+});
+
+const pace = (rate: number, clock: number, minutes = 10): SessionRow["pace"] => ({
+  time: minutes * MINUTE, frames: rate * minutes * 60, slow: 0, clock: minutes * MINUTE * clock, dpr: 200, graphics: "webgl",
+});
+
+it("compares frame rates, returns and answers with their own totals", () => {
+  const html = render([
+    // Games from before these counts began must not dilute the shares.
+    count(9, "resume", "guest", 40),
+    count(3, "resume", "guest", 5), count(3, "return-day", "guest", 2), count(1, "return-week", "guest", 1),
+    count(3, "pace-smooth", "guest", 3), count(3, "pace-slow", "guest", 1), count(3, "pace-clock", "guest", 1),
+    count(3, "asked", "guest", 7), count(3, "stop-goal", "guest", 4),
+  ]);
+  const section = (title: string) => plain(html.split(`<h4>${title}</h4>`)[1]!.split("</section>")[0]!);
+  expect(section("Wer weiterspielt")).toContain("Nach mindestens einem TagGäste: 2 von 5");
+  expect(section("Wer weiterspielt")).toContain("Wer nie zurückkommt");
+  expect(section("Wie flüssig es läuft")).toContain("FlüssigGäste: 3 von 4");
+  expect(section("Wie flüssig es läuft")).toContain("Inseluhr geht nachGäste: 1 von 4");
+  expect(section("Wie flüssig es nach 20 Minuten läuft")).toContain("noch keine Zahlen");
+  expect(section("Warum sie aufgehört haben")).toContain("Neues Ziel fehlteGäste: 4 von 7");
+  expect(section("Warum sie aufgehört haben")).toContain("antwortet also nie");
+  expect(html).not.toMatch(/undefined|NaN|Infinity/);
+});
+
+it("lists festivals as something the town reaches, not as a choice", () => {
+  const html = render([count(0, "start", "guest", 1), count(0, "festival", "guest", 1)]);
+  const [progress, use] = ["Wie weit sie kommen", "Was sie benutzen"].map((t) => html.split(`<h4>${t}</h4>`)[1]!.split("</section>")[0]!);
+  expect(progress).toContain("beginnt von selbst");
+  expect(use).not.toContain("Stadtfest");
+});
+
+it("names a slow device per volunteer and copes with recordings that never measured", () => {
+  const old = row("a", "Hein", 5);
+  const slow = [row("a", "Hein", 0, { pace: pace(7, 0.65) }), row("a", "Hein", 1, { pace: pace(9, 0.7) })];
+  const fine = row("a", "Hein", 2, { layout: "desktop", pace: pace(60, 1) });
+  const html = render([], [...slow, fine, old]);
+  expect(html).toContain("Dieses Gerät ist zu langsam für das Spiel (Tablet quer)");
+  expect(html).toContain("8 Bilder pro Sekunde, die Inseluhr lief mit 68 %");
+  expect(html).toContain("langsam</span><span class=\"num\">7 Bilder/s · Uhr 65 %");
+  expect(html).toContain("Desktop · flüssig");
+  expect(html).not.toContain("(Desktop)");
+  expect(render([], [old])).toContain("Noch keine Messwerte");
+  // Later sessions on a faster version clear the finding.
+  const fixed = [0, 0, 0].map(() => row("a", "Hein", 0, { pace: pace(30, 1) }));
+  expect(slowDevices([...fixed, ...slow.map((s) => ({ ...s, started: s.started - 9 * DAY }))])).toEqual([]);
+  // Half a minute proves nothing.
+  expect(slowDevices([row("a", "Hein", 0, { pace: pace(3, 0.2, 0.5) })])).toEqual([]);
 });
 
 it("finds taps on other buildings while a building is still selected", () => {
