@@ -279,7 +279,11 @@ impl Grass {
         list: &mut Vec<tape::Draw<'a>>,
         frustum: &culling::Frustum,
         eye: [f32; 3],
+        density_scale: f32,
     ) {
+        if density_scale <= 0.0 {
+            return;
+        }
         let Some(buffer) = &self.buffer else { return };
         let stride = std::mem::size_of::<Tuft>() as u64;
         let mut seen: Vec<_> = self
@@ -301,13 +305,13 @@ impl Grass {
             copies: 0..count,
         };
         for (cell, near) in &seen {
-            let count = (cell.tufts.len() as f32 * standing(*near)).ceil() as u32;
+            let count = (cell.tufts.len() as f32 * standing(*near) * density_scale).ceil() as u32;
             if count > 0 {
                 list.push(bed(&self.tufts, cell.tufts.start, 0..TUFT_INDICES, count));
             }
         }
         for (cell, _) in &seen {
-            let count = cell.flowers.len() as u32;
+            let count = (cell.flowers.len() as f32 * density_scale).ceil() as u32;
             if count > 0 {
                 let petals = TUFT_INDICES..TUFT_INDICES + FLOWER_INDICES;
                 list.push(bed(&self.flowers, cell.flowers.start, petals, count));

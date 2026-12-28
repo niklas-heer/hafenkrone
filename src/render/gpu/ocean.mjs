@@ -68,7 +68,8 @@ export function coastalWater(viewer, r, stats) {
     const {x,y,z} = camera.position;
     const axis = camera.matrixWorld.elements;
     const fade = Math.max(0, Math.min(1, (y-31)/20));
-    const strength = allowMirror ? 1 - fade*fade*(3-2*fade) : 0;
+    const mirrorAllowed = allowMirror && (r.qualityProfile?.mirror ?? true);
+    const strength = mirrorAllowed ? 1 - fade*fade*(3-2*fade) : 0;
     const visible = strength > 0 && viewer.near_coast(frame);
     const movedSq = (px-x)**2 + (py-y)**2 + (pz-z)**2;
     const turned = fx*axis[8] + fy*axis[9] + fz*axis[10];

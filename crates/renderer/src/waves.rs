@@ -132,9 +132,9 @@ impl Waves {
         }
     }
 
-    pub fn draw(&mut self, queue: &Queue, cmd: &mut CommandEncoder, seconds: f32) {
-        // Above sixty pictures a second, the sea takes every other one.
-        if (seconds - self.drawn).abs() < 1. / 70. {
+    pub fn draw(&mut self, queue: &Queue, cmd: &mut CommandEncoder, seconds: f32, min_interval: f32) {
+        // Above sixty pictures a second (or at lowered quality), skip redundant wave bakes.
+        if (seconds - self.drawn).abs() < min_interval {
             return;
         }
         self.drawn = seconds;

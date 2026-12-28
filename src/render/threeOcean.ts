@@ -178,7 +178,7 @@ export function createOcean(gpu: THREE.WebGLRenderer, scene: THREE.Scene, skip: 
     prepare(
       state: GameState, rig: TerrainRig, camera: THREE.PerspectiveCamera,
       light: THREE.DirectionalLight, daylight: DaylightSample, seconds: number,
-      layoutChanged: boolean, paused: boolean, reduced: boolean,
+      layoutChanged: boolean, paused: boolean, reduced: boolean, allowMirror = true,
     ) {
       const tower = rig.harbourLight;
       const changed = layoutChanged || tower.x !== towerX || tower.y !== towerZ;
@@ -190,7 +190,7 @@ export function createOcean(gpu: THREE.WebGLRenderer, scene: THREE.Scene, skip: 
       camera.updateMatrixWorld();
       weather(camera,daylight,seconds,light.intensity);
       u.uMirrorStrength.value = 0;
-      const strength = 1 - THREE.MathUtils.smoothstep(camera.position.y, 31, 51);
+      const strength = allowMirror ? 1 - THREE.MathUtils.smoothstep(camera.position.y, 31, 51) : 0;
       if (!strength || !waterInView(camera)) {
         age = Infinity;
         return;

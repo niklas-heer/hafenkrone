@@ -22,14 +22,14 @@ pub(super) struct Post {
     occlusion: Vec<Step>,
     bloom: Vec<Step>,
     grade: (RenderPipeline, BindGroup),
-    // Passes after the grade: smooth the edges, then bring the picture to canvas
-    // size. Each reads the view beside it.
-    finish: Vec<(TextureView, RenderPipeline, BindGroup)>,
+    grade_plain: (RenderPipeline, BindGroup),
+    // Optional passes after the grade: smooth the edges, then bring the picture to
+    // canvas size. Each reads the view beside it.
+    edges: Option<(TextureView, RenderPipeline, BindGroup)>,
+    enlarge: Option<(TextureView, RenderPipeline, BindGroup)>,
     _textures: Vec<Owned<Texture>>,
     half: f32,
     size: (u32, u32),
-    /// Which pass writes the canvas: 0 enlarges, 1 grades, 2 smooths edges.
-    last: f32,
 }
 
 /// Pipelines depend on formats only, so a resize keeps them.
@@ -46,6 +46,7 @@ pub(super) struct PostPipelines {
     down: RenderPipeline,
     up: RenderPipeline,
     grade: RenderPipeline,
+    grade_plain: RenderPipeline,
     edges: RenderPipeline,
     enlarge: RenderPipeline,
     sampler: Sampler,
@@ -182,6 +183,7 @@ impl PostPipelines {
                 Some(m) => pipe(m, &grade_layout, "fs_grade_deep", canvas, None),
                 None => pipe(&module, &grade_layout, "fs_grade", canvas, None),
             },
+            grade_plain: pipe(&module, &layout, "fs_grade", canvas, None),
             edges: pipe(&module, &layout, "fs_edges", canvas, None),
             enlarge: pipe(
                 &module,
@@ -250,13 +252,8 @@ impl Post {
         let bloom_views: Vec<TextureView> = (0..levels)
             .map(|m| make("bloom", gw >> m, gh >> m, SCENE_FORMAT))
             .collect();
-        let mut finish_with = Vec::new();
-        if samples == 1 {
-            finish_with.push((make("picture", width, height, canvas), pipes.edges.clone()));
-        }
-        if enlarge {
-            finish_with.push((make("small picture", width, height, canvas), pipes.enlarge.clone()));
-        }
+        let edges_view = (samples == 1).then(|| make("picture", width, height, canvas));
+        let enlarge_view = enlarge.then(|| make("small picture", width, height, canvas));
 
         let lens = Owned::new(
             device.create_buffer(&BufferDescriptor {
@@ -357,33 +354,42 @@ impl Post {
             picture.push(depth);
         }
         let grade = (pipes.grade.clone(), maps(&pipes.grade_layout, &picture));
-        let finish = finish_with
-            .into_iter()
-            .map(|(view, pipeline)| {
-                let group = bind(&view, &spare, &spare, &spare_z);
-                (view, pipeline, group)
-            })
-            .collect();
+        let grade_plain = (
+            pipes.grade_plain.clone(),
+            bind(&scene, &shade_a, &bloom_views[0], &flat),
+        );
+        let edges = edges_view.map(|view| {
+            let group = bind(&view, &spare, &spare, &spare_z);
+            (view, pipes.edges.clone(), group)
+        });
+        let enlarge = enlarge_view.map(|view| {
+            let group = bind(&view, &spare, &spare, &spare_z);
+            (view, pipes.enlarge.clone(), group)
+        });
         Self {
             scene,
             lens,
             occlusion,
             bloom,
             grade,
-            finish,
+            grade_plain,
+            edges,
+            enlarge,
             _textures: textures,
             half: hh as f32,
             size: (width, height),
-            last: match (enlarge, samples) {
-                (true, _) => 0.,
-                (_, 1) => 2.,
-                _ => 1.,
-            },
         }
     }
 
     /// `frame` is the live uniform block the scene was drawn with.
-    pub fn draw(&self, queue: &Queue, cmd: &mut CommandEncoder, frame: &[f32], canvas: &TextureView) {
+    pub fn draw(
+        &self,
+        queue: &Queue,
+        cmd: &mut CommandEncoder,
+        frame: &[f32],
+        canvas: &TextureView,
+        settings: QualitySettings,
+    ) {
         let inv = &frame[16..32];
         let unproject = |x: f32, y: f32, z: f32| {
             let p = |k: usize| inv[k] * x + inv[k + 4] * y + inv[k + 8] * z + inv[k + 12];
@@ -417,15 +423,27 @@ impl Post {
         let (across, down) = (sub(ray(1., 1.), corner), sub(ray(-1., -1.), corner));
         let nearness = |z: f32| 1. / dot(sub(unproject(0., 0., z), eye), forward);
         let (near, far) = (nearness(-1.), nearness(1.));
+        let use_ao = settings.ao && !self.occlusion.is_empty();
+        let use_bloom = settings.bloom;
+        let use_edges = settings.edges && self.edges.is_some();
+        let has_enlarge = self.enlarge.is_some();
+        let last = if has_enlarge {
+            0.
+        } else if use_edges {
+            2.
+        } else {
+            1.
+        };
+        let bloom_strength = if use_bloom { 0.17 + 0.13 * night } else { 0. };
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
         let mut lens = [0f32; LENS_FLOATS];
         for (row, v) in lens.chunks_exact_mut(4).zip([
-            [corner[0], corner[1], corner[2], self.last],
+            [corner[0], corner[1], corner[2], last],
             [across[0], across[1], across[2], self.half * 0.5 / slope],
             [down[0], down[1], down[2], 0.],
             [near, far - near, 0., 0.],
             [w, h, 1. / w, 1. / h],
-            [frame[67], night, 0., 0.17 + 0.13 * night],
+            [frame[67], night, 0., bloom_strength],
             [frame[56], frame[57], frame[58], golden],
         ]) {
             row.copy_from_slice(&v);
@@ -451,19 +469,38 @@ impl Post {
             pass.draw(0..3, 0..1);
         };
         let clear = LoadOp::Clear(Color::BLACK);
-        for s in &self.occlusion {
-            run(&s.pipeline, &s.group, &s.target, clear);
+        if use_ao {
+            for s in &self.occlusion {
+                run(&s.pipeline, &s.group, &s.target, clear);
+            }
         }
-        let levels = self.bloom.len().div_ceil(2);
-        for (i, s) in self.bloom.iter().enumerate() {
-            let load = if i < levels { clear } else { LoadOp::Load };
-            run(&s.pipeline, &s.group, &s.target, load);
+        if use_bloom {
+            let levels = self.bloom.len().div_ceil(2);
+            for (i, s) in self.bloom.iter().enumerate() {
+                let load = if i < levels { clear } else { LoadOp::Load };
+                run(&s.pipeline, &s.group, &s.target, load);
+            }
         }
-        let first = self.finish.first().map_or(canvas, |f| &f.0);
-        run(&self.grade.0, &self.grade.1, first, clear);
-        for (i, (_, pipeline, group)) in self.finish.iter().enumerate() {
-            let target = self.finish.get(i + 1).map_or(canvas, |f| &f.0);
+        let (grade_pipe, grade_group) = if use_ao {
+            &self.grade
+        } else {
+            &self.grade_plain
+        };
+        let grade_target = if use_edges {
+            &self.edges.as_ref().unwrap().0
+        } else if has_enlarge {
+            &self.enlarge.as_ref().unwrap().0
+        } else {
+            canvas
+        };
+        run(grade_pipe, grade_group, grade_target, clear);
+        if use_edges {
+            let (_, pipeline, group) = self.edges.as_ref().unwrap();
+            let target = self.enlarge.as_ref().map_or(canvas, |e| &e.0);
             run(pipeline, group, target, clear);
+        }
+        if let Some((_, pipeline, group)) = &self.enlarge {
+            run(pipeline, group, canvas, clear);
         }
     }
 }

@@ -103,7 +103,13 @@ export async function install(host, options = {}) {
     let viewH = canvas.height;
     let outW = viewW;
     let outH = viewH;
+    let appliedQuality = -1;
     const syncViewport = () => {
+      const quality = r.qualityLevel ?? 0;
+      if (quality !== appliedQuality) {
+        appliedQuality = quality;
+        viewer.set_quality?.(quality);
+      }
       const viewport = r.externalViewport ?? source;
       const width = Math.max(1, viewport.width);
       const height = Math.max(1, viewport.height);
@@ -174,6 +180,8 @@ export async function install(host, options = {}) {
     stats.carts = 0;
     stats.uploadBytes = 0;
     stats.timing = { hostMs: 0, sceneMs: 0, packMs: 0, submitMs: 0 };
+    Object.defineProperty(stats, "quality", { enumerable: true, get() { return r.qualityLevel ?? 0; } });
+    Object.defineProperty(stats, "sceneSize", { enumerable: true, get() { return [viewW, viewH]; } });
     if (!preview) window.engineLab = stats;
     const draw = (timeMs, renderStart) => {
       const islandTicks = timeMs / TICK_MS;

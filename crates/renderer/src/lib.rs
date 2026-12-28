@@ -139,6 +139,69 @@ fn needs_rich_shader(data: &[f32]) -> bool {
 }
 
 const WORLD_LOD_DIST_SQ: f32 = 34.0 * 34.0;
+const WORLD_LOD_TIGHT_DIST_SQ: f32 = 20.0 * 20.0;
+const MAX_QUALITY_LEVEL: u32 = 5;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct QualitySettings {
+    pub ao: bool,
+    pub bloom: bool,
+    pub edges: bool,
+    pub grass_scale: f32,
+    pub wave_interval: f32,
+    pub shadow_cadence: u32,
+    pub lod_dist_sq: f32,
+}
+
+pub(crate) fn quality_settings(level: u32) -> QualitySettings {
+    match level.min(MAX_QUALITY_LEVEL) {
+        0 => QualitySettings {
+            ao: true,
+            bloom: true,
+            edges: true,
+            grass_scale: 1.0,
+            wave_interval: 1.0 / 70.0,
+            shadow_cadence: 0,
+            lod_dist_sq: WORLD_LOD_DIST_SQ,
+        },
+        1 => QualitySettings {
+            ao: false,
+            bloom: false,
+            edges: true,
+            grass_scale: 0.45,
+            wave_interval: 1.0 / 20.0,
+            shadow_cadence: 0,
+            lod_dist_sq: WORLD_LOD_DIST_SQ,
+        },
+        2 | 3 => QualitySettings {
+            ao: false,
+            bloom: false,
+            edges: false,
+            grass_scale: 0.0,
+            wave_interval: 1.0 / 12.0,
+            shadow_cadence: 8,
+            lod_dist_sq: WORLD_LOD_DIST_SQ,
+        },
+        4 => QualitySettings {
+            ao: false,
+            bloom: false,
+            edges: false,
+            grass_scale: 0.0,
+            wave_interval: 1.0 / 10.0,
+            shadow_cadence: 12,
+            lod_dist_sq: WORLD_LOD_TIGHT_DIST_SQ,
+        },
+        _ => QualitySettings {
+            ao: false,
+            bloom: false,
+            edges: false,
+            grass_scale: 0.0,
+            wave_interval: 1.0 / 6.0,
+            shadow_cadence: 24,
+            lod_dist_sq: WORLD_LOD_TIGHT_DIST_SQ,
+        },
+    }
+}
 
 struct WorldChunk {
     first: u32,
@@ -154,12 +217,12 @@ struct WorldChunk {
 }
 
 impl WorldChunk {
-    fn lod_count(&self, cam: [f32; 3]) -> u32 {
+    fn lod_count(&self, cam: [f32; 3], lod_dist_sq: f32) -> u32 {
         if self.overview_count >= self.count {
             return self.count;
         }
         match self.bounds {
-            Some(bounds) if bounds.dist_sq_to_point(cam) > WORLD_LOD_DIST_SQ => self.overview_count,
+            Some(bounds) if bounds.dist_sq_to_point(cam) > lod_dist_sq => self.overview_count,
             _ => self.count,
         }
     }
@@ -265,6 +328,7 @@ pub struct Viewer {
     world_chunks: BTreeMap<u32, WorldChunk>,
     instanced_chunks: BTreeMap<u32, InstancedChunk>,
     culling_enabled: bool,
+    quality: u32,
     cull_stats: culling::CullStats,
     tapes: tape::Tapes,
     picking: picking::BuildingPicker,
@@ -331,6 +395,14 @@ impl Viewer {
         self.failed.load(Ordering::Relaxed)
     }
 
+    pub fn set_quality(&mut self, level: u32) {
+        self.quality = level.min(MAX_QUALITY_LEVEL);
+    }
+
+    pub fn quality(&self) -> u32 {
+        self.quality
+    }
+
 }
 
 #[cfg(test)]
@@ -362,5 +434,27 @@ mod tests {
         let mut rotated = base;
         rotated[0] += 0.001;
         assert!(!shadow_vp_reusable(&base, &rotated));
+    }
+
+    #[test]
+    fn quality_ladder_trims_effects_progressively_and_clamps() {
+        let full = quality_settings(0);
+        assert!(full.ao && full.bloom && full.edges);
+        assert_eq!(full.grass_scale, 1.0);
+        assert_eq!(full.shadow_cadence, 0);
+
+        let trim1 = quality_settings(1);
+        assert!(!trim1.ao && !trim1.bloom && trim1.edges);
+        assert!(trim1.grass_scale > 0.0 && trim1.grass_scale < 1.0);
+
+        let trim2 = quality_settings(2);
+        assert!(!trim2.ao && !trim2.bloom && !trim2.edges);
+        assert_eq!(trim2.grass_scale, 0.0);
+        assert!(trim2.shadow_cadence >= 8);
+
+        let ultra = quality_settings(99);
+        assert_eq!(ultra, quality_settings(MAX_QUALITY_LEVEL));
+        assert!(ultra.shadow_cadence > trim2.shadow_cadence);
+        assert!(ultra.lod_dist_sq < full.lod_dist_sq);
     }
 }

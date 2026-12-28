@@ -10,7 +10,7 @@ import {
   SHADOW_SUN_REF_HALF,
   shadowTuningForHalf,
 } from "./threeShadows.ts";
-import { IslandResolution, islandPixelRatio, scenePixelRatio } from "./instanceUpdates.ts";
+import { IslandResolution, islandPixelRatio, scenePixelRatio, type QualityProfile } from "./instanceUpdates.ts";
 
 import { chapter, chapterCount, THREADS, type Thread } from "../engine/neighborhood.ts";
 import { addBoardwalk } from "./threeBoardwalk.ts";
@@ -803,6 +803,14 @@ export class ThreeIslandRenderer {
     }
   }
 
+  public get qualityLevel(): number {
+    return this.resolution.level;
+  }
+
+  public get qualityProfile(): QualityProfile {
+    return this.resolution.profile;
+  }
+
   public sampleFrame(dt: number) {
     const ratio = this.resolution.sample(dt);
     if (ratio === undefined) return;
@@ -813,11 +821,19 @@ export class ThreeIslandRenderer {
   private syncExternalViewport(): void {
     const view = this.externalViewport;
     if (!view) return;
-    view.ratio = this.resolution.ratio;
-    view.width = Math.max(1, Math.floor(this.viewportWidth * view.ratio));
-    view.height = Math.max(1, Math.floor(this.viewportHeight * view.ratio));
-    view.canvasWidth = Math.max(1, Math.floor(this.viewportWidth * this.canvasRatio));
-    view.canvasHeight = Math.max(1, Math.floor(this.viewportHeight * this.canvasRatio));
+    const profile = this.resolution.profile;
+    const sceneRatio = this.resolution.ratio;
+    const outRatio =
+      profile.canvasMode === "scene"
+        ? sceneRatio
+        : profile.canvasMode === "css"
+          ? Math.max(sceneRatio, Math.min(this.canvasRatio, 1))
+          : this.canvasRatio;
+    view.ratio = sceneRatio;
+    view.width = Math.max(1, Math.floor(this.viewportWidth * sceneRatio));
+    view.height = Math.max(1, Math.floor(this.viewportHeight * sceneRatio));
+    view.canvasWidth = Math.max(1, Math.floor(this.viewportWidth * outRatio));
+    view.canvasHeight = Math.max(1, Math.floor(this.viewportHeight * outRatio));
   }
 
   private orderSceneTransparency(): void {
@@ -1331,7 +1347,8 @@ export class ThreeIslandRenderer {
       // catch up to the final pose once, then reuse it through small camera moves.
       prev = this.shadowView;
       walkerShadows = cam.distance < WALKER_SHADOW_DISTANCE;
-      const interval = cam.distance < 14 ? 32 : walkerShadows ? 48 : 64;
+      const baseInterval = cam.distance < 14 ? 32 : walkerShadows ? 48 : 64;
+      const interval = this.resolution.profile.shadowCadence > 0 ? baseInterval * 3 : baseInterval;
       const due = paused ? timeMs !== this.shadowIslandMs : frameMs < this.shadowFrameMs || frameMs - this.shadowFrameMs >= interval;
       refresh = layoutChanged || !prev || due || this.lastSunHour !== this.shadowSunHour ||
         (prev.distance < WALKER_SHADOW_DISTANCE) !== walkerShadows ||
@@ -1515,7 +1532,7 @@ export class ThreeIslandRenderer {
     if (!external && this.renderer && this.ocean && this.terrainRig) {
       this.renderer.info.reset();
       this.ocean.prepare(state, this.terrainRig, this.camera, this.sun, this.daylight, timeSec,
-        layoutChanged, paused, this.resolution.ratio < this.resolution.ceiling);
+        layoutChanged, paused, this.resolution.level > 0, this.resolution.profile.mirror);
     }
     if (this.presenter) this.presenter.draw(timeMs, started);
     else this.renderer?.render(this.scene, this.camera);

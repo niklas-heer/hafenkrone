@@ -281,6 +281,11 @@ export function createCharacters(viewer, textureLayer, options = {}) {
   let bulkPoses = new Float32Array(256 * INSTANCE_FLOATS);
   let walkerCount = 0;
   let cartCount = 0;
+  let activeMaxWalkers = maxWalkers;
+  let activeMaxCarts = maxCarts;
+  let activeWalkerRange = walkerRange;
+  let activeWalkerFocusRange = walkerFocusRange;
+  let activeCartRange = cartRange;
 
   function releaseBatches(list) {
     for (let i = 0; i < list.length; i++) {
@@ -385,6 +390,26 @@ export function createCharacters(viewer, textureLayer, options = {}) {
   function begin(r) {
     syncResidentRig(r.crowd?.art ?? null);
     syncCartRig(r.fleet ?? null);
+    const budget = r.qualityProfile?.detailCharacters ?? 1;
+    if (budget <= 0) {
+      activeMaxWalkers = 0;
+      activeMaxCarts = 0;
+      activeWalkerRange = 0;
+      activeWalkerFocusRange = 0;
+      activeCartRange = 0;
+    } else if (budget < 1) {
+      activeMaxWalkers = Math.max(1, Math.round(maxWalkers * budget));
+      activeMaxCarts = Math.max(1, Math.round(maxCarts * budget));
+      activeWalkerRange = Math.min(walkerRange, 10);
+      activeWalkerFocusRange = Math.min(walkerFocusRange, 10);
+      activeCartRange = Math.min(cartRange, 12);
+    } else {
+      activeMaxWalkers = maxWalkers;
+      activeMaxCarts = maxCarts;
+      activeWalkerRange = walkerRange;
+      activeWalkerFocusRange = walkerFocusRange;
+      activeCartRange = cartRange;
+    }
     walkerCount = 0;
     cartCount = 0;
     for (let i = 0; i < residentBatches.length; i++) residentBatches[i].count = 0;
@@ -392,20 +417,20 @@ export function createCharacters(viewer, textureLayer, options = {}) {
   }
 
   function walkerRangeSq(r) {
-    const dist = r.street?.focus ? walkerFocusRange : walkerRange;
+    const dist = r.street?.focus ? activeWalkerFocusRange : activeWalkerRange;
     return dist * dist;
   }
 
   function cartRangeSq() {
-    return cartRange * cartRange;
+    return activeCartRange * activeCartRange;
   }
 
   function canAddWalker() {
-    return residentRig !== null && walkerCount < maxWalkers;
+    return residentRig !== null && walkerCount < activeMaxWalkers;
   }
 
   function canAddCart() {
-    return cartRig !== null && cartCount < maxCarts;
+    return cartRig !== null && cartCount < activeMaxCarts;
   }
 
   function addWalker(agent, groundY, scheduled, trader, distSq = 0) {

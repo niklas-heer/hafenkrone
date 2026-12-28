@@ -129,6 +129,13 @@ impl Viewer {
             ..stage
         };
         let seconds_changed = (seconds - self.last_shadow_seconds).abs() > 1e-4;
+        let quality = quality_settings(self.quality);
+        let default_shadow_cadence: u32 = if frame[79] < 0.018 { 1 } else { 3 };
+        let shadow_cadence: u32 = if quality.shadow_cadence > 0 {
+            quality.shadow_cadence
+        } else {
+            default_shadow_cadence
+        };
 
         // 1. Directional Shadow Map Pass (2048x2048 Depth32Float)
         // On WebGPU, cache static buildings/trees in `static_shadow_tex` so orbiting and
@@ -185,7 +192,6 @@ impl Viewer {
             }
 
             // Refresh dynamic shadows at 30 Hz when zoomed in tightly so walking shadows stay locked to boots.
-            let shadow_cadence: u32 = if frame[79] < 0.018 { 1 } else { 3 };
             let draw_dynamic_shadow =
                 rebuild_static || (seconds_changed && self.shadow_frame_counter >= shadow_cadence);
             if draw_dynamic_shadow {
@@ -264,7 +270,6 @@ impl Viewer {
                 self.shadow_frame_counter = self.shadow_frame_counter.saturating_add(1);
             }
         } else {
-            let shadow_cadence: u32 = if frame[79] < 0.018 { 1 } else { 3 };
             let run_shadow = !self.culling_enabled
                 || rebuild_static
                 || (seconds_changed && self.shadow_frame_counter >= shadow_cadence);
@@ -345,7 +350,7 @@ impl Viewer {
             }
         }
 
-        self.waves.draw(&self.queue, &mut cmd, seconds);
+        self.waves.draw(&self.queue, &mut cmd, seconds, quality.wave_interval);
         if let Some(sea) = &self.ocean {
             sea.reflect(self, &mut tapes.mirror, &mut cmd, walker_count, cart_count, cam_pos);
         }
@@ -357,6 +362,7 @@ impl Viewer {
                 Some(msaa) => (&**msaa, Some(target), StoreOp::Discard),
                 None => (target, None, StoreOp::Store),
             };
+            let keep_depth = self.post.is_some() && self.is_webgpu() && quality.ao;
             let mut pass = cmd.begin_render_pass(&RenderPassDescriptor {
                 label: Some("main_pass"),
                 color_attachments: &[Some(RenderPassColorAttachment {
@@ -378,7 +384,7 @@ impl Viewer {
                     depth_ops: Some(Operations {
                         load: LoadOp::Clear(1.0),
                         // Ambient occlusion reads the depth afterwards.
-                        store: if self.post.is_some() && self.is_webgpu() {
+                        store: if keep_depth {
                             StoreOp::Store
                         } else {
                             StoreOp::Discard
@@ -406,7 +412,7 @@ impl Viewer {
             solid.sort_by(|a, b| a.0.total_cmp(&b.0));
             for (_, chunk) in solid {
                 let visible = main_frustum.intersects_aabb(chunk.bounds);
-                let count = if visible { chunk.lod_count(cam_pos) } else { chunk.count };
+                let count = if visible { chunk.lod_count(cam_pos, quality.lod_dist_sq) } else { chunk.count };
                 cull_stats.record_main_world(visible, count / 3);
                 if visible && count > 0 {
                     let pipeline = match (street_tour, chunk.rich) {
@@ -444,7 +450,7 @@ impl Viewer {
                 }
             }
 
-            self.grass.draw(&mut lists[0], &main_frustum, cam_pos);
+            self.grass.draw(&mut lists[0], &main_frustum, cam_pos, quality.grass_scale);
 
             // Leaves on every crown, after the solid scene has filled the depth buffer
             let mut ground = |still: &mut Vec<_>, role, pipeline| {
@@ -551,7 +557,7 @@ impl Viewer {
         }
 
         if let Some(post) = &self.post {
-            post.draw(&self.queue, &mut cmd, &frame_buf, &swapchain_view);
+            post.draw(&self.queue, &mut cmd, &frame_buf, &swapchain_view, quality);
         }
         self.cull_stats = cull_stats;
         self.tapes = tapes;

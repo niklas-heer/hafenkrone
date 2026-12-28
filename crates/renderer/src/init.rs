@@ -873,6 +873,7 @@ async fn init_viewer(canvas: web_sys::HtmlCanvasElement, webgl: bool) -> Result<
         world_chunks: BTreeMap::new(),
         instanced_chunks: BTreeMap::new(),
         culling_enabled: true,
+        quality: 0,
         cull_stats: culling::CullStats::default(),
         tapes: tape::Tapes::default(),
         picking: picking::BuildingPicker::default(),

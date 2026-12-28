@@ -26,23 +26,75 @@ export function scenePixelRatio(width: number, height: number, canvas: number) {
   return canvas * Math.min(1, Math.max(canvas >= 1.5 ? 0.6 : 0.7, Math.sqrt(SCENE_PIXELS / area)));
 }
 
-const STEP = 0.8;
-const STEPS = 2;
-/** Steady windows before detail returns. */
-const RECOVERY = 8;
+export const MAX_QUALITY_LEVEL = 5;
 
-/** Change only the 3D framebuffer. Touch coordinates, picking and the HUD
- * stay in CSS pixels. A long recovery window prevents rapid resizing. A display
- * that has shown more than 100 frames a second is held to that pace. */
+export interface QualityProfile {
+  /** 0 = full detail, 1..2 = reduced effects, 3..5 = reduced effects and resolution. */
+  readonly level: number;
+  /** Multiplier applied to scene ceiling pixel ratio (1.0 while only effects are trimmed). */
+  readonly sceneScale: number;
+  /** Output canvas scaling: "full" keeps canvasRatio, "css" caps at 1x CSS px, "scene" matches scene (skips enlarge). */
+  readonly canvasMode: "full" | "css" | "scene";
+  /** Ambient occlusion passes (WebGPU). */
+  readonly ao: boolean;
+  /** HDR bloom pyramid passes. */
+  readonly bloom: boolean;
+  /** Coastal reflection mirror pass. */
+  readonly mirror: boolean;
+  /** Grass and wildflower density multiplier (0..1). */
+  readonly grassScale: number;
+  /** Post-pass edge smoothing for single-sampled displays. */
+  readonly edges: boolean;
+  /** Shadow update cadence override (0 = default). */
+  readonly shadowCadence: number;
+  /** Minimum seconds between sea-wave spectrum updates. */
+  readonly waveIntervalSec: number;
+  /** Budget multiplier for articulated close-up character rigs (0 = compact GPU crowd only). */
+  readonly detailCharacters: number;
+}
+
+/**
+ * Progressive quality ladder: expensive GPU/CPU effects drop first (levels 1-2)
+ * while preserving full resolution, then resolution and detail rigs step down
+ * (levels 3-5) so even a tablet running at 6 fps reaches a smooth cadence.
+ */
+export const QUALITY_PROFILES: readonly QualityProfile[] = [
+  { level: 0, sceneScale: 1.0, canvasMode: "full", ao: true, bloom: true, mirror: true, grassScale: 1.0, edges: true, shadowCadence: 0, waveIntervalSec: 1 / 70, detailCharacters: 1.0 },
+  { level: 1, sceneScale: 1.0, canvasMode: "full", ao: false, bloom: false, mirror: false, grassScale: 0.45, edges: true, shadowCadence: 0, waveIntervalSec: 1 / 20, detailCharacters: 1.0 },
+  { level: 2, sceneScale: 1.0, canvasMode: "full", ao: false, bloom: false, mirror: false, grassScale: 0.0, edges: false, shadowCadence: 8, waveIntervalSec: 1 / 12, detailCharacters: 0.35 },
+  { level: 3, sceneScale: 0.8, canvasMode: "css", ao: false, bloom: false, mirror: false, grassScale: 0.0, edges: false, shadowCadence: 8, waveIntervalSec: 1 / 12, detailCharacters: 0.35 },
+  { level: 4, sceneScale: 0.64, canvasMode: "scene", ao: false, bloom: false, mirror: false, grassScale: 0.0, edges: false, shadowCadence: 12, waveIntervalSec: 1 / 10, detailCharacters: 0.0 },
+  { level: 5, sceneScale: 0.5, canvasMode: "scene", ao: false, bloom: false, mirror: false, grassScale: 0.0, edges: false, shadowCadence: 24, waveIntervalSec: 1 / 6, detailCharacters: 0.0 },
+];
+
+/** Target evaluation window in real milliseconds so slow devices adapt within ~2 seconds. */
+const WINDOW_MS = 1800;
+const MIN_WINDOW_FRAMES = 4;
+const HARD_WINDOW_MS = 3000;
+const HARD_MIN_FRAMES = 2;
+/** Steady windows before detail restores by one step (~11 seconds at 1.8 s/window). */
+const RECOVERY = 6;
+const INITIAL_RETRY_WINDOWS = 15;
+const MAX_RETRY_WINDOWS = 80;
+/** Average frame time (ms) considered severely slow: jump straight past partial effect trim. */
+const SEVERE_FRAME_MS = 80;
+
+/**
+ * Adaptive quality and resolution controller driven by uncapped real frame times.
+ * Measures in wall-clock windows (~1.8 s) rather than fixed frame counts so a 6 fps
+ * device reacts within two seconds instead of fifteen. Lowers expensive effects first
+ * and resolution second, undoes ineffective reductions on fixed refresh caps, and
+ * restores detail gradually without flicker.
+ */
 export class IslandResolution {
   private frames = 0;
   private late = 0;
   private elapsed = 0;
   private stable = 0;
-  private level = 0;
-  private trial?: { late: number; elapsed: number };
+  private _level = 0;
+  private trial?: { fromLevel: number; lateRate: number; meanDt: number; triedResolution: boolean };
   private backoff = 0;
-  private retryWindows = 20;
+  private retryWindows = INITIAL_RETRY_WINDOWS;
   private quick = 0;
   private fast = false;
   private recovery = RECOVERY;
@@ -50,52 +102,86 @@ export class IslandResolution {
 
   constructor(readonly ceiling: number) {}
 
-  get ratio() {
-    return this.ceiling * STEP ** this.level;
+  get level(): number {
+    return this._level;
   }
 
-  sample(dt: number) {
-    if (dt <= 0) return;
+  get profile(): QualityProfile {
+    return QUALITY_PROFILES[this._level]!;
+  }
+
+  get ratio(): number {
+    return this.ceiling * this.profile.sceneScale;
+  }
+
+  sample(dt: number): number | undefined {
+    if (!Number.isFinite(dt) || dt <= 0) return;
     if (dt < 10) this.quick++;
     if (dt > (this.fast ? 12 : 24)) this.late++;
     this.elapsed += dt;
-    if (++this.frames < 90) return;
-    const before = this.ratio;
-    const { late, elapsed } = this;
-    const quick = this.quick;
+    this.frames++;
+    if (
+      !(this.elapsed >= WINDOW_MS && this.frames >= MIN_WINDOW_FRAMES) &&
+      !(this.elapsed >= HARD_WINDOW_MS && this.frames >= HARD_MIN_FRAMES)
+    ) {
+      return;
+    }
+
+    const beforeLevel = this._level;
+    const { frames, late, elapsed, quick } = this;
     this.frames = this.late = this.elapsed = this.quick = 0;
     this.sinceRaise++;
-    if (!this.fast && quick >= 45) {
-      // This window was judged by the slower pace. Start again with the right one.
+
+    if (!this.fast && frames >= 30 && quick >= Math.ceil(frames * 0.5)) {
+      // This window was judged by the slower 60 Hz pace. Start again at 120 Hz.
       this.fast = true;
       this.trial = undefined;
       return;
     }
-    this.stable = late <= 2 ? this.stable + 1 : 0;
 
-    // A fixed refresh cap or CPU bottleneck can keep frames slow at every
-    // resolution. Undo a failed trial and wait before trying again.
+    const lateRate = late / frames;
+    const meanDt = elapsed / frames;
+    const isSlow = lateRate >= 0.25;
+    const isStable = lateRate <= 0.03 && meanDt <= (this.fast ? 11 : 21);
+    this.stable = isStable ? this.stable + 1 : 0;
+
+    // Verify whether the last step actually reduced frame time. A fixed refresh cap
+    // (such as a 30 Hz power-saving display) leaves frame intervals unchanged and
+    // should keep full detail. When severely slow (>= 50 ms), test at least one
+    // resolution step before concluding that rendering reductions cannot help.
     if (this.trial) {
-      const helped = late < this.trial.late * 0.8 || elapsed < this.trial.elapsed * 0.9;
-      this.trial = undefined;
+      const helped = lateRate < this.trial.lateRate * 0.85 || meanDt < this.trial.meanDt * 0.93;
       if (!helped) {
-        this.level--;
+        if (this._level < 3 && isSlow && meanDt >= 50 && !this.trial.triedResolution) {
+          this._level = 3;
+          this.trial.triedResolution = true;
+          return this.ratio;
+        }
+        this._level = this.trial.fromLevel;
+        this.trial = undefined;
         this.backoff = this.retryWindows;
-        this.retryWindows = Math.min(160, this.retryWindows * 2);
-        return this.ratio;
+        this.retryWindows = Math.min(MAX_RETRY_WINDOWS, this.retryWindows * 2);
+        return this._level !== beforeLevel ? this.ratio : undefined;
       }
-      this.retryWindows = 20;
+      this.trial = undefined;
+      this.retryWindows = INITIAL_RETRY_WINDOWS;
     }
+
     if (this.backoff) this.backoff--;
-    if (!this.backoff && late >= 24 && this.level < STEPS) {
-      this.trial = { late, elapsed };
-      this.level++;
-      // Full detail was too much again: wait longer before the next attempt.
-      if (this.sinceRaise <= 3) this.recovery = Math.min(128, this.recovery * 2);
-    } else if (this.stable >= this.recovery && this.level > 0) {
-      this.level--;
+    if (!this.backoff && isSlow && this._level < MAX_QUALITY_LEVEL) {
+      this.trial = { fromLevel: this._level, lateRate, meanDt, triedResolution: this._level >= 3 };
+      if (this._level === 0 && meanDt >= SEVERE_FRAME_MS) {
+        this._level = 2;
+      } else {
+        this._level = Math.min(MAX_QUALITY_LEVEL, this._level + 1);
+      }
+      // Detail proved too heavy right after a raise: wait longer before trying again.
+      if (this.sinceRaise <= 3) this.recovery = Math.min(64, this.recovery * 2);
+    } else if (this.stable >= this.recovery && this._level > 0) {
+      this._level--;
       this.stable = this.sinceRaise = 0;
     }
-    if (this.ratio !== before) return this.ratio;
+
+    if (this._level !== beforeLevel) return this.ratio;
   }
 }
