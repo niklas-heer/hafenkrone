@@ -104,7 +104,7 @@ export function findSeries(events: PlayEvent[]): Series[] {
 const label = (names: Record<string, string>, key: string) => escapeHtml(Object.hasOwn(names, key) ? names[key]! : key);
 const actionName = (a: Action) => label(T.actions, a);
 
-function targetName(target: string | undefined): string {
+export function targetName(target: string | undefined): string {
   if (!target) return "";
   if (Object.hasOwn(DE.buildings, target)) return escapeHtml(DE.buildings[target as keyof typeof DE.buildings].name);
   if (Object.hasOwn(DE.goods, target)) return escapeHtml(DE.goods[target as keyof typeof DE.goods]);

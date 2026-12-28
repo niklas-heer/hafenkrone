@@ -1,5 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
-import type { Packet, SessionDetail, SessionReport, SessionRow } from "../src/recording/types.ts";
+import type { Packet, PlayerSessions, SessionDetail, SessionReport, SessionRow } from "../src/recording/types.ts";
 import { MAX_ARCHIVE_BYTES, ARCHIVE_VERSION } from "../src/account/rules.ts";
 import { gameData } from "../src/recording/world.ts";
 import { summarize } from "./progress.ts";
@@ -128,15 +128,15 @@ export async function storeWorld(
     .first());
 }
 
-const select = `SELECT r.alias AS player,u.name,s.started,s.updated,s.stats,w.updated AS snapshot,
+const select = `SELECT r.alias AS player,u.name,EXISTS(SELECT 1 FROM harbor_admin WHERE user_id=r.user_id) AS owner,s.started,s.updated,s.stats,w.updated AS snapshot,
   (SELECT COALESCE(SUM(size),0) FROM play_packets WHERE session=s.id) AS recorded
   FROM play_sessions s JOIN recorders r ON r.digest=s.owner LEFT JOIN users u ON u.id=r.user_id
   LEFT JOIN play_worlds w ON w.owner=r.digest AND w.session=s.id AND w.updated>=? AND r.worlds=1
   WHERE s.updated>=?`;
 
-function expand(row: Omit<SessionRow, keyof Packet["stats"]> & { stats: string }): SessionRow {
-  const { stats, ...meta } = row;
-  return { ...JSON.parse(stats), ...meta };
+function expand(row: Omit<SessionRow, keyof Packet["stats"] | "owner"> & { stats: string; owner: number }): SessionRow {
+  const { stats, owner, ...meta } = row;
+  return { ...JSON.parse(stats), ...meta, ...(owner ? { owner: true } : {}) };
 }
 type Row = Parameters<typeof expand>[0];
 export async function sessions(db: D1Database): Promise<SessionReport> {
@@ -163,9 +163,13 @@ export async function detail(db: D1Database, id: string): Promise<SessionDetail 
   ]);
   const row = rows!.results[0] as Row | undefined;
   if (!row) return null;
+  return assemble(row, packets!.results as { events: string }[]);
+}
+
+function assemble(row: Row, packets: { events: string }[]): SessionDetail {
   const events: SessionDetail["events"] = [];
   let breakAt: number | undefined;
-  for (const packet of packets!.results as { events: string }[]) {
+  for (const packet of packets) {
     const batch = JSON.parse(packet.events);
     if (batch.length) events.push(...batch);
     else breakAt = events.length;
@@ -175,6 +179,32 @@ export async function detail(db: D1Database, id: string): Promise<SessionDetail 
     session: expand(row),
     events,
     breakAt,
+  };
+}
+
+/** The newest sessions of one volunteer with their timelines, to describe how that person plays. */
+const PLAYER_SESSIONS = 12;
+export async function player(db: D1Database, alias: string): Promise<PlayerSessions> {
+  const now = Date.now();
+  const recent = select + " AND r.alias=? ORDER BY s.updated DESC,s.rowid DESC LIMIT " + PLAYER_SESSIONS;
+  const values = [now - keepWorld, now - keepSessions, alias];
+  const [rows, packets] = await db.batch([
+    db.prepare(recent).bind(...values),
+    db
+      .prepare(
+        `SELECT session,events FROM play_packets WHERE session IN
+        (SELECT s.id FROM play_sessions s JOIN recorders r ON r.digest=s.owner WHERE s.updated>=? AND r.alias=?
+          ORDER BY s.updated DESC,s.rowid DESC LIMIT ${PLAYER_SESSIONS}) ORDER BY session,seq`,
+      )
+      .bind(now - keepSessions, alias),
+  ]);
+  const timelines = new Map<string, { events: string }[]>();
+  for (const packet of packets!.results as { session: string; events: string }[])
+    if (timelines.has(packet.session)) timelines.get(packet.session)!.push(packet);
+    else timelines.set(packet.session, [packet]);
+  return {
+    version: 1,
+    sessions: (rows!.results as Row[]).map((row) => assemble(row, timelines.get(JSON.parse(row.stats).id) ?? [])),
   };
 }
 

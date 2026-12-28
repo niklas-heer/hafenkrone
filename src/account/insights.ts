@@ -24,6 +24,7 @@ export interface PlayDay {
   sample: ProgressSample;
 }
 export interface CaptainReport {
+  owner: boolean;
   name: string;
   createdAt: number;
   savedAt: number | null;

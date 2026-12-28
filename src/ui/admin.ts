@@ -4,6 +4,8 @@ import "../styles/admin.css";
 import { examples, type AdminReport, type CaptainReport, type Example, type PlayDay } from "../account/insights.ts";
 import { islandTime } from "../engine/calendar.ts";
 import { ADMIN as T } from "../i18n/admin.ts";
+import { OVERVIEW } from "../i18n/overview.ts";
+import { PLAY } from "../i18n/playtest.ts";
 import { DE, formatNumber } from "../i18n/de.ts";
 import { SESSIONS } from "../i18n/sessionReport.ts";
 import { gameIsland } from "../i18n/start.ts";
@@ -238,7 +240,8 @@ export function renderAdmin(report: AdminReport, now = Date.now()): string {
     : `<p class="admin-hint">${icon("info")}<span>${report.total ? T.emptyPage : T.empty}</span></p>`;
   // Radio buttons switch views natively with touch and arrow keys.
   return `<div class="admin-report"><div class="admin-views" role="radiogroup" aria-label="${T.views}">
-      ${tab("report", T.report, "chart", "checked")}${tab("islands", T.islands, "flag")}${tab("sessions", SESSIONS.title, "hourglass")}${tab("invites", T.invites, "people")}</div>
+      ${tab("overview", OVERVIEW.title, "chart", "checked")}${tab("report", OVERVIEW.accountsTab, "anchor")}${tab("islands", T.islands, "flag")}${tab("sessions", SESSIONS.title, "hourglass")}${tab("invites", T.invites, "people")}</div>
+    <div class="admin-view admin-view-overview"><div id="play-overview"><p role="status">${PLAY.load}</p></div></div>
     <div class="admin-view admin-view-report">${body}${pager(report)}
       <details class="admin-more"><summary>${T.explain}${icon("chevronDown")}</summary>${patternList(Object.keys(T.pattern) as Pattern[])}</details>
       <section class="admin-limits" aria-labelledby="admin-limits"><h3 id="admin-limits">${T.limits}</h3><ul>${T.limitList.map((t) => `<li>${t}</li>`).join("")}</ul></section></div>

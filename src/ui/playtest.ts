@@ -53,7 +53,7 @@ function denied(error: unknown, box: HTMLDialogElement, onDenied: Denied) {
 
 export function showReport(user: User, onDenied: Denied) {
   const { box, body } = panel(T.office, true);
-  browseRecordings(body, user, (error) => denied(error, box, onDenied));
+  const openSession = browseRecordings(body, user, (error) => denied(error, box, onDenied));
   let unmount: (() => void) | undefined;
   const clearInvitations = () => {
     unmount?.();
@@ -78,13 +78,18 @@ export function showReport(user: User, onDenied: Denied) {
   async function load(offset: number) {
     body.innerHTML = `<p role="status">${T.load}</p>`;
     try {
-      const [data, ui] = await Promise.all([
+      const [data, ui, { mountOverview }] = await Promise.all([
         request<AdminReport>("admin?offset=" + offset, "GET", undefined, user),
         import("./admin.ts"),
+        import("./overview.ts"),
       ]);
       if (!box.open) return;
       body.innerHTML = ui.renderAdmin(data);
       body.scrollTop = 0;
+      // Paging through accounts keeps that list in view.
+      if (offset) body.querySelector<HTMLInputElement>("#admin-view-report")!.checked = true;
+      void mountOverview(body.querySelector<HTMLElement>("#play-overview")!, user, data, openSession,
+        (error) => denied(error, box, onDenied), T.error);
     } catch (error) {
       if (denied(error, box, onDenied)) return;
       body.innerHTML = `<p role="alert">${T.error}</p><button class="btn" data-admin-page="${offset}">${T.again}</button>`;

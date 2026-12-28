@@ -22,7 +22,7 @@ const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 function readSession(value, events = []) {
   if (!isObject(value)) return null;
-  const { player, name, started, updated, snapshot: shared, recorded, ...stats } = value;
+  const { player, name, started, updated, snapshot: shared, recorded, owner: _owner, ...stats } = value;
   const valid =
     typeof player === "string" &&
     UUID.test(player) &&

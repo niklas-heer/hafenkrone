@@ -75,6 +75,7 @@ export async function recordDay(
 
 type Row = {
   id: string;
+  owner: number;
   name: string;
   createdAt: number;
   savedAt: number | null;
@@ -93,7 +94,7 @@ export async function report(db: D1Database, offset: number): Promise<AdminRepor
     db.prepare("SELECT COUNT(*) AS total FROM users"),
     db
       .prepare(
-        `SELECT u.id,u.name,u.created_at AS createdAt,a.updated_at AS savedAt,p.sharing,
+        `SELECT u.id,u.name,EXISTS(SELECT 1 FROM harbor_admin WHERE user_id=u.id) AS owner,u.created_at AS createdAt,a.updated_at AS savedAt,p.sharing,
       (SELECT CASE WHEN COUNT(s.id)>0 THEN 'received' WHEN COUNT(r.digest)>0 THEN 'joined' END
         FROM recorders r LEFT JOIN play_sessions s ON s.owner=r.digest AND s.updated>=?
         WHERE r.user_id=u.id AND r.touched>=?) AS recording,
@@ -126,6 +127,7 @@ export async function report(db: D1Database, offset: number): Promise<AdminRepor
     offset,
     total: Number((size!.results[0] as { total: number }).total),
     accounts: (people!.results as Row[]).map((r) => ({
+      owner: r.owner === 1,
       name: r.name,
       createdAt: r.createdAt,
       savedAt: r.savedAt,

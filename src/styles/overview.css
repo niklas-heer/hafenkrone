@@ -1,0 +1,194 @@
+/* The Hafenamt's first page. Builds on admin.css and the option buttons of sessionTrends.css. */
+.overview {
+  --guest: #b5601c;
+  --captain: #0a78a6;
+  --unknown: #a89c89;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px;
+}
+.overview > section,
+.overview-player {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.overview > section > p,
+.overview-player p,
+.overview-silent span,
+.overview-facts dt {
+  color: var(--ink-soft);
+}
+.overview .is-guest { background: var(--guest); }
+.overview .is-captain { background: var(--captain); }
+.overview .is-unknown { background: var(--unknown); }
+
+.overview-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font-weight: 600;
+}
+.overview-legend li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.overview-legend i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+
+/* Games per day */
+.overview-chart {
+  position: relative;
+  padding-top: 20px;
+  border-radius: 6px;
+  cursor: pointer;
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+}
+.overview-chart:focus-visible {
+  outline: 3px solid var(--teal-600);
+  outline-offset: 2px;
+}
+.overview-max {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.overview-columns {
+  display: grid;
+  grid-template-columns: repeat(var(--days), minmax(0, 1fr));
+  height: 150px;
+  border-top: 1px solid #a87b3240;
+  border-bottom: 1px solid var(--brass-600);
+}
+.overview-columns i {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 2px;
+  /* Fixed heights, so two gaps cannot push a full column over the edge. */
+  overflow: hidden;
+  padding-inline: 1px;
+}
+.overview-columns .is-selected {
+  background: #245f691f;
+}
+.overview-columns b {
+  flex: 0 1 auto;
+  width: 100%;
+  max-width: 24px;
+  min-height: 3px;
+}
+.overview-columns b:last-child {
+  border-radius: 4px 4px 0 0;
+}
+.overview .overview-day {
+  min-height: 1.45em;
+  color: var(--ink);
+}
+
+/* Guests beside captains */
+.overview-shares {
+  display: grid;
+  gap: 12px;
+}
+.overview-shares li {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 16px;
+}
+.overview-shares li > span:first-child {
+  grid-column: 1 / -1;
+}
+.overview-share {
+  display: grid;
+  gap: 3px;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.overview-share i {
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #5b4a351f;
+}
+.overview-share b {
+  display: block;
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+}
+.overview-who {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* Players */
+.overview-players {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.overview-player {
+  padding: 16px;
+  border: 1px solid var(--brass-300);
+  border-radius: var(--radius);
+  background: #fff8;
+}
+.overview-player header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.overview-player h4 {
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+.overview-player .btn {
+  justify-self: start;
+}
+.overview-player [data-style-body] {
+  display: grid;
+  gap: 12px;
+  padding-bottom: 6px;
+}
+.overview-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+.overview-facts dt {
+  font-size: 13px;
+}
+.overview-facts dd {
+  font-weight: 650;
+}
+.overview-silent {
+  display: grid;
+  gap: 6px;
+}
+
+@container (min-width: 620px) {
+  .overview-facts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container (min-width: 860px) {
+  .overview-facts {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+@media (forced-colors: active) {
+  .overview :is(.is-guest, .is-captain, .is-unknown) {
+    forced-color-adjust: none;
+  }
+}

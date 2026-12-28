@@ -6,7 +6,6 @@ const captains = (n: number) => (n === 1 ? "1 captain" : `${formatNumber(n)} cap
 export const ADMIN = {
   invites: "Invitations",
   views: "Choose view",
-  report: "Report",
   islands: "Test islands",
 
   // Test islands

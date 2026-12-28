@@ -1,6 +1,7 @@
 import * as invites from "./invitations.ts";
 import type { Admission } from "../src/account/invitations.ts";
 import * as recordings from "./recordings.ts";
+import { countReport } from "./metrics.ts";
 import { parsePacket } from "./packet.ts";
 import { cutoff, settings, share, feedback, report, recordDay } from "./reports.ts";
 import { examples } from "../src/account/insights.ts";
@@ -80,6 +81,8 @@ const routes: Record<string, Partial<Record<string, Handler>>> = {
   "/api/recording/world": { POST: recordWorld },
   "/api/admin/sessions": { GET: sessionReport },
   "/api/admin/world": { GET: sharedWorld },
+  "/api/admin/counts": { GET: dailyCounts },
+  "/api/admin/player": { GET: playerSessions },
   "/api/playtest": { GET: playtest, PUT: playtest },
   "/api/admin": { GET: dashboard },
   "/api/admin/example": { GET: example },
@@ -776,6 +779,16 @@ async function sessionReport(request: Request, env: Env, cfg: Config) {
   if (id === null) return json(200, await recordings.sessions(env.DB));
   const result = await recordings.detail(env.DB, id);
   if (!result) throw new HttpError(404, "not_found");
+  return json(200, result);
+}
+async function dailyCounts(request: Request, env: Env, cfg: Config) {
+  await requireAdmin(request, env, cfg);
+  return json(200, await countReport(env.DB, Date.now()));
+}
+async function playerSessions(request: Request, env: Env, cfg: Config) {
+  await requireAdmin(request, env, cfg);
+  const result = await recordings.player(env.DB, new URL(request.url).searchParams.get("id") ?? "");
+  if (!result.sessions.length) throw new HttpError(404, "not_found");
   return json(200, result);
 }
 async function sharedWorld(request: Request, env: Env, cfg: Config) {

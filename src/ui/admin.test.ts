@@ -18,7 +18,7 @@ function day(ago: number, patch: Partial<ProgressSample> = {}): PlayDay {
   };
 }
 function captain(patch: Partial<CaptainReport> = {}): CaptainReport {
-  return { name: "Hein", createdAt: NOW - 20 * DAY, savedAt: NOW, recording: "off", sharing: true, history: [day(0), day(2)], feedback: null, ...patch };
+  return { owner: false, name: "Hein", createdAt: NOW - 20 * DAY, savedAt: NOW, recording: "off", sharing: true, history: [day(0), day(2)], feedback: null, ...patch };
 }
 const render = (accounts: CaptainReport[], patch: Partial<AdminReport> = {}) =>
   renderAdmin({ accounts, total: accounts.length, offset: 0, ...patch }, NOW);

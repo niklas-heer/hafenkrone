@@ -71,4 +71,9 @@ export function browseRecordings(body: HTMLElement, user: User, denied: (error: 
   body.addEventListener("change", (e) => {
     if ((e.target as Element).id === "admin-view-sessions") void show();
   });
+  /** Switches to the playtests and opens one session there. */
+  return (id: string) => {
+    body.querySelector<HTMLInputElement>("#admin-view-sessions")!.checked = true;
+    void show(id);
+  };
 }

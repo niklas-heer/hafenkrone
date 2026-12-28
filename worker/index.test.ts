@@ -23,6 +23,7 @@ function fakeD1(): D1Database {
   db.exec(readFileSync(new URL("../migrations/0002_playtest.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("../migrations/0003_recordings.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("../migrations/0004_invitations.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("../migrations/0005_counts.sql", import.meta.url), "utf8"));
   const statement = (sql: string, params: unknown[] = []) => {
     const exec = () =>
       db
@@ -432,6 +433,39 @@ describe("accounts worker", () => {
     expect((await get(detail)).status).toBe(404);
     expect((await get(snapshot)).status).toBe(404);
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM play_packets").first()).toEqual({ n: 0 });
+  });
+
+  it("gives only the owner daily counts and one volunteer's timelines", async () => {
+    const { user } = await register("Niklas");
+    const admin = { "X-Hafenkrone-User": user.id };
+    const guest = new Browser(env);
+    const send = async (from: Browser, letter: string, headers = {}) => {
+      const h = { ...headers, "X-Hafenkrone-Recorder": letter.repeat(64) };
+      await from.call("POST", "/api/recording", { op: "join", worlds: false }, h);
+      const { packet } = play();
+      expect((await from.call("POST", "/api/recording", packet, h)).status).toBe(200);
+      return packet;
+    };
+    const first = await send(guest, "a");
+    const second = await send(guest, "a");
+    await send(browser, "b", admin);
+    await env.DB.prepare("INSERT INTO play_counts VALUES (?,'start','guest',3)").bind(new Date().toISOString().slice(0, 10)).run();
+    for (const url of ["/api/admin/counts", "/api/admin/player?id=x"]) {
+      expect((await guest.call("GET", url)).status).toBe(401);
+      expect((await browser.call("GET", url, undefined, admin)).status).toBe(403);
+    }
+    await env.DB.prepare("INSERT INTO harbor_admin VALUES (1,?)").bind(user.id).run();
+    const get = async (url: string) => browser.call("GET", "/api/admin" + url, undefined, admin);
+    expect((await get("/counts")).body.counts).toMatchObject([{ action: "start", who: "guest", hits: 3 }]);
+    const rows = (await get("/sessions")).body.sessions as { player: string; name: string | null; owner?: true }[];
+    expect(rows.map((r) => [r.name, r.owner])).toEqual(expect.arrayContaining([[null, undefined], ["Niklas", true]]));
+    const alias = rows.find((r) => r.name === null)!.player;
+    const { sessions } = (await get("/player?id=" + alias)).body;
+    expect(sessions.map((s: { session: { id: string } }) => s.session.id).sort()).toEqual([first.stats.id, second.stats.id].sort());
+    expect(sessions[0].events).toEqual(first.events);
+    expect((await get("")).body.accounts).toMatchObject([{ name: "Niklas", owner: true }]);
+    expect((await get("/player?id=unknown")).status).toBe(404);
+    expect((await get("/player")).status).toBe(404);
   });
 
   it("requires a separate decision for sharing worlds and deletes recordings with the account", async () => {

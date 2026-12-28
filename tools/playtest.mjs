@@ -114,7 +114,38 @@ try {
   );
   await page.reload({ waitUntil: "domcontentloaded" });
   await title.click();
+  execFileSync(
+    "pnpm",
+    [
+      "exec",
+      "wrangler",
+      "d1",
+      "execute",
+      "hafenkrone",
+      "--local",
+      "--persist-to",
+      db,
+      "--command",
+      "INSERT OR REPLACE INTO play_counts VALUES (date('now'),'start','guest',4),(date('now'),'minutes5','guest',3),(date('now'),'start','captain',2),(date('now'),'start','owner',1)",
+    ],
+    { stdio: "pipe" },
+  );
   await page.click('[data-command="admin"]');
+  const overview = page.locator("#play-overview");
+  // The guest volunteer's play style opens on its own. The owner's card comes last.
+  await overview.locator("[data-style][open] .admin-patterns, [data-style][open] p:not([role=status])").first().waitFor();
+  assert.match(await overview.innerText(), /3 von 4/);
+  assert.match(await overview.locator(".overview-player").last().innerText(), /Das bist du/);
+  await overview.locator("[data-overview-chart]").press("Home");
+  assert.doesNotMatch(await overview.locator("[data-overview-day]").innerText(), /: 4/);
+  await overview.locator("[data-overview-chart]").press("End");
+  assert.match(await overview.locator("[data-overview-day]").innerText(), /Gäste: 4 · Mit Konto: 2/);
+  await page.click('[data-span="7"]');
+  await page.waitForSelector('[data-span="7"][aria-pressed="true"]');
+  await page.screenshot({ path: out + "/overview.png" });
+  await overview.locator("[data-overview-session]").first().click();
+  await page.waitForSelector("#session-report [data-session-export]");
+  await page.click('label[for="admin-view-report"]');
   await page.locator(".admin-captain").filter({ hasText: name }).waitFor();
   const captain = page.locator(".admin-captain").filter({ hasText: name });
   assert.match(await captain.innerText(), /Spieltest an, Sitzung erhalten/);
@@ -252,6 +283,7 @@ try {
   assert.equal((await login).status(), 200);
   await page.locator(".voyage-user").click();
   await page.click('[data-command="admin"]');
+  await page.click('label[for="admin-view-report"]');
   await page.locator(".admin-captain").filter({ hasText: name }).waitFor();
   // Only the isolated local Worker is switched to invite-only.
   const invitesTab = 'label[for="admin-view-invites"]';

@@ -27,7 +27,7 @@ const event = (at: number, action: PlayEvent["action"], patch: Partial<PlayEvent
 
 it("loads sessions and invitations on demand", () => {
   const html = renderAdmin({ accounts: [], total: 0, offset: 0 }, NOW);
-  expect(html.match(/type="radio"/g)).toHaveLength(4);
+  expect(html.match(/type="radio"/g)).toHaveLength(5);
   expect(html).toContain("Spieltests</label>");
   expect(html).toContain('<div id="invitation-report"></div>');
   expect(html).toContain('<div id="session-report"></div>');

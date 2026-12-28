@@ -109,7 +109,9 @@ Use `mise run playtest-check` against the local Worker above to test both modes.
 
 ## Investigate a playtest
 
-Check **Hafenamt → Bericht** first. **Spieltest eingeschaltet** counts each captain once, even across browsers. The line below counts captains with a session received in the last 28 days. **Teilen Tagesberichte** counts a separate choice for daily cloud save summaries. Either count can be zero while the other has data. Guest sessions appear under **Spieltests** only.
+The Hafenamt opens on **Überblick**. It shows the [daily totals](#daily-website-totals) for guests and accounts, then one card per volunteer. **So spielt …** reads that person's newest twelve sessions and lists habits such as repeated taps, dropped roads, time in windows and unused parts of the game. [The rules](src/ui/habits.ts) only describe what happened. Ask the player before you change the game because of one person.
+
+Check **Hafenamt → Konten** next. **Spieltest eingeschaltet** counts each captain once, even across browsers. The line below counts captains with a session received in the last 28 days. **Teilen Tagesberichte** counts a separate choice for daily cloud save summaries. Either count can be zero while the other has data. Guest sessions appear under **Spieltests** only.
 
 If a captain opted in but no session arrived, ask them to open an island online in the same browser and profile. The title screen alone sends no session. After a few seconds of play, **Menü → Spieltest läuft** shows whether the server received the first data from this session.
 
@@ -179,7 +181,7 @@ Players open **Was ist neu?** from the title screen or the game menu. The badge 
 
 ## Daily website totals
 
-Only [the production game](https://hafenkrone.heer.family/) sends these counts. Each page load can count each action once. Returning to the menu during play does not count as loading a saved game.
+Only [the production game](https://hafenkrone.heer.family/) sends these counts. Read them under **Hafenamt → Überblick**. Each page load can count each action once. Returning to the menu during play does not count as loading a saved game.
 
 | Action | When it counts |
 | --- | --- |
@@ -188,8 +190,15 @@ Only [the production game](https://hafenkrone.heer.family/) sends these counts. 
 | `resume` | The player continues a returning town or loads or imports a save. |
 | `build` | The player successfully places a building. Moving a house and laying roads do not count. |
 | `guide` | The player opens the Quick guide in the game menu. |
+| `minutes5` to `minutes60` | Active play in this page load reaches 5, 15, 30 or 60 minutes. Input counts for up to 60 seconds. |
+| `step1` to `step5`, `residents50` to `residents200` | The town reaches a Harbour Charter step or a new peak population during this page load. |
+| `trade`, `order`, `festival`, `ship`, `council`, `campaign`, `honor` | The player uses this part of the game. Automatic trades count as trades. |
+| `phone`, `portrait`, `landscape`, `desktop`, `webgpu`, `webgl`, `installed`, `language-*` | What the game runs on, sent once play begins. |
+| `error` | A script error or lost graphics context during play. |
 
-The browser sends an empty POST to `/_events/<action>` without cookies or a referrer. The Worker passes only the action name to a private service that keeps daily totals. These counts are separate from voluntary playtests and account reports. They contain no player IDs or island data. Offline play, test towns, previews, automated browsers, Do Not Track and Global Privacy Control skip counting. Nothing queues for later.
+Every action except `view` also names a group: `guest`, `captain` for an account or `owner` for the designated admin. The overview leaves the owner out. Versions before 1.4 send no group, so their counts appear as **Ohne Zuordnung**.
+
+The browser sends an empty POST to `/_events/<action>/<group>` without cookies or a referrer. The Worker adds one to that day, action and group in `play_counts`. It also passes the first five action names, without the group, to a private service for website totals. These counts are separate from voluntary playtests and account reports. They contain no player IDs or island data. With only a few accounts, a daily total can still hint at who played, so keep the overview private. [The decision record](decisions/2026-12-28_031737774_count-play-anonymously-guests-apart-from-accounts.md) explains the limits. Offline play, test towns, previews, automated browsers, Do Not Track and Global Privacy Control skip counting. Nothing queues for later.
 
 Run `mise exec -- node tools/counters-browser.mjs` after building to exercise the local files with the counter unavailable. It intercepts all requests. To check the production configuration without publishing, run these commands from the repository root.
 

@@ -87,6 +87,7 @@ export interface SessionRow extends SessionStats {
   updated: number;
   snapshot: number | null; // UTC ms if this session has a shared world
   recorded: number; // number of events available
+  owner?: true; // the owner's own games
 }
 export interface SessionReport {
   version: 1;
@@ -101,6 +102,11 @@ export interface SessionDetail {
   events: PlayEvent[];
   /** Index of the first retained event after a trimmed middle. */
   breakAt?: number;
+}
+/** One volunteer's newest sessions with their events, newest first. */
+export interface PlayerSessions {
+  version: 1;
+  sessions: SessionDetail[];
 }
 export interface Packet {
   version: 1;

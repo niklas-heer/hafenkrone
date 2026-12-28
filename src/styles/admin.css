@@ -38,7 +38,7 @@
 .admin-views {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
   border-radius: 12px;
@@ -70,6 +70,7 @@
   padding-top: 20px;
 }
 .admin-report:not(:has(#admin-view-invites:checked)) .admin-view-invites,
+.admin-report:not(:has(#admin-view-overview:checked)) .admin-view-overview,
 .admin-report:not(:has(#admin-view-report:checked)) .admin-view-report,
 .admin-report:not(:has(#admin-view-islands:checked)) .admin-view-islands,
 .admin-report:not(:has(#admin-view-sessions:checked)) .admin-view-sessions {
@@ -463,6 +464,8 @@
 }
 @container (max-width: 610px) {
   .admin-views { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* Five views: the overview takes the first row alone. */
+  .admin-views label:first-of-type { grid-column: 1 / -1; }
 }
 @container (max-width: 460px) {
   .admin-views .icon {
