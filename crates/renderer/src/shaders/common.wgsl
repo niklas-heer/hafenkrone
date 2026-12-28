@@ -432,6 +432,15 @@ struct SkyOut {
     return SkyOut(vec4f(p, 1.0, 1.0), p);
 }
 
+// A cloud's random numbers. Every pixel must get the same answer for the same
+// cloud. A fractional hash rounds differently from the next cell over, which
+// cut clouds off along a straight upright edge.
+fn cloud_lot(cloud: f32, row: i32, salt: i32) -> f32 {
+    var h = u32(cloud) * 747796405u + u32(row) * 2654435769u + u32(salt) * 3266489917u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    return f32(((h >> 22u) ^ h) >> 8u) / 16777216.;
+}
+
 // Heaped clouds stand along the horizon, where a town view meets the sky.
 // Each is a pile of soft balls with a level foot, worked over with noise.
 // `at` is azimuth in turns and elevation in the same unit.
@@ -465,13 +474,13 @@ fn heaps(sky_in: vec3f, d: vec3f) -> vec3f {
         for (var c = -1; c <= 1; c++) {
             let id = cell + f32(c);
             let wrapped = id - count * floor((id + .5) / count);
-            let h = vec2f(hash21(vec2f(wrapped * 1.7 + 3.1, row * 7.3 + 1.9)), hash21(vec2f(wrapped * 2.9 + 8.3, row * 3.1 + 5.7)));
+            let h = vec2f(cloud_lot(wrapped, k, 1), cloud_lot(wrapped, k, 2));
             if h.x < .22 { continue; }
             let size = scale * (.22 + .34 * h.y);
             let middle = (id + .30 + .4 * h.x) * scale;
             for (var b = 0; b < 9; b++) {
                 let along = f32(b) / 4. - 1.;
-                let j = hash21(vec2f(wrapped * 5.3 + f32(b) * 1.31, row * 2.7 + 4.1));
+                let j = cloud_lot(wrapped, k, 3 + b);
                 let arch = 1. - along * along;
                 let r = size * (.20 + .30 * arch * (.55 + .75 * j) + .08 * j);
                 let ball = vec2f(middle + along * size * 1.45, foot + r * .45 + arch * size * (.18 + .75 * j * h.y));
