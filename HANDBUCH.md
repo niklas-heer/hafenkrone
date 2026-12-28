@@ -45,7 +45,9 @@ In einer ruhigen Minute schlägt dir das Spiel gelegentlich einen Besuch bei ein
 
 Der Händler kommt wieder. Wenn du das Holz gerade selbst brauchst, kannst du seinen Auftrag ohne Strafe auslassen.
 
-Wähle beim Händler die **Menge je Geschäft**. Mit **Max.** handelst du so viel, wie Schiff, Lager und Kasse erlauben. Auf jeder Schaltfläche siehst du vor dem Kauf oder Verkauf die genaue Menge und den Preis.
+Wähle beim Händler die **Menge je Geschäft**. Mit **Max.** handelst du so viel, wie Schiff, Lager und Kasse erlauben. Auf jeder Schaltfläche siehst du vor dem Kauf oder Verkauf die genaue Menge und den Preis. Das Spiel merkt sich deine Menge für den nächsten Besuch. **Max.** gilt nur, bis du das Fenster schließt.
+
+Nach einem Geschäft erscheinen bei der Ware größere Mengen. Beim Verkauf bleibt dabei genug für den Lieferauftrag, ein mögliches Stadtprojekt und die nächsten Tage im Lager. Verkaufst du eine Ware bei jedem Besuch, tippe dort auf **Automatisch**.
 
 Unter **Automatisch handeln** kannst du für jede Ware eigene Grenzen setzen. Mit **Einkaufen bis 15** kaufst du zum Beispiel nur so viel Wolle, wie dir bis zu 15 Stück fehlt. Mit **Verkaufen über 30** gibst du nur den Überschuss ab. Anfangs sind alle Regeln aus.
 

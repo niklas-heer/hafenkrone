@@ -26,6 +26,7 @@ import { encodeFrontierSeed, FRONTIER_SIZES, FRONTIER_NUMBER_MAX, type FrontierS
 import type { RoadKind, Facing } from "../engine/types.ts";
 import type { RoadPlan } from "../engine/roads.ts";
 import { renderSurvey } from "./planning.ts";
+import { readTradeAmount, writeTradeAmount, type Traded } from "./trade.ts";
 import type { AccountView } from "../account/profile.ts";
 import { ISLANDS, type Progress } from "../engine/voyages.ts";
 import { renderAccount, renderCompass, type AccountAction, type Confirmation } from "./account.ts";
@@ -217,7 +218,9 @@ export class HudController {
   private pickedDream?: Ambition;
   private flowGood: GoodType = "wood";
   private bookTab: BookTab = "goals";
-  private tradeAmount = TRADE_STEP;
+  private tradeAmount = readTradeAmount();
+  private usualAmount = this.tradeAmount;
+  private traded: Traded = {};
   private tradeRules = false;
   private frontier: FrontierSettings = {shape:"cape", size:128, number:1 + Date.now() % FRONTIER_NUMBER_MAX};
   private council:CouncilSelection = {thread:"garden",choice:null};
@@ -458,6 +461,9 @@ export class HudController {
       if (this.lastModal === "frontier") this.confirmNewIsland = false;
       if (view.activeModal === "trader") {
         this.tradeRules = false;
+        this.traded = {};
+        // "Max." is for one visit only.
+        if (this.tradeAmount === Infinity) this.tradeAmount = this.usualAmount;
       }
       this.confirmMission = false;
       this.aim=undefined;
@@ -497,6 +503,7 @@ export class HudController {
       performanceMode: this.performanceOverlay.mode,
       bookTab: this.bookTab,
       tradeAmount: this.tradeAmount,
+      traded: this.traded,
       tradeRules: this.tradeRules,
       flowGood: this.flowGood,
       confirmNewIsland: this.confirmNewIsland,
@@ -672,6 +679,27 @@ export class HudController {
     if (focusSelector) {
       el.querySelector<HTMLElement>(focusSelector)?.focus({ preventScroll: true });
     }
+  }
+
+  /** Trades and shows larger amounts next to the good. The tapped row stays under the finger, whatever opens or closes. */
+  private trade(dir: "buy" | "sell", good: GoodType, amount: number): void {
+    const modal = this.regions.get("modal");
+    const top = () => modal?.querySelector(`[data-action="trade"][data-dir="${dir}"][data-good="${good}"]:not([data-amount])`)?.getBoundingClientRect().top ?? 0;
+    const settle = () => {
+      const body = modal?.querySelector(".modal-body");
+      if (body) body.scrollTop += top() - before;
+      return body?.getBoundingClientRect().bottom ?? Infinity;
+    };
+    const before = top();
+    const open = this.traded[good];
+    this.traded[good] = { dir, above: open?.above ?? false };
+    this.cb.onTrade(dir, good, amount);
+    const edge = settle();
+    const more = modal?.querySelector(`.trade-more[data-more="${good}"]`)?.getBoundingClientRect();
+    if (open || !more || more.bottom <= edge) return;
+    this.traded[good]!.above = true;
+    this.repaint();
+    settle();
   }
 
   private handleClick(ev: MouseEvent): void {
@@ -1010,15 +1038,25 @@ export class HudController {
         this.cb.onSetTaxLevel(d.level as TaxLevel);
         return;
       case "trade":
-        this.cb.onTrade(d.dir as "buy" | "sell", d.good as GoodType, this.tradeAmount);
+        this.trade(d.dir as "buy" | "sell", d.good as GoodType, Number(d.amount) || this.tradeAmount);
         return;
       case "trade-amount":
         this.tradeAmount = Number(d.amount) || TRADE_STEP;
+        if (this.tradeAmount !== Infinity) {
+          this.usualAmount = this.tradeAmount;
+          // A test island must not change the player's own choice.
+          if (!this.trial) writeTradeAmount(this.tradeAmount);
+        }
         this.repaint();
         return;
       case "trade-rules":
-        this.tradeRules = !this.tradeRules;
+        this.tradeRules = !this.tradeRules || !!d.good;
         this.repaint();
+        if (d.good) {
+          const picker = this.regions.get("modal")?.querySelector<HTMLElement>(`[data-rule="${d.good}"] [data-side="${d.side}"]`);
+          picker?.closest("li")?.scrollIntoView({ block: "center" });
+          picker?.focus({ preventScroll: true });
+        }
         return;
       case "fulfill-order":
         this.cb.onFulfillOrder();

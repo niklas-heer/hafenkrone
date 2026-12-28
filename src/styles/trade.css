@@ -20,6 +20,40 @@
   background: rgba(168, 123, 50, 0.18);
 }
 
+/* A label grows from "Buy" to "Buy 5 · 60" once there is room in the store. The buttons keep their places anyway. */
+.trade-table tr:not(.trade-more) .trade-actions {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+/* Larger amounts for the good that was just traded. They open next to its row, and the dialog scrolls along so no button moves under the finger. */
+.trade-table tr:has(+ .trade-more) > * {
+  border-bottom-color: transparent;
+}
+
+.trade-more td > div {
+  /* The row takes the table's width without changing its columns, or the buttons above would wrap. */
+  width: 0;
+  min-width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 8px;
+  border-radius: 11px;
+  background: rgba(168, 123, 50, 0.14);
+}
+
+.trade-more .btn-teal .res-icon.res-gold {
+  color: var(--brass-300);
+}
+
+.trade-more .trade-actions {
+  flex-shrink: 0;
+  max-width: 100%;
+  margin-left: auto;
+}
+
 .trade-rules {
   margin: 14px 0;
 }
@@ -75,6 +109,24 @@
 }
 
 @media (max-width: 580px) {
+  .trade-table tr:not(.trade-more) .trade-actions {
+    flex-direction: column;
+    white-space: normal;
+  }
+
+  .trade-more td > div {
+    flex-wrap: wrap;
+  }
+
+  /* Four columns fit a 390 px phone without sliding sideways. */
+  .trade-table :is(th, td) {
+    padding-inline: 4px;
+  }
+
+  .trade-actions .btn {
+    padding: 0 8px;
+  }
+
   .trade-rules li {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

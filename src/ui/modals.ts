@@ -19,7 +19,7 @@ import { HARBOR_STAGE_COUNT, getHarborStage, harborGoals, harborOrder, traderCou
 import type { GameState, TaxLevel } from "../engine/types.ts";
 import { DE, formatAge, formatClock, formatNotice, formatNumber, formatSigned } from "../i18n/de.ts";
 import { TRADE_STEP, tradeRows, type TradeRow } from "./advice.ts";
-import { renderTradeAmount, renderTradeRules } from "./trade.ts";
+import { renderLargerTrades, renderNeeds, renderTradeAmount, renderTradeRules, type Traded } from "./trade.ts";
 import { renderCalendar } from "./calendar.ts";
 import { renderMixer } from "./audio.ts";
 import { AUDIO } from "../i18n/audio.ts";
@@ -58,6 +58,7 @@ export interface ModalUiState {
   flowGood?: import("../engine/types.ts").GoodType;
   bookTab: BookTab;
   tradeAmount?: number;
+  traded?: Traded;
   tradeRules?: boolean;
   confirmNewIsland: boolean;
   frontier?: FrontierSettings;
@@ -133,7 +134,7 @@ function renderOrder(state: GameState): string {
     </section>`;
 }
 
-function renderTrader(state: GameState, amount = TRADE_STEP, rulesOpen = false): string {
+function renderTrader(state: GameState, amount = TRADE_STEP, rulesOpen = false, traded: Traded = {}): string {
   const phase = state.trader.phase;
   const docked = phase === "docked";
   const time = formatClock(traderCountdown(state));
@@ -144,19 +145,21 @@ function renderTrader(state: GameState, amount = TRADE_STEP, rulesOpen = false):
       : DE.trade.arrivesIn(time);
 
   const all = tradeRows(state, amount, true);
+  const more = (row: TradeRow, above: boolean) =>
+    docked && traded[row.good]?.above === above ? renderLargerTrades(state, row, traded[row.good]!.dir) : "";
   const rows = all
     .map(
-      (row) => `
+      (row) => `${more(row, true)}
       <tr class="${row.have >= row.cap ? "is-full" : ""}">
         <th scope="row"><span class="good-cell">${goodIcon(row.good)}<span class="good-cell-text">${escapeHtml(DE.goods[row.good])}${
           row.usedBy.length
             ? `<span class="trade-used small">${escapeHtml(DE.trade.usedBy(row.usedBy.map((t) => DE.buildings[t].name).join(", ")))}</span>`
             : ""
-        }</span></span></th>
+        }${renderNeeds(state, row)}</span></span></th>
         <td class="num">${row.have}<span class="muted"> / ${row.cap}</span></td>
         <td class="num">${docked ? row.shipStock : "–"}</td>
         <td><div class="trade-actions">${tradeButton(row, "buy")}${tradeButton(row, "sell")}</div></td>
-      </tr>`,
+      </tr>${more(row, false)}`,
     )
     .join("");
 
@@ -379,7 +382,7 @@ export function renderModal(state: GameState, econ: Economy, modal: Exclude<Moda
     case "shipping":
       return shell("shipping", "ship", C.fleet, renderShipping(state), shippingUnlocked(state) ? `<nav class="fleet-jump">${Object.entries(SHIP.jump).map(([id,label])=>`<button class="btn btn-ghost" data-action="fleet-jump" data-id="${id}">${label}</button>`).join("")}</nav>` : "", "modal-shipping");
     case "trader":
-      return renderTrader(state, ui.tradeAmount, ui.tradeRules);
+      return renderTrader(state, ui.tradeAmount, ui.tradeRules, ui.traded);
     case "harbor":
       return renderBook(state, econ, ui.bookTab, ui.dream);
     case "releases":

@@ -5,6 +5,12 @@ export const TRADE = {
   amountHint: "The buttons show how much you can actually buy or sell right now.",
   max: "Max.",
   maxLabel: "As much as possible",
+  more: (keep: number) => (keep ? `More at once? At least ${keep} stay in storage.` : "More at once?"),
+  auto: "Automatic",
+  autoBuy: "Buy automatically",
+  autoSell: "Sell automatically",
+  needed: (order: number, project: number) =>
+    `Needed: ${[order ? `${order} for the order` : "", project ? `${project} for a project` : ""].filter(Boolean).join(", ")}`,
   rules: "Automatic trading",
   rulesCount: (n: number) => (n === 0 ? "Off" : n === 1 ? "1 good" : `${n} goods`),
   rulesIntro: (reserve: string) =>
