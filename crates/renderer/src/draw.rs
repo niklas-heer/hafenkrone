@@ -130,12 +130,14 @@ impl Viewer {
         };
         let seconds_changed = (seconds - self.last_shadow_seconds).abs() > 1e-4;
         let quality = quality_settings(self.quality);
-        let default_shadow_cadence: u32 = if frame[79] < 0.018 { 1 } else { 3 };
-        let shadow_cadence: u32 = if quality.shadow_cadence > 0 {
-            quality.shadow_cadence
-        } else {
-            default_shadow_cadence
-        };
+        let shadow_due = shadow_due(
+            seconds_changed,
+            self.paused,
+            quality.shadow_interval_ms,
+            self.display_ms - self.last_shadow_ms,
+            self.shadow_frame_counter,
+            if frame[79] < 0.018 { 1 } else { 3 },
+        );
 
         // 1. Directional Shadow Map Pass (2048x2048 Depth32Float)
         // On WebGPU, cache static buildings/trees in `static_shadow_tex` so orbiting and
@@ -193,7 +195,7 @@ impl Viewer {
 
             // Refresh dynamic shadows at 30 Hz when zoomed in tightly so walking shadows stay locked to boots.
             let draw_dynamic_shadow =
-                rebuild_static || (seconds_changed && self.shadow_frame_counter >= shadow_cadence);
+                rebuild_static || shadow_due;
             if draw_dynamic_shadow {
                 cmd.copy_texture_to_texture(
                     TexelCopyTextureInfo {
@@ -266,13 +268,14 @@ impl Viewer {
                 drop(sp);
                 self.shadow_frame_counter = 0;
                 self.last_shadow_seconds = seconds;
+                self.last_shadow_ms = self.display_ms;
             } else {
                 self.shadow_frame_counter = self.shadow_frame_counter.saturating_add(1);
             }
         } else {
             let run_shadow = !self.culling_enabled
                 || rebuild_static
-                || (seconds_changed && self.shadow_frame_counter >= shadow_cadence);
+                || shadow_due;
             if run_shadow {
                 let mut sp = cmd.begin_render_pass(&RenderPassDescriptor {
                     label: Some("shadow_pass"),
@@ -345,6 +348,7 @@ impl Viewer {
                 self.cached_shadow_vp = Some(effective_light_vp);
                 self.shadow_frame_counter = 0;
                 self.last_shadow_seconds = seconds;
+                self.last_shadow_ms = self.display_ms;
             } else {
                 self.shadow_frame_counter = self.shadow_frame_counter.saturating_add(1);
             }

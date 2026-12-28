@@ -433,7 +433,7 @@ interface Presenter {
   prepare?(state: GameState): Iterable<number>;
   /** Resolves once the browser has compiled every shader. */
   settled?(): Promise<void>;
-  draw(islandMs: number, startMs: number): void;
+  draw(islandMs: number, startMs: number, frameMs: number, paused: boolean): void;
   dispose(): void;
 }
 
@@ -823,11 +823,9 @@ export class ThreeIslandRenderer {
     const profile = this.resolution.profile;
     const sceneRatio = this.resolution.ratio;
     const outRatio =
-      profile.canvasMode === "scene"
-        ? sceneRatio
-        : profile.canvasMode === "css"
-          ? Math.max(sceneRatio, Math.min(this.canvasRatio, 1))
-          : this.canvasRatio;
+      profile.canvasMode === "css"
+        ? Math.max(sceneRatio, Math.min(this.canvasRatio, 1))
+        : this.canvasRatio;
     view.ratio = sceneRatio;
     view.width = Math.max(1, Math.floor(this.viewportWidth * sceneRatio));
     view.height = Math.max(1, Math.floor(this.viewportHeight * sceneRatio));
@@ -1347,7 +1345,7 @@ export class ThreeIslandRenderer {
       prev = this.shadowView;
       walkerShadows = cam.distance < WALKER_SHADOW_DISTANCE;
       const baseInterval = cam.distance < 14 ? 32 : walkerShadows ? 48 : 64;
-      const interval = this.resolution.profile.shadowCadence > 0 ? baseInterval * 3 : baseInterval;
+      const interval = Math.max(baseInterval, this.resolution.profile.shadowIntervalMs);
       const due = paused ? timeMs !== this.shadowIslandMs : frameMs < this.shadowFrameMs || frameMs - this.shadowFrameMs >= interval;
       refresh = layoutChanged || !prev || due || this.lastSunHour !== this.shadowSunHour ||
         (prev.distance < WALKER_SHADOW_DISTANCE) !== walkerShadows ||
@@ -1532,7 +1530,7 @@ export class ThreeIslandRenderer {
       this.ocean.prepare(state, this.terrainRig, this.camera, this.sun, this.daylight, timeSec,
         layoutChanged, paused, this.resolution.level > 0, this.resolution.profile.mirror);
     }
-    if (this.presenter) this.presenter.draw(timeMs, started);
+    if (this.presenter) this.presenter.draw(timeMs, started, frameMs, paused);
     else this.renderer?.render(this.scene, this.camera);
   }
 

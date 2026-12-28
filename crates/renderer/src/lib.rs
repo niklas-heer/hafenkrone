@@ -149,7 +149,8 @@ pub(crate) struct QualitySettings {
     pub edges: bool,
     pub grass_scale: f32,
     pub wave_interval: f32,
-    pub shadow_cadence: u32,
+    /// Display time the shadows may lag behind, 0 for the default frame pace.
+    pub shadow_interval_ms: f64,
     pub lod_dist_sq: f32,
 }
 
@@ -161,7 +162,7 @@ pub(crate) fn quality_settings(level: u32) -> QualitySettings {
             edges: true,
             grass_scale: 1.0,
             wave_interval: 1.0 / 70.0,
-            shadow_cadence: 0,
+            shadow_interval_ms: 0.0,
             lod_dist_sq: WORLD_LOD_DIST_SQ,
         },
         1 => QualitySettings {
@@ -170,7 +171,7 @@ pub(crate) fn quality_settings(level: u32) -> QualitySettings {
             edges: true,
             grass_scale: 0.45,
             wave_interval: 1.0 / 20.0,
-            shadow_cadence: 0,
+            shadow_interval_ms: 0.0,
             lod_dist_sq: WORLD_LOD_DIST_SQ,
         },
         2 | 3 => QualitySettings {
@@ -179,7 +180,7 @@ pub(crate) fn quality_settings(level: u32) -> QualitySettings {
             edges: false,
             grass_scale: 0.0,
             wave_interval: 1.0 / 12.0,
-            shadow_cadence: 8,
+            shadow_interval_ms: 130.0,
             lod_dist_sq: WORLD_LOD_DIST_SQ,
         },
         4 => QualitySettings {
@@ -188,7 +189,7 @@ pub(crate) fn quality_settings(level: u32) -> QualitySettings {
             edges: false,
             grass_scale: 0.0,
             wave_interval: 1.0 / 10.0,
-            shadow_cadence: 12,
+            shadow_interval_ms: 200.0,
             lod_dist_sq: WORLD_LOD_TIGHT_DIST_SQ,
         },
         _ => QualitySettings {
@@ -197,10 +198,29 @@ pub(crate) fn quality_settings(level: u32) -> QualitySettings {
             edges: false,
             grass_scale: 0.0,
             wave_interval: 1.0 / 6.0,
-            shadow_cadence: 24,
+            shadow_interval_ms: 400.0,
             lod_dist_sq: WORLD_LOD_TIGHT_DIST_SQ,
         },
     }
+}
+
+/// Whether moving shadows need a fresh map. Reduced levels wait in display time,
+/// so a slow device never waits longer. A pause catches up to the last pose once.
+pub(crate) fn shadow_due(
+    moved: bool,
+    paused: bool,
+    interval_ms: f64,
+    elapsed_ms: f64,
+    frames: u32,
+    cadence: u32,
+) -> bool {
+    moved
+        && (paused
+            || if interval_ms > 0.0 {
+                !(0.0..interval_ms).contains(&elapsed_ms)
+            } else {
+                frames >= cadence
+            })
 }
 
 struct WorldChunk {
@@ -282,6 +302,9 @@ pub struct Viewer {
     cached_shadow_vp: Option<[f32; 16]>,
     shadow_frame_counter: u32,
     last_shadow_seconds: f32,
+    last_shadow_ms: f64,
+    display_ms: f64,
+    paused: bool,
     shadow_sampler: Sampler,
     wear_texture: Owned<Texture>,
     wear_view: TextureView,
@@ -399,6 +422,12 @@ impl Viewer {
         self.quality = level.min(MAX_QUALITY_LEVEL);
     }
 
+    /// Display time and pause state of the next frame. Shadows are paced by it.
+    pub fn set_pace(&mut self, display_ms: f64, paused: bool) {
+        self.display_ms = display_ms;
+        self.paused = paused;
+    }
+
     pub fn quality(&self) -> u32 {
         self.quality
     }
@@ -437,11 +466,28 @@ mod tests {
     }
 
     #[test]
+    fn shadows_follow_display_time_and_catch_up_on_pause() {
+        // Three frames at 6 fps are enough at the lowest level, not twenty-four.
+        assert!(!shadow_due(true, false, 400.0, 332.0, 2, 3));
+        assert!(shadow_due(true, false, 400.0, 498.0, 3, 3));
+        // Frames alone do not matter once an interval is set.
+        assert!(!shadow_due(true, false, 400.0, 100.0, 24, 3));
+        assert!(shadow_due(true, true, 400.0, 10.0, 0, 3));
+        assert!(!shadow_due(false, true, 400.0, 9_000.0, 99, 3));
+        // The first map and a clock that ran backwards are always due.
+        assert!(shadow_due(true, false, 400.0, f64::NAN, 0, 3));
+        assert!(shadow_due(true, false, 400.0, -5.0, 0, 3));
+        // Full detail keeps its frame pace.
+        assert!(!shadow_due(true, false, 0.0, 9_000.0, 2, 3));
+        assert!(shadow_due(true, false, 0.0, 0.0, 3, 3));
+    }
+
+    #[test]
     fn quality_ladder_trims_effects_progressively_and_clamps() {
         let full = quality_settings(0);
         assert!(full.ao && full.bloom && full.edges);
         assert_eq!(full.grass_scale, 1.0);
-        assert_eq!(full.shadow_cadence, 0);
+        assert_eq!(full.shadow_interval_ms, 0.0);
 
         let trim1 = quality_settings(1);
         assert!(!trim1.ao && !trim1.bloom && trim1.edges);
@@ -450,11 +496,11 @@ mod tests {
         let trim2 = quality_settings(2);
         assert!(!trim2.ao && !trim2.bloom && !trim2.edges);
         assert_eq!(trim2.grass_scale, 0.0);
-        assert!(trim2.shadow_cadence >= 8);
+        assert!(trim2.shadow_interval_ms > 100.0);
 
         let ultra = quality_settings(99);
         assert_eq!(ultra, quality_settings(MAX_QUALITY_LEVEL));
-        assert!(ultra.shadow_cadence > trim2.shadow_cadence);
+        assert!(ultra.shadow_interval_ms > trim2.shadow_interval_ms);
         assert!(ultra.lod_dist_sq < full.lod_dist_sq);
     }
 }

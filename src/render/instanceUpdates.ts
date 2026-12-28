@@ -28,13 +28,16 @@ export function scenePixelRatio(width: number, height: number, canvas: number) {
 
 export const MAX_QUALITY_LEVEL = 5;
 
+/** The scene never drops below this many pixels per CSS pixel. */
+export const MIN_SCENE_RATIO = 0.64;
+
 export interface QualityProfile {
   /** 0 = full detail, 1..2 = reduced effects, 3..5 = reduced effects and resolution. */
   readonly level: number;
   /** Multiplier applied to scene ceiling pixel ratio (1.0 while only effects are trimmed). */
   readonly sceneScale: number;
-  /** Output canvas scaling: "full" keeps canvasRatio, "css" caps at 1x CSS px, "scene" matches scene (skips enlarge). */
-  readonly canvasMode: "full" | "css" | "scene";
+  /** Output canvas the scene is enlarged into: "full" keeps canvasRatio, "css" caps at one pixel per CSS pixel. */
+  readonly canvasMode: "full" | "css";
   /** Ambient occlusion passes (WebGPU). */
   readonly ao: boolean;
   /** HDR bloom pyramid passes. */
@@ -45,8 +48,8 @@ export interface QualityProfile {
   readonly grassScale: number;
   /** Post-pass edge smoothing for single-sampled displays. */
   readonly edges: boolean;
-  /** Shadow update cadence override (0 = default). */
-  readonly shadowCadence: number;
+  /** Shadows may lag this many milliseconds of display time (0 = default pace). */
+  readonly shadowIntervalMs: number;
   /** Minimum seconds between sea-wave spectrum updates. */
   readonly waveIntervalSec: number;
   /** Budget multiplier for articulated close-up character rigs (0 = compact GPU crowd only). */
@@ -59,12 +62,12 @@ export interface QualityProfile {
  * (levels 3-5) so even a tablet running at 6 fps reaches a smooth cadence.
  */
 export const QUALITY_PROFILES: readonly QualityProfile[] = [
-  { level: 0, sceneScale: 1.0, canvasMode: "full", ao: true, bloom: true, mirror: true, grassScale: 1.0, edges: true, shadowCadence: 0, waveIntervalSec: 1 / 70, detailCharacters: 1.0 },
-  { level: 1, sceneScale: 1.0, canvasMode: "full", ao: false, bloom: false, mirror: false, grassScale: 0.45, edges: true, shadowCadence: 0, waveIntervalSec: 1 / 20, detailCharacters: 0.5 },
-  { level: 2, sceneScale: 1.0, canvasMode: "full", ao: false, bloom: false, mirror: false, grassScale: 0.0, edges: false, shadowCadence: 8, waveIntervalSec: 1 / 12, detailCharacters: 0.0 },
-  { level: 3, sceneScale: 0.8, canvasMode: "css", ao: false, bloom: false, mirror: false, grassScale: 0.0, edges: false, shadowCadence: 8, waveIntervalSec: 1 / 12, detailCharacters: 0.0 },
-  { level: 4, sceneScale: 0.64, canvasMode: "scene", ao: false, bloom: false, mirror: false, grassScale: 0.0, edges: false, shadowCadence: 12, waveIntervalSec: 1 / 10, detailCharacters: 0.0 },
-  { level: 5, sceneScale: 0.5, canvasMode: "scene", ao: false, bloom: false, mirror: false, grassScale: 0.0, edges: false, shadowCadence: 24, waveIntervalSec: 1 / 6, detailCharacters: 0.0 },
+  { level: 0, sceneScale: 1.0, canvasMode: "full", ao: true, bloom: true, mirror: true, grassScale: 1.0, edges: true, shadowIntervalMs: 0, waveIntervalSec: 1 / 70, detailCharacters: 1.0 },
+  { level: 1, sceneScale: 1.0, canvasMode: "full", ao: false, bloom: false, mirror: false, grassScale: 0.45, edges: true, shadowIntervalMs: 0, waveIntervalSec: 1 / 20, detailCharacters: 0.5 },
+  { level: 2, sceneScale: 1.0, canvasMode: "full", ao: false, bloom: false, mirror: false, grassScale: 0.0, edges: false, shadowIntervalMs: 130, waveIntervalSec: 1 / 12, detailCharacters: 0.0 },
+  { level: 3, sceneScale: 0.8, canvasMode: "css", ao: false, bloom: false, mirror: false, grassScale: 0.0, edges: false, shadowIntervalMs: 130, waveIntervalSec: 1 / 12, detailCharacters: 0.0 },
+  { level: 4, sceneScale: 0.64, canvasMode: "css", ao: false, bloom: false, mirror: false, grassScale: 0.0, edges: false, shadowIntervalMs: 200, waveIntervalSec: 1 / 10, detailCharacters: 0.0 },
+  { level: 5, sceneScale: 0.5, canvasMode: "css", ao: false, bloom: false, mirror: false, grassScale: 0.0, edges: false, shadowIntervalMs: 400, waveIntervalSec: 1 / 6, detailCharacters: 0.0 },
 ];
 
 /** Target evaluation window in real milliseconds so slow devices adapt within ~2 seconds. */
@@ -78,6 +81,14 @@ const INITIAL_RETRY_WINDOWS = 15;
 const MAX_RETRY_WINDOWS = 80;
 /** Average frame time (ms) considered severely slow: jump straight past partial effect trim. */
 const SEVERE_FRAME_MS = 80;
+/** Windows without a single fast frame before a 120 Hz display counts as slowed down to 60 Hz. */
+const SLOWED_WINDOWS = 4;
+/** Average frame times that look like a display held at 30 Hz. */
+const HELD_MIN_MS = 30;
+const HELD_MAX_MS = 36.7;
+/** Windows at a held 30 Hz before one step of detail is tried again (~36 seconds). */
+const PROBE_WINDOWS = 20;
+const MAX_PROBE_WINDOWS = 160;
 
 /**
  * Adaptive quality and resolution controller driven by uncapped real frame times.
@@ -99,6 +110,10 @@ export class IslandResolution {
   private fast = false;
   private recovery = RECOVERY;
   private sinceRaise = Infinity;
+  private slowed = 0;
+  private held = 0;
+  private probeWindows = PROBE_WINDOWS;
+  private probe?: { fromLevel: number; meanDt: number };
 
   constructor(readonly ceiling: number) {}
 
@@ -111,7 +126,7 @@ export class IslandResolution {
   }
 
   get ratio(): number {
-    return this.ceiling * this.profile.sceneScale;
+    return Math.max(Math.min(this.ceiling, MIN_SCENE_RATIO), this.ceiling * this.profile.sceneScale);
   }
 
   sample(dt: number): number | undefined {
@@ -139,8 +154,40 @@ export class IslandResolution {
       return;
     }
 
+    // Battery saving can slow the display itself. Judge it by its new pace then.
+    this.slowed = this.fast && quick === 0 ? this.slowed + 1 : 0;
+    if (this.slowed >= SLOWED_WINDOWS) {
+      this.fast = false;
+      this.slowed = 0;
+      this.trial = undefined;
+      return;
+    }
+
     const lateRate = late / frames;
     const meanDt = elapsed / frames;
+
+    // Did the step back up cost speed? Then take it back and wait longer next time.
+    if (this.probe) {
+      const { fromLevel, meanDt: before } = this.probe;
+      this.probe = undefined;
+      if (meanDt > before * 1.07) {
+        this._level = fromLevel;
+        this.probeWindows = Math.min(MAX_PROBE_WINDOWS, this.probeWindows * 2);
+        return this.ratio;
+      }
+      this.probeWindows = PROBE_WINDOWS;
+      // The level below was no faster, so leave time for the next step up.
+      this.backoff = PROBE_WINDOWS + 1;
+    }
+    // A display held at 30 Hz never looks stable at 60 Hz, even with work to
+    // spare. Try one more step of detail now and then.
+    this.held = this._level > 0 && !this.trial && meanDt >= HELD_MIN_MS && meanDt <= HELD_MAX_MS ? this.held + 1 : 0;
+    if (this.held >= this.probeWindows) {
+      this.held = 0;
+      this.probe = { fromLevel: this._level, meanDt };
+      this._level--;
+      return this.ratio;
+    }
     const isSlow = lateRate >= 0.25;
     const isStable = lateRate <= 0.03 && meanDt <= (this.fast ? 11 : 21);
     this.stable = isStable ? this.stable + 1 : 0;
@@ -151,6 +198,13 @@ export class IslandResolution {
     // resolution step before concluding that rendering reductions cannot help.
     if (this.trial) {
       const helped = lateRate < this.trial.lateRate * 0.85 || meanDt < this.trial.meanDt * 0.93;
+      if (!helped && isSlow && meanDt > this.trial.meanDt * 1.15 && this._level < MAX_QUALITY_LEVEL) {
+        // Much slower despite less detail: a town loaded or the view changed during
+        // the first window, so its pace says nothing. Compare from here instead.
+        this._level = meanDt >= 50 ? Math.max(3, this._level + 1) : this._level + 1;
+        this.trial = { ...this.trial, lateRate, meanDt, triedResolution: this._level >= 3 };
+        return this.ratio;
+      }
       if (!helped) {
         if (this._level < 3 && isSlow && meanDt >= 50 && !this.trial.triedResolution) {
           this._level = 3;

@@ -269,8 +269,9 @@ export async function install(host, options = {}) {
         yield 1;
       },
       settled: () => settled(),
-      draw(timeMs, start) {
+      draw(timeMs, start, frameMs, paused) {
         if (closed) return;
+        viewer.set_pace?.(frameMs ?? start ?? performance.now(), Boolean(paused));
         if (!webgl && !canFallback) return draw(timeMs, start);
         try {
           if (viewer.gpu_failed()) throw Error(webgl ? "WebGL device lost" : "WebGPU device lost");

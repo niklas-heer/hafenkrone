@@ -1,6 +1,6 @@
 import { InstancedBufferAttribute } from "three";
 import { expect, it } from "vitest";
-import { IslandResolution, islandPixelRatio, scenePixelRatio, uploadActive } from "./instanceUpdates.ts";
+import { IslandResolution, islandPixelRatio, MIN_SCENE_RATIO, scenePixelRatio, uploadActive } from "./instanceUpdates.ts";
 
 it("keeps a single range when the pool shrinks or a draw is skipped",()=>{
   const matrix=new InstancedBufferAttribute(new Float32Array(128*16),16);
@@ -116,12 +116,12 @@ it("recognises faster frames even when every frame is still late", () => {
   for (let i = 0; i < 25; i++) scale.sample(75);
   expect(scale.level).toBe(4);
   expect(scale.ratio).toBeCloseTo(1.2 * 0.64);
-  expect(scale.profile.canvasMode).toBe("scene");
+  expect(scale.profile.canvasMode).toBe("css");
   expect(scale.profile.detailCharacters).toBe(0);
 
   for (let i = 0; i < 38; i++) scale.sample(50);
   expect(scale.level).toBe(5);
-  expect(scale.ratio).toBeCloseTo(1.2 * 0.5);
+  expect(scale.ratio).toBe(MIN_SCENE_RATIO);
 });
 
 it("holds a fast display to its pace, and leaves a 60 Hz one alone", () => {
@@ -173,4 +173,78 @@ it("reacts within a few seconds at 6 fps and keeps stepping down as frames impro
   for (let i = 0; i < 20; i++) scale.sample(115);
   expect(scale.level).toBeGreaterThan(afterFirst);
   expect(scale.ratio).toBeLessThan(1.2);
+});
+
+/** Runs whole windows at the pace `frame` gives for the current level. */
+const settle = (scale: IslandResolution, seconds: number, frame: (level: number) => number) => {
+  for (let ms = 0; ms < seconds * 1000;) {
+    const dt = frame(scale.level);
+    scale.sample(dt);
+    ms += dt;
+  }
+};
+
+it("never draws the scene below the smallest size, even on plain displays", () => {
+  for (const ceiling of [0.7, 1, 1.2, 2]) {
+    const scale = new IslandResolution(ceiling);
+    // Every step helps a little, but never enough.
+    settle(scale, 60, level => 200 - level * 25);
+    expect(scale.level).toBe(5);
+    expect(scale.ratio).toBeGreaterThanOrEqual(MIN_SCENE_RATIO);
+  }
+});
+
+it("returns to full detail when battery saving slows a 120 Hz display to 60 Hz", () => {
+  const scale = new IslandResolution(1.5);
+  // Two whole windows, so the slow stretch starts with a fresh one.
+  for (let i = 0; i < 2 * Math.ceil(1800 / 8.3); i++) scale.sample(8.3);
+  // Too heavy for 120 Hz, then reduced far enough to reach it again.
+  settle(scale, 8, level => [22, 15][level] ?? 8.3);
+  expect(scale.level).toBe(2);
+  settle(scale, 60, () => 16.7);
+  expect(scale.level).toBe(0);
+  // Back at 120 Hz it is held to the faster pace again.
+  settle(scale, 4, () => 8.3);
+  settle(scale, 4, level => level < 1 ? 14 : 8.3);
+  expect(scale.level).toBe(1);
+});
+
+it("restores detail on a display held at 30 Hz once the scene gets cheaper", () => {
+  const scale = new IslandResolution(1.5);
+  settle(scale, 30, level => 120 - level * 17);
+  expect(scale.level).toBe(5);
+  let full = 0;
+  settle(scale, 400, level => {
+    if (level === 0) full += 33.3;
+    return 33.3;
+  });
+  // About three minutes to climb back. Later checks of a lower level stay short.
+  expect(full).toBeGreaterThan(180_000);
+});
+
+it("takes a step of detail back when it costs speed, and asks less often", () => {
+  const scale = new IslandResolution(1.5);
+  const heavy = (level: number) => level < 5 ? 60 - level * 4 : 34;
+  settle(scale, 30, heavy);
+  expect(scale.level).toBe(5);
+  let raises = 0;
+  let last = scale.level;
+  settle(scale, 600, level => {
+    if (level < last) raises++;
+    last = level;
+    return heavy(level);
+  });
+  expect(scale.level).toBe(5);
+  expect(raises).toBeGreaterThan(0);
+  expect(raises).toBeLessThanOrEqual(5);
+});
+
+it("keeps reducing when a heavy town loads in the middle of a window", () => {
+  const town = (level: number) => [166, 140, 125, 100, 80, 60][level]!;
+  for (const lead of [0.3, 0.6, 0.9, 1.2, 1.5]) {
+    const scale = new IslandResolution(1.2);
+    settle(scale, 1.8 + lead, () => 16);
+    settle(scale, 12, town);
+    expect(scale.level).toBeGreaterThanOrEqual(3);
+  }
 });
