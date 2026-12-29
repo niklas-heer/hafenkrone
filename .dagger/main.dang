@@ -19,15 +19,11 @@ type Hafenkrone {
     "crates/*/target",
   ])
 
-  """Run `mise run check` with the tool versions from mise.toml and DEVELOPMENT.md."""
-  pub ci: String! {
-    let rust = container.from("rust:1.97.1-trixie")
-    let bindgen = rust
-      .withExec(["cargo", "install", "wasm-bindgen-cli", "--version", "0.2.128", "--locked"])
-      .file("/usr/local/cargo/bin/wasm-bindgen")
+  """Install the tools from mise.toml and the locked JavaScript packages."""
+  let base: Container! {
     let mise = container.from("ghcr.io/jdx/mise:2026.9.5").file("/usr/local/bin/mise")
-    rust
-      .withExec(["rustup", "target", "add", "wasm32-unknown-unknown"])
+    container
+      .from("rust:1.97.1-trixie")
       .withFile("/usr/local/bin/mise", mise)
       .withEnvVariable("MISE_TRUSTED_CONFIG_PATHS", "/src")
       .withEnvVariable("MISE_DISABLE_TOOLS", "dagger")
@@ -39,11 +35,30 @@ type Hafenkrone {
       .withFile("pnpm-lock.yaml", source.file("pnpm-lock.yaml"))
       .withFile("pnpm-workspace.yaml", source.file("pnpm-workspace.yaml"))
       .withExec(["mise", "exec", "--", "pnpm", "install", "--frozen-lockfile"])
+  }
+
+  """Check types, then run the tests."""
+  pub test: String! {
+    base
+      .withDirectory("/src", source)
+      .withExec(["mise", "run", "typecheck"])
+      .withExec(["mise", "run", "test"])
+      .stdout
+  }
+
+  """Build the production bundle with the Rust tools from DEVELOPMENT.md and check its pages."""
+  pub build: String! {
+    let bindgen = container
+      .from("rust:1.97.1-trixie")
+      .withExec(["cargo", "install", "wasm-bindgen-cli", "--version", "0.2.128", "--locked"])
+      .file("/usr/local/cargo/bin/wasm-bindgen")
+    base
+      .withExec(["rustup", "target", "add", "wasm32-unknown-unknown"])
       .withFile("/usr/local/bin/wasm-bindgen", bindgen)
       .withDirectory("/src", source)
       .withMountedCache("/usr/local/cargo/registry", cacheVolume("hafenkrone-cargo-registry"))
       .withMountedCache("/src/.lab/renderer/target", cacheVolume("hafenkrone-renderer-target"), sharing: CacheSharingMode.LOCKED)
-      .withExec(["mise", "run", "check"])
+      .withExec(["mise", "run", "build"])
       .stdout
   }
 }

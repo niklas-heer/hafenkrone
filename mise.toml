@@ -40,8 +40,8 @@ description = "Run typecheck, tests, and production build"
 depends = ["typecheck", "test", "build"]
 
 [tasks.ci]
-description = "Run the check task on Linux in Dagger (requires a running container engine)"
-run = "dagger call ci"
+description = "Run the GitHub checks on Linux in Dagger (requires a running container engine)"
+run = ["dagger call test", "dagger call build"]
 
 [tasks.clean]
 description = "Remove generated build output"
