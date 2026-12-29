@@ -1,5 +1,7 @@
 [tools]
 node = "24"
+"npm:pnpm" = "10.34.9"
+dagger = "0.21.9"
 
 [tasks.setup]
 description = "Install JavaScript dependencies"
@@ -36,6 +38,10 @@ run = ["pnpm run test", "node --test tools/counters.test.mjs"]
 [tasks.check]
 description = "Run typecheck, tests, and production build"
 depends = ["typecheck", "test", "build"]
+
+[tasks.ci]
+description = "Run the check task on Linux in Dagger (requires a running container engine)"
+run = "dagger call ci"
 
 [tasks.clean]
 description = "Remove generated build output"

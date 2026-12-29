@@ -12,6 +12,8 @@ rustup target add wasm32-unknown-unknown --toolchain 1.97.1
 cargo +1.97.1 install wasm-bindgen-cli --version 0.2.128 --locked
 ```
 
+GitHub runs `mise run check` for every pull request and every push to `main`. The steps are in [`.dagger/main.dang`](.dagger/main.dang), which also pins the Rust tools above. To run the same check on your machine, start a container engine such as Docker and run `mise run ci`.
+
 ## Reproduce a shortage
 
 1. Load **Developed town**. Select **crisis** and **Trigger**. This drains fish, wood and tools and pauses the fisheries and woodcutters.
