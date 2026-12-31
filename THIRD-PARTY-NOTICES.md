@@ -33,5 +33,10 @@ THE SOFTWARE.
 
 ## Packages
 
-The npm packages are listed in [package.json](package.json) and the Rust crates in the `Cargo.toml`
-files under [crates](crates/). Each keeps the license its authors chose.
+Each package keeps the license its authors chose. These commands list all of them, including the
+packages they use themselves:
+
+```sh
+pnpm licenses list
+cargo metadata --format-version 1 --manifest-path crates/renderer/Cargo.toml | jq -r '.packages[] | "\(.name) \(.version): \(.license)"'
+```
