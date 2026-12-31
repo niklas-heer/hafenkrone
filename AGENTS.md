@@ -13,7 +13,7 @@ Hafenkrone is a peaceful, German-first island city-builder for desktop browsers 
 
 - Keep `src/engine/` pure TypeScript with zero DOM, Canvas, or Web Audio imports. All simulation randomness must flow through the seeded PRNG (`src/engine/rng.ts`) so simulation runs remain deterministic and reproducible.
 - Ship player-facing changes in German and English together, including release notes and spoken lines. Edit each registered language folder in `src/i18n/`. Follow [the language guide](DEVELOPMENT.md#add-or-update-a-language) for checks and new languages.
-- Keep visual art, names, copy, and sound 100% original (MIT-compatible). Do not copy trademarks, artwork, audio, or text from commercial games.
+- Keep visual art, names, copy, and sound 100% original. Use third-party material only if its license also allows a closed-source game, such as MIT or CC0, and add it to THIRD-PARTY-NOTICES.md when it asks for a notice. Do not copy trademarks, artwork, audio, or text from commercial games.
 - Keep `src/ui/` touch-friendly for iPad Safari: tap targets at least 44×44 px, explicit placement confirmation before spending resources, and safe-area inset handling.
 
 ## Commands

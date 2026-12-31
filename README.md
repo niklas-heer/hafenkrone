@@ -72,4 +72,4 @@ mise run dev
 
 For a developed town with isolated saves and inspection tools, run `mise run lab` and open `http://127.0.0.1:5187/?scenario=town`.
 
-[Developer lab and benchmarks](DEVELOPMENT.md) · [Handbook (DE)](HANDBUCH.md) · [Playtest guide (DE)](SPIELTEST.md) · [MIT License](LICENSE)
+[Developer lab and benchmarks](DEVELOPMENT.md) · [Handbook (DE)](HANDBUCH.md) · [Playtest guide (DE)](SPIELTEST.md) · [License: all rights reserved](LICENSE)

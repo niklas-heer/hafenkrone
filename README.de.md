@@ -63,4 +63,4 @@ mise run setup
 mise run dev
 ```
 
-[Wie das Spiel aufgebaut ist](HANDBUCH.md#entwicklung) · [Testinseln und Messungen](DEVELOPMENT.md) · [MIT-Lizenz](LICENSE)
+[Wie das Spiel aufgebaut ist](HANDBUCH.md#entwicklung) · [Testinseln und Messungen](DEVELOPMENT.md) · [Lizenz: alle Rechte vorbehalten](LICENSE)
