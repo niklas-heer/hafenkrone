@@ -77,6 +77,8 @@ Playwright uses local Chrome on macOS, or its Chromium installation elsewhere. R
 
 Run `mise run readme-images` to refresh the banner and eight screenshots in `docs/images/`. They use the Rust renderer that players see. The English and German overviews and street-route views show the controls. The four views without controls show the market, the harbour at night, winter and the floating festival hall. On Linux, point `HK_BROWSER` at a Chrome with WebGPU and your graphics card enabled.
 
+Run `mise run social-preview` in the same browser to refresh `docs/images/social-preview.jpg`, the picture GitHub shows when someone shares the repository. GitHub has no command for it. Upload the file on the repository page under **Settings → General → Social preview**.
+
 ```sh
 mise run browser -- --layout=landscape
 mise run browser

@@ -19,6 +19,10 @@ run = "node tools/launch.mjs"
 description = "Capture the README banner and island screenshots"
 run = "node tools/readme-images.mjs"
 
+[tasks.social-preview]
+description = "Capture the picture GitHub shows when someone shares the repository"
+run = "node tools/social-preview.mjs"
+
 [tasks.dev]
 description = "Start the local Vite dev server"
 run = "pnpm run dev"
