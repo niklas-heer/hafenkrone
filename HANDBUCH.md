@@ -299,4 +299,4 @@ Mit `mise run campaign` läuft auf jeder der 100 Karten mindestens eine simulier
 
 Die Spielmodelle entstehen aus [den Blender-Skripten](tools/blender/). Ändere dort die Formen und führe `mise run models` mit [uv](https://docs.astral.sh/uv/) aus. Der Befehl erzeugt die beiden OBJ-Dateien in `src/render/art/`. Das Spiel ergänzt die bemalten Oberflächen und bewegt unter anderem die Uhrzeiger, den Kran und das Segel. Zum Bauen und Spielen reichen die mitgelieferten Modelle.
 
-Hafenkrone steht unter der [MIT-Lizenz](LICENSE).
+Hafenkrone ist nicht Open Source. Du darfst den Quelltext lesen, aber [alle Rechte sind vorbehalten](LICENSE). Fremde Bestandteile behalten [ihre eigenen Lizenzen](THIRD-PARTY-NOTICES.md).
