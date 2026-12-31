@@ -17,8 +17,9 @@ anyone publish or sell their own version. I probably will not sell it, but I wan
 
 ## Consequences
 
-- Versions published up to 2026-12-31 stay under MIT for everyone. That cannot be taken back.
-- I can still choose an open license later. The other direction is not possible.
+- Everything up to commit `e126550` stays under MIT for everyone. I cannot take that back.
+- I can choose an open license for later versions at any time. Once a version is out under one, that
+  choice is final for that version.
 - Third-party material needs a license that allows a closed-source game. Required notices go into
   `THIRD-PARTY-NOTICES.md`.
 - Outside contributions need an agreement about rights before I accept them.

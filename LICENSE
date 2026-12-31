@@ -10,9 +10,10 @@ Any other use needs my written permission first. That includes copying,
 changing, publishing, distributing, hosting, sublicensing or selling the game,
 its source code, pictures, models, texts, music or name, in whole or in part.
 
-Versions published up to 31 December 2026 with the MIT License stay available
-under that license. This notice applies to everything added or changed after
-that.
+The MIT License applied up to and including commit
+e1265509bd732b0de3de1510edb0d126e569e8d1. That commit and all versions before it
+stay available under the MIT License. This notice applies to everything added or
+changed in later commits.
 
 Material from other people keeps its own license. See THIRD-PARTY-NOTICES.md.
 

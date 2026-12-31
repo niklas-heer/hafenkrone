@@ -21,6 +21,7 @@ run = "node tools/readme-images.mjs"
 
 [tasks.social-preview]
 description = "Capture the picture GitHub shows when someone shares the repository"
+depends = ["renderer-wasm"]
 run = "node tools/social-preview.mjs"
 
 [tasks.dev]
