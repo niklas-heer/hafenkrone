@@ -4,3 +4,7 @@ allowBuilds:
 onlyBuiltDependencies:
   - esbuild
   - workerd
+overrides:
+  # wrangler's miniflare pins ws 8.23.1, which has four denial-of-service
+  # advisories. Remove this once miniflare ships ws 8.23.4 or newer.
+  "ws@>=8.0.0 <8.23.4": ^8.23.4
